@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   CheckSquare,
   Edit3,
   Eye,
@@ -20,7 +21,9 @@ interface NotesViewProps {
   spaceId: string;
   selectedNoteId: string | null;
   onSelectNote: (id: string | null) => void;
-  onJumpToCanvas: () => void;
+  onOpenNote: (id: string) => void;
+  onJumpToCommonplace: () => void;
+  onJumpToCanvas: (cardId: string) => void;
   onJumpToTodos: () => void;
   onToast: (message: string) => void;
 }
@@ -29,6 +32,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   spaceId,
   selectedNoteId,
   onSelectNote,
+  onOpenNote,
+  onJumpToCommonplace,
   onJumpToCanvas,
   onJumpToTodos,
   onToast,
@@ -43,6 +48,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
     deleteConnection,
   } = useWorkspace();
 
+  const noteTitleRef = React.useRef<HTMLInputElement>(null);
+  const bodyRef = React.useRef<HTMLTextAreaElement>(null);
+  const newNoteRef = React.useRef<string | null>(null);
   const [query, setQuery] = useState('');
   const [tagDraft, setTagDraft] = useState('');
   const [linkTargetId, setLinkTargetId] = useState('');
@@ -63,20 +71,28 @@ export const NotesView: React.FC<NotesViewProps> = ({
     return filtered.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
   }, [state.notes, spaceId, query]);
 
-  const activeNote = useMemo(
-    () => spaceNotes.find((n) => n.id === selectedNoteId) ?? spaceNotes[0] ?? null,
-    [spaceNotes, selectedNoteId]
-  );
+  const selectedNote = state.notes.find((n) => n.spaceId === spaceId && n.id === selectedNoteId);
+  const activeNote = selectedNote ?? spaceNotes[0];
+
+  React.useEffect(() => {
+    if (activeNote && newNoteRef.current === activeNote.id) {
+      noteTitleRef.current?.focus();
+      noteTitleRef.current?.select();
+      newNoteRef.current = null;
+    }
+    setTagDraft('');
+    setLinkTargetId('');
+    setChecklistPreview(false);
+  }, [activeNote?.id]);
 
   const linkedTodos = useMemo(() => {
     if (!activeNote) return [];
     return state.todos.filter((t) => t.linkedNoteId === activeNote.id);
   }, [state.todos, activeNote]);
 
-  const pinnedOnCanvas = useMemo(() => {
-    if (!activeNote) return false;
-    return state.canvasItems.some((c) => c.refNoteId === activeNote.id);
-  }, [state.canvasItems, activeNote]);
+  const pinnedOnCanvas = activeNote && state.canvasItems.find(
+    (card) => card.spaceId === spaceId && card.refNoteId === activeNote.id
+  );
 
   const noteConnections = useMemo(() => {
     if (!activeNote) return [];
@@ -116,6 +132,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const handleCreateNote = () => {
     const created = addNote(spaceId, 'Untitled note');
+    newNoteRef.current = created.id;
+    setQuery('');
     onSelectNote(created.id);
     setChecklistPreview(false);
   };
@@ -134,6 +152,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
     if (!activeNote) return;
     const prefix = activeNote.body.endsWith('\n') || activeNote.body === '' ? '' : '\n';
     updateNote({ ...activeNote, body: `${activeNote.body}${prefix}${snippet}` });
+    bodyRef.current?.focus();
+    requestAnimationFrame(() => {
+      const field = bodyRef.current;
+      if (field) field.setSelectionRange(field.value.length, field.value.length);
+    });
   };
 
   const handleToggleInlineCheckbox = (lineIdx: number) => {
@@ -150,8 +173,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const handlePinToCanvas = () => {
     if (!activeNote) return;
-    if (!pinnedOnCanvas) {
-      addCanvasItem({
+    if (pinnedOnCanvas) {
+      onJumpToCanvas(pinnedOnCanvas.id);
+    } else {
+      const card = addCanvasItem({
         spaceId,
         kind: 'note_ref',
         x: 120 + Math.round(Math.random() * 140),
@@ -164,8 +189,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
         refNoteId: activeNote.id,
       });
       onToast('Pinned note onto the space canvas');
+      onJumpToCanvas(card.id);
     }
-    onJumpToCanvas();
   };
 
   const handleConnectItem = (e: React.FormEvent) => {
@@ -173,14 +198,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
     if (!activeNote || !linkTargetId) return;
     const found = linkableEntities.find((item) => item.id === linkTargetId);
     if (!found) return;
+    if (noteConnections.some((link) => link.fromId === found.id || link.toId === found.id)) {
+      onToast('These items are already connected');
+      return;
+    }
     addConnection(spaceId, activeNote.id, 'note', found.id, found.type, 'connected');
     setLinkTargetId('');
     onToast('Connection added');
   };
 
   return (
-    <section className="notes-layout" aria-label="Connected notes">
+    <section className={`notes-layout ${selectedNote ? 'has-selection' : ''}`} aria-label="Connected notes">
       <aside className="notes-list-pane">
+        <h2>Notes</h2>
         <div className="pane-toolbar">
           <div className="search-box">
             <Search size={15} />
@@ -189,7 +219,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
               placeholder="Filter notes..."
               aria-label="Filter notes"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                onSelectNote(null);
+              }}
             />
           </div>
           <button type="button" className="btn btn--primary" onClick={handleCreateNote}>
@@ -198,7 +231,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
           </button>
         </div>
 
-        {spaceNotes.length === 0 ? (
+        {spaceNotes.length === 0 && query.trim() ? (
+          <div className="empty-panel">
+            <h3>No matching notes</h3>
+            <button type="button" className="btn btn--secondary" onClick={() => setQuery('')}>
+              Clear search
+            </button>
+          </div>
+        ) : spaceNotes.length === 0 ? (
           <div className="empty-panel">
             <h3>No notes yet</h3>
             <p>Start a note for ideas, styling checklists, or project plans.</p>
@@ -242,7 +282,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         )}
       </aside>
 
-      <div className="note-editor-pane">
+      <div className="note-editor-pane" key={activeNote?.id}>
         {!activeNote ? (
           <div className="empty-panel empty-panel--center">
             <h3>Select or create a note</h3>
@@ -251,6 +291,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
         ) : (
           <>
             <header className="note-editor__bar">
+              <button type="button" className="btn btn--ghost btn--sm notes-back" onClick={() => onSelectNote(null)}>
+                <ArrowLeft size={16} /> Notes
+              </button>
               <div className="note-editor__actions">
                 <button
                   type="button"
@@ -281,6 +324,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 type="button"
                 className="btn btn--ghost btn--sm btn--danger"
                 onClick={() => {
+                  if (!window.confirm(`Delete "${activeNote.title || 'Untitled note'}"? This cannot be undone.`)) return;
                   deleteNote(activeNote.id);
                   onSelectNote(null);
                   onToast('Note deleted');
@@ -293,9 +337,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
             <input
               type="text"
+              ref={noteTitleRef}
               className="note-title-input"
               value={activeNote.title}
               aria-label="Note title"
+              maxLength={200}
               placeholder="Give this note a title..."
               onChange={(e) => updateNote({ ...activeNote, title: e.target.value })}
             />
@@ -389,9 +435,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </div>
             ) : (
               <textarea
+                ref={bodyRef}
                 className="note-body-input"
                 value={activeNote.body}
                 aria-label="Note content"
+                maxLength={50000}
                 placeholder="Write notes or use [ ] for interactive checklists..."
                 onChange={(e) => updateNote({ ...activeNote, body: e.target.value })}
               />
@@ -426,7 +474,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
               <div className="connected-chips">
                 {pinnedOnCanvas && (
-                  <button type="button" className="connected-chip" onClick={onJumpToCanvas}>
+                  <button type="button" className="connected-chip" onClick={() => onJumpToCanvas(pinnedOnCanvas.id)}>
                     <LayoutGrid size={13} />
                     <span>Pinned on canvas board</span>
                   </button>
@@ -450,8 +498,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         type="button"
                         className="connected-chip__jump"
                         onClick={() => {
-                          if (targetType === 'note') onSelectNote(targetId);
-                          else if (targetType === 'canvas_item') onJumpToCanvas();
+                          if (targetType === 'note') onOpenNote(targetId);
+                          else if (targetType === 'commonplace') onJumpToCommonplace();
+                          else if (targetType === 'canvas_item') onJumpToCanvas(targetId);
                           else onJumpToTodos();
                         }}
                       >

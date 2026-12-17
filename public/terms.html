@@ -29,7 +29,8 @@
         overflow-x: clip;
       }
       main {
-        max-width: 720px;
+        width: min(720px, calc(100% - 32px));
+        overflow-wrap: anywhere;
         margin: 40px auto;
         padding: 32px;
         background: var(--surface);
@@ -51,7 +52,12 @@
       p, li { color: var(--muted); }
       a { color: var(--cobalt); font-weight: 600; }
       @media (max-width: 640px) {
-        main { margin: 16px; padding: 20px; }
+        main { margin: 16px auto; padding: clamp(16px, 4vw, 20px); }
+        .top { flex-wrap: wrap; }
+        .top a { font-size: .875rem; display: inline-flex; align-items: center; min-height: 44px; }
+        .brand img { height: 28px; }
+        h1 { font-size: 1.75rem; line-height: 1.15; }
+        ul, ol { padding-left: 20px; }
       }
     </style>
   </head>

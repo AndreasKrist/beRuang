@@ -1,22 +1,19 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen,
-  CheckSquare,
+  ChevronDown,
+  CircleHelp,
   Cloud,
   Download,
-  FileText,
   HardDrive,
-  Images,
-  LayoutGrid,
   LogOut,
-  Menu,
-  Network,
   Plus,
   Trash2,
   Upload,
   WifiOff,
   X,
 } from 'lucide-react';
+import { StudioGuide, StudioTip, views } from './components/StudioGuide';
+import { ViewIcon } from './components/ViewIcon';
 import { BrandMark } from './components/BrandMark';
 import { SpaceMotifIcon } from './components/SpaceMotifIcon';
 import { CanvasView } from './components/CanvasView';
@@ -32,16 +29,7 @@ import type { AccentColor, SpaceMotif, ViewMode } from './types/workspace';
 const ACCENTS: AccentColor[] = ['cobalt', 'vermilion', 'marigold', 'mint', 'orchid'];
 const MOTIFS: SpaceMotif[] = ['arch', 'circle', 'blocks', 'wave'];
 
-const VIEW_TABS: { id: ViewMode; label: string; shortLabel: string; icon: React.FC<{ size?: number }> }[] = [
-  { id: 'canvas', label: 'Canvas', shortLabel: 'Canvas', icon: LayoutGrid },
-  { id: 'moodboard', label: 'Board', shortLabel: 'Board', icon: Images },
-  { id: 'notes', label: 'Notes', shortLabel: 'Notes', icon: FileText },
-  { id: 'todos', label: 'Tasks', shortLabel: 'Tasks', icon: CheckSquare },
-  { id: 'commonplace', label: 'Quotes', shortLabel: 'Quotes', icon: BookOpen },
-  { id: 'connections', label: 'Map', shortLabel: 'Map', icon: Network },
-];
-
-const VALID_VIEWS: ViewMode[] = VIEW_TABS.map((t) => t.id);
+const VALID_VIEWS: ViewMode[] = views.map((t) => t.id);
 
 function readInitialUrlState(): { spaceId: string | null; view: ViewMode } {
   const params = new URLSearchParams(window.location.search);
@@ -67,7 +55,9 @@ export const App: React.FC = () => {
   const initial = useMemo(readInitialUrlState, []);
   const [activeSpaceId, setActiveSpaceId] = useState<string>(initial.spaceId ?? 'space-design');
   const [viewMode, setViewMode] = useState<ViewMode>(initial.view);
+  const [canvasTarget, setCanvasTarget] = useState<string | null>(null);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
@@ -83,50 +73,49 @@ export const App: React.FC = () => {
   const toastTimerRef = useRef<number | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Sliding Apple-style segmented control thumb for top view tabs
-  const switcherRef = useRef<HTMLElement | null>(null);
-  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const [thumbStyle, setThumbStyle] = useState<{ x: number; width: number; ready: boolean }>({
-    x: 0,
-    width: 0,
-    ready: false,
-  });
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 960px)').matches);
+  const drawerOpen = compact && sidebarOpen;
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 960px)');
+    const onChange = () => {
+      setCompact(media.matches);
+      setSidebarOpen(false);
+    };
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (drawerOpen) closeRef.current?.focus();
+    else if (wasOpen.current) {
+      menuRef.current?.focus();
+      setConfirmDeleteSpaceId(null);
+    }
+    wasOpen.current = drawerOpen;
+  }, [drawerOpen]);
 
   const activeSpace = useMemo(() => {
     return state.spaces.find((s) => s.id === activeSpaceId) ?? state.spaces[0] ?? null;
   }, [state.spaces, activeSpaceId]);
 
   useEffect(() => {
-    if (activeSpace && activeSpace.id !== activeSpaceId) {
+    if (!isLoading && activeSpace && activeSpace.id !== activeSpaceId) {
       setActiveSpaceId(activeSpace.id);
     }
-  }, [activeSpace, activeSpaceId]);
+  }, [activeSpace, activeSpaceId, isLoading]);
 
   useEffect(() => {
-    if (!activeSpace || !auth.authenticated) return;
+    if (isLoading || !activeSpace || !auth.authenticated) return;
     const params = new URLSearchParams(window.location.search);
     params.set('space', activeSpace.id);
     params.set('view', viewMode);
     const nextUrl = `${window.location.pathname}?${params.toString()}`;
     window.history.replaceState(null, '', nextUrl);
-  }, [activeSpace, viewMode, auth.authenticated]);
-
-  const measureActiveTab = () => {
-    const activeBtn = tabRefs.current[viewMode];
-    if (!activeBtn) return;
-    setThumbStyle({
-      x: activeBtn.offsetLeft,
-      width: activeBtn.offsetWidth,
-      ready: true,
-    });
-  };
-
-  useLayoutEffect(() => {
-    if (!auth.authenticated) return;
-    measureActiveTab();
-    window.addEventListener('resize', measureActiveTab);
-    return () => window.removeEventListener('resize', measureActiveTab);
-  }, [viewMode, auth.authenticated, activeSpace?.id]);
+  }, [activeSpace, viewMode, auth.authenticated, isLoading]);
 
   const showToast = (message: string) => {
     setToast(message);
@@ -139,7 +128,7 @@ export const App: React.FC = () => {
     const onOffline = () => setIsOffline(true);
     const onOnline = () => {
       setIsOffline(false);
-      showToast('Back online — live sync active');
+      showToast('Back online');
     };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
@@ -173,7 +162,7 @@ export const App: React.FC = () => {
       <div className="vault-screen">
         <div className="vault-checking">
           <BrandMark />
-          <p className="muted-hint">Checking private vault...</p>
+          <p className="muted-hint">Opening your studio…</p>
         </div>
       </div>
     );
@@ -192,6 +181,7 @@ export const App: React.FC = () => {
   const handleCreateSpace = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSpaceName.trim()) return;
+    setCanvasTarget(null);
     const created = addSpace(newSpaceName.trim(), newSpaceAccent, newSpaceMotif);
     setActiveSpaceId(created.id);
     setNewSpaceName('');
@@ -200,7 +190,21 @@ export const App: React.FC = () => {
     showToast(`Created space "${created.name}"`);
   };
 
+  const chooseView = (id: ViewMode) => {
+    setGuideOpen(false);
+    if (id !== viewMode) setCanvasTarget(null);
+    setViewMode(id);
+  };
+
+  const handleShowCard = (cardId: string) => {
+    setCanvasTarget(cardId);
+    setViewMode('canvas');
+  };
+
   const handleOpenNote = (noteId: string) => {
+    const note = state.notes.find((n) => n.id === noteId);
+    if (!note) return;
+    setActiveSpaceId(note.spaceId);
     setSelectedNoteId(noteId);
     setViewMode('notes');
   };
@@ -218,23 +222,49 @@ export const App: React.FC = () => {
     }
   };
 
+  const guideButton = (
+    <button
+      type="button"
+      className="icon-btn guide-trigger"
+      title="Studio guide"
+      aria-label="Open studio guide"
+      aria-haspopup="dialog"
+      onClick={() => setGuideOpen(true)}
+    >
+      <CircleHelp size={20} />
+    </button>
+  );
+
   return (
     <div className="app-shell">
-      {sidebarOpen && (
+      {guideOpen && (
+        <StudioGuide view={viewMode} onChoose={chooseView} onClose={() => setGuideOpen(false)} />
+      )}
+      {drawerOpen && (
         <button
           type="button"
           className="sidebar-backdrop"
+          tabIndex={-1}
           aria-label="Close navigation menu"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
       {/* Left Studio Sidebar */}
-      <aside className={`studio-sidebar ${sidebarOpen ? 'is-open' : ''}`} aria-label="Spaces">
+      <aside
+        id="spaces"
+        className={`studio-sidebar ${drawerOpen ? 'is-open' : ''}`}
+        aria-label="Spaces"
+        role={drawerOpen ? 'dialog' : undefined}
+        aria-modal={drawerOpen || undefined}
+        inert={compact && !drawerOpen}
+      >
         <div className="sidebar-brand">
           <BrandMark />
+          {!compact && guideButton}
           <button
             type="button"
+            ref={closeRef}
             className="icon-btn sidebar-close-btn"
             aria-label="Close menu"
             onClick={() => setSidebarOpen(false)}
@@ -250,6 +280,7 @@ export const App: React.FC = () => {
               type="button"
               className="icon-btn"
               aria-label="Create new space"
+              aria-expanded={creatingSpace}
               title="New space"
               onClick={() => setCreatingSpace((v) => !v)}
             >
@@ -263,6 +294,7 @@ export const App: React.FC = () => {
                 type="text"
                 className="field-input"
                 placeholder="Space name..."
+                maxLength={80}
                 aria-label="New space name"
                 value={newSpaceName}
                 onChange={(e) => setNewSpaceName(e.target.value)}
@@ -275,6 +307,7 @@ export const App: React.FC = () => {
                     type="button"
                     className={`tone-dot tone-dot--${c} ${newSpaceAccent === c ? 'is-current' : ''}`}
                     aria-label={`Color ${c}`}
+                    aria-pressed={newSpaceAccent === c}
                     onClick={() => setNewSpaceAccent(c)}
                   />
                 ))}
@@ -286,6 +319,7 @@ export const App: React.FC = () => {
                     type="button"
                     className={`motif-choice ${newSpaceMotif === m ? 'is-current' : ''}`}
                     aria-label={`Shape ${m}`}
+                    aria-pressed={newSpaceMotif === m}
                     onClick={() => setNewSpaceMotif(m)}
                   >
                     <SpaceMotifIcon motif={m} accent={newSpaceAccent} size={20} />
@@ -313,7 +347,8 @@ export const App: React.FC = () => {
               const itemCount =
                 state.notes.filter((n) => n.spaceId === space.id).length +
                 state.canvasItems.filter((c) => c.spaceId === space.id).length +
-                state.commonplace.filter((cp) => cp.spaceId === space.id).length;
+                state.commonplace.filter((cp) => cp.spaceId === space.id).length +
+                state.todos.filter((t) => t.spaceId === space.id).length;
 
               return (
                 <div
@@ -323,7 +358,10 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     className="space-nav-btn"
+                    aria-current={isCurrent || undefined}
+                    title={space.name}
                     onClick={() => {
+                      if (!isCurrent) setCanvasTarget(null);
                       setActiveSpaceId(space.id);
                       setSidebarOpen(false);
                     }}
@@ -384,8 +422,8 @@ export const App: React.FC = () => {
             </div>
           )}
           <div className={`sync-pill sync-pill--${syncMode}`}>
-            {syncMode === 'convex' ? <Cloud size={14} /> : <HardDrive size={14} />}
-            <span>{syncMode === 'convex' ? 'Live cloud sync' : 'Saved on device'}</span>
+            {isOffline && syncMode === 'convex' ? <WifiOff size={14} /> : syncMode === 'convex' ? <Cloud size={14} /> : <HardDrive size={14} />}
+            <span>{syncMode === 'local' ? 'Saved on device' : isOffline ? 'Offline' : 'Live cloud sync'}</span>
           </div>
           <div className="backup-actions">
             <button
@@ -430,63 +468,51 @@ export const App: React.FC = () => {
       </aside>
 
       {/* Main Studio Area */}
-      <div className="studio-main">
+      <div className="studio-main" inert={drawerOpen}>
         <header className="studio-topbar">
-          <div className="topbar-left">
-            <button
-              type="button"
-              className="icon-btn mobile-menu-btn"
-              aria-label="Open spaces menu"
-              onClick={() => setSidebarOpen(true)}
-            >
-              <Menu size={20} />
-            </button>
-            {activeSpace && (
-              <div className="active-space-banner">
-                <SpaceMotifIcon motif={activeSpace.motif} accent={activeSpace.accent} size={24} />
-                <h1 className="active-space-title">{activeSpace.name}</h1>
-              </div>
+          <h1 className="active-space-banner">
+            {compact ? (
+              <button
+                ref={menuRef}
+                type="button"
+                className="mobile-menu-btn"
+                aria-label={`Open spaces menu, ${activeSpace?.name ?? 'Spaces'}`}
+                aria-expanded={drawerOpen}
+                aria-controls="spaces"
+                onClick={() => setSidebarOpen(true)}
+              >
+                <BrandMark compact />
+                <span className="active-space-title">{activeSpace?.name ?? 'Spaces'}</span>
+                <ChevronDown size={17} />
+              </button>
+            ) : activeSpace && (
+              <>
+                <SpaceMotifIcon motif={activeSpace.motif} accent={activeSpace.accent} size={26} />
+                <span className="active-space-title">{activeSpace.name}</span>
+              </>
             )}
-          </div>
-
-          <nav
-            ref={switcherRef}
-            className="view-switcher"
-            role="tablist"
-            aria-label="Workspace view"
-          >
-            {thumbStyle.ready && (
-              <span
-                className="view-switcher__thumb"
-                aria-hidden="true"
-                style={{
-                  transform: `translate3d(${thumbStyle.x}px, 0, 0)`,
-                  width: `${thumbStyle.width}px`,
-                }}
-              />
-            )}
-            {VIEW_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = viewMode === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  ref={(el) => {
-                    tabRefs.current[tab.id] = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  className={`view-tab ${isActive ? 'is-active' : ''}`}
-                  onClick={() => setViewMode(tab.id)}
-                >
-                  <Icon size={15} />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+          </h1>
+          {compact && guideButton}
         </header>
+
+        <nav
+          className="view-switcher"
+          aria-label="Workspace view"
+          style={{ '--index': VALID_VIEWS.indexOf(viewMode), '--count': views.length } as React.CSSProperties}
+        >
+          {views.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              aria-current={viewMode === id ? 'page' : undefined}
+              className="view-tab"
+              onClick={() => chooseView(id)}
+            >
+              <ViewIcon view={id} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
 
         {isOffline && (
           <div className="offline-banner" role="status">
@@ -496,6 +522,9 @@ export const App: React.FC = () => {
         )}
 
         <main className="studio-workspace">
+          {!isLoading && activeSpace && (
+            <StudioTip view={viewMode} onGuide={() => setGuideOpen(true)} />
+          )}
           {isLoading ? (
             <div className="loading-skeleton" aria-busy="true">
               <div className="skeleton-card" />
@@ -522,6 +551,8 @@ export const App: React.FC = () => {
             <div key={`${activeSpace.id}-${viewMode}`} className="view-stage">
               {viewMode === 'canvas' && (
                 <CanvasView
+                  targetId={canvasTarget}
+                  onTasks={() => chooseView('todos')}
                   spaceId={activeSpace.id}
                   onOpenNote={handleOpenNote}
                   onToast={showToast}
@@ -530,7 +561,7 @@ export const App: React.FC = () => {
               {viewMode === 'moodboard' && (
                 <MoodboardView
                   spaceId={activeSpace.id}
-                  onJumpToCanvas={() => setViewMode('canvas')}
+                  onJumpToCanvas={handleShowCard}
                   onToast={showToast}
                 />
               )}
@@ -539,7 +570,9 @@ export const App: React.FC = () => {
                   spaceId={activeSpace.id}
                   selectedNoteId={selectedNoteId}
                   onSelectNote={setSelectedNoteId}
-                  onJumpToCanvas={() => setViewMode('canvas')}
+                  onOpenNote={handleOpenNote}
+                  onJumpToCommonplace={() => setViewMode('commonplace')}
+                  onJumpToCanvas={handleShowCard}
                   onJumpToTodos={() => setViewMode('todos')}
                   onToast={showToast}
                 />
@@ -555,15 +588,16 @@ export const App: React.FC = () => {
                 <CommonplaceView
                   spaceId={activeSpace.id}
                   onOpenNote={handleOpenNote}
-                  onJumpToCanvas={() => setViewMode('canvas')}
+                  onJumpToCanvas={handleShowCard}
                   onToast={showToast}
                 />
               )}
               {viewMode === 'connections' && (
                 <ConnectionsView
+                  compact={compact}
                   spaceId={activeSpace.id}
                   onOpenNote={handleOpenNote}
-                  onJumpToCanvas={() => setViewMode('canvas')}
+                  onJumpToCanvas={handleShowCard}
                   onJumpToTodos={() => setViewMode('todos')}
                   onJumpToCommonplace={() => setViewMode('commonplace')}
                   onToast={showToast}
@@ -572,25 +606,6 @@ export const App: React.FC = () => {
             </div>
           )}
         </main>
-
-        {/* Thumb-friendly Mobile Bottom Navigation Bar */}
-        <nav className="mobile-bottom-nav" aria-label="Mobile workspace navigation">
-          {VIEW_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = viewMode === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                className={`mobile-nav-item ${isActive ? 'is-active' : ''}`}
-                onClick={() => setViewMode(tab.id)}
-              >
-                <Icon size={18} />
-                <span>{tab.shortLabel}</span>
-              </button>
-            );
-          })}
-        </nav>
       </div>
 
       {toast && (

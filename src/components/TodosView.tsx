@@ -44,6 +44,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, onOpenNote, onToa
     e.preventDefault();
     if (!title.trim()) return;
     addTodo(spaceId, title.trim(), priority, linkedNoteId || undefined, dueDate || undefined);
+    if (filter === 'done') setFilter('open');
     setTitle('');
     setDueDate('');
     setLinkedNoteId('');
@@ -55,20 +56,8 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, onOpenNote, onToa
       <div className="todos-container">
         <header className="todos-header">
           <div>
-            <h2>Tasks &amp; checklist</h2>
-            <p className="muted-hint">
-              Every task here stays live with checklist cards on your canvas.
-            </p>
-          </div>
-          <div className="todos-stats" aria-label="Task summary">
-            <div className="stat-block">
-              <span className="stat-block__num">{openCount}</span>
-              <span className="stat-block__label">Open</span>
-            </div>
-            <div className="stat-block">
-              <span className="stat-block__num">{doneCount}</span>
-              <span className="stat-block__label">Done</span>
-            </div>
+            <h2>Tasks</h2>
+            <p className="muted-hint">Changes here also update your canvas checklist.</p>
           </div>
         </header>
 
@@ -77,69 +66,73 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, onOpenNote, onToa
             <input
               type="text"
               className="field-input todo-composer__input"
-              placeholder="Add a task for work, design, or styling..."
+              placeholder="What needs doing?"
+              maxLength={240}
               aria-label="New task title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
-            <button type="submit" className="btn btn--primary">
+            <button type="submit" className="btn btn--primary" disabled={!title.trim()}>
               <Plus size={16} />
               <span>Add task</span>
             </button>
           </div>
-          <div className="todo-composer__meta">
-            <select
-              className="field-select"
-              aria-label="Task priority"
-              value={priority}
-              onChange={(e) => setPriority(e.target.value as TodoPriority)}
-            >
-              <option value="low">Low priority</option>
-              <option value="medium">Medium priority</option>
-              <option value="high">High priority</option>
-            </select>
-            <input
-              type="date"
-              className="field-input"
-              aria-label="Due date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-            />
-            <select
-              className="field-select"
-              aria-label="Link task to note"
-              value={linkedNoteId}
-              onChange={(e) => setLinkedNoteId(e.target.value)}
-            >
-              <option value="">Link to note (optional)</option>
-              {spaceNotes.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.title || 'Untitled note'}
-                </option>
-              ))}
-            </select>
-          </div>
+          <details className="task-details">
+            <summary>Priority, due date &amp; linked note</summary>
+            <div className="todo-composer__meta">
+              <select
+                className="field-select"
+                aria-label="Task priority"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as TodoPriority)}
+              >
+                <option value="low">Low priority</option>
+                <option value="medium">Medium priority</option>
+                <option value="high">High priority</option>
+              </select>
+              <input
+                type="date"
+                className="field-input"
+                aria-label="Due date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+              />
+              <select
+                className="field-select"
+                aria-label="Link task to note"
+                value={linkedNoteId}
+                onChange={(e) => setLinkedNoteId(e.target.value)}
+              >
+                <option value="">Link to note (optional)</option>
+                {spaceNotes.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.title || 'Untitled note'}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </details>
         </form>
 
-        <div className="filter-tabs" role="tablist" aria-label="Filter tasks">
+        <div className="filter-tabs" role="group" aria-label="Filter tasks">
           {(['all', 'open', 'done'] as FilterTab[]).map((tab) => (
             <button
               key={tab}
               type="button"
-              role="tab"
-              aria-selected={filter === tab}
+              aria-pressed={filter === tab}
               className={`filter-tab ${filter === tab ? 'is-active' : ''}`}
               onClick={() => setFilter(tab)}
             >
-              {tab === 'all' ? 'All tasks' : tab === 'open' ? 'Open' : 'Completed'}
+              {tab === 'all' ? 'All' : tab === 'open' ? 'Open' : 'Done'}
+              <span className="filter-count">{tab === 'all' ? spaceTodos.length : tab === 'open' ? openCount : doneCount}</span>
             </button>
           ))}
         </div>
 
         {visibleTodos.length === 0 ? (
           <div className="empty-panel">
-            <h3>Nothing here yet</h3>
-            <p>Add your next action above and optionally attach a note or due date.</p>
+            <h3>{filter === 'done' ? 'No completed tasks' : filter === 'open' ? 'No open tasks' : 'No tasks yet'}</h3>
+            <p>{filter === 'done' ? 'Checked tasks appear here.' : 'Add your next task above.'}</p>
           </div>
         ) : (
           <ul className="todo-list">
@@ -163,6 +156,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, onOpenNote, onToa
                     <input
                       type="text"
                       className="todo-row__title"
+                      maxLength={240}
                       aria-label="Task title"
                       value={todo.title}
                       onChange={(e) => updateTodo({ ...todo, title: e.target.value })}
@@ -195,6 +189,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, onOpenNote, onToa
                     className="icon-btn icon-btn--danger"
                     aria-label="Delete task"
                     onClick={() => {
+                      if (!window.confirm('Delete this task from the list and canvas?')) return;
                       deleteTodo(todo.id);
                       onToast('Task removed');
                     }}

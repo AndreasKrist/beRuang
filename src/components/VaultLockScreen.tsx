@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Eye, EyeOff, Sparkles } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, LockKeyhole } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 
 interface VaultLockScreenProps {
@@ -48,6 +48,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
     if (!GOOGLE_CLIENT_ID) return;
 
     let cancelled = false;
+    let observer: ResizeObserver | undefined;
     const initGoogle = () => {
       if (cancelled || !window.google?.accounts?.id || !googleBtnRef.current) return;
       window.google.accounts.id.initialize({
@@ -65,20 +66,31 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
           }
         },
       });
-      googleBtnRef.current.innerHTML = '';
-      window.google.accounts.id.renderButton(googleBtnRef.current, {
-        theme: 'outline',
-        size: 'large',
-        shape: 'pill',
-        width: 340,
-        text: 'continue_with',
-      });
+      const slot = googleBtnRef.current;
+      let renderedWidth = 0;
+      const render = () => {
+        const width = Math.min(400, slot.clientWidth);
+        if (!width || width === renderedWidth) return;
+        renderedWidth = width;
+        slot.replaceChildren();
+        window.google?.accounts?.id?.renderButton(slot, {
+          theme: 'outline',
+          size: 'large',
+          shape: 'rectangular',
+          width,
+          text: 'continue_with',
+        });
+      };
+      render();
+      observer = new ResizeObserver(render);
+      observer.observe(slot);
     };
 
     if (window.google?.accounts?.id) {
       initGoogle();
       return () => {
         cancelled = true;
+        observer?.disconnect();
       };
     }
 
@@ -91,6 +103,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
 
     return () => {
       cancelled = true;
+      observer?.disconnect();
     };
   }, [onLoginWithGoogle]);
 
@@ -125,28 +138,33 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
   return (
     <div className="vault-screen">
       <div className="vault-card">
-        <div className="vault-card__art" aria-hidden="true">
-          <div className="vault-shape vault-shape--cobalt" />
-          <div className="vault-shape vault-shape--vermilion" />
-          <div className="vault-shape vault-shape--marigold" />
-          <div className="vault-shape vault-shape--mint" />
-        </div>
+        <svg className="vault-card__art" viewBox="0 0 456 102" aria-hidden="true">
+          <rect width="456" height="102" fill="var(--color-cobalt)" />
+          <circle cx="65" cy="57" r="37" fill="var(--color-marigold)" />
+          <path d="M0 102V66Q50 44 100 80T200 102Z" fill="var(--color-ink)" />
+          <path d="M83 102V84h24V64h24V44h24V24h24V0h54v102Z" fill="var(--color-paper)" />
+          <path d="M173 102V74a74 74 0 0 1 148 0v28Z" fill="var(--color-vermilion)" />
+          <path d="M198 102V74a49 49 0 0 1 98 0v28Z" fill="var(--color-marigold)" />
+          <path d="M223 102V74a24 24 0 0 1 48 0v28Z" fill="var(--color-ink)" />
+          <path d="M308 102V0h148v102Z" fill="var(--color-paper)" />
+          <path d="M308 0a74 74 0 0 0 148 0Z" fill="var(--color-mint)" />
+          <circle cx="382" cy="6" r="34" fill="var(--color-ink)" />
+          <path d="M287 102a58 58 0 0 1 116 0M384 102a72 72 0 0 1 72-72v72Z" fill="var(--color-cobalt)" />
+          <path d="M410 102a46 46 0 0 1 46-46m-24 46a24 24 0 0 1 24-24" stroke="var(--color-paper)" strokeWidth="8" fill="none" />
+        </svg>
 
         <div className="vault-card__body">
           <div className="vault-card__brand">
             <BrandMark />
             <span className="vault-lock-badge">
-              <Sparkles size={13} />
+              <LockKeyhole size={13} />
               <span>Private space</span>
             </span>
           </div>
 
           <div className="vault-card__intro">
-            <h1>Your personal creative studio</h1>
-            <p className="muted-hint">
-              Everyone gets their own private spaces, moodboards, drawings, notes, tasks, and
-              commonplace vault — synced live across devices.
-            </p>
+            <h1>{authTab === 'signin' ? 'Open your studio' : 'Create your studio'}</h1>
+            <p className="muted-hint">Your notes, sketches and moodboards, synced across devices.</p>
           </div>
 
           {GOOGLE_CLIENT_ID && (
@@ -158,11 +176,10 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
             </div>
           )}
 
-          <div className="auth-mode-tabs" role="tablist" aria-label="Account mode">
+          <div className="auth-mode-tabs" role="group" aria-label="Account mode">
             <button
               type="button"
-              role="tab"
-              aria-selected={authTab === 'signin'}
+              aria-pressed={authTab === 'signin'}
               className={`auth-mode-tab ${authTab === 'signin' ? 'is-active' : ''}`}
               onClick={() => {
                 setAuthTab('signin');
@@ -173,8 +190,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={authTab === 'signup'}
+              aria-pressed={authTab === 'signup'}
               className={`auth-mode-tab ${authTab === 'signup' ? 'is-active' : ''}`}
               onClick={() => {
                 setAuthTab('signup');
@@ -219,7 +235,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
                 <input
                   type={showPassword ? 'text' : 'password'}
                   className="field-input"
-                  placeholder="Enter password..."
+                  placeholder="Enter password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   autoComplete={authTab === 'signup' ? 'new-password' : 'current-password'}

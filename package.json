@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "npm run build && wrangler dev",
+    "preview": "vite preview",
     "convex:dev": "convex dev",
-    "deploy:cf": "npm run build && wrangler pages deploy dist --project-name beruang",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy:convex": "convex deploy --yes",
+    "deploy:cf": "npm run build && wrangler pages deploy dist --project-name beruang --branch main",
+    "deploy:all": "npm run deploy:convex && npm run deploy:cf",
+    "deploy": "npm run deploy:all"
   },
   "dependencies": {
     "convex": "^1.21.0",

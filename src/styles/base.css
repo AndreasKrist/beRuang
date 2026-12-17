@@ -22,6 +22,7 @@ body {
 
 #root {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
 }
@@ -50,6 +51,10 @@ select {
   font-family: var(--font-body);
   font-size: var(--text-sm);
   color: var(--color-ink);
+}
+
+button > svg, .space-motif-icon {
+  flex-shrink: 0;
 }
 
 button {

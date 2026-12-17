@@ -18,3 +18,26 @@ work.
 
 <!-- To turn this off, run npx convex ai-files disable. -->
 <!-- END:convex-agent-rules -->
+
+
+## beRuang Deployment & Project Guide (For Future Agents)
+
+- **Live Production URL:** `https://beruang-d4h.pages.dev/`
+- **Hosting:** Cloudflare Pages project `beruang` (production branch: `main`). Do NOT use `wrangler deploy` (Workers) or `@cloudflare/vite-plugin` — this is a static Vite SPA deployed via `wrangler pages deploy dist`.
+- **Backend & Real-Time DB:** Convex (`fiery-chinchilla-634.convex.cloud` in prod via `.env.production`, `groovy-horse-722.convex.cloud` in dev via `.env.local`).
+
+### How to Deploy Updates
+1. **Frontend-only changes (`src/`, `public/`, `index.html`):**
+   ```powershell
+   npm run deploy:cf
+   ```
+2. **Backend (`convex/`) + Frontend changes (or anytime you're unsure):**
+   ```powershell
+   npm run deploy
+   ```
+   *(Runs `convex deploy --yes` -> `tsc -b && vite build` -> `wrangler pages deploy dist --project-name beruang --branch main`.)*
+
+### Non-Negotiable Rules
+- Every Convex query/mutation in `convex/workspace.ts` must verify auth via `requireSessionUser` and scope queries strictly by `ownerId` indexes (`by_ownerId`, `by_owner_clientId`, `by_owner_spaceId`, `by_storageId`).
+- Keep `public/_headers` (CSP + security headers) and `public/_redirects` (`/privacy`, `/terms`, SPA fallback) intact.
+- Never commit `.env.local` or Google `client_secret_*.json` files. `.env.production` only holds public `VITE_*` values.

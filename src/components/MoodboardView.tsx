@@ -17,7 +17,7 @@ import type { CanvasItem } from '../types/workspace';
 
 interface MoodboardViewProps {
   spaceId: string;
-  onJumpToCanvas: () => void;
+  onJumpToCanvas: (cardId: string) => void;
   onToast: (message: string) => void;
 }
 
@@ -46,13 +46,9 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
 
   const [lightboxId, setLightboxId] = useState<string | null>(null);
 
+  const previewRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (!lightboxId) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxId(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    if (lightboxId) previewRef.current?.showModal();
   }, [lightboxId]);
 
   const visualItems = useMemo(() => {
@@ -93,6 +89,12 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
       .map((s) => s.trim().toLowerCase().replace(/^#/, ''))
       .filter(Boolean);
 
+  const resetFilters = () => {
+    setActiveTag(null);
+    setSearch('');
+    setFilter('all');
+  };
+
   const handleUploadFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setUploading(true);
@@ -119,6 +121,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
         sourceLabel: sourceLabel.trim() || undefined,
       });
 
+      resetFilters();
       setTitle('');
       setCaption('');
       setSourceLabel('');
@@ -135,7 +138,11 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
 
   const handleAddUrlPin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!imageUrl.trim()) return;
+    if (!safeHttpUrl(imageUrl)) {
+      onToast('Enter an image address starting with https:// or http://');
+      return;
+    }
+    resetFilters();
     addCanvasItem({
       spaceId,
       kind: 'image',
@@ -160,6 +167,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   };
 
   const handleAddPalettePin = () => {
+    resetFilters();
     addCanvasItem({
       spaceId,
       kind: 'swatch',
@@ -256,7 +264,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               className="icon-btn"
               title="See on infinite canvas"
               aria-label="See on canvas"
-              onClick={onJumpToCanvas}
+              onClick={() => onJumpToCanvas(item.id)}
             >
               <LayoutGrid size={14} />
             </button>
@@ -266,6 +274,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               title="Delete pin"
               aria-label="Delete pin"
               onClick={() => {
+                if (!window.confirm('Delete this pin from the board and canvas?')) return;
                 deleteCanvasItem(item.id);
                 onToast('Removed pin');
               }}
@@ -304,14 +313,12 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   };
 
   return (
-    <section className="moodboard-layout" aria-label="Pinterest-style moodboard">
+    <section className="moodboard-layout" aria-label="Moodboard">
       <div className="moodboard-container">
         <header className="moodboard-header">
           <div>
-            <h2>Moodboard gallery</h2>
-            <p className="muted-hint">
-              Pinterest-style visual wall synced with your canvas. Drop photos, palettes, and links.
-            </p>
+            <h2>Moodboard</h2>
+            <p className="muted-hint">Photos, palettes and links from your canvas.</p>
           </div>
           <div className="moodboard-header__actions">
             <button type="button" className="btn btn--secondary" onClick={handleAddPalettePin}>
@@ -321,10 +328,11 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             <button
               type="button"
               className="btn btn--primary"
+              aria-expanded={showAddForm}
               onClick={() => setShowAddForm((v) => !v)}
             >
-              <Plus size={16} />
-              <span>Add pin</span>
+              {showAddForm ? <X size={16} /> : <Plus size={16} />}
+              <span>{showAddForm ? 'Close' : 'Add pin'}</span>
             </button>
           </div>
         </header>
@@ -355,7 +363,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               <input
                 type="url"
                 className="field-input"
-                placeholder="Or paste image URL (0 KB used)"
+                placeholder="Or paste an image URL"
                 value={imageUrl}
                 onChange={(e) => setImageUrl(e.target.value)}
                 required
@@ -410,13 +418,12 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             />
           </div>
 
-          <div className="filter-tabs" role="tablist" aria-label="Filter pin types">
+          <div className="filter-tabs" role="group" aria-label="Filter pin types">
             {(['all', 'image', 'swatch', 'link'] as MoodFilter[]).map((tab) => (
               <button
                 key={tab}
                 type="button"
-                role="tab"
-                aria-selected={filter === tab}
+                aria-pressed={filter === tab}
                 className={`filter-tab ${filter === tab ? 'is-active' : ''}`}
                 onClick={() => setFilter(tab)}
               >
@@ -457,10 +464,17 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           </div>
         )}
 
-        {filteredItems.length === 0 ? (
+        {filteredItems.length === 0 && (search.trim() || filter !== 'all' || activeTag) ? (
           <div className="empty-panel">
-            <h3>No visual pins match yet</h3>
-            <p>Upload photos from your phone or paste an image link to start your Pinterest wall.</p>
+            <h3>No matching pins</h3>
+            <button type="button" className="btn btn--secondary" onClick={resetFilters}>
+              Clear filters
+            </button>
+          </div>
+        ) : filteredItems.length === 0 ? (
+          <div className="empty-panel">
+            <h3>No pins yet</h3>
+            <p>Upload a photo or paste an image link to start your board.</p>
             <button type="button" className="btn btn--primary" onClick={() => setShowAddForm(true)}>
               <Plus size={15} />
               <span>Add first pin</span>
@@ -473,10 +487,10 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
 
       {/* Lightbox Modal for inspecting & editing a photo pin */}
       {lightboxItem && (
-        <div
+        <dialog
+          ref={previewRef}
           className="lightbox-backdrop"
-          role="dialog"
-          aria-modal="true"
+          onCancel={() => setLightboxId(null)}
           aria-label={lightboxItem.title}
           onClick={() => setLightboxId(null)}
         >
@@ -538,7 +552,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                   className="btn btn--primary"
                   onClick={() => {
                     setLightboxId(null);
-                    onJumpToCanvas();
+                    onJumpToCanvas(lightboxItem.id);
                   }}
                 >
                   <LayoutGrid size={15} />
@@ -548,6 +562,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                   type="button"
                   className="btn btn--ghost btn--danger"
                   onClick={() => {
+                    if (!window.confirm('Delete this pin from the board and canvas?')) return;
                     deleteCanvasItem(lightboxItem.id);
                     setLightboxId(null);
                     onToast('Deleted pin');
@@ -559,7 +574,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               </div>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </section>
   );

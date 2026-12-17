@@ -1,4 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { WorkspaceEdits } from './WorkspaceEdits';
+import type { OptimisticLocalStore } from 'convex/browser';
 import { useAction, useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { createStarterWorkspace } from '../data/starterWorkspace';
@@ -95,6 +97,23 @@ const mDeleteCommonplace = makeFunctionReference<'mutation'>('workspace:deleteCo
 const mCreateConnection = makeFunctionReference<'mutation'>('workspace:createConnection');
 const mDeleteConnection = makeFunctionReference<'mutation'>('workspace:deleteConnection');
 const mGenerateUploadUrl = makeFunctionReference<'mutation'>('workspace:generateUploadUrl');
+
+function insertPending<K extends keyof WorkspaceState>(
+  sessionToken: string, collection: K, item: WorkspaceState[K][number]
+) {
+  return (store: OptimisticLocalStore) => {
+    const args = { sessionToken };
+    const state = store.getQuery(qGetWorkspace, args) as WorkspaceState | null | undefined;
+    if (!state) return;
+    const items = state[collection];
+    if (items.some((row) => row.id === item.id)) return;
+    const newestFirst = collection === 'todos' || collection === 'notes';
+    store.setQuery(qGetWorkspace, args, {
+      ...state,
+      [collection]: newestFirst ? [item, ...items] : [...items, item],
+    });
+  };
+}
 
 export interface AuthUser {
   name: string;
@@ -556,10 +575,8 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const seededRef = useRef(false);
   const [lastError, setLastError] = useState<string | null>(null);
   const clearError = useCallback(() => setLastError(null), []);
-  const [draftNotes, setDraftNotes] = useState<Record<string, Note>>({});
-  const draftNotesRef = useRef<Record<string, Note>>({});
-  draftNotesRef.current = draftNotes;
-  const noteTimersRef = useRef<Record<string, number>>({});
+  const edits = useMemo(() => new WorkspaceEdits(), [sessionToken]);
+  const editVersion = React.useSyncExternalStore(edits.subscribe, edits.snapshot, edits.snapshot);
 
   const reportError = useCallback((err: unknown) => {
     const raw = err instanceof Error ? err.message : String(err || 'Action could not be saved.');
@@ -616,13 +633,14 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const logout = useCallback(async () => {
     if (sessionToken) {
       try {
+        edits.flush();
         await logoutMut({ sessionToken });
       } catch {
         // ignore
       }
     }
     saveToken('');
-  }, [logoutMut, sessionToken, saveToken]);
+  }, [edits, logoutMut, sessionToken, saveToken]);
 
   useEffect(() => {
     if (
@@ -633,16 +651,18 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       !seededRef.current
     ) {
       seededRef.current = true;
-      void seedIfEmpty({ sessionToken });
+      runSafe(seedIfEmpty({ sessionToken }));
     }
-  }, [isAuthenticated, sessionToken, remote, seedIfEmpty]);
+  }, [isAuthenticated, sessionToken, remote, seedIfEmpty, runSafe]);
 
   const state: WorkspaceState = useMemo(
     () =>
       remote
         ? {
             ...remote,
-            notes: remote.notes.map((n) => draftNotes[n.id] ?? n),
+            notes: edits.overlay('notes', remote.notes),
+            canvasItems: edits.overlay('canvasItems', remote.canvasItems),
+            todos: edits.overlay('todos', remote.todos),
             drawings: remote.drawings ?? [],
             commonplace: remote.commonplace ?? [],
           }
@@ -655,38 +675,29 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
             commonplace: [],
             connections: [],
           },
-    [remote, draftNotes]
+    [remote, edits, editVersion]
   );
 
-  // Flush any debounced note edits immediately when user switches apps or closes tab
   useEffect(() => {
-    const flushPendingNotes = () => {
-      if (!sessionToken) return;
-      const pending = draftNotesRef.current;
-      for (const id of Object.keys(pending)) {
-        if (noteTimersRef.current[id]) {
-          window.clearTimeout(noteTimersRef.current[id]);
-          delete noteTimersRef.current[id];
-        }
-        runSafe(upsertNoteMut({ sessionToken, ...pending[id] }));
-      }
-    };
     const onVisChange = () => {
-      if (document.visibilityState === 'hidden') flushPendingNotes();
+      if (document.visibilityState === 'hidden') edits.flush();
     };
-    window.addEventListener('pagehide', flushPendingNotes);
+    window.addEventListener('pagehide', edits.flush);
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
-      window.removeEventListener('pagehide', flushPendingNotes);
+      window.removeEventListener('pagehide', edits.flush);
       document.removeEventListener('visibilitychange', onVisChange);
-      flushPendingNotes();
+      edits.flush();
     };
-  }, [sessionToken, upsertNoteMut, runSafe]);
+  }, [edits]);
 
   const addSpace = useCallback(
     (name: string, accent: AccentColor, motif: SpaceMotif): Space => {
       const space: Space = { id: makeId('space'), name, accent, motif, createdAt: Date.now() };
-      if (sessionToken) runSafe(upsertSpaceMut({ sessionToken, ...space }));
+      if (sessionToken) {
+        const create = upsertSpaceMut.withOptimisticUpdate(insertPending(sessionToken, 'spaces', space));
+        runSafe(create({ ...space, sessionToken }));
+      }
       return space;
     },
     [sessionToken, upsertSpaceMut, runSafe]
@@ -694,9 +705,10 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
 
   const deleteSpace = useCallback(
     (id: string) => {
+      edits.cancelSpace(id);
       if (sessionToken) runSafe(deleteSpaceMut({ sessionToken, id }));
     },
-    [sessionToken, deleteSpaceMut, runSafe]
+    [edits, sessionToken, deleteSpaceMut, runSafe]
   );
 
   const addNote = useCallback(
@@ -710,7 +722,10 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         pinned: false,
         updatedAt: Date.now(),
       };
-      if (sessionToken) runSafe(upsertNoteMut({ sessionToken, ...note }));
+      if (sessionToken) {
+        const create = upsertNoteMut.withOptimisticUpdate(insertPending(sessionToken, 'notes', note));
+        runSafe(create({ ...note, sessionToken }));
+      }
       return note;
     },
     [sessionToken, upsertNoteMut, runSafe]
@@ -719,28 +734,19 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const updateNote = useCallback(
     (note: Note) => {
       const updated = { ...note, updatedAt: Date.now() };
-      setDraftNotes((prev) => ({ ...prev, [note.id]: updated }));
-      if (noteTimersRef.current[note.id]) {
-        window.clearTimeout(noteTimersRef.current[note.id]);
-      }
-      noteTimersRef.current[note.id] = window.setTimeout(() => {
-        delete noteTimersRef.current[note.id];
-        if (sessionToken) runSafe(upsertNoteMut({ sessionToken, ...updated }));
-        setDraftNotes((prev) => {
-          const next = { ...prev };
-          delete next[note.id];
-          return next;
-        });
-      }, 450);
+      if (sessionToken) edits.queue('notes', updated, () =>
+        upsertNoteMut({ ...updated, sessionToken }).catch(reportError)
+      );
     },
-    [sessionToken, upsertNoteMut, runSafe]
+    [edits, sessionToken, upsertNoteMut, reportError]
   );
 
   const deleteNote = useCallback(
     (id: string) => {
+      edits.cancel('notes', id);
       if (sessionToken) runSafe(deleteNoteMut({ sessionToken, id }));
     },
-    [sessionToken, deleteNoteMut, runSafe]
+    [edits, sessionToken, deleteNoteMut, runSafe]
   );
 
   const addTodo = useCallback(
@@ -761,7 +767,10 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         linkedNoteId,
         createdAt: Date.now(),
       };
-      if (sessionToken) runSafe(upsertTodoMut({ sessionToken, ...todo }));
+      if (sessionToken) {
+        const create = upsertTodoMut.withOptimisticUpdate(insertPending(sessionToken, 'todos', todo));
+        runSafe(create({ ...todo, sessionToken }));
+      }
       return todo;
     },
     [sessionToken, upsertTodoMut, runSafe]
@@ -769,16 +778,19 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
 
   const updateTodo = useCallback(
     (todo: TodoItem) => {
-      if (sessionToken) runSafe(upsertTodoMut({ sessionToken, ...todo }));
+      if (sessionToken) edits.queue('todos', todo, () =>
+        upsertTodoMut({ ...todo, sessionToken }).catch(reportError)
+      );
     },
-    [sessionToken, upsertTodoMut, runSafe]
+    [edits, sessionToken, upsertTodoMut, reportError]
   );
 
   const deleteTodo = useCallback(
     (id: string) => {
+      edits.cancel('todos', id);
       if (sessionToken) runSafe(deleteTodoMut({ sessionToken, id }));
     },
-    [sessionToken, deleteTodoMut, runSafe]
+    [edits, sessionToken, deleteTodoMut, runSafe]
   );
 
   const addCanvasItem = useCallback(
@@ -790,7 +802,10 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         zIndex: maxZ + 1,
         updatedAt: Date.now(),
       };
-      if (sessionToken) runSafe(upsertCanvasItemMut({ sessionToken, ...item }));
+      if (sessionToken) {
+        const create = upsertCanvasItemMut.withOptimisticUpdate(insertPending(sessionToken, 'canvasItems', item));
+        runSafe(create({ ...item, sessionToken }));
+      }
       return item;
     },
     [sessionToken, state.canvasItems, upsertCanvasItemMut, runSafe]
@@ -798,16 +813,20 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
 
   const updateCanvasItem = useCallback(
     (item: CanvasItem) => {
-      if (sessionToken) runSafe(upsertCanvasItemMut({ sessionToken, ...item, updatedAt: Date.now() }));
+      const updated = { ...item, updatedAt: Date.now() };
+      if (sessionToken) edits.queue('canvasItems', updated, () =>
+        upsertCanvasItemMut({ ...updated, sessionToken }).catch(reportError)
+      );
     },
-    [sessionToken, upsertCanvasItemMut, runSafe]
+    [edits, sessionToken, upsertCanvasItemMut, reportError]
   );
 
   const deleteCanvasItem = useCallback(
     (id: string) => {
+      edits.cancel('canvasItems', id);
       if (sessionToken) runSafe(deleteCanvasItemMut({ sessionToken, id }));
     },
-    [sessionToken, deleteCanvasItemMut, runSafe]
+    [edits, sessionToken, deleteCanvasItemMut, runSafe]
   );
 
   const addDrawing = useCallback(
@@ -819,7 +838,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       };
       if (sessionToken) {
         runSafe(
-          addDrawingMut({
+          addDrawingMut.withOptimisticUpdate(insertPending(sessionToken, 'drawings', created))({
             sessionToken,
             id: created.id,
             spaceId: created.spaceId,
@@ -918,7 +937,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
           (c.fromId === toId && c.toId === fromId)
       );
       if (exists) return;
-      void createConnectionMut({
+      runSafe(createConnectionMut({
         sessionToken,
         id: makeId('conn'),
         spaceId,
@@ -928,16 +947,16 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         toType,
         label,
         createdAt: Date.now(),
-      });
+      }));
     },
-    [sessionToken, state.connections, createConnectionMut]
+    [sessionToken, state.connections, createConnectionMut, runSafe]
   );
 
   const deleteConnection = useCallback(
     (id: string) => {
-      if (sessionToken) void deleteConnectionMut({ sessionToken, id });
+      if (sessionToken) runSafe(deleteConnectionMut({ sessionToken, id }));
     },
-    [sessionToken, deleteConnectionMut]
+    [sessionToken, deleteConnectionMut, runSafe]
   );
 
   const exportBackup = useCallback(() => {

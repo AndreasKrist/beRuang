@@ -4,9 +4,10 @@ import { useWorkspace } from '../store/WorkspaceContext';
 import type { EntityKind } from '../types/workspace';
 
 interface ConnectionsViewProps {
+  compact: boolean;
   spaceId: string;
   onOpenNote: (noteId: string) => void;
-  onJumpToCanvas: () => void;
+  onJumpToCanvas: (cardId: string) => void;
   onJumpToTodos: () => void;
   onJumpToCommonplace: () => void;
   onToast: (message: string) => void;
@@ -21,6 +22,7 @@ interface GraphNode {
 }
 
 export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
+  compact,
   spaceId,
   onOpenNote,
   onJumpToCanvas,
@@ -46,6 +48,15 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       ...cp.map((c) => ({ id: c.id, type: 'commonplace' as const, title: c.sourceTitle })),
     ];
 
+    // Preserve readable targets on narrow screens and avoid crowding a single ring.
+    if (compact || list.length > 10) {
+      return list.map((item, i) => ({
+        ...item,
+        x: i % 2 === 0 ? 165 : 695,
+        y: 32 + Math.floor(i / 2) * 64,
+      }));
+    }
+
     const centerX = 430;
     const centerY = 235;
     const rx = 315;
@@ -59,7 +70,10 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         y: Math.round(centerY + Math.sin(angle) * ry),
       };
     });
-  }, [state.notes, state.canvasItems, state.todos, state.commonplace, spaceId]);
+  }, [state.notes, state.canvasItems, state.todos, state.commonplace, spaceId, compact]);
+
+  const columns = compact || nodes.length > 10;
+  const graphHeight = columns ? Math.ceil(nodes.length / 2) * 64 : 470;
 
   const edges = useMemo(() => {
     const nodeIds = new Set(nodes.map((n) => n.id));
@@ -112,6 +126,13 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     const fromNode = nodes.find((n) => n.id === fromKey);
     const toNode = nodes.find((n) => n.id === toKey);
     if (!fromNode || !toNode) return;
+    if (edges.some((edge) =>
+      (edge.fromId === fromKey && edge.toId === toKey) ||
+      (edge.fromId === toKey && edge.toId === fromKey)
+    )) {
+      onToast('These items are already connected');
+      return;
+    }
     addConnection(spaceId, fromNode.id, fromNode.type, toNode.id, toNode.type, label.trim() || 'linked');
     setFromKey('');
     setToKey('');
@@ -121,7 +142,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
 
   const handleNodeClick = (node: GraphNode) => {
     if (node.type === 'note') onOpenNote(node.id);
-    else if (node.type === 'canvas_item') onJumpToCanvas();
+    else if (node.type === 'canvas_item') onJumpToCanvas(node.id);
     else if (node.type === 'commonplace') onJumpToCommonplace();
     else onJumpToTodos();
   };
@@ -131,10 +152,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       <div className="connections-container">
         <header className="connections-header">
           <div>
-            <h2>Connected map</h2>
-            <p className="muted-hint">
-              See how your notes, moodboard cards, quotes, and to-dos link together. Click any node to open it.
-            </p>
+            <h2>Connections</h2>
+            <p className="muted-hint">Choose two items to link, or select one on the map to open it.</p>
           </div>
           <form className="connection-creator" onSubmit={handleConnect}>
             <select
@@ -189,38 +208,46 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               <p>Create a note, task, quote, or moodboard card to see your map come alive.</p>
             </div>
           ) : (
-            <svg viewBox="0 0 860 470" className="graph-svg" role="img" aria-label="Connected items diagram">
-              {edges.map((edge) => {
-                const a = nodes.find((n) => n.id === edge.fromId);
-                const b = nodes.find((n) => n.id === edge.toId);
-                if (!a || !b) return null;
-                return (
-                  <g key={edge.id}>
-                    <line
-                      x1={a.x}
-                      y1={a.y}
-                      x2={b.x}
-                      y2={b.y}
+            <div
+              className={`graph-diagram ${columns ? 'is-columnar' : ''}`}
+              style={{ height: graphHeight }}
+              role="group"
+              aria-label="Connected items diagram"
+            >
+              <svg viewBox={`0 0 860 ${graphHeight}`} preserveAspectRatio="none" aria-hidden="true">
+                {edges.map((edge) => {
+                  const a = nodes.find((n) => n.id === edge.fromId);
+                  const b = nodes.find((n) => n.id === edge.toId);
+                  if (!a || !b) return null;
+                  // Route links through the gap between columns, clear of the buttons.
+                  const start = columns ? (a.x < 430 ? 320 : 540) : a.x;
+                  const end = columns ? (b.x < 430 ? 320 : 540) : b.x;
+                  const path = columns
+                    ? `M${start} ${a.y} C430 ${a.y} 430 ${b.y} ${end} ${b.y}`
+                    : `M${start} ${a.y} L${end} ${b.y}`;
+                  return (
+                    <path
+                      key={edge.id}
+                      d={path}
+                      vectorEffect="non-scaling-stroke"
                       className={edge.removable ? 'graph-edge' : 'graph-edge graph-edge--implicit'}
                     />
-                  </g>
-                );
-              })}
-
+                  );
+                })}
+              </svg>
               {nodes.map((node) => (
-                <g
+                <button
+                  type="button"
                   key={node.id}
-                  transform={`translate(${node.x}, ${node.y})`}
+                  title={node.title}
+                  style={{ left: `${node.x / 860 * 100}%`, top: node.y }}
                   className={`graph-node graph-node--${node.type}`}
                   onClick={() => handleNodeClick(node)}
                 >
-                  <rect x="-86" y="-22" width="172" height="44" rx="12" className="graph-node__box" />
-                  <text textAnchor="middle" dy="5" className="graph-node__label">
-                    {node.title.length > 21 ? `${node.title.slice(0, 20)}...` : node.title}
-                  </text>
-                </g>
+                  <span>{node.title || 'Untitled'}</span>
+                </button>
               ))}
-            </svg>
+            </div>
           )}
         </div>
 

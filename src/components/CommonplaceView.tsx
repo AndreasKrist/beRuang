@@ -9,6 +9,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
 import { safeHttpUrl } from '../utils/safeUrl';
@@ -17,7 +18,7 @@ import type { CardTone, CommonplaceKind } from '../types/workspace';
 interface CommonplaceViewProps {
   spaceId: string;
   onOpenNote: (noteId: string) => void;
-  onJumpToCanvas: () => void;
+  onJumpToCanvas: (cardId: string) => void;
   onToast: (message: string) => void;
 }
 
@@ -99,6 +100,8 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
       linkedNoteId: linkedNoteId || undefined,
     });
 
+    setFilterKind('all');
+    setSearch('');
     setContent('');
     setReflection('');
     setSourceTitle('');
@@ -117,7 +120,7 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
     author: string | undefined,
     cardTone: CardTone
   ) => {
-    addCanvasItem({
+    const card = addCanvasItem({
       spaceId,
       kind: 'sticky',
       x: 120 + Math.round(Math.random() * 240),
@@ -129,7 +132,7 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
       content: `"${text}"`,
     });
     onToast('Pinned quote onto your canvas');
-    onJumpToCanvas();
+    onJumpToCanvas(card.id);
   };
 
   return (
@@ -138,17 +141,16 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
         <header className="commonplace-header">
           <div>
             <h2>Commonplace book</h2>
-            <p className="muted-hint">
-              Collect quotes, thoughts, and references — always paired side-by-side with where they came from.
-            </p>
+            <p className="muted-hint">Keep your quotes and thoughts alongside their sources.</p>
           </div>
           <button
             type="button"
             className="btn btn--primary"
+            aria-expanded={showComposer}
             onClick={() => setShowComposer((v) => !v)}
           >
-            <Plus size={16} />
-            <span>Save entry</span>
+            {showComposer ? <X size={16} /> : <Plus size={16} />}
+            <span>{showComposer ? 'Close' : 'New entry'}</span>
           </button>
         </header>
 
@@ -167,6 +169,7 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
                       key={k.id}
                       type="button"
                       className={`filter-tab ${kind === k.id ? 'is-active' : ''}`}
+                      aria-pressed={kind === k.id}
                       onClick={() => setKind(k.id)}
                     >
                       {k.label}
@@ -177,6 +180,7 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
                   className="field-textarea"
                   rows={4}
                   placeholder="Write or paste the quote, lyric, idea, or passage you want to keep..."
+                  maxLength={5000}
                   value={content}
                   onChange={(e) => setContent(e.target.value)}
                   required
@@ -185,6 +189,7 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
                   className="field-textarea"
                   rows={2}
                   placeholder="Your own reflection / why it resonated (optional)"
+                  maxLength={2000}
                   value={reflection}
                   onChange={(e) => setReflection(e.target.value)}
                 />
@@ -200,6 +205,7 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
                   type="text"
                   className="field-input"
                   placeholder="Source title (Book, film, article, podcast, talk...)"
+                  maxLength={200}
                   value={sourceTitle}
                   onChange={(e) => setSourceTitle(e.target.value)}
                   required
@@ -209,6 +215,7 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
                     type="text"
                     className="field-input"
                     placeholder="Author / creator"
+                    maxLength={120}
                     value={sourceAuthor}
                     onChange={(e) => setSourceAuthor(e.target.value)}
                   />
@@ -216,6 +223,7 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
                     type="text"
                     className="field-input"
                     placeholder="Page / timestamp (e.g. p. 42)"
+                    maxLength={120}
                     value={sourceMeta}
                     onChange={(e) => setSourceMeta(e.target.value)}
                   />
@@ -284,18 +292,17 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
             <Search size={15} />
             <input
               type="search"
-              placeholder="Search quotes, authors, books, or tags..."
+              placeholder="Search entries, sources or tags"
               aria-label="Search commonplace entries"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
 
-          <div className="filter-tabs" role="tablist" aria-label="Filter commonplace entries">
+          <div className="filter-tabs" role="group" aria-label="Filter commonplace entries">
             <button
               type="button"
-              role="tab"
-              aria-selected={filterKind === 'all'}
+              aria-pressed={filterKind === 'all'}
               className={`filter-tab ${filterKind === 'all' ? 'is-active' : ''}`}
               onClick={() => setFilterKind('all')}
             >
@@ -305,8 +312,7 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
               <button
                 key={k.id}
                 type="button"
-                role="tab"
-                aria-selected={filterKind === k.id}
+                aria-pressed={filterKind === k.id}
                 className={`filter-tab ${filterKind === k.id ? 'is-active' : ''}`}
                 onClick={() => setFilterKind(k.id)}
               >
@@ -316,13 +322,20 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
           </div>
         </div>
 
-        {entries.length === 0 ? (
+        {entries.length === 0 && (search.trim() || filterKind !== 'all') ? (
           <div className="empty-panel">
-            <h3>Your commonplace shelf is open</h3>
-            <p>
-              Save a quote from a book, a stray creative thought, or a film line — with its exact
-              source right beside it.
-            </p>
+            <h3>No matching entries</h3>
+            <button type="button" className="btn btn--secondary" onClick={() => {
+              setSearch('');
+              setFilterKind('all');
+            }}>
+              Clear filters
+            </button>
+          </div>
+        ) : entries.length === 0 ? (
+          <div className="empty-panel">
+            <h3>No entries yet</h3>
+            <p>Save a passage from a book, a line from a film or a thought of your own.</p>
             <button
               type="button"
               className="btn btn--primary"
@@ -371,6 +384,7 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
                           title="Delete entry"
                           aria-label="Delete entry"
                           onClick={() => {
+                            if (!window.confirm('Delete this entry and its source details?')) return;
                             deleteCommonplace(entry.id);
                             onToast('Removed commonplace entry');
                           }}

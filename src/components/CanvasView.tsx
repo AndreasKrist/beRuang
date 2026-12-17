@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CheckSquare,
   Eraser,
+  GripVertical,
   ExternalLink,
   FileText,
   Highlighter,
@@ -20,12 +21,15 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
+import { clampZoom, compactStroke, dragBox, pinchView, worldCoordinate } from '../utils/canvasGeometry';
 import { safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
 import type { CanvasItem, CardTone, DrawingTool } from '../types/workspace';
 
 interface CanvasViewProps {
+  targetId: string | null;
   spaceId: string;
   onOpenNote: (noteId: string) => void;
+  onTasks: () => void;
   onToast: (message: string) => void;
 }
 
@@ -56,14 +60,6 @@ const STROKE_SIZES = [
   { label: 'L', value: 10 },
 ];
 
-const MIN_ZOOM = 0.35;
-const MAX_ZOOM = 2.0;
-
-/** Keep high floating-point precision so gentle small wheel/pinch deltas are never dead-zoned */
-function clampZoom(z: number): number {
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 10000) / 10000));
-}
-
 function pointsToSmoothPath(pts: [number, number][]): string {
   if (pts.length === 0) return '';
   if (pts.length === 1) return `M ${pts[0][0]} ${pts[0][1]} L ${pts[0][0] + 0.1} ${pts[0][1] + 0.1}`;
@@ -78,7 +74,7 @@ function pointsToSmoothPath(pts: [number, number][]): string {
   return d;
 }
 
-export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onToast }) => {
+export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpenNote, onTasks, onToast }) => {
   const {
     state,
     addCanvasItem,
@@ -106,44 +102,31 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
   const [strokeSize, setStrokeSize] = useState(5);
   const [activeStroke, setActiveStroke] = useState<[number, number][] | null>(null);
   const [dragOverride, setDragOverride] = useState<DragOverride | null>(null);
-  const [isErasingSwipe, setIsErasingSwipe] = useState(false);
+  const erased = useRef(new Set<string>());
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(targetId);
   const [connectingFromId, setConnectingFromId] = useState<string | null>(null);
-  const [showImagePopover, setShowImagePopover] = useState(false);
+  const [dock, setDock] = useState<'menu' | 'image' | 'note' | 'link' | null>(null);
   const [imageUrlInput, setImageUrlInput] = useState('');
   const [imageTitleInput, setImageTitleInput] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
 
-  const [showLinkPopover, setShowLinkPopover] = useState(false);
   const [linkUrlInput, setLinkUrlInput] = useState('');
   const [linkTitleInput, setLinkTitleInput] = useState('');
-  const [showNotePicker, setShowNotePicker] = useState(false);
 
   const panRef = useRef(pan);
   const zoomRef = useRef(zoom);
-  const dragOverrideRef = useRef<DragOverride | null>(null);
   const activeStrokeRef = useRef<[number, number][] | null>(null);
   panRef.current = pan;
   zoomRef.current = zoom;
-  dragOverrideRef.current = dragOverride;
-  activeStrokeRef.current = activeStroke;
-
-  // Reset transient state when switching spaces
-  useEffect(() => {
-    setSelectedId(null);
-    setConnectingFromId(null);
-    setActiveStroke(null);
-    setDragOverride(null);
-  }, [spaceId]);
 
   // Escape closes popovers, connect mode, and returns to Move mode
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
       if (e.key === 'Escape') {
-        setShowImagePopover(false);
-        setShowLinkPopover(false);
-        setShowNotePicker(false);
+        cancelGesture();
+        setDock(null);
         setConnectingFromId(null);
         setSelectedId(null);
         setMode('select');
@@ -154,15 +137,30 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
   }, []);
 
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchDistRef = useRef<number | null>(null);
 
   const dragRef = useRef<
     | { mode: 'pan'; pointerId: number; startX: number; startY: number; origX: number; origY: number }
     | { mode: 'move'; pointerId: number; item: CanvasItem; startX: number; startY: number }
     | { mode: 'resize'; pointerId: number; item: CanvasItem; startX: number; startY: number }
-    | { mode: 'draw'; pointerId: number }
+    | { mode: 'draw' | 'erase'; pointerId: number }
     | null
   >(null);
+
+  const cancelGesture = useCallback(() => {
+    pointersRef.current.clear();
+    dragRef.current = null;
+    activeStrokeRef.current = null;
+    setActiveStroke(null);
+    setDragOverride(null);
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener('blur', cancelGesture);
+    return () => {
+      window.removeEventListener('blur', cancelGesture);
+      if (smoothTimerRef.current) window.clearTimeout(smoothTimerRef.current);
+    };
+  }, [cancelGesture]);
 
   const spaceItems = useMemo(() => {
     return state.canvasItems
@@ -179,6 +177,27 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
           : item
       );
   }, [state.canvasItems, spaceId, dragOverride]);
+
+  // The view remounts per space. Wait for newly pinned cards to arrive, then
+  // frame the target once so subsequent live edits never move the viewport.
+  const framed = useRef(false);
+  React.useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (framed.current || !stage) return;
+    const width = stage.clientWidth;
+    const height = stage.clientHeight;
+    const target = targetId ? spaceItems.find((item) => item.id === targetId) : null;
+    if (targetId && !target) return;
+    framed.current = true;
+    if (!spaceItems.length || (!target && width > 640)) return;
+
+    const card = target ?? spaceItems.reduce((a, b) => a.x + a.y <= b.x + b.y ? a : b);
+    const availableHeight = Math.max(120, height - 156);
+    const scale = clampZoom(Math.min(1, (width - 40) / card.width, availableHeight / card.height));
+    const top = target ? (height - card.height * scale) / 2 : 78;
+    setZoom(scale);
+    setPan({ x: (width - card.width * scale) / 2 - card.x * scale, y: top - card.y * scale });
+  }, [targetId, spaceItems]);
 
   const spaceDrawings = useMemo(
     () => state.drawings.filter((d) => d.spaceId === spaceId),
@@ -206,8 +225,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
     const rect = stageRef.current?.getBoundingClientRect();
     const sx = clientX - (rect?.left ?? 0);
     const sy = clientY - (rect?.top ?? 0);
-    const wx = Math.round(((sx - panRef.current.x) / zoomRef.current) * 10) / 10;
-    const wy = Math.round(((sy - panRef.current.y) / zoomRef.current) * 10) / 10;
+    const wx = worldCoordinate((sx - panRef.current.x) / zoomRef.current);
+    const wy = worldCoordinate((sy - panRef.current.y) / zoomRef.current);
     return [wx, wy];
   }, []);
 
@@ -251,9 +270,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
         tool: mode as DrawingTool,
         color: inkColor,
         size: mode === 'highlighter' ? strokeSize * 3.2 : strokeSize,
-        points: pts,
+        points: compactStroke(pts),
       });
     }
+    activeStrokeRef.current = null;
     setActiveStroke(null);
   }, [addDrawing, inkColor, mode, spaceId, strokeSize]);
 
@@ -267,15 +287,24 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
     [spaceItems, updateCanvasItem]
   );
 
-  const getViewportCenter = useCallback(() => {
+  const getViewportCenter = useCallback((width: number, height: number) => {
     const rect = stageRef.current?.getBoundingClientRect();
-    const cx = rect ? rect.width / 2 : 420;
-    const cy = rect ? rect.height / 2 : 300;
-    return {
-      x: Math.round((cx - panRef.current.x) / zoomRef.current - 130 + (Math.random() * 44 - 22)),
-      y: Math.round((cy - panRef.current.y) / zoomRef.current - 90 + (Math.random() * 44 - 22)),
-    };
-  }, []);
+    const cx = (rect?.width ?? 840) / 2;
+    const cy = (rect?.height ?? 600) / 2;
+    const x = worldCoordinate((cx - panRef.current.x) / zoomRef.current - width / 2);
+    let y = worldCoordinate((cy - panRef.current.y) / zoomRef.current - height / 2);
+    // Leave the previous card's grip accessible when adding several in a row.
+    for (let n = 0; n < 8 && spaceItems.some((c) =>
+      Math.abs(c.x - x) < 48 && Math.abs(c.y - y) < 48
+    ); n++) {
+      y = worldCoordinate(y + 52);
+    }
+    // Create cards at a readable scale, even when coming from a zoomed-out overview.
+    const scale = clampZoom(Math.min(1, (2 * cx - 36) / width, Math.max(130, 2 * cy - 150) / height));
+    setZoom(scale);
+    setPan({ x: cx - (x + width / 2) * scale, y: cy - (y + height / 2) * scale });
+    return { x, y };
+  }, [spaceItems]);
 
   // Smooth non-passive wheel zoom (multiplicative gentle damping) & panning
   useEffect(() => {
@@ -283,7 +312,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
     if (!el) return;
 
     const onWheel = (e: WheelEvent) => {
+      const target = e.target;
+      if (target instanceof HTMLTextAreaElement && target.scrollHeight > target.clientHeight && !e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
+      if (dragRef.current) return;
       const mult = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 120 : 1;
       const dx = e.deltaX * mult;
       const dy = e.deltaY * mult;
@@ -307,132 +339,122 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
     return () => el.removeEventListener('wheel', onWheel);
   }, [applyGentleZoom]);
 
+  const eraseAt = useCallback((x: number, y: number) => {
+    const path = document.elementFromPoint(x, y);
+    const id = path?.getAttribute('data-stroke-id');
+    if (!id || !stageRef.current?.contains(path) || erased.current.has(id)) return;
+    erased.current.add(id);
+    deleteDrawing(id);
+  }, [deleteDrawing]);
+
   const handlePointerMove = useCallback(
     (e: PointerEvent) => {
-      if (pointersRef.current.has(e.pointerId)) {
-        pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (pointersRef.current.size === 2) {
-          const pts = Array.from(pointersRef.current.values());
-          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-          if (pinchDistRef.current !== null && dist > 12 && pinchDistRef.current > 12) {
-            // Natural responsive mobile pinch (0.78 damping: smooth without rocketing)
-            const ratio = dist / pinchDistRef.current;
-            const damped = 1 + (ratio - 1) * 0.78;
-            const rect = stageRef.current?.getBoundingClientRect();
-            const midX = (pts[0].x + pts[1].x) / 2 - (rect?.left ?? 0);
-            const midY = (pts[0].y + pts[1].y) / 2 - (rect?.top ?? 0);
-            applyGentleZoom(zoomRef.current * damped, midX, midY);
-          }
-          pinchDistRef.current = dist;
-          return;
-        }
+      const pointers = pointersRef.current;
+      const previous = pointers.get(e.pointerId);
+      if (!previous) return;
+      const next = { x: e.clientX, y: e.clientY };
+      pointers.set(e.pointerId, next);
+      if (pointers.size > 1) {
+        if (pointers.size !== 2) return;
+        const other = Array.from(pointers.values()).find((p) => p !== next)!;
+        const rect = stageRef.current!.getBoundingClientRect();
+        const local = (p: typeof next) => ({ x: p.x - rect.left, y: p.y - rect.top });
+        const view = pinchView(panRef.current, zoomRef.current, local(previous), local(next), local(other));
+        zoomRef.current = view.zoom;
+        panRef.current = view.pan;
+        setZoom(view.zoom);
+        setPan(view.pan);
+        return;
       }
 
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== e.pointerId) return;
-
-      if (drag.mode === 'draw') {
+      if (drag.mode === 'erase') {
+        eraseAt(e.clientX, e.clientY);
+      } else if (drag.mode === 'draw') {
         const pt = screenToWorld(e.clientX, e.clientY);
-        setActiveStroke((prev) => {
-          if (!prev) return [pt];
-          const last = prev[prev.length - 1];
-          if (Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 2.2) return prev;
-          return [...prev, pt];
-        });
+        const points = activeStrokeRef.current ?? [];
+        const last = points[points.length - 1];
+        if (last && Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 2.2) return;
+        activeStrokeRef.current = [...points, pt];
+        setActiveStroke(activeStrokeRef.current);
       } else if (drag.mode === 'pan') {
-        const nextPan = {
-          x: drag.origX + (e.clientX - drag.startX),
-          y: drag.origY + (e.clientY - drag.startY),
+        panRef.current = {
+          x: drag.origX + e.clientX - drag.startX,
+          y: drag.origY + e.clientY - drag.startY,
         };
-        panRef.current = nextPan;
-        setPan(nextPan);
-      } else if (drag.mode === 'move') {
-        const dx = (e.clientX - drag.startX) / zoomRef.current;
-        const dy = (e.clientY - drag.startY) / zoomRef.current;
-        setDragOverride({
-          id: drag.item.id,
-          x: Math.round(drag.item.x + dx),
-          y: Math.round(drag.item.y + dy),
-          width: drag.item.width,
-          height: drag.item.height,
-        });
-      } else if (drag.mode === 'resize') {
-        const dx = (e.clientX - drag.startX) / zoomRef.current;
-        const dy = (e.clientY - drag.startY) / zoomRef.current;
-        setDragOverride({
-          id: drag.item.id,
-          x: drag.item.x,
-          y: drag.item.y,
-          width: Math.max(200, Math.round(drag.item.width + dx)),
-          height: Math.max(140, Math.round(drag.item.height + dy)),
-        });
+        setPan(panRef.current);
+      } else if (drag.mode === 'move' || drag.mode === 'resize') {
+        setDragOverride(dragBox(drag, e, zoomRef.current));
       }
     },
-    [applyGentleZoom, screenToWorld]
+    [eraseAt, screenToWorld]
   );
 
   const handlePointerUp = useCallback(
     (e: PointerEvent) => {
-      pointersRef.current.delete(e.pointerId);
-      if (pointersRef.current.size < 2) {
-        pinchDistRef.current = null;
+      const pointers = pointersRef.current;
+      if (!pointers.delete(e.pointerId)) return;
+      if (pointers.size === 1) {
+        const [pointerId, point] = Array.from(pointers.entries())[0];
+        dragRef.current = {
+          mode: 'pan', pointerId, startX: point.x, startY: point.y,
+          origX: panRef.current.x, origY: panRef.current.y,
+        };
+        return;
       }
-
-      setIsErasingSwipe(false);
-
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== e.pointerId) return;
-
+      dragRef.current = null;
       if (drag.mode === 'draw') {
         commitActiveStroke();
-      } else if ((drag.mode === 'move' || drag.mode === 'resize') && dragOverrideRef.current) {
-        const ov = dragOverrideRef.current;
-        updateCanvasItem({
-          ...drag.item,
-          x: ov.x,
-          y: ov.y,
-          width: ov.width,
-          height: ov.height,
-        });
+      } else if (drag.mode === 'move' || drag.mode === 'resize') {
+        // A fast release can arrive before React renders the last pointermove.
+        const box = dragBox(drag, e, zoomRef.current);
+        const current = state.canvasItems.find((item) => item.id === box.id);
+        if (current && (drag.startX !== e.clientX || drag.startY !== e.clientY)) {
+          updateCanvasItem({ ...current, ...box });
+        }
         setDragOverride(null);
       }
-
-      dragRef.current = null;
     },
-    [commitActiveStroke, updateCanvasItem]
+    [commitActiveStroke, updateCanvasItem, state.canvasItems]
   );
 
   useEffect(() => {
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
+    window.addEventListener('pointercancel', cancelGesture);
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
+      window.removeEventListener('pointercancel', cancelGesture);
     };
-  }, [handlePointerMove, handlePointerUp]);
+  }, [handlePointerMove, handlePointerUp, cancelGesture]);
 
   // Capture phase tracks 2-finger pinch even when fingers start on top of cards
   const handleStagePointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('.canvas-hud-stop')) return;
+    if (e.button !== 0) return;
+    setSmoothZooming(false);
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointersRef.current.size === 2) {
-      if (dragRef.current?.mode === 'draw') {
-        commitActiveStroke();
-      }
+    if (pointersRef.current.size >= 2) {
+      // Switching to pinch must not create a dot or persist half a drag.
       dragRef.current = null;
-      const pts = Array.from(pointersRef.current.values());
-      pinchDistRef.current = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      activeStrokeRef.current = null;
+      setActiveStroke(null);
+      setDragOverride(null);
     }
   };
 
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (pointersRef.current.size >= 2) return;
+    if (e.button !== 0 || pointersRef.current.size >= 2) return;
     if ((e.target as HTMLElement).closest('.canvas-hud-stop')) return;
 
     if (mode === 'eraser') {
-      setIsErasingSwipe(true);
+      erased.current.clear();
+      dragRef.current = { mode: 'erase', pointerId: e.pointerId };
+      eraseAt(e.clientX, e.clientY);
       return;
     }
 
@@ -443,7 +465,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
         // ignore if unsupported
       }
       const pt = screenToWorld(e.clientX, e.clientY);
-      setActiveStroke([pt]);
+      activeStrokeRef.current = [pt];
+      setActiveStroke(activeStrokeRef.current);
       dragRef.current = { mode: 'draw', pointerId: e.pointerId };
       return;
     }
@@ -467,23 +490,33 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
   };
 
   const handleFitView = () => {
-    if (spaceItems.length === 0) {
-      panRef.current = { x: 32, y: 24 };
-      zoomRef.current = 1;
+    if (!spaceItems.length && !spaceDrawings.length) {
       setPan({ x: 32, y: 24 });
       setZoom(1);
       return;
     }
-    const minX = Math.min(...spaceItems.map((i) => i.x));
-    const minY = Math.min(...spaceItems.map((i) => i.y));
-    const maxX = Math.max(...spaceItems.map((i) => i.x + i.width));
-    const maxY = Math.max(...spaceItems.map((i) => i.y + i.height));
-
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const include = (x: number, y: number, w: number, h: number) => {
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + w);
+      maxY = Math.max(maxY, y + h);
+    };
+    const cards = stageRef.current?.querySelectorAll<HTMLElement>('.canvas-card');
+    spaceItems.forEach((item, index) => {
+      include(item.x, item.y, item.width, cards?.[index]?.offsetHeight ?? item.height);
+    });
+    for (const stroke of spaceDrawings) {
+      for (const [x, y] of stroke.points) {
+        include(x - stroke.size / 2, y - stroke.size / 2, stroke.size, stroke.size);
+      }
+    }
+    if (!Number.isFinite(minX)) return;
     const rect = stageRef.current?.getBoundingClientRect();
-    const viewW = Math.max(300, (rect?.width ?? 900) - 80);
-    const viewH = Math.max(260, (rect?.height ?? 620) - 160);
-    const contentW = Math.max(100, maxX - minX);
-    const contentH = Math.max(100, maxY - minY);
+    const viewW = Math.max(1, (rect?.width ?? 900) - 40);
+    const viewH = Math.max(1, (rect?.height ?? 620) - 144);
+    const contentW = Math.max(1, maxX - minX);
+    const contentH = Math.max(1, maxY - minY);
 
     const fitZoom = clampZoom(Math.min(1, viewW / contentW, viewH / contentH));
     const nextPan = {
@@ -507,8 +540,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
   };
 
   const handleAddSticky = () => {
+    setDock(null);
     setMode('select');
-    const pos = getViewportCenter();
+    const pos = getViewportCenter(260, 185);
     const item = addCanvasItem({
       spaceId,
       kind: 'sticky',
@@ -518,14 +552,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
       height: 185,
       tone: 'marigold',
       title: 'Quick idea',
-      content: 'Write a thought, styling cue, or reminder...',
+      content: '',
     });
     setSelectedId(item.id);
   };
 
   const handleAddSwatch = () => {
+    setDock(null);
     setMode('select');
-    const pos = getViewportCenter();
+    const pos = getViewportCenter(332, 196);
     const item = addCanvasItem({
       spaceId,
       kind: 'swatch',
@@ -543,8 +578,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
   };
 
   const handleAddTodoCard = () => {
+    setDock(null);
     setMode('select');
-    const pos = getViewportCenter();
+    const pos = getViewportCenter(296, 210);
     const item = addCanvasItem({
       spaceId,
       kind: 'todo_list',
@@ -561,7 +597,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
 
   const handleAddNoteCard = (noteId?: string) => {
     setMode('select');
-    const pos = getViewportCenter();
+    const pos = getViewportCenter(300, 188);
     let note = state.notes.find((n) => n.id === noteId);
     if (!note) {
       note = addNote(spaceId, 'New connected note');
@@ -579,14 +615,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
       refNoteId: note.id,
     });
     setSelectedId(item.id);
-    setShowNotePicker(false);
+    setDock(null);
   };
 
   const handleAddImageFromUrl = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!imageUrlInput.trim()) return;
+    if (!safeHttpUrl(imageUrlInput)) {
+      onToast('Enter an image address starting with https:// or http://');
+      return;
+    }
     setMode('select');
-    const pos = getViewportCenter();
+    const pos = getViewportCenter(280, 310);
     const item = addCanvasItem({
       spaceId,
       kind: 'image',
@@ -603,7 +642,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
     setSelectedId(item.id);
     setImageUrlInput('');
     setImageTitleInput('');
-    setShowImagePopover(false);
+    setDock(null);
     onToast('Added image link to canvas & moodboard');
   };
 
@@ -613,11 +652,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
     try {
       const file = files[0];
       const uploaded = await uploadMoodboardImage(file);
-      const pos = getViewportCenter();
       const aspect = uploaded.height / Math.max(1, uploaded.width);
       const cardW = 280;
       const cardH = Math.min(420, Math.max(210, Math.round(cardW * aspect) + 64));
 
+      const pos = getViewportCenter(cardW, cardH);
       const item = addCanvasItem({
         spaceId,
         kind: 'image',
@@ -634,7 +673,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
       });
       setMode('select');
       setSelectedId(item.id);
-      setShowImagePopover(false);
+      setDock(null);
       onToast(`Image compressed to ${uploaded.sizeKb} KB and pinned`);
     } catch {
       onToast('Could not process that image file');
@@ -650,7 +689,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
     setMode('select');
     const raw = linkUrlInput.trim();
     const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-    const pos = getViewportCenter();
+    if (!safeHttpUrl(normalized)) {
+      onToast('Enter a valid web address');
+      return;
+    }
+    const pos = getViewportCenter(268, 156);
     const item = addCanvasItem({
       spaceId,
       kind: 'link',
@@ -667,7 +710,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
     setSelectedId(item.id);
     setLinkUrlInput('');
     setLinkTitleInput('');
-    setShowLinkPopover(false);
+    setDock(null);
   };
 
   const handleDropOnCanvas = async (e: React.DragEvent<HTMLDivElement>) => {
@@ -680,11 +723,19 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
   const handleCardConnectClick = (item: CanvasItem) => {
     if (!connectingFromId) {
       setConnectingFromId(item.id);
-      onToast(`Select another card to connect with "${item.title}"`);
+      setSelectedId(item.id);
       return;
     }
     if (connectingFromId === item.id) {
       setConnectingFromId(null);
+      return;
+    }
+    if (canvasConnections.some((c) =>
+      (c.fromId === connectingFromId && c.toId === item.id) ||
+      (c.toId === connectingFromId && c.fromId === item.id)
+    )) {
+      setConnectingFromId(null);
+      onToast('These cards are already connected');
       return;
     }
     addConnection(spaceId, connectingFromId, 'canvas_item', item.id, 'canvas_item', 'linked');
@@ -701,7 +752,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
   const isDrawingMode = mode === 'pen' || mode === 'highlighter' || mode === 'eraser';
 
   return (
-    <section className="canvas-shell" aria-label="Infinite moodboard canvas">
+    <section
+      className="canvas-shell"
+      aria-label="Infinite moodboard canvas"
+      onPointerDownCapture={(e) => {
+        if (dock && !(e.target as Element).closest('.canvas-dock-wrap')) setDock(null);
+      }}
+    >
       <div
         ref={stageRef}
         className={`canvas-stage canvas-stage--${mode}`}
@@ -760,20 +817,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
                   isConnectingSource ? 'is-connecting' : ''
                 } ${isDrawingMode ? 'is-draw-passthrough' : ''}`}
                 style={{
-                  transform: `translate3d(${item.x}px, ${item.y}px, 0)${
-                    isDraggingThis ? ' scale(1.018)' : ''
-                  }`,
+                  transform: `translate3d(${item.x}px, ${item.y}px, 0)`,
                   width: `${item.width}px`,
                   minHeight: `${item.height}px`,
-                  zIndex: isDraggingThis ? 950 : item.zIndex,
+                  zIndex: isDraggingThis || (isSelected && !isDrawingMode) ? 950 : item.zIndex,
                 }}
                 onPointerDown={(e) => {
-                  if (isDrawingMode || pointersRef.current.size >= 2) return;
+                  if (e.button !== 0 || isDrawingMode || pointersRef.current.size >= 2) return;
                   e.stopPropagation();
-                  if (connectingFromId && connectingFromId !== item.id) {
-                    handleCardConnectClick(item);
-                    return;
-                  }
+                  if (connectingFromId) return;
                   setSelectedId(item.id);
                   bringToFront(item);
                 }}
@@ -784,12 +836,21 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
                   }
                 }}
               >
+                {connectingFromId && !isConnectingSource && (
+                  <button
+                    type="button"
+                    className="card-connect-target"
+                    aria-label={`Connect to ${item.title || 'untitled card'}`}
+                    onClick={() => handleCardConnectClick(item)}
+                  />
+                )}
                 <header
                   className="canvas-card__head"
                   onPointerDown={(e) => {
-                    if (isDrawingMode || pointersRef.current.size >= 2) return;
+                    if (e.button !== 0 || isDrawingMode || pointersRef.current.size >= 2) return;
                     if ((e.target as HTMLElement).closest('button, input')) return;
                     e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
                     setSelectedId(item.id);
                     bringToFront(item);
                     dragRef.current = {
@@ -801,9 +862,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
                     };
                   }}
                 >
+                  <span className="card-grip" title="Drag to move this card" aria-hidden="true">
+                    <GripVertical size={18} />
+                  </span>
                   <input
                     className="canvas-card__title"
-                    value={item.title}
+                    maxLength={200}
+                    value={linkedNote?.title ?? item.title}
+                    readOnly={!!linkedNote}
+                    title={linkedNote ? 'Edit this title in Notes' : item.title}
                     aria-label="Card title"
                     onChange={(e) => updateCanvasItem({ ...item, title: e.target.value })}
                   />
@@ -827,6 +894,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
                       aria-label="Delete card"
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (!window.confirm(`Delete "${item.title || 'Untitled card'}" from this space?`)) return;
+                        setConnectingFromId(null);
                         deleteCanvasItem(item.id);
                       }}
                     >
@@ -840,7 +909,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
                     <textarea
                       className="canvas-sticky-input"
                       value={item.content}
-                      placeholder="Write anything..."
+                      aria-label="Sticky note text"
+                      maxLength={5000}
+                      placeholder="Write anything…"
                       onChange={(e) => updateCanvasItem({ ...item, content: e.target.value })}
                     />
                   )}
@@ -912,7 +983,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
                           ? linkedNote.body.length > 118
                             ? `${linkedNote.body.slice(0, 118).replace(/\s+\S*$/, '')}...`
                             : linkedNote.body
-                          : 'Empty note — open to start writing.'}
+                          : linkedNote ? 'Empty note — open to start writing.' : 'The linked note is no longer available.'}
                       </p>
                       {linkedNote && (
                         <button
@@ -947,6 +1018,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
                           ))}
                         </ul>
                       )}
+                      <button type="button" className="inline-action-btn" onClick={onTasks}>
+                        <CheckSquare size={14} />
+                        {spaceTodos.length ? `View tasks (${spaceTodos.length})` : 'Add a task'}
+                      </button>
                     </div>
                   )}
 
@@ -968,7 +1043,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
                   )}
                 </div>
 
-                {isSelected && (
+                {isSelected && !isDrawingMode && (
                   <footer className="canvas-card__tones" aria-label="Card color">
                     {TONES.map((t) => (
                       <button
@@ -987,8 +1062,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
                   className="canvas-card__resize"
                   aria-label="Resize card"
                   onPointerDown={(e) => {
-                    if (isDrawingMode || pointersRef.current.size >= 2) return;
+                    if (e.button !== 0 || isDrawingMode || pointersRef.current.size >= 2) return;
                     e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setSelectedId(item.id);
                     dragRef.current = {
                       mode: 'resize',
                       pointerId: e.pointerId,
@@ -1029,14 +1106,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       className="draw-stroke-erasable"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        setIsErasingSwipe(true);
-                        deleteDrawing(stroke.id);
-                      }}
-                      onPointerEnter={() => {
-                        if (isErasingSwipe) deleteDrawing(stroke.id);
-                      }}
+                      data-stroke-id={stroke.id}
                     />
                   )}
                 </g>
@@ -1056,7 +1126,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
           </svg>
 
           {/* Connection Labels Layer */}
-          <svg className="canvas-wires canvas-wires--labels" aria-hidden="true">
+          <svg className="canvas-wires canvas-wires--labels">
             {canvasConnections.map((conn) => {
               const from = spaceItems.find((i) => i.id === conn.fromId);
               const to = spaceItems.find((i) => i.id === conn.toId);
@@ -1105,7 +1175,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
               className={`tool-pill-btn ${mode === 'select' ? 'is-active' : ''}`}
               title="Move & edit cards"
               aria-label="Move and select"
-              onClick={() => setMode('select')}
+              aria-pressed={mode === 'select'}
+              onClick={() => {
+                setConnectingFromId(null);
+                setMode('select');
+              }}
             >
               <MousePointer2 size={15} />
               <span className="tool-pill-btn__text">Move</span>
@@ -1115,7 +1189,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
               className={`tool-pill-btn ${mode === 'pen' ? 'is-active' : ''}`}
               title="Freehand pen"
               aria-label="Pen tool"
-              onClick={() => setMode('pen')}
+              aria-pressed={mode === 'pen'}
+              onClick={() => {
+                setConnectingFromId(null);
+                setMode('pen');
+              }}
             >
               <PenTool size={15} />
               <span className="tool-pill-btn__text">Pen</span>
@@ -1125,7 +1203,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
               className={`tool-pill-btn ${mode === 'highlighter' ? 'is-active' : ''}`}
               title="Highlighter marker"
               aria-label="Highlighter tool"
-              onClick={() => setMode('highlighter')}
+              aria-pressed={mode === 'highlighter'}
+              onClick={() => {
+                setConnectingFromId(null);
+                setMode('highlighter');
+              }}
             >
               <Highlighter size={15} />
               <span className="tool-pill-btn__text">Marker</span>
@@ -1135,7 +1217,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
               className={`tool-pill-btn ${mode === 'eraser' ? 'is-active' : ''}`}
               title="Tap or swipe strokes to erase"
               aria-label="Eraser tool"
-              onClick={() => setMode('eraser')}
+              aria-pressed={mode === 'eraser'}
+              onClick={() => {
+                setConnectingFromId(null);
+                setMode('eraser');
+              }}
             >
               <Eraser size={15} />
               <span className="tool-pill-btn__text">Erase</span>
@@ -1184,11 +1270,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
                   type="button"
                   className="btn btn--ghost btn--sm btn--danger"
                   onClick={() => {
+                    if (!window.confirm('Clear every drawing in this space? This cannot be undone.')) return;
                     clearSpaceDrawings(spaceId);
                     onToast('Cleared sketches on this board');
                   }}
                 >
-                  Clear
+                  Clear all
                 </button>
               )}
             </div>
@@ -1196,12 +1283,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
         </div>
 
         {/* Empty state hint */}
-        {spaceItems.length === 0 && spaceDrawings.length === 0 && (
+        {!isDrawingMode && !dock && spaceItems.length === 0 && spaceDrawings.length === 0 && (
           <div className="canvas-empty-card canvas-hud-stop">
             <h3>Blank studio board</h3>
             <p>
-              Drop photos from your device, sketch with the Pen tool, or add notes, swatches, and
-              checklists below.
+              Start with a sticky note, add a photo or pick up the pen to sketch.
             </p>
             <button type="button" className="btn btn--primary" onClick={handleAddSticky}>
               <Plus size={16} />
@@ -1213,7 +1299,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
         {/* Connect banner */}
         {connectingFromId && (
           <div className="canvas-connect-banner canvas-hud-stop" role="status">
-            <span>Click another card to connect them</span>
+            <span>Choose a card to connect</span>
             <button
               type="button"
               className="btn btn--ghost btn--sm"
@@ -1238,6 +1324,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
             type="button"
             className="zoom-readout"
             title="Reset to 100%"
+            aria-label={`Zoom ${Math.round(zoom * 100)}%. Reset to 100%`}
             onClick={() => applyGentleZoom(1, undefined, undefined, true)}
           >
             {Math.round(zoom * 100)}%
@@ -1260,183 +1347,189 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, onOpenNote, onT
             <Maximize2 size={14} />
           </button>
         </div>
+      </div>
 
-        {/* Floating Studio Creation Dock */}
-        <div className="canvas-dock-wrap canvas-hud-stop">
-          {showImagePopover && (
-            <div className="dock-popover" role="dialog" aria-label="Add moodboard image">
-              <div className="dock-popover__head">
-                <h4>Add moodboard photo</h4>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Close"
-                  onClick={() => setShowImagePopover(false)}
-                >
-                  <X size={15} />
-                </button>
-              </div>
+      <div className="canvas-dock-wrap">
+        <button
+          type="button"
+          className="btn btn--primary dock-toggle"
+          aria-expanded={!!dock}
+          aria-controls={dock && dock !== 'menu' ? 'canvas-options' : 'canvas-add'}
+          onClick={() => setDock(dock ? null : 'menu')}
+        >
+          {dock ? <X size={18} /> : <Plus size={18} />}
+          {dock ? 'Close' : 'Add'}
+        </button>
+        {dock === 'image' && (
+          <div id="canvas-options" className="dock-popover" role="dialog" aria-label="Add moodboard image">
+            <div className="dock-popover__head">
+              <h4>Add moodboard photo</h4>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close"
+                onClick={() => setDock(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(e) => handleImageFiles(e.target.files)}
+            />
+            <button
+              type="button"
+              className="btn btn--primary btn--full"
+              disabled={uploadingImage}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={15} />
+              <span>{uploadingImage ? 'Compressing image...' : 'Choose a photo'}</span>
+            </button>
+            <form className="dock-form" onSubmit={handleAddImageFromUrl}>
               <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                hidden
-                onChange={(e) => handleImageFiles(e.target.files)}
+                type="url"
+                className="field-input"
+                placeholder="Or paste an image URL"
+                required
+                value={imageUrlInput}
+                onChange={(e) => setImageUrlInput(e.target.value)}
               />
+              <input
+                type="text"
+                className="field-input"
+                placeholder="Optional title"
+                value={imageTitleInput}
+                onChange={(e) => setImageTitleInput(e.target.value)}
+              />
+              <button type="submit" className="btn btn--secondary btn--full">
+                Pin image URL
+              </button>
+            </form>
+          </div>
+        )}
+
+        {dock === 'link' && (
+          <div id="canvas-options" className="dock-popover" role="dialog" aria-label="Add web link">
+            <div className="dock-popover__head">
+              <h4>Pin reference link</h4>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close"
+                onClick={() => setDock(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <form className="dock-form" onSubmit={handleAddLinkCard}>
+              <input
+                type="text"
+                className="field-input"
+                placeholder="https://..."
+                value={linkUrlInput}
+                onChange={(e) => setLinkUrlInput(e.target.value)}
+                required
+              />
+              <input
+                type="text"
+                className="field-input"
+                placeholder="Label (e.g. Styling inspo)"
+                value={linkTitleInput}
+                onChange={(e) => setLinkTitleInput(e.target.value)}
+              />
+              <button type="submit" className="btn btn--primary btn--full">
+                Add to canvas
+              </button>
+            </form>
+          </div>
+        )}
+
+        {dock === 'note' && (
+          <div id="canvas-options" className="dock-popover" role="dialog" aria-label="Pin a note to canvas">
+            <div className="dock-popover__head">
+              <h4>Pin note to board</h4>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close"
+                onClick={() => setDock(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="dock-note-list">
+              {spaceNotes.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  className="dock-note-item"
+                  onClick={() => handleAddNoteCard(n.id)}
+                >
+                  <FileText size={14} />
+                  <span>{n.title || 'Untitled note'}</span>
+                </button>
+              ))}
               <button
                 type="button"
                 className="btn btn--primary btn--full"
-                disabled={uploadingImage}
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => handleAddNoteCard()}
               >
-                <Upload size={15} />
-                <span>{uploadingImage ? 'Compressing image...' : 'Upload from device (auto WebP)'}</span>
+                <Plus size={14} />
+                <span>Create &amp; pin new note</span>
               </button>
-              <form className="dock-form" onSubmit={handleAddImageFromUrl}>
-                <input
-                  type="url"
-                  className="field-input"
-                  placeholder="Or paste an image URL (0 KB used)"
-                  value={imageUrlInput}
-                  onChange={(e) => setImageUrlInput(e.target.value)}
-                />
-                <input
-                  type="text"
-                  className="field-input"
-                  placeholder="Optional title"
-                  value={imageTitleInput}
-                  onChange={(e) => setImageTitleInput(e.target.value)}
-                />
-                <button type="submit" className="btn btn--secondary btn--full">
-                  Pin image URL
-                </button>
-              </form>
             </div>
-          )}
-
-          {showLinkPopover && (
-            <div className="dock-popover" role="dialog" aria-label="Add web link">
-              <div className="dock-popover__head">
-                <h4>Pin reference link</h4>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Close"
-                  onClick={() => setShowLinkPopover(false)}
-                >
-                  <X size={15} />
-                </button>
-              </div>
-              <form className="dock-form" onSubmit={handleAddLinkCard}>
-                <input
-                  type="text"
-                  className="field-input"
-                  placeholder="https://..."
-                  value={linkUrlInput}
-                  onChange={(e) => setLinkUrlInput(e.target.value)}
-                  required
-                />
-                <input
-                  type="text"
-                  className="field-input"
-                  placeholder="Label (e.g. Styling inspo)"
-                  value={linkTitleInput}
-                  onChange={(e) => setLinkTitleInput(e.target.value)}
-                />
-                <button type="submit" className="btn btn--primary btn--full">
-                  Add to canvas
-                </button>
-              </form>
-            </div>
-          )}
-
-          {showNotePicker && (
-            <div className="dock-popover" role="dialog" aria-label="Pin a note to canvas">
-              <div className="dock-popover__head">
-                <h4>Pin note to board</h4>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Close"
-                  onClick={() => setShowNotePicker(false)}
-                >
-                  <X size={15} />
-                </button>
-              </div>
-              <div className="dock-note-list">
-                {spaceNotes.map((n) => (
-                  <button
-                    key={n.id}
-                    type="button"
-                    className="dock-note-item"
-                    onClick={() => handleAddNoteCard(n.id)}
-                  >
-                    <FileText size={14} />
-                    <span>{n.title || 'Untitled note'}</span>
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="btn btn--primary btn--full"
-                  onClick={() => handleAddNoteCard()}
-                >
-                  <Plus size={14} />
-                  <span>Create &amp; pin new note</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="canvas-dock" role="toolbar" aria-label="Add to canvas">
-            <button type="button" className="dock-btn" onClick={handleAddSticky}>
-              <StickyNote size={16} />
-              <span>Sticky</span>
-            </button>
-            <button
-              type="button"
-              className={`dock-btn ${showImagePopover ? 'is-open' : ''}`}
-              onClick={() => {
-                setShowImagePopover((v) => !v);
-                setShowLinkPopover(false);
-                setShowNotePicker(false);
-              }}
-            >
-              <ImagePlus size={16} />
-              <span>Photo</span>
-            </button>
-            <button type="button" className="dock-btn" onClick={handleAddSwatch}>
-              <Palette size={16} />
-              <span>Swatches</span>
-            </button>
-            <button
-              type="button"
-              className={`dock-btn ${showNotePicker ? 'is-open' : ''}`}
-              onClick={() => {
-                setShowNotePicker((v) => !v);
-                setShowImagePopover(false);
-                setShowLinkPopover(false);
-              }}
-            >
-              <FileText size={16} />
-              <span>Note</span>
-            </button>
-            <button type="button" className="dock-btn" onClick={handleAddTodoCard}>
-              <CheckSquare size={16} />
-              <span>To-dos</span>
-            </button>
-            <button
-              type="button"
-              className={`dock-btn ${showLinkPopover ? 'is-open' : ''}`}
-              onClick={() => {
-                setShowLinkPopover((v) => !v);
-                setShowImagePopover(false);
-                setShowNotePicker(false);
-              }}
-            >
-              <Link2 size={16} />
-              <span>Link</span>
-            </button>
           </div>
+        )}
+
+        <div
+          id="canvas-add"
+          className={`canvas-dock ${dock === 'menu' ? 'is-open' : ''}`}
+          role="toolbar"
+          aria-label="Add to canvas"
+        >
+          <button type="button" className="dock-btn" onClick={handleAddSticky}>
+            <StickyNote size={16} />
+            <span>Sticky</span>
+          </button>
+          <button
+            type="button"
+            className={`dock-btn ${dock === 'image' ? 'is-open' : ''}`}
+            aria-expanded={dock === 'image'}
+            onClick={() => setDock(dock === 'image' ? null : 'image')}
+          >
+            <ImagePlus size={16} />
+            <span>Photo</span>
+          </button>
+          <button type="button" className="dock-btn" onClick={handleAddSwatch}>
+            <Palette size={16} />
+            <span>Swatches</span>
+          </button>
+          <button
+            type="button"
+            className={`dock-btn ${dock === 'note' ? 'is-open' : ''}`}
+            aria-expanded={dock === 'note'}
+            onClick={() => setDock(dock === 'note' ? null : 'note')}
+          >
+            <FileText size={16} />
+            <span>Note</span>
+          </button>
+          <button type="button" className="dock-btn" onClick={handleAddTodoCard}>
+            <CheckSquare size={16} />
+            <span>Tasks</span>
+          </button>
+          <button
+            type="button"
+            className={`dock-btn ${dock === 'link' ? 'is-open' : ''}`}
+            aria-expanded={dock === 'link'}
+            onClick={() => setDock(dock === 'link' ? null : 'link')}
+          >
+            <Link2 size={16} />
+            <span>Link</span>
+          </button>
         </div>
       </div>
     </section>
