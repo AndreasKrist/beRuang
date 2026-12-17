@@ -1,10 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { WorkspaceEdits } from './WorkspaceEdits';
+import { PendingDeletes } from './PendingDeletes';
 import type { OptimisticLocalStore } from 'convex/browser';
 import { useAction, useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { createStarterWorkspace } from '../data/starterWorkspace';
 import { compressImageToWebP } from '../utils/imageCompress';
+import { friendlyError } from '../utils/friendlyError';
+import { parseBackup } from '../utils/workspaceText';
 import type {
   AccentColor,
   CanvasItem,
@@ -98,7 +101,7 @@ const mCreateConnection = makeFunctionReference<'mutation'>('workspace:createCon
 const mDeleteConnection = makeFunctionReference<'mutation'>('workspace:deleteConnection');
 const mGenerateUploadUrl = makeFunctionReference<'mutation'>('workspace:generateUploadUrl');
 
-function insertPending<K extends keyof WorkspaceState>(
+function putPending<K extends keyof WorkspaceState>(
   sessionToken: string, collection: K, item: WorkspaceState[K][number]
 ) {
   return (store: OptimisticLocalStore) => {
@@ -106,11 +109,12 @@ function insertPending<K extends keyof WorkspaceState>(
     const state = store.getQuery(qGetWorkspace, args) as WorkspaceState | null | undefined;
     if (!state) return;
     const items = state[collection];
-    if (items.some((row) => row.id === item.id)) return;
-    const newestFirst = collection === 'todos' || collection === 'notes';
+    const newestFirst = collection === 'todos' || collection === 'notes' || collection === 'commonplace';
+    const known = items.some((row) => row.id === item.id);
     store.setQuery(qGetWorkspace, args, {
       ...state,
-      [collection]: newestFirst ? [item, ...items] : [...items, item],
+      [collection]: known ? items.map((row) => (row.id === item.id ? item : row))
+        : newestFirst ? [item, ...items] : [...items, item],
     });
   };
 }
@@ -131,6 +135,9 @@ export interface AuthState {
   logout: () => Promise<void>;
 }
 
+/** Puts the deleted item back. */
+export type Undo = () => void;
+
 export interface WorkspaceActions {
   state: WorkspaceState;
   isLoading: boolean;
@@ -139,10 +146,11 @@ export interface WorkspaceActions {
   clearError: () => void;
   auth: AuthState;
   addSpace: (name: string, accent: AccentColor, motif: SpaceMotif) => Space;
-  deleteSpace: (id: string) => void;
-  addNote: (spaceId: string, title?: string) => Note;
+  updateSpace: (space: Space) => void;
+  deleteSpace: (id: string) => Undo;
+  addNote: (spaceId: string, title?: string, body?: string) => Note;
   updateNote: (note: Note) => void;
-  deleteNote: (id: string) => void;
+  deleteNote: (id: string) => Undo;
   addTodo: (
     spaceId: string,
     title: string,
@@ -151,16 +159,16 @@ export interface WorkspaceActions {
     dueDate?: string
   ) => TodoItem;
   updateTodo: (todo: TodoItem) => void;
-  deleteTodo: (id: string) => void;
+  deleteTodo: (id: string) => Undo;
   addCanvasItem: (item: Omit<CanvasItem, 'id' | 'updatedAt' | 'zIndex'>) => CanvasItem;
   updateCanvasItem: (item: CanvasItem) => void;
-  deleteCanvasItem: (id: string) => void;
+  deleteCanvasItem: (id: string) => Undo;
   addDrawing: (stroke: Omit<DrawingStroke, 'id' | 'createdAt'>) => DrawingStroke;
   deleteDrawing: (id: string) => void;
-  clearSpaceDrawings: (spaceId: string) => void;
+  clearSpaceDrawings: (spaceId: string) => Undo;
   addCommonplace: (entry: Omit<CommonplaceEntry, 'id' | 'createdAt'>) => CommonplaceEntry;
   updateCommonplace: (entry: CommonplaceEntry) => void;
-  deleteCommonplace: (id: string) => void;
+  deleteCommonplace: (id: string) => Undo;
   uploadMoodboardImage: (
     file: File
   ) => Promise<{ imageUrl: string; storageId?: string; width: number; height: number; sizeKb: number }>;
@@ -172,12 +180,87 @@ export interface WorkspaceActions {
     toType: EntityKind,
     label?: string
   ) => void;
-  deleteConnection: (id: string) => void;
+  deleteConnection: (id: string) => Undo;
   exportBackup: () => void;
   importBackup: (file: File) => Promise<void>;
 }
 
 const WorkspaceContext = createContext<WorkspaceActions | null>(null);
+
+/** What each storage backend provides. Deletes here are final. */
+type WorkspaceBase = {
+  [K in keyof WorkspaceActions]: WorkspaceActions[K] extends (id: string) => Undo
+    ? (id: string) => unknown
+    : WorkspaceActions[K];
+};
+
+/** Gives every delete a few seconds of undo, the same way online and on this device. */
+function useUndoableDeletes(base: WorkspaceBase): WorkspaceActions {
+  const [deletes] = useState(() => new PendingDeletes());
+  const version = React.useSyncExternalStore(deletes.subscribe, deletes.snapshot, deletes.snapshot);
+  const latest = useRef(base);
+  latest.current = base;
+
+  useEffect(() => {
+    const flush = () => deletes.flush();
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [deletes]);
+
+  const state = useMemo(() => deletes.filter(base.state), [deletes, base.state, version]);
+
+  const actions = useMemo(() => {
+    const now = () => latest.current;
+    return {
+      deleteSpace: (id: string) => deletes.schedule('spaces', [id], () => now().deleteSpace(id)),
+      deleteNote: (id: string) => deletes.schedule('notes', [id], () => now().deleteNote(id)),
+      deleteTodo: (id: string) => deletes.schedule('todos', [id], () => now().deleteTodo(id)),
+      deleteCanvasItem: (id: string) =>
+        deletes.schedule('canvasItems', [id], () => now().deleteCanvasItem(id)),
+      deleteCommonplace: (id: string) =>
+        deletes.schedule('commonplace', [id], () => now().deleteCommonplace(id)),
+      deleteConnection: (id: string) =>
+        deletes.schedule('connections', [id], () => now().deleteConnection(id)),
+      deleteDrawing: (id: string) => {
+        deletes.schedule('drawings', [id], () => now().deleteDrawing(id), 0);
+      },
+      clearSpaceDrawings: (spaceId: string) => {
+        const ids = now().state.drawings.filter((d) => d.spaceId === spaceId).map((d) => d.id);
+        return deletes.schedule('drawings', ids, () => now().clearSpaceDrawings(spaceId));
+      },
+      addDrawing: (stroke: Omit<DrawingStroke, 'id' | 'createdAt'>) => {
+        // Finish a pending "clear" first so it can't take the new stroke with it.
+        deletes.flush('drawings');
+        return now().addDrawing(stroke);
+      },
+      addConnection: (...args: Parameters<WorkspaceActions['addConnection']>) => {
+        const [, fromId, , toId] = args;
+        // Linking the same pair again right after unlinking is the same as Undo.
+        const link = now().state.connections.find((c) =>
+          (c.fromId === fromId && c.toId === toId) || (c.fromId === toId && c.toId === fromId));
+        if (link) deletes.restore('connections', link.id);
+        now().addConnection(...args);
+      },
+      importBackup: (file: File) => {
+        deletes.flush();
+        return now().importBackup(file);
+      },
+    };
+  }, [deletes]);
+
+  const auth = useMemo<AuthState>(() => ({
+    ...base.auth,
+    logout: () => {
+      deletes.flush();
+      return base.auth.logout();
+    },
+  }), [deletes, base.auth]);
+
+  return useMemo(() => ({ ...base, ...actions, state, auth }), [base, actions, state, auth]);
+}
 
 export const LocalWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<WorkspaceState>(() => createStarterWorkspace());
@@ -212,7 +295,7 @@ export const LocalWorkspaceProvider: React.FC<{ children: React.ReactNode }> = (
     () => ({
       checking: false,
       authenticated: true,
-      user: { name: 'Local studio', email: 'local@beruang', avatarUrl: '' },
+      user: { name: 'This device', email: 'Not signed in', avatarUrl: '' },
       registerWithEmail: async () => {},
       loginWithEmail: async () => {},
       loginWithGoogle: async () => {},
@@ -227,6 +310,13 @@ export const LocalWorkspaceProvider: React.FC<{ children: React.ReactNode }> = (
     return space;
   }, []);
 
+  const updateSpace = useCallback((space: Space) => {
+    setState((prev) => ({
+      ...prev,
+      spaces: prev.spaces.map((s) => (s.id === space.id ? space : s)),
+    }));
+  }, []);
+
   const deleteSpace = useCallback((id: string) => {
     setState((prev) => ({
       spaces: prev.spaces.filter((s) => s.id !== id),
@@ -239,12 +329,12 @@ export const LocalWorkspaceProvider: React.FC<{ children: React.ReactNode }> = (
     }));
   }, []);
 
-  const addNote = useCallback((spaceId: string, title = 'Untitled note'): Note => {
+  const addNote = useCallback((spaceId: string, title = 'Untitled note', body = ''): Note => {
     const note: Note = {
       id: makeId('note'),
       spaceId,
       title,
-      body: '',
+      body,
       tags: [],
       pinned: false,
       updatedAt: Date.now(),
@@ -455,18 +545,10 @@ export const LocalWorkspaceProvider: React.FC<{ children: React.ReactNode }> = (
   }, [state]);
 
   const importBackup = useCallback(async (file: File) => {
-    const text = await file.text();
-    const parsed = JSON.parse(text) as WorkspaceState;
-    if (Array.isArray(parsed.spaces)) {
-      setState({
-        ...parsed,
-        drawings: parsed.drawings ?? [],
-        commonplace: parsed.commonplace ?? [],
-      });
-    }
+    setState(parseBackup(await file.text()));
   }, []);
 
-  const value = useMemo<WorkspaceActions>(
+  const base = useMemo<WorkspaceBase>(
     () => ({
       state,
       isLoading,
@@ -475,6 +557,7 @@ export const LocalWorkspaceProvider: React.FC<{ children: React.ReactNode }> = (
       clearError: () => {},
       auth,
       addSpace,
+      updateSpace,
       deleteSpace,
       addNote,
       updateNote,
@@ -502,6 +585,7 @@ export const LocalWorkspaceProvider: React.FC<{ children: React.ReactNode }> = (
       isLoading,
       auth,
       addSpace,
+      updateSpace,
       deleteSpace,
       addNote,
       updateNote,
@@ -526,6 +610,7 @@ export const LocalWorkspaceProvider: React.FC<{ children: React.ReactNode }> = (
     ]
   );
 
+  const value = useUndoableDeletes(base);
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 };
 
@@ -579,15 +664,11 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const editVersion = React.useSyncExternalStore(edits.subscribe, edits.snapshot, edits.snapshot);
 
   const reportError = useCallback((err: unknown) => {
-    const raw = err instanceof Error ? err.message : String(err || 'Action could not be saved.');
-    const cleaned = raw.replace(/^Uncaught Error:\s*/i, '').split('\n')[0].trim();
-    setLastError(cleaned || 'Could not save change.');
+    setLastError(friendlyError(err));
   }, []);
 
   const runSafe = useCallback(
-    (promise: Promise<unknown>) => {
-      promise.catch(reportError);
-    },
+    (promise: Promise<unknown>) => promise.catch(reportError),
     [reportError]
   );
 
@@ -614,7 +695,8 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
 
   const loginWithEmail = useCallback(
     async (email: string, password: string) => {
-      const res = (await loginWithEmailMut({ email, password })) as { sessionToken: string };
+      const res = (await loginWithEmailMut({ email, password })) as { sessionToken?: string; error?: string };
+      if (!res.sessionToken) throw new Error(res.error ?? '');
       seededRef.current = false;
       saveToken(res.sessionToken);
     },
@@ -695,7 +777,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     (name: string, accent: AccentColor, motif: SpaceMotif): Space => {
       const space: Space = { id: makeId('space'), name, accent, motif, createdAt: Date.now() };
       if (sessionToken) {
-        const create = upsertSpaceMut.withOptimisticUpdate(insertPending(sessionToken, 'spaces', space));
+        const create = upsertSpaceMut.withOptimisticUpdate(putPending(sessionToken, 'spaces', space));
         runSafe(create({ ...space, sessionToken }));
       }
       return space;
@@ -703,27 +785,36 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     [sessionToken, upsertSpaceMut, runSafe]
   );
 
+  const updateSpace = useCallback(
+    (space: Space) => {
+      if (!sessionToken) return;
+      const save = upsertSpaceMut.withOptimisticUpdate(putPending(sessionToken, 'spaces', space));
+      runSafe(save({ ...space, sessionToken }));
+    },
+    [sessionToken, upsertSpaceMut, runSafe]
+  );
+
   const deleteSpace = useCallback(
     (id: string) => {
       edits.cancelSpace(id);
-      if (sessionToken) runSafe(deleteSpaceMut({ sessionToken, id }));
+      if (sessionToken) return runSafe(deleteSpaceMut({ sessionToken, id }));
     },
     [edits, sessionToken, deleteSpaceMut, runSafe]
   );
 
   const addNote = useCallback(
-    (spaceId: string, title = 'Untitled note'): Note => {
+    (spaceId: string, title = 'Untitled note', body = ''): Note => {
       const note: Note = {
         id: makeId('note'),
         spaceId,
         title,
-        body: '',
+        body,
         tags: [],
         pinned: false,
         updatedAt: Date.now(),
       };
       if (sessionToken) {
-        const create = upsertNoteMut.withOptimisticUpdate(insertPending(sessionToken, 'notes', note));
+        const create = upsertNoteMut.withOptimisticUpdate(putPending(sessionToken, 'notes', note));
         runSafe(create({ ...note, sessionToken }));
       }
       return note;
@@ -744,7 +835,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const deleteNote = useCallback(
     (id: string) => {
       edits.cancel('notes', id);
-      if (sessionToken) runSafe(deleteNoteMut({ sessionToken, id }));
+      if (sessionToken) return runSafe(deleteNoteMut({ sessionToken, id }));
     },
     [edits, sessionToken, deleteNoteMut, runSafe]
   );
@@ -768,7 +859,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         createdAt: Date.now(),
       };
       if (sessionToken) {
-        const create = upsertTodoMut.withOptimisticUpdate(insertPending(sessionToken, 'todos', todo));
+        const create = upsertTodoMut.withOptimisticUpdate(putPending(sessionToken, 'todos', todo));
         runSafe(create({ ...todo, sessionToken }));
       }
       return todo;
@@ -788,7 +879,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const deleteTodo = useCallback(
     (id: string) => {
       edits.cancel('todos', id);
-      if (sessionToken) runSafe(deleteTodoMut({ sessionToken, id }));
+      if (sessionToken) return runSafe(deleteTodoMut({ sessionToken, id }));
     },
     [edits, sessionToken, deleteTodoMut, runSafe]
   );
@@ -803,7 +894,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         updatedAt: Date.now(),
       };
       if (sessionToken) {
-        const create = upsertCanvasItemMut.withOptimisticUpdate(insertPending(sessionToken, 'canvasItems', item));
+        const create = upsertCanvasItemMut.withOptimisticUpdate(putPending(sessionToken, 'canvasItems', item));
         runSafe(create({ ...item, sessionToken }));
       }
       return item;
@@ -824,7 +915,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const deleteCanvasItem = useCallback(
     (id: string) => {
       edits.cancel('canvasItems', id);
-      if (sessionToken) runSafe(deleteCanvasItemMut({ sessionToken, id }));
+      if (sessionToken) return runSafe(deleteCanvasItemMut({ sessionToken, id }));
     },
     [edits, sessionToken, deleteCanvasItemMut, runSafe]
   );
@@ -838,7 +929,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       };
       if (sessionToken) {
         runSafe(
-          addDrawingMut.withOptimisticUpdate(insertPending(sessionToken, 'drawings', created))({
+          addDrawingMut.withOptimisticUpdate(putPending(sessionToken, 'drawings', created))({
             sessionToken,
             id: created.id,
             spaceId: created.spaceId,
@@ -857,14 +948,14 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
 
   const deleteDrawing = useCallback(
     (id: string) => {
-      if (sessionToken) runSafe(deleteDrawingMut({ sessionToken, id }));
+      if (sessionToken) return runSafe(deleteDrawingMut({ sessionToken, id }));
     },
     [sessionToken, deleteDrawingMut, runSafe]
   );
 
   const clearSpaceDrawings = useCallback(
     (spaceId: string) => {
-      if (sessionToken) runSafe(clearSpaceDrawingsMut({ sessionToken, spaceId }));
+      if (sessionToken) return runSafe(clearSpaceDrawingsMut({ sessionToken, spaceId }));
     },
     [sessionToken, clearSpaceDrawingsMut, runSafe]
   );
@@ -876,7 +967,10 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         id: makeId('cp'),
         createdAt: Date.now(),
       };
-      if (sessionToken) runSafe(upsertCommonplaceMut({ sessionToken, ...created }));
+      if (sessionToken) {
+        const create = upsertCommonplaceMut.withOptimisticUpdate(putPending(sessionToken, 'commonplace', created));
+        runSafe(create({ sessionToken, ...created }));
+      }
       return created;
     },
     [sessionToken, upsertCommonplaceMut, runSafe]
@@ -884,14 +978,16 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
 
   const updateCommonplace = useCallback(
     (entry: CommonplaceEntry) => {
-      if (sessionToken) runSafe(upsertCommonplaceMut({ sessionToken, ...entry }));
+      if (!sessionToken) return;
+      const save = upsertCommonplaceMut.withOptimisticUpdate(putPending(sessionToken, 'commonplace', entry));
+      runSafe(save({ sessionToken, ...entry }));
     },
     [sessionToken, upsertCommonplaceMut, runSafe]
   );
 
   const deleteCommonplace = useCallback(
     (id: string) => {
-      if (sessionToken) runSafe(deleteCommonplaceMut({ sessionToken, id }));
+      if (sessionToken) return runSafe(deleteCommonplaceMut({ sessionToken, id }));
     },
     [sessionToken, deleteCommonplaceMut, runSafe]
   );
@@ -937,24 +1033,18 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
           (c.fromId === toId && c.toId === fromId)
       );
       if (exists) return;
-      runSafe(createConnectionMut({
-        sessionToken,
-        id: makeId('conn'),
-        spaceId,
-        fromId,
-        fromType,
-        toId,
-        toType,
-        label,
-        createdAt: Date.now(),
-      }));
+      const link: Connection = {
+        id: makeId('conn'), spaceId, fromId, fromType, toId, toType, label, createdAt: Date.now(),
+      };
+      const create = createConnectionMut.withOptimisticUpdate(putPending(sessionToken, 'connections', link));
+      runSafe(create({ sessionToken, ...link }));
     },
     [sessionToken, state.connections, createConnectionMut, runSafe]
   );
 
   const deleteConnection = useCallback(
     (id: string) => {
-      if (sessionToken) runSafe(deleteConnectionMut({ sessionToken, id }));
+      if (sessionToken) return runSafe(deleteConnectionMut({ sessionToken, id }));
     },
     [sessionToken, deleteConnectionMut, runSafe]
   );
@@ -972,43 +1062,47 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const importBackup = useCallback(
     async (file: File) => {
       if (!sessionToken) return;
-      if (file.size > 2 * 1024 * 1024) {
-        throw new Error('Backup file is too large (max 2 MB).');
+      if (file.size > 20 * 1024 * 1024) {
+        throw new Error('That backup is too large to restore (20 MB at most).');
       }
-      const text = await file.text();
-      const parsed = JSON.parse(text) as WorkspaceState;
-      if (!Array.isArray(parsed.spaces)) return;
-      for (const s of parsed.spaces.slice(0, 20)) await upsertSpaceMut({ sessionToken, ...s });
-      for (const n of (parsed.notes ?? []).slice(0, 200)) await upsertNoteMut({ sessionToken, ...n });
-      for (const t of (parsed.todos ?? []).slice(0, 300)) await upsertTodoMut({ sessionToken, ...t });
-      for (const ci of (parsed.canvasItems ?? []).slice(0, 200)) {
-        // Strip storageId & base64 data URLs on import to prevent cross-account or DB bloat issues
-        const { storageId: _ignored, ...rest } = ci;
-        const safeUrl =
-          rest.imageUrl && rest.imageUrl.startsWith('data:') ? undefined : rest.imageUrl;
-        await upsertCanvasItemMut({ sessionToken, ...rest, imageUrl: safeUrl });
-      }
-      for (const cp of (parsed.commonplace ?? []).slice(0, 200)) {
-        await upsertCommonplaceMut({ sessionToken, ...cp });
-      }
-      for (const d of (parsed.drawings ?? []).slice(0, 300)) {
-        await addDrawingMut({
+      const backup = parseBackup(await file.text());
+      // The server accepts a limited number of changes per minute. A big backup
+      // waits its turn instead of stopping halfway.
+      const save = async (write: () => Promise<unknown>) => {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await write();
+            return;
+          } catch (err) {
+            const wait = /Too many changes at once\. Try again in (\d+) seconds/.exec(friendlyError(err));
+            if (!wait || attempt > 2) throw err;
+            await new Promise((done) => setTimeout(done, (Number(wait[1]) + 1) * 1000));
+          }
+        }
+      };
+      for (const s of backup.spaces) await save(() => upsertSpaceMut({ sessionToken, ...s }));
+      for (const n of backup.notes) await save(() => upsertNoteMut({ sessionToken, ...n }));
+      for (const t of backup.todos) await save(() => upsertTodoMut({ sessionToken, ...t }));
+      for (const card of backup.canvasItems) {
+        // Uploaded photos belong to one account. Keep the file only when this
+        // account still has the same card, and never store base64 image data.
+        const { storageId, imageUrl, ...rest } = card;
+        const mine = storageId && state.canvasItems.some((c) => c.id === card.id && c.storageId === storageId);
+        await save(() => upsertCanvasItemMut({
           sessionToken,
-          id: d.id,
-          spaceId: d.spaceId,
-          tool: d.tool,
-          color: d.color,
-          size: d.size,
-          pointsJson: JSON.stringify(d.points),
-          createdAt: d.createdAt,
-        });
+          ...rest,
+          ...(mine ? { storageId } : { imageUrl: imageUrl?.startsWith('data:') ? undefined : imageUrl }),
+        }));
       }
-      for (const c of (parsed.connections ?? []).slice(0, 300)) {
-        await createConnectionMut({ sessionToken, ...c });
+      for (const cp of backup.commonplace) await save(() => upsertCommonplaceMut({ sessionToken, ...cp }));
+      for (const { points, ...d } of backup.drawings) {
+        await save(() => addDrawingMut({ sessionToken, ...d, pointsJson: JSON.stringify(points) }));
       }
+      for (const c of backup.connections) await save(() => createConnectionMut({ sessionToken, ...c }));
     },
     [
       sessionToken,
+      state.canvasItems,
       upsertSpaceMut,
       upsertNoteMut,
       upsertTodoMut,
@@ -1032,7 +1126,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     [authStatus, isAuthenticated, registerWithEmail, loginWithEmail, loginWithGoogle, logout]
   );
 
-  const value = useMemo<WorkspaceActions>(
+  const base = useMemo<WorkspaceBase>(
     () => ({
       state,
       isLoading: isAuthenticated && remote === undefined,
@@ -1041,6 +1135,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       clearError,
       auth,
       addSpace,
+      updateSpace,
       deleteSpace,
       addNote,
       updateNote,
@@ -1071,6 +1166,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       clearError,
       auth,
       addSpace,
+      updateSpace,
       deleteSpace,
       addNote,
       updateNote,
@@ -1095,6 +1191,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     ]
   );
 
+  const value = useUndoableDeletes(base);
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 };
 

@@ -1,0 +1,141 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckSquare, FileText, Link2, Quote, Search, StickyNote, X } from 'lucide-react';
+import type { EntityKind, WorkspaceState } from '../types/workspace';
+import { readUrl } from '../utils/safeUrl';
+import { searchWorkspace } from '../utils/workspaceText';
+import type { Found } from '../utils/workspaceText';
+
+export type SaveKind = 'todo' | 'note' | 'card' | 'quote' | 'link';
+
+const ICONS: Record<EntityKind, typeof FileText> = {
+  note: FileText, todo: CheckSquare, commonplace: Quote, canvas_item: StickyNote,
+};
+
+const SAVES: { kind: SaveKind; label: string; Icon: typeof FileText }[] = [
+  { kind: 'link', label: 'Link', Icon: Link2 },
+  { kind: 'todo', label: 'Task', Icon: CheckSquare },
+  { kind: 'note', label: 'Note', Icon: FileText },
+  { kind: 'card', label: 'Sticky', Icon: StickyNote },
+  { kind: 'quote', label: 'Quote', Icon: Quote },
+];
+
+interface FindDialogProps {
+  state: WorkspaceState;
+  spaceName: string;
+  onOpen: (item: Found) => void;
+  onSave: (kind: SaveKind, text: string) => void;
+  onClose: () => void;
+}
+
+export function FindDialog({ state, spaceName, onOpen, onSave, onClose }: FindDialogProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [text, setText] = useState('');
+  const [active, setActive] = useState(0);
+  const query = text.trim();
+
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+
+  const results = useMemo(() => searchWorkspace(state, query, query ? 30 : 6), [state, query]);
+  const saves = !query ? [] : SAVES.filter((s) => s.kind !== 'link' || readUrl(query));
+  const total = results.length + saves.length;
+  const current = Math.min(active, total - 1);
+
+  useEffect(() => {
+    list.current?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest' });
+  }, [current]);
+
+  const choose = (index: number) => {
+    if (index < results.length) onOpen(results[index]);
+    else if (saves[index - results.length]) onSave(saves[index - results.length].kind, query);
+  };
+
+  const optionProps = (index: number) => ({
+    id: 'find-' + index,
+    type: 'button' as const,
+    'data-active': index === current || undefined,
+    onClick: () => choose(index),
+    onPointerMove: () => setActive(index),
+  });
+
+  return (
+    <dialog
+      ref={dialog}
+      className="find-dialog"
+      aria-label="Find or add"
+      onCancel={onClose}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div className="find-body">
+        <div className="find-input">
+          <Search size={20} aria-hidden="true" />
+          <input
+            type="text"
+            autoFocus
+            enterKeyHint="go"
+            maxLength={2000}
+            placeholder="Find anything, or type something to save"
+            aria-label="Find anything, or type something to save"
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              setActive(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                choose(current);
+              } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && total) {
+                e.preventDefault();
+                setActive((current + (e.key === 'ArrowDown' ? 1 : -1) + total) % total);
+              }
+            }}
+          />
+          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+            <X size={19} />
+          </button>
+        </div>
+
+        <div className="find-results" ref={list}>
+          <p className="find-heading" role="status">
+            {!query ? (results.length ? 'Recent' : 'Nothing here yet. Type something to save it.')
+              : results.length ? 'Found in your spaces' : 'Nothing found. Save it as something new?'}
+          </p>
+          {results.map((item, i) => {
+            const Icon = ICONS[item.kind];
+            return (
+              <button key={item.kind + item.id} className="find-item" {...optionProps(i)}>
+                <Icon size={18} aria-hidden="true" />
+                <span className="find-item__text">
+                  <strong className={item.done ? 'is-done' : ''}>{item.title}</strong>
+                  {item.detail && <span>{item.detail}</span>}
+                </span>
+                <span className="find-item__space">
+                  {state.spaces.find((s) => s.id === item.spaceId)?.name}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {saves.length > 0 && (
+          <div className="find-save" role="group" aria-label={`Save in ${spaceName}`}>
+            <span className="find-heading">Save in {spaceName} as</span>
+            <div>
+              {saves.map(({ kind, label, Icon }, i) => (
+                <button key={kind} className="find-chip" {...optionProps(results.length + i)}>
+                  <Icon size={17} aria-hidden="true" /> {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </dialog>
+  );
+}

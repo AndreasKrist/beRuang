@@ -1,64 +1,239 @@
-import React, { useMemo, useState } from 'react';
-import { Calendar, Check, FileText, Plus, Trash2 } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Calendar, Check, ChevronDown, Ellipsis, FileText, Flag, Plus, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
-import type { TodoPriority } from '../types/workspace';
+import type { ShowToast, TodoItem, TodoPriority } from '../types/workspace';
+import { dayKey, dueLabel, groupTodos, nextMonday } from '../utils/dueDates';
+import { useSpotlight } from '../utils/useSpotlight';
+import type { Spotlight } from '../utils/useSpotlight';
+import { AutoField } from './AutoField';
 
 interface TodosViewProps {
   spaceId: string;
+  spotlight: Spotlight | null;
   onOpenNote: (noteId: string) => void;
-  onToast: (message: string) => void;
+  onToast: ShowToast;
 }
 
-type FilterTab = 'all' | 'open' | 'done';
+function DuePicker({ value, onChange }: { value: string; onChange: (due: string) => void }) {
+  const quick = [
+    { label: 'Today', day: dayKey() },
+    { label: 'Tomorrow', day: dayKey(new Date(), 1) },
+    { label: 'Next week', day: nextMonday() },
+  ].filter((q, i, all) => all.findIndex((other) => other.day === q.day) === i);
+  const custom = value && !quick.some((q) => q.day === value);
+  return (
+    <div className="choice-row" role="group" aria-label="Due date">
+      {quick.map((q) => (
+        <button
+          key={q.label}
+          type="button"
+          className="choice"
+          aria-pressed={value === q.day}
+          onClick={() => onChange(value === q.day ? '' : q.day)}
+        >
+          {q.label}
+        </button>
+      ))}
+      <label className={`choice choice--date ${custom ? 'is-on' : ''}`}>
+        <Calendar size={15} aria-hidden="true" />
+        <span>{custom ? dueLabel(value) : 'Date'}</span>
+        <input
+          type="date"
+          aria-label="Pick a date"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onClick={(e) => {
+            try { e.currentTarget.showPicker(); }
+            catch { /* The browser opens its own picker. */ }
+          }}
+        />
+      </label>
+    </div>
+  );
+}
 
-export const TodosView: React.FC<TodosViewProps> = ({ spaceId, onOpenNote, onToast }) => {
+export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpenNote, onToast }) => {
   const { state, addTodo, updateTodo, deleteTodo } = useWorkspace();
   const [title, setTitle] = useState('');
-  const [priority, setPriority] = useState<TodoPriority>('medium');
-  const [dueDate, setDueDate] = useState('');
-  const [linkedNoteId, setLinkedNoteId] = useState('');
-  const [filter, setFilter] = useState<FilterTab>('all');
+  const [important, setImportant] = useState(false);
+  const [due, setDue] = useState('');
+  const [everywhere, setEverywhere] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [showDone, setShowDone] = useState(false);
+  const titleBefore = useRef('');
 
-  const spaceNotes = useMemo(
-    () => state.notes.filter((n) => n.spaceId === spaceId),
-    [state.notes, spaceId]
+  // Coming from search, make sure the task isn't hidden in the Done section.
+  const [seen, setSeen] = useState<Spotlight | null>(null);
+  if (spotlight && spotlight !== seen) {
+    setSeen(spotlight);
+    if (state.todos.find((t) => t.id === spotlight.id)?.done) setShowDone(true);
+  }
+  useSpotlight(spotlight);
+
+  const todos = useMemo(
+    () => state.todos.filter((t) => everywhere || t.spaceId === spaceId),
+    [state.todos, spaceId, everywhere]
   );
-
-  const spaceTodos = useMemo(
-    () => state.todos.filter((t) => t.spaceId === spaceId),
-    [state.todos, spaceId]
-  );
-
-  const visibleTodos = useMemo(() => {
-    return spaceTodos.filter((t) => {
-      if (filter === 'open') return !t.done;
-      if (filter === 'done') return t.done;
-      return true;
-    });
-  }, [spaceTodos, filter]);
-
-  const openCount = spaceTodos.filter((t) => !t.done).length;
-  const doneCount = spaceTodos.filter((t) => t.done).length;
+  const groups = groupTodos(todos);
+  const sections = [
+    { id: 'late', label: 'Late', items: groups.late },
+    { id: 'today', label: 'Today', items: groups.today },
+    { id: 'soon', label: 'Coming up', items: groups.soon },
+    { id: 'anytime', label: 'Any time', items: groups.anytime },
+  ].filter((s) => s.items.length);
+  const openCount = todos.length - groups.done.length;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    addTodo(spaceId, title.trim(), priority, linkedNoteId || undefined, dueDate || undefined);
-    if (filter === 'done') setFilter('open');
+    addTodo(spaceId, title.trim(), important ? 'high' : 'medium', undefined, due || undefined);
     setTitle('');
-    setDueDate('');
-    setLinkedNoteId('');
-    onToast('Task added');
+    setDue('');
+    setImportant(false);
+  };
+
+  const toggle = (todo: TodoItem) => {
+    updateTodo({ ...todo, done: !todo.done });
+    if (!todo.done) onToast('Done. Nice work!', () => updateTodo({ ...todo, done: false }));
+  };
+
+  const remove = (todo: TodoItem) => {
+    setEditingId(null);
+    onToast('Task deleted', deleteTodo(todo.id));
+  };
+
+  const clearDone = () => {
+    const undos = groups.done.map((t) => deleteTodo(t.id));
+    onToast(`Deleted ${undos.length} finished ${undos.length === 1 ? 'task' : 'tasks'}`,
+      () => undos.forEach((undo) => undo()));
+  };
+
+  const renderTask = (todo: TodoItem, late = false) => {
+    const note = state.notes.find((n) => n.id === todo.linkedNoteId);
+    const editing = editingId === todo.id;
+    return (
+      <li key={todo.id} id={'item-' + todo.id} className={`todo-row ${todo.done ? 'is-done' : ''}`}>
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={todo.done}
+          className={`todo-check ${todo.done ? 'is-checked' : ''}`}
+          aria-label={todo.title || 'Task'}
+          onClick={() => toggle(todo)}
+        >
+          {todo.done && <Check size={14} strokeWidth={3} />}
+        </button>
+
+        <div className="todo-row__main">
+          <AutoField
+            className="todo-row__title"
+            maxLength={240}
+            aria-label="Task title"
+            value={todo.title}
+            onFocus={() => { titleBefore.current = todo.title; }}
+            onChange={(e) => updateTodo({ ...todo, title: e.target.value.replace(/\n/g, ' ') })}
+            onBlur={() => { if (!todo.title.trim()) updateTodo({ ...todo, title: titleBefore.current }); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                e.currentTarget.blur();
+              }
+            }}
+          />
+          <div className="todo-row__meta">
+            {todo.dueDate && (
+              <button type="button" className={`due-pill ${late ? 'is-late' : ''}`}
+                aria-label={`Due ${dueLabel(todo.dueDate)}. Change`}
+                onClick={() => setEditingId(editing ? null : todo.id)}>
+                <Calendar size={12} />
+                <span>{dueLabel(todo.dueDate)}</span>
+              </button>
+            )}
+            {todo.priority === 'high' && <span className="priority-pill priority-pill--high">Important</span>}
+            {todo.priority === 'low' && <span className="priority-pill priority-pill--low">Can wait</span>}
+            {note && (
+              <button type="button" className="linked-note-pill" onClick={() => onOpenNote(note.id)}>
+                <FileText size={12} />
+                <span>{note.title || 'Untitled note'}</span>
+              </button>
+            )}
+            {everywhere && (
+              <span className="todo-space">{state.spaces.find((s) => s.id === todo.spaceId)?.name}</span>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={`Options for ${todo.title || 'task'}`}
+          title="Date, importance and more"
+          aria-expanded={editing}
+          onClick={() => setEditingId(editing ? null : todo.id)}
+        >
+          <Ellipsis size={18} />
+        </button>
+
+        {editing && (
+          <div className="todo-edit">
+            <DuePicker
+              value={todo.dueDate ?? ''}
+              onChange={(day) => updateTodo({ ...todo, dueDate: day || undefined })}
+            />
+            <div className="choice-row" role="group" aria-label="Importance">
+              {([['high', 'Important'], ['medium', 'Normal'], ['low', 'Can wait']] as [TodoPriority, string][])
+                .map(([id, label]) => (
+                  <button key={id} type="button" className="choice" aria-pressed={todo.priority === id}
+                    onClick={() => updateTodo({ ...todo, priority: id })}>
+                    {label}
+                  </button>
+                ))}
+            </div>
+            <div className="todo-edit__last">
+              <select
+                className="field-select"
+                aria-label="Linked note"
+                value={note?.id ?? ''}
+                onChange={(e) => updateTodo({ ...todo, linkedNoteId: e.target.value || undefined })}
+              >
+                <option value="">No linked note</option>
+                {state.notes.filter((n) => n.spaceId === todo.spaceId || n.id === note?.id).map((n) => (
+                  <option key={n.id} value={n.id}>{n.title || 'Untitled note'}</option>
+                ))}
+              </select>
+              <button type="button" className="btn btn--ghost btn--danger btn--sm" onClick={() => remove(todo)}>
+                <Trash2 size={15} />
+                <span>Delete</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </li>
+    );
   };
 
   return (
-    <section className="todos-layout" aria-label="To-do list">
+    <section className="todos-layout" aria-label="Tasks">
       <div className="todos-container">
         <header className="todos-header">
           <div>
             <h2>Tasks</h2>
-            <p className="muted-hint">Changes here also update your canvas checklist.</p>
+            <p className="muted-hint">
+              {openCount ? `${openCount} to do${groups.late.length ? `, ${groups.late.length} late` : ''}` : 'Nothing left to do'}
+            </p>
           </div>
+          {state.spaces.length > 1 && (
+            <div className="filter-tabs" role="group" aria-label="Which tasks to show">
+              <button type="button" aria-pressed={!everywhere}
+                className={`filter-tab ${everywhere ? '' : 'is-active'}`} onClick={() => setEverywhere(false)}>
+                This space
+              </button>
+              <button type="button" aria-pressed={everywhere}
+                className={`filter-tab ${everywhere ? 'is-active' : ''}`} onClick={() => setEverywhere(true)}>
+                All spaces
+              </button>
+            </div>
+          )}
         </header>
 
         <form className="todo-composer" onSubmit={handleSubmit}>
@@ -68,138 +243,53 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, onOpenNote, onToa
               className="field-input todo-composer__input"
               placeholder="What needs doing?"
               maxLength={240}
-              aria-label="New task title"
+              aria-label="New task"
+              enterKeyHint="done"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
             <button type="submit" className="btn btn--primary" disabled={!title.trim()}>
               <Plus size={16} />
-              <span>Add task</span>
+              <span>Add</span>
             </button>
           </div>
-          <details className="task-details">
-            <summary>Priority, due date &amp; linked note</summary>
-            <div className="todo-composer__meta">
-              <select
-                className="field-select"
-                aria-label="Task priority"
-                value={priority}
-                onChange={(e) => setPriority(e.target.value as TodoPriority)}
-              >
-                <option value="low">Low priority</option>
-                <option value="medium">Medium priority</option>
-                <option value="high">High priority</option>
-              </select>
-              <input
-                type="date"
-                className="field-input"
-                aria-label="Due date"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-              />
-              <select
-                className="field-select"
-                aria-label="Link task to note"
-                value={linkedNoteId}
-                onChange={(e) => setLinkedNoteId(e.target.value)}
-              >
-                <option value="">Link to note (optional)</option>
-                {spaceNotes.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {n.title || 'Untitled note'}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </details>
+          <div className="todo-composer__choices">
+            <DuePicker value={due} onChange={setDue} />
+            <button type="button" className="choice" aria-pressed={important} onClick={() => setImportant(!important)}>
+              <Flag size={15} aria-hidden="true" /> Important
+            </button>
+          </div>
         </form>
 
-        <div className="filter-tabs" role="group" aria-label="Filter tasks">
-          {(['all', 'open', 'done'] as FilterTab[]).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              aria-pressed={filter === tab}
-              className={`filter-tab ${filter === tab ? 'is-active' : ''}`}
-              onClick={() => setFilter(tab)}
-            >
-              {tab === 'all' ? 'All' : tab === 'open' ? 'Open' : 'Done'}
-              <span className="filter-count">{tab === 'all' ? spaceTodos.length : tab === 'open' ? openCount : doneCount}</span>
-            </button>
-          ))}
-        </div>
-
-        {visibleTodos.length === 0 ? (
+        {openCount === 0 && (
           <div className="empty-panel">
-            <h3>{filter === 'done' ? 'No completed tasks' : filter === 'open' ? 'No open tasks' : 'No tasks yet'}</h3>
-            <p>{filter === 'done' ? 'Checked tasks appear here.' : 'Add your next task above.'}</p>
+            <h3>{groups.done.length ? 'All done' : 'No tasks yet'}</h3>
+            <p>{groups.done.length ? 'Enjoy it, or add what’s next above.' : 'Type what you need to do above and press Add.'}</p>
           </div>
-        ) : (
-          <ul className="todo-list">
-            {visibleTodos.map((todo) => {
-              const linkedNote = todo.linkedNoteId
-                ? state.notes.find((n) => n.id === todo.linkedNoteId)
-                : undefined;
+        )}
 
-              return (
-                <li key={todo.id} className={`todo-row ${todo.done ? 'is-done' : ''}`}>
-                  <button
-                    type="button"
-                    className={`todo-check ${todo.done ? 'is-checked' : ''}`}
-                    aria-label={todo.done ? 'Mark task incomplete' : 'Mark task complete'}
-                    onClick={() => updateTodo({ ...todo, done: !todo.done })}
-                  >
-                    {todo.done && <Check size={14} strokeWidth={3} />}
-                  </button>
+        {sections.map((section) => (
+          <div key={section.id} className="todo-section">
+            <h3 className={section.id === 'late' ? 'is-late' : ''}>
+              {section.label} <span className="filter-count">{section.items.length}</span>
+            </h3>
+            <ul className="todo-list">{section.items.map((t) => renderTask(t, section.id === 'late'))}</ul>
+          </div>
+        ))}
 
-                  <div className="todo-row__main">
-                    <input
-                      type="text"
-                      className="todo-row__title"
-                      maxLength={240}
-                      aria-label="Task title"
-                      value={todo.title}
-                      onChange={(e) => updateTodo({ ...todo, title: e.target.value })}
-                    />
-                    <div className="todo-row__meta">
-                      <span className={`priority-pill priority-pill--${todo.priority}`}>
-                        {todo.priority}
-                      </span>
-                      {todo.dueDate && (
-                        <span className="due-pill">
-                          <Calendar size={12} />
-                          <span>{todo.dueDate}</span>
-                        </span>
-                      )}
-                      {linkedNote && (
-                        <button
-                          type="button"
-                          className="linked-note-pill"
-                          onClick={() => onOpenNote(linkedNote.id)}
-                        >
-                          <FileText size={12} />
-                          <span>{linkedNote.title || 'Untitled note'}</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--danger"
-                    aria-label="Delete task"
-                    onClick={() => {
-                      if (!window.confirm('Delete this task from the list and canvas?')) return;
-                      deleteTodo(todo.id);
-                      onToast('Task removed');
-                    }}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+        {groups.done.length > 0 && (
+          <div className="todo-section">
+            <div className="todo-done-head">
+              <button type="button" className="checked-heading" aria-expanded={showDone}
+                onClick={() => setShowDone(!showDone)}>
+                <ChevronDown size={18} /> Done <span className="filter-count">{groups.done.length}</span>
+              </button>
+              {showDone && (
+                <button type="button" className="btn btn--ghost btn--sm" onClick={clearDone}>Delete all done</button>
+              )}
+            </div>
+            {showDone && <ul className="todo-list">{groups.done.map((t) => renderTask(t))}</ul>}
+          </div>
         )}
       </div>
     </section>

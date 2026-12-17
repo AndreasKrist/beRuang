@@ -1,7 +1,8 @@
 import { mutation, query } from './_generated/server';
-import { v } from 'convex/values';
+import { ConvexError, v } from 'convex/values';
 import { requireSessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
+import { starterContent } from './starterContent';
 
 const MAX_SPACES_PER_USER = 20;
 const MAX_NOTES_PER_USER = 300;
@@ -64,7 +65,7 @@ const vEntityKind = v.union(
 );
 
 function assertId(val: string, field: string) {
-  if (!val || val.length > 64) throw new Error(`Invalid ${field}.`);
+  if (!val || val.length > 64) throw new ConvexError(`Invalid ${field}.`);
 }
 
 function clampStr(val: string, maxLen: number): string {
@@ -81,16 +82,16 @@ function sanitizeTags(tags: string[]): string[] {
 function sanitizeHttpUrl(raw?: string): string | undefined {
   if (!raw || !raw.trim()) return undefined;
   const trimmed = raw.trim();
-  if (trimmed.length > 2048) throw new Error('URL is too long.');
+  if (trimmed.length > 2048) throw new ConvexError('That link is too long to save.');
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
       return parsed.toString();
     }
   } catch {
-    throw new Error('Only valid http:// or https:// URLs are allowed.');
+    throw new ConvexError('That link doesn’t look right. Check the address and try again.');
   }
-  throw new Error('Only http:// or https:// URLs are allowed.');
+  throw new ConvexError('Links must start with https:// or http://.');
 }
 
 function sanitizeImageUrl(raw?: string): string | undefined {
@@ -101,7 +102,7 @@ function sanitizeImageUrl(raw?: string): string | undefined {
 }
 
 function assertFinite(n: number, min: number, max: number, label: string): number {
-  if (!Number.isFinite(n)) throw new Error(`Invalid ${label}.`);
+  if (!Number.isFinite(n)) throw new ConvexError(`Invalid ${label}.`);
   return Math.min(max, Math.max(min, n));
 }
 
@@ -255,207 +256,22 @@ export const seedIfEmpty = mutation({
 
     const now = Date.now();
 
-    const starterSpaces = [
-      { id: 'space-design', name: 'Design & visuals', accent: 'vermilion', motif: 'arch', createdAt: now - 4000 },
-      { id: 'space-styling', name: 'Styling & mood', accent: 'orchid', motif: 'circle', createdAt: now - 3000 },
-      { id: 'space-work', name: 'Work & projects', accent: 'cobalt', motif: 'blocks', createdAt: now - 2000 },
-      { id: 'space-daily', name: 'Daily notes', accent: 'marigold', motif: 'wave', createdAt: now - 1000 },
-    ];
-    for (const s of starterSpaces) {
-      await ctx.db.insert('spaces', { ownerId: userId, clientId: s.id, name: s.name, accent: s.accent, motif: s.motif, createdAt: s.createdAt });
+    const starter = starterContent(now);
+    for (const { id, ...space } of starter.spaces) {
+      await ctx.db.insert('spaces', { ownerId: userId, clientId: id, ...space });
     }
-
-    await ctx.db.insert('notes', {
-      ownerId: userId,
-      clientId: 'note-direction',
-      spaceId: 'space-design',
-      title: 'Visual direction — bold & tactile',
-      body: 'Core creative pillars for this season:\n\n[x] Warm paper grounds paired with cobalt, vermilion, and marigold\n[ ] Oversized geometric silhouettes and crisp ink hairlines\n[ ] Keep layouts spacious so photographs and color studies breathe',
-      tags: ['palette', 'direction', 'studio'],
-      pinned: true,
-      updatedAt: now - 50000,
-    });
-    await ctx.db.insert('notes', {
-      ownerId: userId,
-      clientId: 'note-outfit',
-      spaceId: 'space-styling',
-      title: 'Weekend capsule & layering notes',
-      body: 'Look ideas to test:\n\n[ ] Boxy ecru jacket over cobalt knit + wide pleated trouser\n[ ] Monochrome charcoal base with one bright tangerine tote\n[x] Silver chunky rings + structured canvas sneakers',
-      tags: ['styling', 'capsule'],
-      pinned: false,
-      updatedAt: now - 40000,
-    });
-
-    await ctx.db.insert('todos', {
-      ownerId: userId,
-      clientId: 'todo-1',
-      spaceId: 'space-design',
-      title: 'Collect 5 typography poster references onto the board',
-      done: false,
-      priority: 'high',
-      linkedNoteId: 'note-direction',
-      createdAt: now - 25000,
-    });
-    await ctx.db.insert('todos', {
-      ownerId: userId,
-      clientId: 'todo-2',
-      spaceId: 'space-design',
-      title: 'Test cobalt + vermilion contrast on ink buttons',
-      done: true,
-      priority: 'medium',
-      linkedNoteId: 'note-direction',
-      createdAt: now - 24000,
-    });
-
-    const starterItems = [
-      {
-        clientId: 'ci-welcome',
-        spaceId: 'space-design',
-        kind: 'sticky',
-        x: 40,
-        y: 52,
-        width: 280,
-        height: 192,
-        zIndex: 1,
-        tone: 'marigold',
-        title: 'Studio playground',
-        content: 'Drag cards anywhere, switch to the Pen tool to sketch, or click the link icon to connect ideas.',
-        updatedAt: now - 15000,
-      },
-      {
-        clientId: 'ci-palette',
-        spaceId: 'space-design',
-        kind: 'swatch',
-        x: 460,
-        y: 48,
-        width: 344,
-        height: 196,
-        zIndex: 2,
-        tone: 'paper',
-        title: 'Signature bright palette',
-        content: 'Click any swatch to copy its hex code',
-        swatches: ['#2653F5', '#FF5626', '#FFC928', '#14B87A', '#EC3D96'],
-        tags: ['palette', 'color'],
-        sourceLabel: 'beRuang studio system',
-        updatedAt: now - 14000,
-      },
-      {
-        clientId: 'ci-noteref',
-        spaceId: 'space-design',
-        kind: 'note_ref',
-        x: 56,
-        y: 332,
-        width: 320,
-        height: 192,
-        zIndex: 3,
-        tone: 'cobalt',
-        title: 'Visual direction — bold & tactile',
-        content: 'Connected full note — double-click to edit',
-        refNoteId: 'note-direction',
-        updatedAt: now - 13000,
-      },
-      {
-        clientId: 'ci-todos',
-        spaceId: 'space-design',
-        kind: 'todo_list',
-        x: 488,
-        y: 332,
-        width: 316,
-        height: 204,
-        zIndex: 4,
-        tone: 'mint',
-        title: 'Live space checklist',
-        content: 'Synced directly with your Tasks view',
-        updatedAt: now - 12000,
-      },
-      {
-        clientId: 'ci-poster-1',
-        spaceId: 'space-design',
-        kind: 'image',
-        x: 860,
-        y: 56,
-        width: 260,
-        height: 330,
-        zIndex: 5,
-        tone: 'paper',
-        title: 'Bauhaus arch composition',
-        content: 'Cobalt, marigold, and vermilion balance study',
-        imageUrl: '/posters/bauhaus-arch.svg',
-        tags: ['poster', 'geometry', 'bright'],
-        sourceLabel: 'Studio archive',
-        updatedAt: now - 11500,
-      },
-      {
-        clientId: 'ci-poster-2',
-        spaceId: 'space-design',
-        kind: 'image',
-        x: 860,
-        y: 420,
-        width: 280,
-        height: 260,
-        zIndex: 6,
-        tone: 'paper',
-        title: 'Modular color blocks',
-        content: 'Orchid and mint contrast with deep ink border',
-        imageUrl: '/posters/color-blocks.svg',
-        tags: ['color', 'layout'],
-        sourceLabel: 'Studio archive',
-        updatedAt: now - 11200,
-      },
-    ];
-    for (const item of starterItems) {
-      await ctx.db.insert('canvasItems', { ownerId: userId, ...item });
+    for (const { id, ...note } of starter.notes) {
+      await ctx.db.insert('notes', { ownerId: userId, clientId: id, ...note });
     }
-
-    await ctx.db.insert('commonplace', {
-      ownerId: userId,
-      clientId: 'cp-1',
-      spaceId: 'space-design',
-      kind: 'quote',
-      content: 'Good design is as little design as possible — less, but better, because it concentrates on the essential aspects.',
-      reflection: 'Keep the structure calm and let bold accents carry meaning.',
-      sourceTitle: 'Ten Principles for Good Design',
-      sourceAuthor: 'Dieter Rams',
-      sourceMeta: 'Essay · Principle 10',
-      tags: ['design', 'clarity'],
-      tone: 'marigold',
-      linkedNoteId: 'note-direction',
-      createdAt: now - 60000,
-    });
-
-    await ctx.db.insert('connections', {
-      ownerId: userId,
-      clientId: 'conn-1',
-      spaceId: 'space-design',
-      fromId: 'ci-welcome',
-      fromType: 'canvas_item',
-      toId: 'ci-palette',
-      toType: 'canvas_item',
-      label: 'color study',
-      createdAt: now - 9000,
-    });
-    await ctx.db.insert('connections', {
-      ownerId: userId,
-      clientId: 'conn-2',
-      spaceId: 'space-design',
-      fromId: 'ci-palette',
-      fromType: 'canvas_item',
-      toId: 'ci-noteref',
-      toType: 'canvas_item',
-      label: 'feeds brief',
-      createdAt: now - 8500,
-    });
-    await ctx.db.insert('connections', {
-      ownerId: userId,
-      clientId: 'conn-3',
-      spaceId: 'space-design',
-      fromId: 'ci-noteref',
-      fromType: 'canvas_item',
-      toId: 'ci-todos',
-      toType: 'canvas_item',
-      label: 'next actions',
-      createdAt: now - 8000,
-    });
+    for (const { id, ...todo } of starter.todos) {
+      await ctx.db.insert('todos', { ownerId: userId, clientId: id, ...todo });
+    }
+    for (const { id, storageId: _none, ...card } of starter.canvasItems) {
+      await ctx.db.insert('canvasItems', { ownerId: userId, clientId: id, ...card });
+    }
+    for (const { id, ...entry } of starter.commonplace) {
+      await ctx.db.insert('commonplace', { ownerId: userId, clientId: id, ...entry });
+    }
 
     return { seeded: true };
   },
@@ -494,7 +310,7 @@ export const upsertSpace = mutation({
         .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
         .collect();
       if (current.length >= MAX_SPACES_PER_USER) {
-        throw new Error(`Maximum of ${MAX_SPACES_PER_USER} spaces reached.`);
+        throw new ConvexError(`You’ve reached the limit of ${MAX_SPACES_PER_USER} spaces. Delete some to make room.`);
       }
       await ctx.db.insert('spaces', {
         ownerId: userId,
@@ -572,7 +388,7 @@ export const upsertNote = mutation({
       .query('spaces')
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
       .first();
-    if (!ownedSpace) throw new Error('Space not found.');
+    if (!ownedSpace) throw new ConvexError('Space not found.');
 
     const existing = await ctx.db
       .query('notes')
@@ -596,7 +412,7 @@ export const upsertNote = mutation({
         .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
         .collect();
       if (current.length >= MAX_NOTES_PER_USER) {
-        throw new Error(`Maximum of ${MAX_NOTES_PER_USER} notes reached.`);
+        throw new ConvexError(`You’ve reached the limit of ${MAX_NOTES_PER_USER} notes. Delete some to make room.`);
       }
       await ctx.db.insert('notes', { ownerId: userId, clientId: args.id, ...payload });
     }
@@ -645,7 +461,7 @@ export const upsertTodo = mutation({
       .query('spaces')
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
       .first();
-    if (!ownedSpace) throw new Error('Space not found.');
+    if (!ownedSpace) throw new ConvexError('Space not found.');
 
     const existing = await ctx.db
       .query('todos')
@@ -669,7 +485,7 @@ export const upsertTodo = mutation({
         .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
         .collect();
       if (current.length >= MAX_TODOS_PER_USER) {
-        throw new Error(`Maximum of ${MAX_TODOS_PER_USER} tasks reached.`);
+        throw new ConvexError(`You’ve reached the limit of ${MAX_TODOS_PER_USER} tasks. Delete some to make room.`);
       }
       await ctx.db.insert('todos', {
         ownerId: userId,
@@ -734,7 +550,7 @@ export const upsertCanvasItem = mutation({
       .query('spaces')
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
       .first();
-    if (!ownedSpace) throw new Error('Space not found.');
+    if (!ownedSpace) throw new ConvexError('Space not found.');
 
     // Strict storageId ownership + file size & MIME validation (blocks IDOR & storage DoS!)
     let validatedStorageId = args.storageId;
@@ -746,7 +562,7 @@ export const upsertCanvasItem = mutation({
 
       if (existingFile) {
         if (existingFile.ownerId !== userId) {
-          throw new Error('FORBIDDEN: File belongs to another account.');
+          throw new ConvexError('That photo belongs to another account.');
         }
       } else {
         // Also ensure no other user's canvasItem already references this storageId
@@ -755,17 +571,17 @@ export const upsertCanvasItem = mutation({
           .withIndex('by_storageId', (q) => q.eq('storageId', validatedStorageId!))
           .first();
         if (otherRef && otherRef.ownerId !== userId) {
-          throw new Error('FORBIDDEN: File belongs to another account.');
+          throw new ConvexError('That photo belongs to another account.');
         }
 
         const meta = await ctx.db.system.get(validatedStorageId);
         if (!meta) {
-          throw new Error('Uploaded file not found.');
+          throw new ConvexError('Uploaded file not found.');
         }
         const mime = meta.contentType ?? '';
         if (!ALLOWED_IMAGE_MIME.has(mime) || meta.size > MAX_SINGLE_FILE_BYTES) {
           await ctx.storage.delete(validatedStorageId);
-          throw new Error('Only WebP, PNG, JPG, or GIF images up to 600 KB are allowed.');
+          throw new ConvexError('Only WebP, PNG, JPG, or GIF images up to 600 KB are allowed.');
         }
 
         const userFiles = await ctx.db
@@ -775,7 +591,7 @@ export const upsertCanvasItem = mutation({
         const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
         if (userFiles.length >= MAX_FILES_PER_USER || totalBytes + meta.size > MAX_BYTES_PER_USER) {
           await ctx.storage.delete(validatedStorageId);
-          throw new Error('Image storage quota reached for your account (15 MB / 40 photos).');
+          throw new ConvexError('Your photo space is full (40 photos or 15 MB). Delete a few photos to add more.');
         }
 
         await ctx.db.insert('userFiles', {
@@ -831,7 +647,7 @@ export const upsertCanvasItem = mutation({
         .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
         .collect();
       if (current.length >= MAX_CANVAS_ITEMS_PER_USER) {
-        throw new Error(`Maximum of ${MAX_CANVAS_ITEMS_PER_USER} board cards reached.`);
+        throw new ConvexError(`You’ve reached the limit of ${MAX_CANVAS_ITEMS_PER_USER} cards. Delete some to make room.`);
       }
       await ctx.db.insert('canvasItems', {
         clientId: args.id,
@@ -891,17 +707,17 @@ export const addDrawing = mutation({
     assertId(args.id, 'drawing id');
     assertId(args.spaceId, 'space id');
 
-    if (!HEX_COLOR_RE.test(args.color)) throw new Error('Invalid ink color.');
-    if (args.pointsJson.length > 30_000) throw new Error('Stroke is too long.');
+    if (!HEX_COLOR_RE.test(args.color)) throw new ConvexError('Invalid ink color.');
+    if (args.pointsJson.length > 30_000) throw new ConvexError('Stroke is too long.');
 
     let parsed: unknown;
     try {
       parsed = JSON.parse(args.pointsJson);
     } catch {
-      throw new Error('Malformed stroke points.');
+      throw new ConvexError('Malformed stroke points.');
     }
     if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 2000) {
-      throw new Error('Invalid stroke point count.');
+      throw new ConvexError('Invalid stroke point count.');
     }
     const cleanPoints: [number, number][] = [];
     for (const pt of parsed) {
@@ -911,7 +727,7 @@ export const addDrawing = mutation({
         !Number.isFinite(pt[0]) ||
         !Number.isFinite(pt[1])
       ) {
-        throw new Error('Invalid stroke coordinate.');
+        throw new ConvexError('Invalid stroke coordinate.');
       }
       cleanPoints.push([
         Math.round(assertFinite(pt[0], -20_000, 20_000, 'px') * 10) / 10,
@@ -923,7 +739,7 @@ export const addDrawing = mutation({
       .query('spaces')
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
       .first();
-    if (!ownedSpace) throw new Error('Space not found.');
+    if (!ownedSpace) throw new ConvexError('Space not found.');
 
     const dup = await ctx.db
       .query('drawings')
@@ -936,7 +752,7 @@ export const addDrawing = mutation({
       .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
       .collect();
     if (current.length >= MAX_DRAWINGS_PER_USER) {
-      throw new Error(`Maximum of ${MAX_DRAWINGS_PER_USER} strokes reached.`);
+      throw new ConvexError(`You’ve reached the limit of ${MAX_DRAWINGS_PER_USER} strokes. Delete some to make room.`);
     }
 
     await ctx.db.insert('drawings', {
@@ -1007,7 +823,7 @@ export const upsertCommonplace = mutation({
       .query('spaces')
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
       .first();
-    if (!ownedSpace) throw new Error('Space not found.');
+    if (!ownedSpace) throw new ConvexError('Space not found.');
 
     const existing = await ctx.db
       .query('commonplace')
@@ -1037,7 +853,7 @@ export const upsertCommonplace = mutation({
         .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
         .collect();
       if (current.length >= MAX_COMMONPLACE_PER_USER) {
-        throw new Error(`Maximum of ${MAX_COMMONPLACE_PER_USER} commonplace entries reached.`);
+        throw new ConvexError(`You’ve reached the limit of ${MAX_COMMONPLACE_PER_USER} quotes. Delete some to make room.`);
       }
       await ctx.db.insert('commonplace', {
         clientId: args.id,
@@ -1098,7 +914,7 @@ export const createConnection = mutation({
       .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
       .collect();
     if (current.length >= MAX_CONNECTIONS_PER_USER) {
-      throw new Error(`Maximum of ${MAX_CONNECTIONS_PER_USER} connections reached.`);
+      throw new ConvexError(`You’ve reached the limit of ${MAX_CONNECTIONS_PER_USER} connections. Delete some to make room.`);
     }
 
     await ctx.db.insert('connections', {
@@ -1140,7 +956,7 @@ export const generateUploadUrl = mutation({
       `upload:${userId}`,
       20,
       60 * 60 * 1000,
-      'Upload limit reached for this hour. Please wait a bit before uploading more photos.'
+      'You’ve added a lot of photos this hour.'
     );
 
     const userFiles = await ctx.db
@@ -1149,7 +965,7 @@ export const generateUploadUrl = mutation({
       .collect();
     const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
     if (userFiles.length >= MAX_FILES_PER_USER || totalBytes >= MAX_BYTES_PER_USER) {
-      throw new Error('Photo quota reached (40 photos / 15 MB per account). Delete older photos or paste image URLs.');
+      throw new ConvexError('Your photo space is full (40 photos or 15 MB). Delete a few photos, or paste an image link instead.');
     }
 
     return await ctx.storage.generateUploadUrl();

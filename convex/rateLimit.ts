@@ -1,4 +1,8 @@
+import { ConvexError } from 'convex/values';
 import type { MutationCtx } from './_generated/server';
+
+export const waitText = (seconds: number) =>
+  seconds <= 90 ? `${seconds} seconds` : `${Math.ceil(seconds / 60)} minutes`;
 
 /**
  * Fixed-window server-side rate limiter backed by Convex `rateLimits` table.
@@ -9,7 +13,7 @@ export async function enforceRateLimit(
   key: string,
   maxRequests: number,
   windowMs: number,
-  friendlyMessage = 'Too many requests. Please slow down and try again in a moment.'
+  friendlyMessage = 'Too many changes at once.'
 ): Promise<void> {
   const now = Date.now();
   const existing = await ctx.db
@@ -35,7 +39,7 @@ export async function enforceRateLimit(
 
   if (existing.count >= maxRequests) {
     const waitSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
-    throw new Error(`${friendlyMessage} (${waitSec}s)`);
+    throw new ConvexError(`${friendlyMessage} Try again in ${waitText(waitSec)}.`);
   }
 
   await ctx.db.patch(existing._id, {

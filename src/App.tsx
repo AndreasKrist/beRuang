@@ -6,13 +6,20 @@ import {
   Download,
   HardDrive,
   LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
   Plus,
-  Trash2,
+  Search,
   Upload,
   WifiOff,
   X,
 } from 'lucide-react';
 import { StudioGuide, StudioTip, views } from './components/StudioGuide';
+import { FindDialog } from './components/FindDialog';
+import type { SaveKind } from './components/FindDialog';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import { SpaceForm } from './components/SpaceForm';
 import { ViewIcon } from './components/ViewIcon';
 import { BrandMark } from './components/BrandMark';
 import { SpaceMotifIcon } from './components/SpaceMotifIcon';
@@ -24,18 +31,32 @@ import { CommonplaceView } from './components/CommonplaceView';
 import { ConnectionsView } from './components/ConnectionsView';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { useWorkspace } from './store/WorkspaceContext';
-import type { AccentColor, SpaceMotif, ViewMode } from './types/workspace';
-
-const ACCENTS: AccentColor[] = ['cobalt', 'vermilion', 'marigold', 'mint', 'orchid'];
-const MOTIFS: SpaceMotif[] = ['arch', 'circle', 'blocks', 'wave'];
+import type { EntityKind, Space, ShowToast, ViewMode } from './types/workspace';
+import { freeSpot } from './utils/canvasGeometry';
+import { friendlyError } from './utils/friendlyError';
+import { readUrl } from './utils/safeUrl';
+import type { Spotlight } from './utils/useSpotlight';
+import { useStoredFlag } from './utils/useStoredFlag';
 
 const VALID_VIEWS: ViewMode[] = views.map((t) => t.id);
 
-function readInitialUrlState(): { spaceId: string | null; view: ViewMode } {
-  const params = new URLSearchParams(window.location.search);
-  const v = params.get('view') as ViewMode | null;
-  const view: ViewMode = v && VALID_VIEWS.includes(v) ? v : 'canvas';
-  return { spaceId: params.get('space'), view };
+const PLACE_KEY = 'beruang:last-place';
+
+interface Place { spaceId: string | null; view: ViewMode; noteId: string | null }
+
+/** Where to open: the address bar first, then wherever this person was last. */
+function readPlace(): Place {
+  let params = new URLSearchParams(window.location.search);
+  if (!params.has('space') && !params.has('view')) {
+    try { params = new URLSearchParams(localStorage.getItem(PLACE_KEY) ?? ''); }
+    catch { /* Private browsing can disable storage. */ }
+  }
+  const view = params.get('view') as ViewMode | null;
+  return {
+    spaceId: params.get('space'),
+    view: view && VALID_VIEWS.includes(view) ? view : 'canvas',
+    noteId: params.get('note'),
+  };
 }
 
 export const App: React.FC = () => {
@@ -47,29 +68,35 @@ export const App: React.FC = () => {
     clearError,
     auth,
     addSpace,
+    updateSpace,
     deleteSpace,
+    addNote,
+    addTodo,
+    addCanvasItem,
+    addCommonplace,
     exportBackup,
     importBackup,
   } = useWorkspace();
 
-  const initial = useMemo(readInitialUrlState, []);
-  const [activeSpaceId, setActiveSpaceId] = useState<string>(initial.spaceId ?? 'space-design');
+  const initial = useMemo(readPlace, []);
+  const [activeSpaceId, setActiveSpaceId] = useState<string>(initial.spaceId ?? '');
   const [viewMode, setViewMode] = useState<ViewMode>(initial.view);
   const [canvasTarget, setCanvasTarget] = useState<string | null>(null);
-  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [jump, setJump] = useState(0);
+  const [spotlight, setSpotlight] = useState<Spotlight | null>(null);
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(initial.noteId);
+  const [findOpen, setFindOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
-  const [confirmDeleteSpaceId, setConfirmDeleteSpaceId] = useState<string | null>(null);
-
+  const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null);
   const [creatingSpace, setCreatingSpace] = useState(false);
-  const [newSpaceName, setNewSpaceName] = useState('');
-  const [newSpaceAccent, setNewSpaceAccent] = useState<AccentColor>('cobalt');
-  const [newSpaceMotif, setNewSpaceMotif] = useState<SpaceMotif>('arch');
+  const [restoring, setRestoring] = useState(false);
+  const [backupFile, setBackupFile] = useState<File | null>(null);
 
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; action?: () => void; label: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -77,6 +104,16 @@ export const App: React.FC = () => {
   const closeRef = useRef<HTMLButtonElement>(null);
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 960px)').matches);
   const drawerOpen = compact && sidebarOpen;
+  // On wide screens the sidebar can shrink to a strip of icons.
+  const [collapsed, setCollapsed] = useStoredFlag('beruang:sidebar-collapsed');
+  const rail = collapsed && !compact;
+  const toggleSidebar = () => {
+    setCreatingSpace(false);
+    setEditingSpaceId(null);
+    setCollapsed(!collapsed);
+  };
+  const toggleSidebarRef = useRef(toggleSidebar);
+  toggleSidebarRef.current = toggleSidebar;
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 960px)');
@@ -93,7 +130,7 @@ export const App: React.FC = () => {
     if (drawerOpen) closeRef.current?.focus();
     else if (wasOpen.current) {
       menuRef.current?.focus();
-      setConfirmDeleteSpaceId(null);
+      setEditingSpaceId(null);
     }
     wasOpen.current = drawerOpen;
   }, [drawerOpen]);
@@ -108,19 +145,49 @@ export const App: React.FC = () => {
     }
   }, [activeSpace, activeSpaceId, isLoading]);
 
+  // Each place gets its own history entry, so Back returns to the previous
+  // view or note instead of leaving the app.
+  const placed = useRef(false);
   useEffect(() => {
     if (isLoading || !activeSpace || !auth.authenticated) return;
     const params = new URLSearchParams(window.location.search);
+    const current = params.toString();
+    const known = state.spaces.some((s) => s.id === params.get('space'));
     params.set('space', activeSpace.id);
     params.set('view', viewMode);
-    const nextUrl = `${window.location.pathname}?${params.toString()}`;
-    window.history.replaceState(null, '', nextUrl);
-  }, [activeSpace, viewMode, auth.authenticated, isLoading]);
+    if (viewMode === 'notes' && selectedNoteId) params.set('note', selectedNoteId);
+    else params.delete('note');
+    const next = params.toString();
+    try { localStorage.setItem(PLACE_KEY, next); }
+    catch { /* Private browsing can disable storage. */ }
+    if (next !== current) {
+      const url = `${window.location.pathname}?${next}`;
+      if (placed.current && known) window.history.pushState(null, '', url);
+      else window.history.replaceState(null, '', url);
+    }
+    placed.current = true;
+  }, [activeSpace, state.spaces, viewMode, selectedNoteId, auth.authenticated, isLoading]);
 
-  const showToast = (message: string) => {
-    setToast(message);
+  useEffect(() => {
+    const onBack = () => {
+      const place = readPlace();
+      if (place.spaceId) setActiveSpaceId(place.spaceId);
+      setViewMode(place.view);
+      setSelectedNoteId(place.noteId);
+      setCanvasTarget(null);
+      setSpotlight(null);
+      setSidebarOpen(false);
+      setFindOpen(false);
+      setGuideOpen(false);
+    };
+    window.addEventListener('popstate', onBack);
+    return () => window.removeEventListener('popstate', onBack);
+  }, []);
+
+  const showToast: ShowToast = (message, action, label = 'Undo') => {
+    setToast({ message, action, label });
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), action ? 6000 : Math.max(3200, message.length * 70));
   };
 
   // Track browser online/offline state
@@ -145,12 +212,19 @@ export const App: React.FC = () => {
     clearError();
   }, [lastError, clearError]);
 
-  // Escape key closes mobile drawer or pending delete confirmation
+  // Escape closes the menu. Ctrl+K (or Cmd+K) opens Find from
+  // anywhere, and Ctrl+\ folds the sidebar.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSidebarOpen(false);
-        setConfirmDeleteSpaceId(null);
+        setEditingSpaceId(null);
+      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (!document.querySelector('dialog[open]')) setFindOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '\\' && window.matchMedia('(min-width: 961px)').matches) {
+        e.preventDefault();
+        toggleSidebarRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -162,7 +236,7 @@ export const App: React.FC = () => {
       <div className="vault-screen">
         <div className="vault-checking">
           <BrandMark />
-          <p className="muted-hint">Opening your studio…</p>
+          <p className="muted-hint">Opening your space…</p>
         </div>
       </div>
     );
@@ -178,16 +252,24 @@ export const App: React.FC = () => {
     );
   }
 
-  const handleCreateSpace = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newSpaceName.trim()) return;
+  const handleCreateSpace = (look: Pick<Space, 'name' | 'accent' | 'motif'>) => {
     setCanvasTarget(null);
-    const created = addSpace(newSpaceName.trim(), newSpaceAccent, newSpaceMotif);
+    const created = addSpace(look.name, look.accent, look.motif);
     setActiveSpaceId(created.id);
-    setNewSpaceName('');
+    setSelectedNoteId(null);
     setCreatingSpace(false);
     setSidebarOpen(false);
-    showToast(`Created space "${created.name}"`);
+    showToast(`“${created.name}” is ready`);
+  };
+
+  const handleDeleteSpace = (space: Space) => {
+    const undo = deleteSpace(space.id);
+    const wasCurrent = activeSpace?.id === space.id;
+    setEditingSpaceId(null);
+    showToast(`Deleted “${space.name}” and everything in it`, () => {
+      undo();
+      if (wasCurrent) setActiveSpaceId(space.id);
+    });
   };
 
   const chooseView = (id: ViewMode) => {
@@ -196,29 +278,72 @@ export const App: React.FC = () => {
     setViewMode(id);
   };
 
-  const handleShowCard = (cardId: string) => {
-    setCanvasTarget(cardId);
-    setViewMode('canvas');
+  const openItem = (kind: EntityKind, id: string, spaceId?: string) => {
+    const lists = { note: state.notes, todo: state.todos, commonplace: state.commonplace, canvas_item: state.canvasItems };
+    const home = spaceId ?? lists[kind].find((item) => item.id === id)?.spaceId;
+    if (!home) return;
+    setActiveSpaceId(home);
+    setFindOpen(false);
+    setSidebarOpen(false);
+    setCanvasTarget(kind === 'canvas_item' ? id : null);
+    if (kind === 'note') {
+      setSelectedNoteId(id);
+      setViewMode('notes');
+    } else if (kind === 'canvas_item') {
+      setJump((n) => n + 1);
+      setViewMode('canvas');
+    } else {
+      setSpotlight({ id, at: Date.now() });
+      setViewMode(kind === 'todo' ? 'todos' : 'commonplace');
+    }
+  };
+  const handleShowCard = (cardId: string) => openItem('canvas_item', cardId, activeSpace?.id);
+  const handleOpenNote = (noteId: string) => openItem('note', noteId);
+
+  const handleQuickSave = (kind: SaveKind, text: string) => {
+    if (!activeSpace) return;
+    const spaceId = activeSpace.id;
+    const place = (width: number, height: number) => ({
+      ...freeSpot(state.canvasItems.filter((c) => c.spaceId === spaceId), width, height), width, height,
+    });
+    let saved: [EntityKind, string, string];
+    if (kind === 'todo') {
+      saved = ['todo', addTodo(spaceId, text.slice(0, 240), 'medium').id, 'Task added'];
+    } else if (kind === 'note') {
+      const note = text.length <= 80 ? addNote(spaceId, text) : addNote(spaceId, '', text);
+      saved = ['note', note.id, 'Note added'];
+    } else if (kind === 'quote') {
+      const quote = addCommonplace({
+        spaceId, kind: 'quote', content: text, sourceTitle: '', tags: [], tone: 'marigold',
+      });
+      saved = ['commonplace', quote.id, 'Quote saved'];
+    } else if (kind === 'link') {
+      const url = readUrl(text) ?? text;
+      const card = addCanvasItem({
+        spaceId, kind: 'link', ...place(268, 156), tone: 'orchid',
+        title: new URL(url).hostname.replace(/^www\./, ''), content: url, linkUrl: url, tags: [],
+      });
+      saved = ['canvas_item', card.id, 'Link saved to your canvas'];
+    } else {
+      const card = addCanvasItem({
+        spaceId, kind: 'sticky', ...place(260, 185), tone: 'marigold', title: '', content: text,
+      });
+      saved = ['canvas_item', card.id, 'Sticky added to your canvas'];
+    }
+    setFindOpen(false);
+    showToast(saved[2], () => openItem(saved[0], saved[1], spaceId), 'Open');
   };
 
-  const handleOpenNote = (noteId: string) => {
-    const note = state.notes.find((n) => n.id === noteId);
-    if (!note) return;
-    setActiveSpaceId(note.spaceId);
-    setSelectedNoteId(noteId);
-    setViewMode('notes');
-  };
-
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleRestore = async (file: File) => {
+    setBackupFile(null);
+    setRestoring(true);
     try {
       await importBackup(file);
-      showToast('Workspace backup restored');
-    } catch {
-      showToast('Invalid backup file');
+      showToast('Backup restored');
+    } catch (err) {
+      showToast(friendlyError(err, 'The backup didn’t finish restoring. Please try again.'));
     } finally {
-      e.target.value = '';
+      setRestoring(false);
     }
   };
 
@@ -226,8 +351,8 @@ export const App: React.FC = () => {
     <button
       type="button"
       className="icon-btn guide-trigger"
-      title="Studio guide"
-      aria-label="Open studio guide"
+      title="How it works"
+      aria-label="How it works"
       aria-haspopup="dialog"
       onClick={() => setGuideOpen(true)}
     >
@@ -236,7 +361,28 @@ export const App: React.FC = () => {
   );
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${rail ? 'is-rail' : ''}`}>
+      {findOpen && activeSpace && (
+        <FindDialog
+          state={state}
+          spaceName={activeSpace.name}
+          onOpen={(item) => openItem(item.kind, item.id, item.spaceId)}
+          onSave={handleQuickSave}
+          onClose={() => setFindOpen(false)}
+        />
+      )}
+      {backupFile && (
+        <ConfirmDialog
+          title="Restore this backup?"
+          action="Restore"
+          onConfirm={() => void handleRestore(backupFile)}
+          onClose={() => setBackupFile(null)}
+        >
+          {syncMode === 'local'
+            ? 'It replaces everything on this device with what’s in the backup.'
+            : 'Things you’ve changed since the backup go back to how they were. Newer things stay.'}
+        </ConfirmDialog>
+      )}
       {guideOpen && (
         <StudioGuide view={viewMode} onChoose={chooseView} onClose={() => setGuideOpen(false)} />
       )}
@@ -260,8 +406,19 @@ export const App: React.FC = () => {
         inert={compact && !drawerOpen}
       >
         <div className="sidebar-brand">
-          <BrandMark />
-          {!compact && guideButton}
+          <BrandMark compact={rail} />
+          {!compact && (
+            <button
+              type="button"
+              className="icon-btn sidebar-fold"
+              title={rail ? 'Show sidebar (Ctrl+\\)' : 'Hide sidebar (Ctrl+\\)'}
+              aria-label={rail ? 'Show sidebar' : 'Hide sidebar'}
+              aria-expanded={!rail}
+              onClick={toggleSidebar}
+            >
+              {rail ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+            </button>
+          )}
           <button
             type="button"
             ref={closeRef}
@@ -273,6 +430,15 @@ export const App: React.FC = () => {
           </button>
         </div>
 
+        <button type="button" className="find-trigger" aria-label="Find or add" title="Find or add (Ctrl+K)" onClick={() => {
+          setSidebarOpen(false);
+          setFindOpen(true);
+        }}>
+          <Search size={17} />
+          <span>Find or add</span>
+          <kbd>{/Mac|iP/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
+        </button>
+
         <div className="sidebar-section">
           <div className="sidebar-section__head">
             <span className="sidebar-heading">Spaces</span>
@@ -282,63 +448,18 @@ export const App: React.FC = () => {
               aria-label="Create new space"
               aria-expanded={creatingSpace}
               title="New space"
-              onClick={() => setCreatingSpace((v) => !v)}
+              onClick={() => {
+                if (rail) setCollapsed(false);
+                setEditingSpaceId(null);
+                setCreatingSpace((v) => !v);
+              }}
             >
               <Plus size={16} />
             </button>
           </div>
 
           {creatingSpace && (
-            <form className="new-space-card" onSubmit={handleCreateSpace}>
-              <input
-                type="text"
-                className="field-input"
-                placeholder="Space name..."
-                maxLength={80}
-                aria-label="New space name"
-                value={newSpaceName}
-                onChange={(e) => setNewSpaceName(e.target.value)}
-                autoFocus
-              />
-              <div className="picker-row" aria-label="Space color">
-                {ACCENTS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    className={`tone-dot tone-dot--${c} ${newSpaceAccent === c ? 'is-current' : ''}`}
-                    aria-label={`Color ${c}`}
-                    aria-pressed={newSpaceAccent === c}
-                    onClick={() => setNewSpaceAccent(c)}
-                  />
-                ))}
-              </div>
-              <div className="picker-row" aria-label="Space shape">
-                {MOTIFS.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`motif-choice ${newSpaceMotif === m ? 'is-current' : ''}`}
-                    aria-label={`Shape ${m}`}
-                    aria-pressed={newSpaceMotif === m}
-                    onClick={() => setNewSpaceMotif(m)}
-                  >
-                    <SpaceMotifIcon motif={m} accent={newSpaceAccent} size={20} />
-                  </button>
-                ))}
-              </div>
-              <div className="new-space-card__actions">
-                <button type="submit" className="btn btn--primary btn--sm">
-                  Add space
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--sm"
-                  onClick={() => setCreatingSpace(false)}
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
+            <SpaceForm onSave={handleCreateSpace} onCancel={() => setCreatingSpace(false)} />
           )}
 
           <nav className="space-list">
@@ -349,6 +470,21 @@ export const App: React.FC = () => {
                 state.canvasItems.filter((c) => c.spaceId === space.id).length +
                 state.commonplace.filter((cp) => cp.spaceId === space.id).length +
                 state.todos.filter((t) => t.spaceId === space.id).length;
+
+              if (editingSpaceId === space.id) {
+                return (
+                  <SpaceForm
+                    key={space.id}
+                    space={space}
+                    onSave={(look) => {
+                      updateSpace({ ...space, ...look });
+                      setEditingSpaceId(null);
+                    }}
+                    onCancel={() => setEditingSpaceId(null)}
+                    onDelete={state.spaces.length > 1 ? () => handleDeleteSpace(space) : undefined}
+                  />
+                );
+              }
 
               return (
                 <div
@@ -361,7 +497,10 @@ export const App: React.FC = () => {
                     aria-current={isCurrent || undefined}
                     title={space.name}
                     onClick={() => {
-                      if (!isCurrent) setCanvasTarget(null);
+                      if (!isCurrent) {
+                        setCanvasTarget(null);
+                        setSelectedNoteId(null);
+                      }
                       setActiveSpaceId(space.id);
                       setSidebarOpen(false);
                     }}
@@ -370,30 +509,18 @@ export const App: React.FC = () => {
                     <span className="space-nav-btn__name">{space.name}</span>
                     <span className="space-nav-btn__count">{itemCount}</span>
                   </button>
-                  {state.spaces.length > 1 &&
-                    (confirmDeleteSpaceId === space.id ? (
-                      <button
-                        type="button"
-                        className="btn btn--danger btn--sm space-confirm-btn"
-                        aria-label={`Confirm delete ${space.name}`}
-                        onClick={() => {
-                          deleteSpace(space.id);
-                          setConfirmDeleteSpaceId(null);
-                          showToast(`Deleted "${space.name}"`);
-                        }}
-                      >
-                        Delete?
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="space-delete-btn"
-                        aria-label={`Delete space ${space.name}`}
-                        onClick={() => setConfirmDeleteSpaceId(space.id)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    ))}
+                  <button
+                    type="button"
+                    className="space-edit-btn"
+                    title="Edit space"
+                    aria-label={`Edit ${space.name}`}
+                    onClick={() => {
+                      setCreatingSpace(false);
+                      setEditingSpaceId(space.id);
+                    }}
+                  >
+                    <Pencil size={14} />
+                  </button>
                 </div>
               );
             })}
@@ -402,7 +529,7 @@ export const App: React.FC = () => {
 
         <footer className="sidebar-footer">
           {auth.user && (
-            <div className="user-badge">
+            <div className="user-badge" title={rail ? auth.user.name : undefined}>
               {auth.user.avatarUrl ? (
                 <img
                   src={auth.user.avatarUrl}
@@ -421,35 +548,42 @@ export const App: React.FC = () => {
               </div>
             </div>
           )}
-          <div className={`sync-pill sync-pill--${syncMode}`}>
-            {isOffline && syncMode === 'convex' ? <WifiOff size={14} /> : syncMode === 'convex' ? <Cloud size={14} /> : <HardDrive size={14} />}
-            <span>{syncMode === 'local' ? 'Saved on device' : isOffline ? 'Offline' : 'Live cloud sync'}</span>
+          <div className="sidebar-status">
+            <div className={`sync-pill sync-pill--${syncMode}`}>
+              {isOffline && syncMode === 'convex' ? <WifiOff size={14} /> : syncMode === 'convex' ? <Cloud size={14} /> : <HardDrive size={14} />}
+              <span>{syncMode === 'local' ? 'Saved on this device' : isOffline ? 'Offline' : 'Saved to your account'}</span>
+            </div>
+            {!compact && guideButton}
           </div>
           <div className="backup-actions">
             <button
               type="button"
               className="btn btn--secondary btn--sm"
               onClick={exportBackup}
-              title="Download JSON backup"
+              title="Save a copy of everything to this device"
             >
               <Download size={13} />
-              <span>Export</span>
+              <span>Back up</span>
             </button>
             <button
               type="button"
               className="btn btn--secondary btn--sm"
               onClick={() => importInputRef.current?.click()}
-              title="Restore JSON backup"
+              title="Bring back a saved copy"
+              disabled={restoring}
             >
               <Upload size={13} />
-              <span>Import</span>
+              <span>{restoring ? 'Restoring…' : 'Restore'}</span>
             </button>
             <input
               ref={importInputRef}
               type="file"
-              accept="application/json"
+              accept=".json,application/json"
               hidden
-              onChange={handleImportFile}
+              onChange={(e) => {
+                setBackupFile(e.target.files?.[0] ?? null);
+                e.target.value = '';
+              }}
             />
           </div>
           {syncMode === 'convex' && (
@@ -492,6 +626,12 @@ export const App: React.FC = () => {
               </>
             )}
           </h1>
+          {compact && (
+            <button type="button" className="icon-btn guide-trigger" aria-label="Find or add"
+              onClick={() => setFindOpen(true)}>
+              <Search size={20} />
+            </button>
+          )}
           {compact && guideButton}
         </header>
 
@@ -517,7 +657,7 @@ export const App: React.FC = () => {
         {isOffline && (
           <div className="offline-banner" role="status">
             <WifiOff size={14} />
-            <span>You’re offline — changes will reconnect automatically when signal returns.</span>
+            <span>You’re offline. Keep this page open and your changes will save when you’re back.</span>
           </div>
         )}
 
@@ -534,12 +674,12 @@ export const App: React.FC = () => {
           ) : !activeSpace ? (
             <div className="empty-panel empty-panel--center">
               <h2>Create your first space</h2>
-              <p>Organize work, design boards, styling ideas, quotes, and notes in connected spaces.</p>
+              <p>A space keeps everything about one thing together, like work, a trip or a hobby.</p>
               <button
                 type="button"
                 className="btn btn--primary"
                 onClick={() => {
-                  const s = addSpace('Studio', 'cobalt', 'arch');
+                  const s = addSpace('My space', 'cobalt', 'arch');
                   setActiveSpaceId(s.id);
                 }}
               >
@@ -548,7 +688,7 @@ export const App: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div key={`${activeSpace.id}-${viewMode}`} className="view-stage">
+            <div key={`${activeSpace.id}-${viewMode}-${viewMode === 'canvas' ? jump : 0}`} className="view-stage">
               {viewMode === 'canvas' && (
                 <CanvasView
                   targetId={canvasTarget}
@@ -570,16 +710,14 @@ export const App: React.FC = () => {
                   spaceId={activeSpace.id}
                   selectedNoteId={selectedNoteId}
                   onSelectNote={setSelectedNoteId}
-                  onOpenNote={handleOpenNote}
-                  onJumpToCommonplace={() => setViewMode('commonplace')}
-                  onJumpToCanvas={handleShowCard}
-                  onJumpToTodos={() => setViewMode('todos')}
+                  onOpenItem={openItem}
                   onToast={showToast}
                 />
               )}
               {viewMode === 'todos' && (
                 <TodosView
                   spaceId={activeSpace.id}
+                  spotlight={spotlight}
                   onOpenNote={handleOpenNote}
                   onToast={showToast}
                 />
@@ -587,6 +725,7 @@ export const App: React.FC = () => {
               {viewMode === 'commonplace' && (
                 <CommonplaceView
                   spaceId={activeSpace.id}
+                  spotlight={spotlight}
                   onOpenNote={handleOpenNote}
                   onJumpToCanvas={handleShowCard}
                   onToast={showToast}
@@ -596,10 +735,7 @@ export const App: React.FC = () => {
                 <ConnectionsView
                   compact={compact}
                   spaceId={activeSpace.id}
-                  onOpenNote={handleOpenNote}
-                  onJumpToCanvas={handleShowCard}
-                  onJumpToTodos={() => setViewMode('todos')}
-                  onJumpToCommonplace={() => setViewMode('commonplace')}
+                  onOpenItem={openItem}
                   onToast={showToast}
                 />
               )}
@@ -609,8 +745,16 @@ export const App: React.FC = () => {
       </div>
 
       {toast && (
-        <div className="studio-toast" role="status" aria-live="polite">
-          {toast}
+        <div className={`studio-toast ${toast.action ? 'has-action' : ''}`} role="status" aria-live="polite">
+          <span>{toast.message}</span>
+          {toast.action && (
+            <button type="button" onClick={() => {
+              setToast(null);
+              toast.action?.();
+            }}>
+              {toast.label}
+            </button>
+          )}
         </div>
       )}
     </div>

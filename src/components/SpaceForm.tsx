@@ -1,0 +1,93 @@
+import React, { useState } from 'react';
+import { Trash2 } from 'lucide-react';
+import type { AccentColor, Space, SpaceMotif } from '../types/workspace';
+import { SpaceMotifIcon } from './SpaceMotifIcon';
+
+const ACCENTS: { id: AccentColor; label: string }[] = [
+  { id: 'cobalt', label: 'Blue' },
+  { id: 'vermilion', label: 'Orange' },
+  { id: 'marigold', label: 'Yellow' },
+  { id: 'mint', label: 'Green' },
+  { id: 'orchid', label: 'Pink' },
+];
+const MOTIFS: SpaceMotif[] = ['arch', 'circle', 'blocks', 'wave'];
+
+type Look = Pick<Space, 'name' | 'accent' | 'motif'>;
+
+interface SpaceFormProps {
+  space?: Space;
+  onSave: (look: Look) => void;
+  onCancel: () => void;
+  onDelete?: () => void;
+}
+
+/** Creates a space, or changes an existing one when `space` is given. */
+export function SpaceForm({ space, onSave, onCancel, onDelete }: SpaceFormProps) {
+  const [name, setName] = useState(space?.name ?? '');
+  const [accent, setAccent] = useState<AccentColor>(space?.accent ?? 'cobalt');
+  const [motif, setMotif] = useState<SpaceMotif>(space?.motif ?? 'arch');
+  return (
+    <form
+      className="new-space-card"
+      aria-label={space ? `Edit ${space.name}` : 'New space'}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim()) onSave({ name: name.trim(), accent, motif });
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.stopPropagation();
+        onCancel();
+      }}
+    >
+      <input
+        type="text"
+        className="field-input"
+        placeholder="Name, like Work or Holiday"
+        maxLength={80}
+        aria-label="Space name"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        autoFocus
+      />
+      <div className="picker-row" role="group" aria-label="Color">
+        {ACCENTS.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className={`tone-dot tone-dot--${c.id} ${accent === c.id ? 'is-current' : ''}`}
+            aria-label={c.label}
+            aria-pressed={accent === c.id}
+            onClick={() => setAccent(c.id)}
+          />
+        ))}
+      </div>
+      <div className="picker-row" role="group" aria-label="Icon">
+        {MOTIFS.map((m, i) => (
+          <button
+            key={m}
+            type="button"
+            className={`motif-choice ${motif === m ? 'is-current' : ''}`}
+            aria-label={`Icon ${i + 1}`}
+            aria-pressed={motif === m}
+            onClick={() => setMotif(m)}
+          >
+            <SpaceMotifIcon motif={m} accent={accent} size={20} />
+          </button>
+        ))}
+      </div>
+      <div className="new-space-card__actions">
+        <button type="submit" className="btn btn--primary btn--sm" disabled={!name.trim()}>
+          {space ? 'Save' : 'Create space'}
+        </button>
+        <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>Cancel</button>
+      </div>
+      {onDelete && (
+        <button type="button" className="btn btn--ghost btn--danger btn--sm space-form-delete" onClick={onDelete}>
+          <Trash2 size={14} />
+          <span>Delete this space</span>
+        </button>
+      )}
+    </form>
+  );
+}

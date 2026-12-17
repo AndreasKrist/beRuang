@@ -40,10 +40,9 @@ export class ErrorBoundary extends React.Component<
             <div className="vault-card__body">
               <BrandMark />
               <div className="vault-card__intro">
-                <h1>Something went sideways</h1>
+                <h1>Something went wrong</h1>
                 <p className="muted-hint">
-                  Your saved spaces and notes are safe in the cloud. Reload to get right back to
-                  your workspace.
+                  Everything you saved is safe. Reload to carry on.
                 </p>
               </div>
               <div className="vault-error" role="alert">

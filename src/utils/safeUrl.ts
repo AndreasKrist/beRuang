@@ -26,3 +26,11 @@ export function safeImageUrl(raw?: string): string | undefined {
   if (SAFE_DATA_IMAGE_RE.test(trimmed)) return trimmed;
   return safeHttpUrl(trimmed);
 }
+
+/** Accepts what people actually type or paste: "site.com/page" as well as full addresses. */
+export function readUrl(raw: string): string | undefined {
+  const text = raw.trim();
+  if (/\s/.test(text)) return undefined;
+  if (/^https?:\/\//i.test(text)) return safeHttpUrl(text);
+  return /^[\w-]+(\.[\w-]+)*\.[a-z]{2,}([/?#].*)?$/i.test(text) ? safeHttpUrl('https://' + text) : undefined;
+}

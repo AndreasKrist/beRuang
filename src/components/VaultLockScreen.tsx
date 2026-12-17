@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Eye, EyeOff, LockKeyhole } from 'lucide-react';
 import { BrandMark } from './BrandMark';
+import { friendlyError } from '../utils/friendlyError';
 
 interface VaultLockScreenProps {
   onRegister: (name: string, email: string, password: string) => Promise<void>;
@@ -60,7 +61,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
           try {
             await onLoginWithGoogle(response.credential);
           } catch (err) {
-            setError(err instanceof Error ? err.message : 'Google sign-in failed.');
+            setError(friendlyError(err, 'Google sign-in didn’t work. Please try again.'));
           } finally {
             setSubmitting(false);
           }
@@ -115,6 +116,10 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
       setError('Enter your email and password.');
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emailInput.trim())) {
+      setError('Check your email address. It should look like you@email.com.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -129,7 +134,9 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
         await onLogin(emailInput, password);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not sign in. Please try again.');
+      setError(friendlyError(err, authTab === 'signup'
+        ? 'We couldn’t create your account. Please try again.'
+        : 'We couldn’t sign you in. Check your email and password, then try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -163,8 +170,8 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
           </div>
 
           <div className="vault-card__intro">
-            <h1>{authTab === 'signin' ? 'Open your studio' : 'Create your studio'}</h1>
-            <p className="muted-hint">Your notes, sketches and moodboards, synced across devices.</p>
+            <h1>{authTab === 'signin' ? 'Welcome back' : 'Create your account'}</h1>
+            <p className="muted-hint">One place for your notes, tasks, photos and ideas, on every device.</p>
           </div>
 
           {GOOGLE_CLIENT_ID && (
@@ -201,7 +208,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
             </button>
           </div>
 
-          <form className="vault-form" onSubmit={handleSubmit}>
+          <form className="vault-form" noValidate onSubmit={handleSubmit}>
             {authTab === 'signup' && (
               <label className="vault-field">
                 <span>Your name</span>
@@ -266,19 +273,19 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
               <span>
                 {submitting
                   ? authTab === 'signup'
-                    ? 'Creating workspace...'
-                    : 'Signing in...'
+                    ? 'Creating your account…'
+                    : 'Signing in…'
                   : authTab === 'signup'
-                  ? 'Create my beRuang'
-                  : 'Sign in to beRuang'}
+                  ? 'Create account'
+                  : 'Sign in'}
               </span>
               <ArrowRight size={16} />
             </button>
           </form>
 
           <footer className="vault-legal-links">
-            <a href="/privacy.html">Privacy Policy</a>
-            <a href="/terms.html">Terms of Service</a>
+            <a href="/privacy">Privacy Policy</a>
+            <a href="/terms">Terms of Service</a>
           </footer>
         </div>
       </div>

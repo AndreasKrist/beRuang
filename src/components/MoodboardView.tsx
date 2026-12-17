@@ -5,20 +5,23 @@ import {
   LayoutGrid,
   Link2,
   Palette,
-  Plus,
+  Pencil,
   Search,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
 import { safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
-import type { CanvasItem } from '../types/workspace';
+import type { CanvasItem, ShowToast } from '../types/workspace';
+import { freeSpot } from '../utils/canvasGeometry';
+import { useAddThings, usePaste } from '../utils/useAddThings';
+import type { Place } from '../utils/useAddThings';
+import { captionOf, cardLabel } from '../utils/workspaceText';
 
 interface MoodboardViewProps {
   spaceId: string;
   onJumpToCanvas: (cardId: string) => void;
-  onToast: (message: string) => void;
+  onToast: ShowToast;
 }
 
 type MoodFilter = 'all' | 'image' | 'swatch' | 'link';
@@ -28,27 +31,23 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   onJumpToCanvas,
   onToast,
 }) => {
-  const { state, addCanvasItem, updateCanvasItem, deleteCanvasItem, uploadMoodboardImage } =
-    useWorkspace();
+  const { state, addCanvasItem, updateCanvasItem, deleteCanvasItem } = useWorkspace();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [filter, setFilter] = useState<MoodFilter>('all');
   const [search, setSearch] = useState('');
   const [activeTag, setActiveTag] = useState<string | null>(null);
-  const [showAddForm, setShowAddForm] = useState(false);
-
-  const [imageUrl, setImageUrl] = useState('');
-  const [title, setTitle] = useState('');
-  const [caption, setCaption] = useState('');
-  const [sourceLabel, setSourceLabel] = useState('');
-  const [tagsInput, setTagsInput] = useState('');
-  const [uploading, setUploading] = useState(false);
+  const [addingLink, setAddingLink] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [tagDraft, setTagDraft] = useState('');
 
   const [lightboxId, setLightboxId] = useState<string | null>(null);
 
   const previewRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (lightboxId) previewRef.current?.showModal();
+    if (!lightboxId) return;
+    previewRef.current?.showModal();
+    setTagDraft((state.canvasItems.find((c) => c.id === lightboxId)?.tags ?? []).join(', '));
   }, [lightboxId]);
 
   const visualItems = useMemo(() => {
@@ -71,7 +70,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
       if (activeTag && !(item.tags ?? []).includes(activeTag)) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
-        const hay = `${item.title} ${item.content} ${item.sourceLabel ?? ''} ${(item.tags ?? []).join(' ')}`.toLowerCase();
+        const hay = `${item.title} ${captionOf(item)} ${item.linkUrl ?? ''} ${item.sourceLabel ?? ''} ${(item.tags ?? []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -95,93 +94,42 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
     setFilter('all');
   };
 
-  const handleUploadFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    setUploading(true);
-    try {
-      const file = files[0];
-      const uploaded = await uploadMoodboardImage(file);
-      const aspect = uploaded.height / Math.max(1, uploaded.width);
-      const cardW = 280;
-      const cardH = Math.min(420, Math.max(210, Math.round(cardW * aspect) + 64));
+  const place: Place = (width, height, placed) => freeSpot(
+    [...state.canvasItems.filter((c) => c.spaceId === spaceId), ...placed], width, height
+  );
+  const { busy, addPhotos, addLink } = useAddThings(spaceId, place, onToast);
 
-      addCanvasItem({
-        spaceId,
-        kind: 'image',
-        x: 100 + Math.round(Math.random() * 420),
-        y: 80 + Math.round(Math.random() * 260),
-        width: cardW,
-        height: cardH,
-        tone: 'paper',
-        title: title.trim() || file.name.replace(/\.[^.]+$/, ''),
-        content: caption.trim() || `Compressed WebP (${uploaded.sizeKb} KB)`,
-        imageUrl: uploaded.imageUrl,
-        storageId: uploaded.storageId,
-        tags: parseTags(tagsInput).length > 0 ? parseTags(tagsInput) : ['moodboard'],
-        sourceLabel: sourceLabel.trim() || undefined,
-      });
-
-      resetFilters();
-      setTitle('');
-      setCaption('');
-      setSourceLabel('');
-      setTagsInput('');
-      setShowAddForm(false);
-      onToast(`Pinned photo (${uploaded.sizeKb} KB) to moodboard & canvas`);
-    } catch {
-      onToast('Could not upload that image');
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
+  const handlePhotos = async (files: Iterable<File>) => {
+    resetFilters();
+    await addPhotos(files);
   };
 
-  const handleAddUrlPin = (e: React.FormEvent) => {
+  usePaste(handlePhotos, (text) => {
+    resetFilters();
+    void addLink(text);
+  });
+
+  const handleAddLink = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!safeHttpUrl(imageUrl)) {
-      onToast('Enter an image address starting with https:// or http://');
-      return;
-    }
     resetFilters();
-    addCanvasItem({
-      spaceId,
-      kind: 'image',
-      x: 100 + Math.round(Math.random() * 420),
-      y: 80 + Math.round(Math.random() * 260),
-      width: 280,
-      height: 320,
-      tone: 'paper',
-      title: title.trim() || 'Visual reference',
-      content: caption.trim() || 'Saved image URL',
-      imageUrl: imageUrl.trim(),
-      tags: parseTags(tagsInput).length > 0 ? parseTags(tagsInput) : ['inspo'],
-      sourceLabel: sourceLabel.trim() || undefined,
-    });
-    setImageUrl('');
-    setTitle('');
-    setCaption('');
-    setSourceLabel('');
-    setTagsInput('');
-    setShowAddForm(false);
-    onToast('Pinned image link to moodboard & canvas');
+    if (!(await addLink(linkUrl))) return;
+    setLinkUrl('');
+    setAddingLink(false);
   };
 
-  const handleAddPalettePin = () => {
+  const handleAddColors = () => {
     resetFilters();
-    addCanvasItem({
-      spaceId,
-      kind: 'swatch',
-      x: 140 + Math.round(Math.random() * 340),
-      y: 100 + Math.round(Math.random() * 220),
-      width: 332,
-      height: 196,
-      tone: 'paper',
-      title: 'Fresh color study',
-      content: 'Click any swatch to copy hex',
+    const card = addCanvasItem({
+      spaceId, kind: 'swatch', ...place(332, 196, []), width: 332, height: 196, tone: 'paper',
+      title: 'My colors', content: '', tags: [],
       swatches: ['#2653F5', '#FF5626', '#FFC928', '#14B87A', '#EC3D96'],
-      tags: ['palette'],
     });
-    onToast('Added color palette pin');
+    setLightboxId(card.id);
+  };
+
+  const remove = (item: CanvasItem) => {
+    setLightboxId(null);
+    onToast(`Deleted “${cardLabel(item)}”`, deleteCanvasItem(item.id));
   };
 
   const renderPinCard = (item: CanvasItem) => {
@@ -194,7 +142,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           type="button"
           className="masonry-pin__media"
           onClick={() => setLightboxId(item.id)}
-          aria-label={`Inspect ${item.title}`}
+          aria-label={`Open ${cardLabel(item)}`}
         >
           <img src={imgSrc} alt={item.title} loading="lazy" referrerPolicy="no-referrer" />
         </button>
@@ -245,7 +193,9 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
 
       <div className="masonry-pin__body">
         <div className="masonry-pin__head">
-          <h3>{item.title}</h3>
+          <h3>
+            <button type="button" onClick={() => setLightboxId(item.id)}>{cardLabel(item)}</button>
+          </h3>
           <div className="masonry-pin__actions">
             {linkHref && (
               <a
@@ -262,35 +212,31 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             <button
               type="button"
               className="icon-btn"
-              title="See on infinite canvas"
-              aria-label="See on canvas"
-              onClick={() => onJumpToCanvas(item.id)}
+              title="Edit"
+              aria-label={`Edit ${cardLabel(item)}`}
+              onClick={() => setLightboxId(item.id)}
             >
-              <LayoutGrid size={14} />
+              <Pencil size={14} />
             </button>
             <button
               type="button"
               className="icon-btn icon-btn--danger"
-              title="Delete pin"
-              aria-label="Delete pin"
-              onClick={() => {
-                if (!window.confirm('Delete this pin from the board and canvas?')) return;
-                deleteCanvasItem(item.id);
-                onToast('Removed pin');
-              }}
+              title="Delete"
+              aria-label={`Delete ${cardLabel(item)}`}
+              onClick={() => remove(item)}
             >
               <Trash2 size={14} />
             </button>
           </div>
         </div>
 
-        {item.content && item.kind !== 'link' && (
-          <p className="masonry-pin__caption">{item.content}</p>
+        {captionOf(item) && captionOf(item) !== item.linkUrl && (
+          <p className="masonry-pin__caption">{captionOf(item)}</p>
         )}
 
         {(item.sourceLabel || (item.tags && item.tags.length > 0)) && (
           <div className="masonry-pin__footer">
-            {item.sourceLabel && <span className="pin-source-label">Source: {item.sourceLabel}</span>}
+            {item.sourceLabel && <span className="pin-source-label">From {item.sourceLabel}</span>}
             {item.tags && item.tags.length > 0 && (
               <div className="tag-strip">
                 {item.tags.map((t) => (
@@ -312,113 +258,91 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
     );
   };
 
+  const photoButton = (label: string) => (
+    <button type="button" className="btn btn--primary" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+      <ImagePlus size={16} />
+      <span>{busy ? 'Adding…' : label}</span>
+    </button>
+  );
+
   return (
-    <section className="moodboard-layout" aria-label="Moodboard">
+    <section
+      className="moodboard-layout"
+      aria-label="Board"
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        void handlePhotos(Array.from(e.dataTransfer.files));
+      }}
+    >
       <div className="moodboard-container">
         <header className="moodboard-header">
           <div>
-            <h2>Moodboard</h2>
-            <p className="muted-hint">Photos, palettes and links from your canvas.</p>
+            <h2>Board</h2>
+            <p className="muted-hint">Photos, links and colors. Drop, paste or add them here.</p>
           </div>
           <div className="moodboard-header__actions">
-            <button type="button" className="btn btn--secondary" onClick={handleAddPalettePin}>
+            <button type="button" className="btn btn--secondary" onClick={handleAddColors}>
               <Palette size={15} />
-              <span>Palette</span>
+              <span>Colors</span>
             </button>
             <button
               type="button"
-              className="btn btn--primary"
-              aria-expanded={showAddForm}
-              onClick={() => setShowAddForm((v) => !v)}
+              className="btn btn--secondary"
+              aria-expanded={addingLink}
+              onClick={() => setAddingLink(!addingLink)}
             >
-              {showAddForm ? <X size={16} /> : <Plus size={16} />}
-              <span>{showAddForm ? 'Close' : 'Add pin'}</span>
+              {addingLink ? <X size={16} /> : <Link2 size={16} />}
+              <span>Link</span>
             </button>
+            {photoButton('Photos')}
           </div>
         </header>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            void handlePhotos(files);
+          }}
+        />
 
-        {showAddForm && (
-          <div className="moodboard-composer">
-            <div className="moodboard-composer__upload">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                hidden
-                onChange={(e) => handleUploadFiles(e.target.files)}
-              />
-              <button
-                type="button"
-                className="btn btn--primary btn--full"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Upload size={15} />
-                <span>{uploading ? 'Compressing WebP...' : 'Upload photo from device'}</span>
-              </button>
-              <span className="muted-hint">Auto-compressed to ~100 KB WebP</span>
-            </div>
-
-            <form className="moodboard-composer__form" onSubmit={handleAddUrlPin}>
-              <input
-                type="url"
-                className="field-input"
-                placeholder="Or paste an image URL"
-                value={imageUrl}
-                onChange={(e) => setImageUrl(e.target.value)}
-                required
-              />
-              <input
-                type="text"
-                className="field-input"
-                placeholder="Pin title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-              <input
-                type="text"
-                className="field-input"
-                placeholder="Why you saved it / styling note"
-                value={caption}
-                onChange={(e) => setCaption(e.target.value)}
-              />
-              <div className="moodboard-composer__row">
-                <input
-                  type="text"
-                  className="field-input"
-                  placeholder="Source (e.g. Pinterest, Cosmos, Are.na)"
-                  value={sourceLabel}
-                  onChange={(e) => setSourceLabel(e.target.value)}
-                />
-                <input
-                  type="text"
-                  className="field-input"
-                  placeholder="Tags (comma separated: styling, blue)"
-                  value={tagsInput}
-                  onChange={(e) => setTagsInput(e.target.value)}
-                />
-                <button type="submit" className="btn btn--primary">
-                  <ImagePlus size={15} />
-                  <span>Pin URL</span>
-                </button>
-              </div>
-            </form>
-          </div>
+        {addingLink && (
+          <form className="link-composer" onSubmit={handleAddLink}>
+            <input
+              type="text"
+              inputMode="url"
+              autoFocus
+              className="field-input"
+              placeholder="Paste a link to a page or a picture"
+              aria-label="Web address"
+              value={linkUrl}
+              onChange={(e) => setLinkUrl(e.target.value)}
+            />
+            <button type="submit" className="btn btn--primary" disabled={!linkUrl.trim() || busy}>
+              {busy ? 'Adding…' : 'Add'}
+            </button>
+          </form>
         )}
 
-        <div className="moodboard-controls">
+        {visualItems.length > 0 && <div className="moodboard-controls">
           <div className="search-box moodboard-search">
             <Search size={15} />
             <input
               type="search"
-              placeholder="Search pins, sources, or tags..."
-              aria-label="Search moodboard"
+              placeholder="Search the board"
+              aria-label="Search the board"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
 
-          <div className="filter-tabs" role="group" aria-label="Filter pin types">
+          <div className="filter-tabs" role="group" aria-label="Show only">
             {(['all', 'image', 'swatch', 'link'] as MoodFilter[]).map((tab) => (
               <button
                 key={tab}
@@ -428,16 +352,16 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 onClick={() => setFilter(tab)}
               >
                 {tab === 'all'
-                  ? 'All pins'
+                  ? 'All'
                   : tab === 'image'
                   ? 'Photos'
                   : tab === 'swatch'
-                  ? 'Palettes'
+                  ? 'Colors'
                   : 'Links'}
               </button>
             ))}
           </div>
-        </div>
+        </div>}
 
         {allTags.length > 0 && (
           <div className="tag-filter-row" aria-label="Filter by tag">
@@ -466,19 +390,16 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
 
         {filteredItems.length === 0 && (search.trim() || filter !== 'all' || activeTag) ? (
           <div className="empty-panel">
-            <h3>No matching pins</h3>
+            <h3>Nothing matches</h3>
             <button type="button" className="btn btn--secondary" onClick={resetFilters}>
-              Clear filters
+              Show everything
             </button>
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="empty-panel">
-            <h3>No pins yet</h3>
-            <p>Upload a photo or paste an image link to start your board.</p>
-            <button type="button" className="btn btn--primary" onClick={() => setShowAddForm(true)}>
-              <Plus size={15} />
-              <span>Add first pin</span>
-            </button>
+            <h3>Nothing here yet</h3>
+            <p>Add photos from your device, or paste a picture or link straight onto this page.</p>
+            {photoButton('Add photos')}
           </div>
         ) : (
           <div className="masonry-grid">{filteredItems.map(renderPinCard)}</div>
@@ -491,7 +412,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           ref={previewRef}
           className="lightbox-backdrop"
           onCancel={() => setLightboxId(null)}
-          aria-label={lightboxItem.title}
+          aria-label={cardLabel(lightboxItem)}
           onClick={() => setLightboxId(null)}
         >
           <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
@@ -503,14 +424,39 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                   referrerPolicy="no-referrer"
                 />
               )}
+              {lightboxItem.kind === 'swatch' && (
+                <div className="color-editor">
+                  {(lightboxItem.swatches ?? []).map((hex, i, all) => (
+                    <label key={i}>
+                      <input
+                        type="color"
+                        value={hex}
+                        aria-label={`Color ${i + 1}`}
+                        onChange={(e) => updateCanvasItem({
+                          ...lightboxItem, swatches: all.map((c, n) => (n === i ? e.target.value : c)),
+                        })}
+                      />
+                      <span>{hex.toUpperCase()}</span>
+                    </label>
+                  ))}
+                  <p className="muted-hint">Tap a color to change it.</p>
+                </div>
+              )}
+              {lightboxItem.kind === 'link' && (
+                safeHttpUrl(lightboxItem.linkUrl) ? (
+                  <a className="btn btn--secondary" href={safeHttpUrl(lightboxItem.linkUrl)} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink size={15} /> <span>Open link</span>
+                  </a>
+                ) : <p className="muted-hint">{lightboxItem.linkUrl}</p>
+              )}
             </div>
             <div className="lightbox-card__meta">
               <div className="lightbox-card__top">
-                <h3>Pin details</h3>
+                <h3>Details</h3>
                 <button
                   type="button"
                   className="icon-btn"
-                  aria-label="Close preview"
+                  aria-label="Close"
                   onClick={() => setLightboxId(null)}
                 >
                   <X size={18} />
@@ -526,24 +472,38 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 />
               </label>
               <label className="vault-field">
-                <span>Caption / why it works</span>
+                <span>Note</span>
                 <textarea
                   className="field-textarea"
                   rows={3}
-                  value={lightboxItem.content}
+                  placeholder="Why did you save it?"
+                  value={captionOf(lightboxItem) === lightboxItem.linkUrl ? '' : captionOf(lightboxItem)}
                   onChange={(e) => updateCanvasItem({ ...lightboxItem, content: e.target.value })}
                 />
               </label>
               <label className="vault-field">
-                <span>Source</span>
+                <span>Where it’s from</span>
                 <input
                   type="text"
                   className="field-input"
-                  placeholder="Where did you find this?"
+                  placeholder="A site, shop or person"
                   value={lightboxItem.sourceLabel ?? ''}
                   onChange={(e) =>
                     updateCanvasItem({ ...lightboxItem, sourceLabel: e.target.value })
                   }
+                />
+              </label>
+              <label className="vault-field">
+                <span>Tags</span>
+                <input
+                  type="text"
+                  className="field-input"
+                  placeholder="summer, blue"
+                  value={tagDraft}
+                  onChange={(e) => {
+                    setTagDraft(e.target.value);
+                    updateCanvasItem({ ...lightboxItem, tags: Array.from(new Set(parseTags(e.target.value))) });
+                  }}
                 />
               </label>
               <div className="lightbox-card__actions">
@@ -556,17 +516,12 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                   }}
                 >
                   <LayoutGrid size={15} />
-                  <span>Open on canvas</span>
+                  <span>See on canvas</span>
                 </button>
                 <button
                   type="button"
                   className="btn btn--ghost btn--danger"
-                  onClick={() => {
-                    if (!window.confirm('Delete this pin from the board and canvas?')) return;
-                    deleteCanvasItem(lightboxItem.id);
-                    setLightboxId(null);
-                    onToast('Deleted pin');
-                  }}
+                  onClick={() => remove(lightboxItem)}
                 >
                   <Trash2 size={15} />
                   <span>Delete</span>

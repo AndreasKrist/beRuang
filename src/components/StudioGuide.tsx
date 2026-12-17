@@ -5,12 +5,12 @@ import { BrandMark } from './BrandMark';
 import { ViewIcon } from './ViewIcon';
 
 export const views = [
-  { id: 'canvas', label: 'Canvas', hint: 'Drag the dotted grip to move a card. Drag empty paper to move around.' },
-  { id: 'moodboard', label: 'Board', hint: 'Add a photo or palette here, or collect links from your canvas.' },
-  { id: 'notes', label: 'Notes', hint: 'Choose New to write a note. Pin it to the canvas to keep it in sight.' },
-  { id: 'todos', label: 'Tasks', hint: 'Add a task, then open the options to set a deadline or link a note.' },
-  { id: 'commonplace', label: 'Quotes', hint: 'Choose New entry to save a passage or idea with its source.' },
-  { id: 'connections', label: 'Map', hint: 'Pick two items and choose Link. Select a name on the map to open its view.' },
+  { id: 'canvas', label: 'Canvas', hint: 'Put stickies, photos and links anywhere. Drag a card to move it.' },
+  { id: 'moodboard', label: 'Board', hint: 'Collect photos, colors and links in one place. Paste or drop them in.' },
+  { id: 'notes', label: 'Notes', hint: 'Write, or make a checklist. Press Enter for the next item.' },
+  { id: 'todos', label: 'Tasks', hint: 'Type a task and press Add. Tap Today or Tomorrow to set when it’s due.' },
+  { id: 'commonplace', label: 'Quotes', hint: 'Keep quotes and thoughts you want to remember. The source is optional.' },
+  { id: 'connections', label: 'Map', hint: 'See how your notes, tasks and cards belong together. Tap one to open it.' },
 ] as const;
 
 const tipKey = 'beruang:studio-tips-dismissed';
@@ -30,7 +30,7 @@ export function StudioTip({ view, onGuide }: { view: ViewMode; onGuide: () => vo
     <aside className="studio-tip" aria-label="Getting started">
       {view === 'canvas' && <GripVertical size={18} aria-hidden="true" />}
       <span>{views.find((item) => item.id === view)?.hint}</span>
-      <button type="button" className="tip-guide" onClick={onGuide}>Guide</button>
+      <button type="button" className="tip-guide" onClick={onGuide}>How it works</button>
       <button type="button" className="icon-btn" aria-label="Dismiss tips" onClick={dismiss}>
         <X size={16} />
       </button>
@@ -62,13 +62,13 @@ export function StudioGuide({ view, onChoose, onClose }: GuideProps) {
       <div className="guide-body">
         <header>
           <BrandMark compact />
-          <h2 id="guide-title">Studio guide</h2>
+          <h2 id="guide-title">How it works</h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close guide">
             <X size={19} />
           </button>
         </header>
         <p className="muted-hint">
-          Each space holds one project. Choose a view below to explore it. Your changes save automatically.
+          A space holds everything about one thing, like work or a trip. Inside it you get six ways to keep things. Everything saves by itself.
         </p>
         <div className="guide-list">
           {views.map(({ id, label, hint }) => (
@@ -85,8 +85,9 @@ export function StudioGuide({ view, onChoose, onClose }: GuideProps) {
           ))}
         </div>
         <p className="guide-extra">
-          <strong>On the canvas</strong> Choose Sticky to start a card. On phones, open Add first.
-          Pinch or use + and − to zoom. Use Fit board beside the zoom controls to find your work.
+          <strong>Good to know</strong> Use Find or add (Ctrl K) to search every space or save something
+          quickly. Deleted something by mistake? Press Undo in the message that appears. Lost on the
+          canvas? Press the arrows button next to the zoom controls to see every card.
         </p>
       </div>
     </dialog>

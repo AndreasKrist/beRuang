@@ -1,8 +1,8 @@
 import { action, internalMutation, mutation, query } from './_generated/server';
 import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { v } from 'convex/values';
-import { enforceRateLimit } from './rateLimit';
+import { ConvexError, v } from 'convex/values';
+import { enforceRateLimit, waitText } from './rateLimit';
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 const MAX_SESSIONS_PER_USER = 10;
@@ -82,7 +82,7 @@ export async function requireSessionUser(
   sessionToken?: string
 ): Promise<SessionUser> {
   if (!sessionToken || sessionToken.length < 32 || sessionToken.length > 128) {
-    throw new Error('UNAUTHORIZED');
+    throw new ConvexError('UNAUTHORIZED');
   }
 
   const tokenHash = await sha256Hex(sessionToken);
@@ -94,12 +94,12 @@ export async function requireSessionUser(
     .first();
 
   if (!session || session.expiresAt <= Date.now() || !session.userId) {
-    throw new Error('UNAUTHORIZED');
+    throw new ConvexError('UNAUTHORIZED');
   }
 
   const user = await ctx.db.get(session.userId);
   if (!user) {
-    throw new Error('UNAUTHORIZED');
+    throw new ConvexError('UNAUTHORIZED');
   }
 
   return {
@@ -183,12 +183,12 @@ export const registerWithEmail = mutation({
       'signup:global',
       30,
       60 * 60 * 1000,
-      'Too many new accounts created recently. Please try again shortly.'
+      'Too many new accounts were created recently.'
     );
 
     const cleanEmail = email.trim().toLowerCase();
     if (!EMAIL_REGEX.test(cleanEmail) || cleanEmail.length > 254) {
-      throw new Error('Please enter a valid email address.');
+      throw new ConvexError('Please enter a valid email address.');
     }
 
     await enforceRateLimit(
@@ -200,7 +200,7 @@ export const registerWithEmail = mutation({
     );
 
     if (password.length < 8 || password.length > 128) {
-      throw new Error('Password must be between 8 and 128 characters.');
+      throw new ConvexError('Password must be between 8 and 128 characters.');
     }
 
     const cleanName = name.trim().slice(0, 80) || cleanEmail.split('@')[0].slice(0, 80);
@@ -211,7 +211,7 @@ export const registerWithEmail = mutation({
       .first();
 
     if (existing) {
-      throw new Error('Could not create account with that email. Try signing in or using Google.');
+      throw new ConvexError('We couldn’t create an account with that email. Try signing in, or use the Google button.');
     }
 
     const salt = randomHex(16);
@@ -238,10 +238,13 @@ export const loginWithEmail = mutation({
     email: v.string(),
     password: v.string(),
   },
-  handler: async (ctx, { email, password }) => {
+  // Failures are returned, not thrown. Throwing would roll back the failed
+  // attempt counters below and the lockout would never trigger.
+  handler: async (ctx, { email, password }): Promise<{ sessionToken: string } | { error: string }> => {
+    const wrong = { error: 'Wrong email or password. If you joined with Google, use the Google button.' };
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || cleanEmail.length > 254 || password.length === 0 || password.length > 128) {
-      throw new Error('Invalid email or password.');
+      return wrong;
     }
 
     await enforceRateLimit(
@@ -249,7 +252,7 @@ export const loginWithEmail = mutation({
       `login:email:${cleanEmail}`,
       12,
       10 * 60 * 1000,
-      'Too many sign-in attempts. Please wait a bit.'
+      'Too many sign-in attempts.'
     );
 
     const user = await ctx.db
@@ -260,13 +263,13 @@ export const loginWithEmail = mutation({
     // Prevent timing / account-enumeration oracle when user does not exist or is Google-only
     if (!user || !user.passwordHash || !user.salt) {
       await pbkdf2Hash(password, 'beruang-dummy-salt-00000000');
-      throw new Error('Invalid email or password.');
+      return wrong;
     }
 
     const now = Date.now();
     if (user.lockedUntil && user.lockedUntil > now) {
       const waitSec = Math.ceil((user.lockedUntil - now) / 1000);
-      throw new Error(`Account temporarily locked after failed attempts. Try again in ${waitSec}s.`);
+      return { error: `Too many wrong passwords. Please wait ${waitText(waitSec)}, then try again.` };
     }
 
     const attemptHash = await pbkdf2Hash(password, user.salt);
@@ -282,7 +285,7 @@ export const loginWithEmail = mutation({
       } else {
         await ctx.db.patch(user._id, { failedAttempts: fails });
       }
-      throw new Error('Invalid email or password.');
+      return wrong;
     }
 
     await ctx.db.patch(user._id, {
@@ -337,7 +340,7 @@ export const completeGoogleSession = internalMutation({
         'signup:global',
         30,
         60 * 60 * 1000,
-        'Too many new accounts created recently. Please try again shortly.'
+        'Too many new accounts were created recently.'
       );
       userId = await ctx.db.insert('users', {
         email: normalized,
@@ -389,12 +392,12 @@ export const loginWithGoogle = action({
   args: { idToken: v.string() },
   handler: async (ctx, { idToken }): Promise<{ sessionToken: string }> => {
     if (!idToken || idToken.length > 8192) {
-      throw new Error('Invalid Google sign-in token.');
+      throw new ConvexError('Invalid Google sign-in token.');
     }
 
     const expectedClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
     if (!expectedClientId) {
-      throw new Error('Google Sign-In is not configured on the server yet.');
+      throw new ConvexError('Google Sign-In is not configured on the server yet.');
     }
 
     const res = await fetch('https://oauth2.googleapis.com/tokeninfo', {
@@ -403,7 +406,7 @@ export const loginWithGoogle = action({
       body: new URLSearchParams({ id_token: idToken }),
     });
     if (!res.ok) {
-      throw new Error('Could not verify Google sign-in token.');
+      throw new ConvexError('Could not verify Google sign-in token.');
     }
 
     const payload = (await res.json()) as {
@@ -430,7 +433,7 @@ export const loginWithGoogle = action({
       !verified ||
       expMs <= Date.now()
     ) {
-      throw new Error('Google sign-in verification failed.');
+      throw new ConvexError('Google sign-in verification failed.');
     }
 
     return await ctx.runMutation(internal.auth.completeGoogleSession, {

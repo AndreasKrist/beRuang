@@ -17,20 +17,23 @@ import {
   StickyNote,
   Trash2,
   Undo2,
-  Upload,
   X,
 } from 'lucide-react';
+import { notePreview } from '../utils/noteBlocks';
 import { useWorkspace } from '../store/WorkspaceContext';
-import { clampZoom, compactStroke, dragBox, pinchView, worldCoordinate } from '../utils/canvasGeometry';
-import { safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
-import type { CanvasItem, CardTone, DrawingTool } from '../types/workspace';
+import { clampZoom, compactStroke, dragBox, pinchView, spotNear, worldCoordinate } from '../utils/canvasGeometry';
+import { groupTodos } from '../utils/dueDates';
+import { readUrl, safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
+import { useAddThings, usePaste } from '../utils/useAddThings';
+import { captionOf, cardLabel } from '../utils/workspaceText';
+import type { CanvasItem, CardTone, DrawingTool, ShowToast } from '../types/workspace';
 
 interface CanvasViewProps {
   targetId: string | null;
   spaceId: string;
   onOpenNote: (noteId: string) => void;
   onTasks: () => void;
-  onToast: (message: string) => void;
+  onToast: ShowToast;
 }
 
 type CanvasMode = 'select' | 'pen' | 'highlighter' | 'eraser';
@@ -43,15 +46,22 @@ interface DragOverride {
   height: number;
 }
 
-const TONES: CardTone[] = ['paper', 'marigold', 'vermilion', 'cobalt', 'mint', 'orchid'];
+const TONES: { id: CardTone; label: string }[] = [
+  { id: 'paper', label: 'White' },
+  { id: 'marigold', label: 'Yellow' },
+  { id: 'vermilion', label: 'Orange' },
+  { id: 'cobalt', label: 'Blue' },
+  { id: 'mint', label: 'Green' },
+  { id: 'orchid', label: 'Pink' },
+];
 
 const INK_COLORS = [
-  { id: 'ink', label: 'Ink', hex: '#16161A' },
-  { id: 'cobalt', label: 'Cobalt', hex: '#2653F5' },
-  { id: 'vermilion', label: 'Vermilion', hex: '#FF5626' },
-  { id: 'marigold', label: 'Marigold', hex: '#FFC928' },
-  { id: 'mint', label: 'Mint', hex: '#14B87A' },
-  { id: 'orchid', label: 'Orchid', hex: '#EC3D96' },
+  { id: 'ink', label: 'Black', hex: '#16161A' },
+  { id: 'cobalt', label: 'Blue', hex: '#2653F5' },
+  { id: 'vermilion', label: 'Orange', hex: '#FF5626' },
+  { id: 'marigold', label: 'Yellow', hex: '#FFC928' },
+  { id: 'mint', label: 'Green', hex: '#14B87A' },
+  { id: 'orchid', label: 'Pink', hex: '#EC3D96' },
 ];
 
 const STROKE_SIZES = [
@@ -83,9 +93,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
     addDrawing,
     deleteDrawing,
     clearSpaceDrawings,
-    uploadMoodboardImage,
     addConnection,
     deleteConnection,
+    addTodo,
     updateTodo,
     addNote,
   } = useWorkspace();
@@ -106,13 +116,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
 
   const [selectedId, setSelectedId] = useState<string | null>(targetId);
   const [connectingFromId, setConnectingFromId] = useState<string | null>(null);
-  const [dock, setDock] = useState<'menu' | 'image' | 'note' | 'link' | null>(null);
-  const [imageUrlInput, setImageUrlInput] = useState('');
-  const [imageTitleInput, setImageTitleInput] = useState('');
-  const [uploadingImage, setUploadingImage] = useState(false);
-
+  const [dock, setDock] = useState<'menu' | 'note' | 'link' | null>(null);
   const [linkUrlInput, setLinkUrlInput] = useState('');
-  const [linkTitleInput, setLinkTitleInput] = useState('');
+  const focusCardRef = useRef<string | null>(null);
 
   const panRef = useRef(pan);
   const zoomRef = useRef(zoom);
@@ -140,7 +146,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
 
   const dragRef = useRef<
     | { mode: 'pan'; pointerId: number; startX: number; startY: number; origX: number; origY: number }
-    | { mode: 'move'; pointerId: number; item: CanvasItem; startX: number; startY: number }
+    | { mode: 'move'; pointerId: number; item: CanvasItem; startX: number; startY: number;
+        started?: boolean; field?: HTMLElement | null }
     | { mode: 'resize'; pointerId: number; item: CanvasItem; startX: number; startY: number }
     | { mode: 'draw' | 'erase'; pointerId: number }
     | null
@@ -189,7 +196,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
     const target = targetId ? spaceItems.find((item) => item.id === targetId) : null;
     if (targetId && !target) return;
     framed.current = true;
-    if (!spaceItems.length || (!target && width > 640)) return;
+    const inView = spaceItems.some((c) =>
+      c.x + c.width + 32 > 0 && c.x + 32 < width && c.y + c.height + 24 > 0 && c.y + 24 < height);
+    if (!spaceItems.length || (!target && width > 640 && inView)) return;
 
     const card = target ?? spaceItems.reduce((a, b) => a.x + a.y <= b.x + b.y ? a : b);
     const availableHeight = Math.max(120, height - 156);
@@ -291,18 +300,22 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
     const rect = stageRef.current?.getBoundingClientRect();
     const cx = (rect?.width ?? 840) / 2;
     const cy = (rect?.height ?? 600) / 2;
-    const x = worldCoordinate((cx - panRef.current.x) / zoomRef.current - width / 2);
-    let y = worldCoordinate((cy - panRef.current.y) / zoomRef.current - height / 2);
-    // Leave the previous card's grip accessible when adding several in a row.
-    for (let n = 0; n < 8 && spaceItems.some((c) =>
-      Math.abs(c.x - x) < 48 && Math.abs(c.y - y) < 48
-    ); n++) {
-      y = worldCoordinate(y + 52);
-    }
-    // Create cards at a readable scale, even when coming from a zoomed-out overview.
+    const { x, y } = spotNear(spaceItems, {
+      x: (cx - panRef.current.x) / zoomRef.current - width / 2,
+      y: (cy - panRef.current.y) / zoomRef.current - height / 2,
+      width, height,
+    });
+    // Leave the view alone when the new card is already visible and readable.
+    const zoomNow = zoomRef.current;
+    const left = x * zoomNow + panRef.current.x;
+    const top = y * zoomNow + panRef.current.y;
+    if (zoomNow >= 0.6 && left >= 0 && top >= 0 &&
+        left + width * zoomNow <= 2 * cx && top + height * zoomNow <= 2 * cy - 60) return { x, y };
     const scale = clampZoom(Math.min(1, (2 * cx - 36) / width, Math.max(130, 2 * cy - 150) / height));
+    zoomRef.current = scale;
+    panRef.current = { x: cx - (x + width / 2) * scale, y: cy - (y + height / 2) * scale };
     setZoom(scale);
-    setPan({ x: cx - (x + width / 2) * scale, y: cy - (y + height / 2) * scale });
+    setPan(panRef.current);
     return { x, y };
   }, [spaceItems]);
 
@@ -385,6 +398,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
         };
         setPan(panRef.current);
       } else if (drag.mode === 'move' || drag.mode === 'resize') {
+        if (drag.mode === 'move' && !drag.started) {
+          // A shaky click should never move a card.
+          if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 4) return;
+          drag.started = true;
+          drag.field?.blur();
+          window.getSelection()?.removeAllRanges();
+        }
         setDragOverride(dragBox(drag, e, zoomRef.current));
       }
     },
@@ -409,6 +429,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
       if (drag.mode === 'draw') {
         commitActiveStroke();
       } else if (drag.mode === 'move' || drag.mode === 'resize') {
+        if (drag.mode === 'move' && !drag.started) return;
         // A fast release can arrive before React renders the last pointermove.
         const box = dragBox(drag, e, zoomRef.current);
         const current = state.canvasItems.find((item) => item.id === box.id);
@@ -536,26 +557,72 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
     if (spaceDrawings.length === 0) return;
     const latest = spaceDrawings[spaceDrawings.length - 1];
     deleteDrawing(latest.id);
-    onToast('Undid last stroke');
   };
 
-  const handleAddSticky = () => {
+  const handleAddSticky = (content = '', at?: { x: number; y: number }) => {
     setDock(null);
     setMode('select');
-    const pos = getViewportCenter(260, 185);
     const item = addCanvasItem({
       spaceId,
       kind: 'sticky',
-      x: pos.x,
-      y: pos.y,
+      ...(at ?? getViewportCenter(260, 170)),
       width: 260,
-      height: 185,
+      height: 170,
       tone: 'marigold',
-      title: 'Quick idea',
-      content: '',
+      title: '',
+      content,
     });
     setSelectedId(item.id);
+    if (!content) focusCardRef.current = item.id;
   };
+
+  // A new sticky is ready to type in as soon as it appears.
+  React.useLayoutEffect(() => {
+    const id = focusCardRef.current;
+    const field = id && document.getElementById('item-' + id)?.querySelector('textarea');
+    if (!field) return;
+    focusCardRef.current = null;
+    field.focus({ preventScroll: true });
+  }, [spaceItems]);
+
+  const { busy, addPhotos, addLink } = useAddThings(spaceId, (width, height, placed) => {
+    const last = placed[placed.length - 1];
+    return last ? { x: last.x + last.width + 28, y: last.y } : getViewportCenter(width, height);
+  }, onToast);
+
+  const handlePhotos = async (files: Iterable<File>) => {
+    setDock(null);
+    const added = await addPhotos(files);
+    if (!added.length) return;
+    setMode('select');
+    setSelectedId(added[added.length - 1].id);
+  };
+
+  usePaste(handlePhotos, (text) => {
+    if (readUrl(text)) void addLink(text).then((card) => card && setSelectedId(card.id));
+    else handleAddSticky(text.slice(0, 5000));
+  });
+
+  const handleDeleteCard = (item: CanvasItem) => {
+    setConnectingFromId(null);
+    setSelectedId(null);
+    onToast(`Deleted “${cardLabel(item)}”`, deleteCanvasItem(item.id));
+  };
+
+  const deleteSelected = useRef(() => {});
+  deleteSelected.current = () => {
+    const item = spaceItems.find((c) => c.id === selectedId);
+    if (item && mode === 'select') handleDeleteCard(item);
+  };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      if ((e.target as Element).closest('input, textarea, select') || document.querySelector('dialog[open]')) return;
+      deleteSelected.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleAddSwatch = () => {
     setDock(null);
@@ -569,10 +636,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
       width: 332,
       height: 196,
       tone: 'paper',
-      title: 'Color study',
-      content: 'Click any block to copy hex',
+      title: 'My colors',
+      content: '',
       swatches: ['#2653F5', '#FF5626', '#FFC928', '#14B87A', '#EC3D96'],
-      tags: ['palette'],
+      tags: [],
     });
     setSelectedId(item.id);
   };
@@ -589,8 +656,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
       width: 296,
       height: 210,
       tone: 'mint',
-      title: 'Live space checklist',
-      content: 'Checks sync with To-dos view',
+      title: 'Tasks',
+      content: '',
     });
     setSelectedId(item.id);
   };
@@ -600,7 +667,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
     const pos = getViewportCenter(300, 188);
     let note = state.notes.find((n) => n.id === noteId);
     if (!note) {
-      note = addNote(spaceId, 'New connected note');
+      note = addNote(spaceId, 'New note');
     }
     const item = addCanvasItem({
       spaceId,
@@ -611,113 +678,21 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
       height: 188,
       tone: 'cobalt',
       title: note.title,
-      content: 'Double-click to open note editor',
+      content: '',
       refNoteId: note.id,
     });
     setSelectedId(item.id);
     setDock(null);
   };
 
-  const handleAddImageFromUrl = (e: React.FormEvent) => {
+  const handleAddLinkCard = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!safeHttpUrl(imageUrlInput)) {
-      onToast('Enter an image address starting with https:// or http://');
-      return;
-    }
+    const card = await addLink(linkUrlInput);
+    if (!card) return;
     setMode('select');
-    const pos = getViewportCenter(280, 310);
-    const item = addCanvasItem({
-      spaceId,
-      kind: 'image',
-      x: pos.x,
-      y: pos.y,
-      width: 280,
-      height: 310,
-      tone: 'paper',
-      title: imageTitleInput.trim() || 'Moodboard frame',
-      content: 'External image link (0 KB stored)',
-      imageUrl: imageUrlInput.trim(),
-      tags: ['moodboard'],
-    });
-    setSelectedId(item.id);
-    setImageUrlInput('');
-    setImageTitleInput('');
-    setDock(null);
-    onToast('Added image link to canvas & moodboard');
-  };
-
-  const handleImageFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    setUploadingImage(true);
-    try {
-      const file = files[0];
-      const uploaded = await uploadMoodboardImage(file);
-      const aspect = uploaded.height / Math.max(1, uploaded.width);
-      const cardW = 280;
-      const cardH = Math.min(420, Math.max(210, Math.round(cardW * aspect) + 64));
-
-      const pos = getViewportCenter(cardW, cardH);
-      const item = addCanvasItem({
-        spaceId,
-        kind: 'image',
-        x: pos.x,
-        y: pos.y,
-        width: cardW,
-        height: cardH,
-        tone: 'paper',
-        title: file.name.replace(/\.[^.]+$/, ''),
-        content: `Compressed WebP (${uploaded.sizeKb} KB)`,
-        imageUrl: uploaded.imageUrl,
-        storageId: uploaded.storageId,
-        tags: ['upload'],
-      });
-      setMode('select');
-      setSelectedId(item.id);
-      setDock(null);
-      onToast(`Image compressed to ${uploaded.sizeKb} KB and pinned`);
-    } catch {
-      onToast('Could not process that image file');
-    } finally {
-      setUploadingImage(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
-
-  const handleAddLinkCard = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!linkUrlInput.trim()) return;
-    setMode('select');
-    const raw = linkUrlInput.trim();
-    const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-    if (!safeHttpUrl(normalized)) {
-      onToast('Enter a valid web address');
-      return;
-    }
-    const pos = getViewportCenter(268, 156);
-    const item = addCanvasItem({
-      spaceId,
-      kind: 'link',
-      x: pos.x,
-      y: pos.y,
-      width: 268,
-      height: 156,
-      tone: 'orchid',
-      title: linkTitleInput.trim() || normalized.replace(/^https?:\/\//, '').split('/')[0],
-      content: normalized,
-      linkUrl: normalized,
-      tags: ['link'],
-    });
-    setSelectedId(item.id);
+    setSelectedId(card.id);
     setLinkUrlInput('');
-    setLinkTitleInput('');
     setDock(null);
-  };
-
-  const handleDropOnCanvas = async (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      await handleImageFiles(e.dataTransfer.files);
-    }
   };
 
   const handleCardConnectClick = (item: CanvasItem) => {
@@ -735,12 +710,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
       (c.toId === connectingFromId && c.fromId === item.id)
     )) {
       setConnectingFromId(null);
-      onToast('These cards are already connected');
+      onToast('These cards are already linked');
       return;
     }
     addConnection(spaceId, connectingFromId, 'canvas_item', item.id, 'canvas_item', 'linked');
     setConnectingFromId(null);
-    onToast('Cards connected');
+    onToast('Cards linked');
   };
 
   const handleSwatchEdit = (item: CanvasItem, idx: number, color: string) => {
@@ -749,12 +724,28 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
     updateCanvasItem({ ...item, swatches: next });
   };
 
+  // Cards move from anywhere on them. With a mouse that includes text that
+  // isn't being edited; a plain click still starts typing.
+  const startMove = (e: React.PointerEvent<HTMLElement>, item: CanvasItem) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('button, a, select, label')) return;
+    const field = target.closest<HTMLElement>('input, textarea');
+    if (field && (e.pointerType !== 'mouse' || field === document.activeElement)) return;
+    if (!field) e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = {
+      mode: 'move', pointerId: e.pointerId, item, startX: e.clientX, startY: e.clientY, field,
+    };
+  };
+
+  const taskGroups = groupTodos(spaceTodos);
+  const openTasks = [...taskGroups.late, ...taskGroups.today, ...taskGroups.soon, ...taskGroups.anytime];
+
   const isDrawingMode = mode === 'pen' || mode === 'highlighter' || mode === 'eraser';
 
   return (
     <section
       className="canvas-shell"
-      aria-label="Infinite moodboard canvas"
+      aria-label="Canvas"
       onPointerDownCapture={(e) => {
         if (dock && !(e.target as Element).closest('.canvas-dock-wrap')) setDock(null);
       }}
@@ -766,7 +757,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
         onPointerDownCapture={handleStagePointerDownCapture}
         onPointerDown={handleStagePointerDown}
         onDragOver={(e) => e.preventDefault()}
-        onDrop={handleDropOnCanvas}
+        onDrop={(e) => {
+          e.preventDefault();
+          void handlePhotos(Array.from(e.dataTransfer.files));
+        }}
+        onDoubleClick={(e) => {
+          if (mode !== 'select' || connectingFromId || !(e.target as HTMLElement).dataset.canvasBg) return;
+          const [x, y] = screenToWorld(e.clientX, e.clientY);
+          handleAddSticky('', { x: worldCoordinate(x - 130), y: worldCoordinate(y - 24) });
+        }}
       >
         <div
           className={`canvas-world ${smoothZooming ? 'is-smooth-zoom' : ''}`}
@@ -807,10 +806,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
             const linkedNote = item.refNoteId
               ? state.notes.find((n) => n.id === item.refNoteId)
               : undefined;
+            const preview = linkedNote && notePreview(linkedNote.body);
 
             return (
               <article
                 key={item.id}
+                id={'item-' + item.id}
                 className={`canvas-card canvas-card--${item.tone} ${
                   isSelected ? 'is-selected' : ''
                 } ${isDraggingThis ? 'is-dragging' : ''} ${
@@ -828,6 +829,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                   if (connectingFromId) return;
                   setSelectedId(item.id);
                   bringToFront(item);
+                  startMove(e, item);
                 }}
                 onDoubleClick={() => {
                   if (isDrawingMode) return;
@@ -840,37 +842,21 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                   <button
                     type="button"
                     className="card-connect-target"
-                    aria-label={`Connect to ${item.title || 'untitled card'}`}
+                    aria-label={`Link to ${cardLabel(item)}`}
                     onClick={() => handleCardConnectClick(item)}
                   />
                 )}
-                <header
-                  className="canvas-card__head"
-                  onPointerDown={(e) => {
-                    if (e.button !== 0 || isDrawingMode || pointersRef.current.size >= 2) return;
-                    if ((e.target as HTMLElement).closest('button, input')) return;
-                    e.stopPropagation();
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                    setSelectedId(item.id);
-                    bringToFront(item);
-                    dragRef.current = {
-                      mode: 'move',
-                      pointerId: e.pointerId,
-                      item,
-                      startX: e.clientX,
-                      startY: e.clientY,
-                    };
-                  }}
-                >
+                <header className="canvas-card__head">
                   <span className="card-grip" title="Drag to move this card" aria-hidden="true">
                     <GripVertical size={18} />
                   </span>
                   <input
                     className="canvas-card__title"
                     maxLength={200}
-                    value={linkedNote?.title ?? item.title}
+                    value={linkedNote ? linkedNote.title || preview?.text.slice(0, 80) || 'Untitled note' : item.title}
                     readOnly={!!linkedNote}
-                    title={linkedNote ? 'Edit this title in Notes' : item.title}
+                    placeholder="Title"
+                    title={linkedNote ? 'Open the note to change its title' : item.title}
                     aria-label="Card title"
                     onChange={(e) => updateCanvasItem({ ...item, title: e.target.value })}
                   />
@@ -878,8 +864,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                     <button
                       type="button"
                       className={`icon-btn ${isConnectingSource ? 'is-active' : ''}`}
-                      title="Connect to another card"
-                      aria-label="Connect card"
+                      title="Link to another card"
+                      aria-label="Link to another card"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleCardConnectClick(item);
@@ -894,9 +880,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                       aria-label="Delete card"
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (!window.confirm(`Delete "${item.title || 'Untitled card'}" from this space?`)) return;
-                        setConnectingFromId(null);
-                        deleteCanvasItem(item.id);
+                        handleDeleteCard(item);
                       }}
                     >
                       <Trash2 size={14} />
@@ -927,13 +911,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                           draggable={false}
                         />
                       ) : (
-                        <div className="canvas-image-block__empty">No image source</div>
+                        <div className="canvas-image-block__empty">This photo is no longer available</div>
                       )}
                       <input
                         className="canvas-caption-input"
-                        value={item.content}
-                        aria-label="Image caption"
-                        placeholder="Add caption or styling note..."
+                        value={captionOf(item)}
+                        aria-label="Note about this photo"
+                        placeholder="Add a note"
                         onChange={(e) => updateCanvasItem({ ...item, content: e.target.value })}
                       />
                     </div>
@@ -970,7 +954,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                       <input
                         className="canvas-caption-input"
                         value={item.content}
-                        aria-label="Palette note"
+                        aria-label="Note about these colors"
+                        placeholder="Add a note"
                         onChange={(e) => updateCanvasItem({ ...item, content: e.target.value })}
                       />
                     </div>
@@ -979,12 +964,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                   {item.kind === 'note_ref' && (
                     <div className="canvas-noteref-block">
                       <p className="canvas-noteref-excerpt">
-                        {linkedNote?.body
-                          ? linkedNote.body.length > 118
-                            ? `${linkedNote.body.slice(0, 118).replace(/\s+\S*$/, '')}...`
-                            : linkedNote.body
-                          : linkedNote ? 'Empty note — open to start writing.' : 'The linked note is no longer available.'}
+                        {preview?.text
+                          ? preview.text.length > 118 ? preview.text.slice(0, 118) + '…' : preview.text
+                          : linkedNote ? 'Open the note to start writing.' : 'The linked note is no longer available.'}
                       </p>
+                      {preview && preview.total > 0 && (
+                        <span className="note-progress">{preview.done} of {preview.total} checked</span>
+                      )}
                       {linkedNote && (
                         <button
                           type="button"
@@ -992,7 +978,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                           onClick={() => onOpenNote(linkedNote.id)}
                         >
                           <FileText size={14} />
-                          <span>Open full note</span>
+                          <span>Open note</span>
                         </button>
                       )}
                     </div>
@@ -1000,17 +986,20 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
 
                   {item.kind === 'todo_list' && (
                     <div className="canvas-todo-block">
-                      {spaceTodos.length === 0 ? (
-                        <p className="canvas-noteref-excerpt">No tasks in this space yet.</p>
+                      {openTasks.length === 0 ? (
+                        <p className="canvas-noteref-excerpt">{spaceTodos.length ? 'All done.' : 'No tasks yet.'}</p>
                       ) : (
                         <ul className="canvas-todo-list">
-                          {spaceTodos.slice(0, 5).map((todo) => (
+                          {openTasks.slice(0, 6).map((todo) => (
                             <li key={todo.id}>
-                              <label className={`canvas-todo-row ${todo.done ? 'is-done' : ''}`}>
+                              <label className="canvas-todo-row">
                                 <input
                                   type="checkbox"
-                                  checked={todo.done}
-                                  onChange={() => updateTodo({ ...todo, done: !todo.done })}
+                                  checked={false}
+                                  onChange={() => {
+                                    updateTodo({ ...todo, done: true });
+                                    onToast('Done. Nice work!', () => updateTodo({ ...todo, done: false }));
+                                  }}
                                 />
                                 <span>{todo.title}</span>
                               </label>
@@ -1018,9 +1007,19 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                           ))}
                         </ul>
                       )}
+                      <form onSubmit={(e) => {
+                        e.preventDefault();
+                        const field = e.currentTarget.querySelector('input')!;
+                        if (!field.value.trim()) return;
+                        addTodo(spaceId, field.value.trim(), 'medium');
+                        field.value = '';
+                      }}>
+                        <input className="canvas-caption-input" placeholder="Add a task, then Enter"
+                          aria-label="Add a task" maxLength={240} enterKeyHint="done" />
+                      </form>
                       <button type="button" className="inline-action-btn" onClick={onTasks}>
                         <CheckSquare size={14} />
-                        {spaceTodos.length ? `View tasks (${spaceTodos.length})` : 'Add a task'}
+                        {openTasks.length > 6 ? `See all ${openTasks.length} tasks` : 'Open tasks'}
                       </button>
                     </div>
                   )}
@@ -1036,7 +1035,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                           className="inline-action-btn"
                         >
                           <ExternalLink size={14} />
-                          <span>Visit reference</span>
+                          <span>Open link</span>
                         </a>
                       )}
                     </div>
@@ -1047,11 +1046,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                   <footer className="canvas-card__tones" aria-label="Card color">
                     {TONES.map((t) => (
                       <button
-                        key={t}
+                        key={t.id}
                         type="button"
-                        className={`tone-dot tone-dot--${t} ${item.tone === t ? 'is-current' : ''}`}
-                        aria-label={`Set card tone ${t}`}
-                        onClick={() => updateCanvasItem({ ...item, tone: t })}
+                        className={`tone-dot tone-dot--${t.id} ${item.tone === t.id ? 'is-current' : ''}`}
+                        aria-label={t.label}
+                        aria-pressed={item.tone === t.id}
+                        onClick={() => updateCanvasItem({ ...item, tone: t.id })}
                       />
                     ))}
                   </footer>
@@ -1152,10 +1152,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                     <span>{conn.label || 'linked'}</span>
                     <button
                       type="button"
-                      aria-label="Remove connection"
+                      aria-label="Remove link"
                       onClick={(e) => {
                         e.stopPropagation();
-                        deleteConnection(conn.id);
+                        onToast('Link removed', deleteConnection(conn.id));
                       }}
                     >
                       <X size={11} />
@@ -1270,9 +1270,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                   type="button"
                   className="btn btn--ghost btn--sm btn--danger"
                   onClick={() => {
-                    if (!window.confirm('Clear every drawing in this space? This cannot be undone.')) return;
-                    clearSpaceDrawings(spaceId);
-                    onToast('Cleared sketches on this board');
+                    onToast('Drawing cleared', clearSpaceDrawings(spaceId));
                   }}
                 >
                   Clear all
@@ -1285,13 +1283,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
         {/* Empty state hint */}
         {!isDrawingMode && !dock && spaceItems.length === 0 && spaceDrawings.length === 0 && (
           <div className="canvas-empty-card canvas-hud-stop">
-            <h3>Blank studio board</h3>
+            <h3>Empty canvas</h3>
             <p>
-              Start with a sticky note, add a photo or pick up the pen to sketch.
+              Double-click anywhere to write something, or paste a photo or link.
             </p>
-            <button type="button" className="btn btn--primary" onClick={handleAddSticky}>
+            <button type="button" className="btn btn--primary" onClick={() => handleAddSticky()}>
               <Plus size={16} />
-              <span>Add first card</span>
+              <span>Add a sticky</span>
             </button>
           </div>
         )}
@@ -1299,7 +1297,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
         {/* Connect banner */}
         {connectingFromId && (
           <div className="canvas-connect-banner canvas-hud-stop" role="status">
-            <span>Choose a card to connect</span>
+            <span>Now choose the card to link to</span>
             <button
               type="button"
               className="btn btn--ghost btn--sm"
@@ -1340,8 +1338,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
           <button
             type="button"
             className="icon-btn"
-            aria-label="Fit board"
-            title="Fit cards to view"
+            aria-label="Show every card"
+            title="Show every card"
             onClick={handleFitView}
           >
             <Maximize2 size={14} />
@@ -1360,62 +1358,22 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
           {dock ? <X size={18} /> : <Plus size={18} />}
           {dock ? 'Close' : 'Add'}
         </button>
-        {dock === 'image' && (
-          <div id="canvas-options" className="dock-popover" role="dialog" aria-label="Add moodboard image">
-            <div className="dock-popover__head">
-              <h4>Add moodboard photo</h4>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Close"
-                onClick={() => setDock(null)}
-              >
-                <X size={15} />
-              </button>
-            </div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              hidden
-              onChange={(e) => handleImageFiles(e.target.files)}
-            />
-            <button
-              type="button"
-              className="btn btn--primary btn--full"
-              disabled={uploadingImage}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Upload size={15} />
-              <span>{uploadingImage ? 'Compressing image...' : 'Choose a photo'}</span>
-            </button>
-            <form className="dock-form" onSubmit={handleAddImageFromUrl}>
-              <input
-                type="url"
-                className="field-input"
-                placeholder="Or paste an image URL"
-                required
-                value={imageUrlInput}
-                onChange={(e) => setImageUrlInput(e.target.value)}
-              />
-              <input
-                type="text"
-                className="field-input"
-                placeholder="Optional title"
-                value={imageTitleInput}
-                onChange={(e) => setImageTitleInput(e.target.value)}
-              />
-              <button type="submit" className="btn btn--secondary btn--full">
-                Pin image URL
-              </button>
-            </form>
-          </div>
-        )}
-
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            void handlePhotos(files);
+          }}
+        />
         {dock === 'link' && (
-          <div id="canvas-options" className="dock-popover" role="dialog" aria-label="Add web link">
+          <div id="canvas-options" className="dock-popover" role="dialog" aria-label="Add a link">
             <div className="dock-popover__head">
-              <h4>Pin reference link</h4>
+              <h4>Add a link</h4>
               <button
                 type="button"
                 className="icon-btn"
@@ -1429,29 +1387,24 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
               <input
                 type="text"
                 className="field-input"
-                placeholder="https://..."
+                inputMode="url"
+                autoFocus
+                aria-label="Web address"
+                placeholder="Paste a page or picture link"
                 value={linkUrlInput}
                 onChange={(e) => setLinkUrlInput(e.target.value)}
-                required
               />
-              <input
-                type="text"
-                className="field-input"
-                placeholder="Label (e.g. Styling inspo)"
-                value={linkTitleInput}
-                onChange={(e) => setLinkTitleInput(e.target.value)}
-              />
-              <button type="submit" className="btn btn--primary btn--full">
-                Add to canvas
+              <button type="submit" className="btn btn--primary btn--full" disabled={busy || !linkUrlInput.trim()}>
+                {busy ? 'Adding…' : 'Add'}
               </button>
             </form>
           </div>
         )}
 
         {dock === 'note' && (
-          <div id="canvas-options" className="dock-popover" role="dialog" aria-label="Pin a note to canvas">
+          <div id="canvas-options" className="dock-popover" role="dialog" aria-label="Show a note here">
             <div className="dock-popover__head">
-              <h4>Pin note to board</h4>
+              <h4>Show a note here</h4>
               <button
                 type="button"
                 className="icon-btn"
@@ -1479,7 +1432,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
                 onClick={() => handleAddNoteCard()}
               >
                 <Plus size={14} />
-                <span>Create &amp; pin new note</span>
+                <span>New note</span>
               </button>
             </div>
           </div>
@@ -1491,22 +1444,22 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
           role="toolbar"
           aria-label="Add to canvas"
         >
-          <button type="button" className="dock-btn" onClick={handleAddSticky}>
+          <button type="button" className="dock-btn" onClick={() => handleAddSticky()}>
             <StickyNote size={16} />
             <span>Sticky</span>
           </button>
           <button
             type="button"
-            className={`dock-btn ${dock === 'image' ? 'is-open' : ''}`}
-            aria-expanded={dock === 'image'}
-            onClick={() => setDock(dock === 'image' ? null : 'image')}
+            className="dock-btn"
+            disabled={busy}
+            onClick={() => fileInputRef.current?.click()}
           >
             <ImagePlus size={16} />
-            <span>Photo</span>
+            <span>{busy ? 'Adding…' : 'Photo'}</span>
           </button>
           <button type="button" className="dock-btn" onClick={handleAddSwatch}>
             <Palette size={16} />
-            <span>Swatches</span>
+            <span>Colors</span>
           </button>
           <button
             type="button"

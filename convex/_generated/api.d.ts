@@ -11,6 +11,7 @@
 import type * as auth from "../auth.js";
 import type * as crons from "../crons.js";
 import type * as rateLimit from "../rateLimit.js";
+import type * as starterContent from "../starterContent.js";
 import type * as workspace from "../workspace.js";
 
 import type {
@@ -23,6 +24,7 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   crons: typeof crons;
   rateLimit: typeof rateLimit;
+  starterContent: typeof starterContent;
   workspace: typeof workspace;
 }>;
 

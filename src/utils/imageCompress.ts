@@ -15,7 +15,9 @@ export async function compressImageToWebP(
   maxDimension = 1280,
   quality = 0.82
 ): Promise<CompressedImageResult> {
-  const bitmap = await createImageBitmap(file);
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error(`“${file.name}” can’t be opened here. Try a JPG or PNG.`);
+  });
   const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
   const width = Math.max(1, Math.round(bitmap.width * scale));
   const height = Math.max(1, Math.round(bitmap.height * scale));

@@ -1,16 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, CheckSquare, FileText, LayoutGrid, Link2, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
-import type { EntityKind } from '../types/workspace';
+import type { EntityKind, ShowToast } from '../types/workspace';
+import { cardLabel, quoteLabel } from '../utils/workspaceText';
 
 interface ConnectionsViewProps {
   compact: boolean;
   spaceId: string;
-  onOpenNote: (noteId: string) => void;
-  onJumpToCanvas: (cardId: string) => void;
-  onJumpToTodos: () => void;
-  onJumpToCommonplace: () => void;
-  onToast: (message: string) => void;
+  onOpenItem: (kind: EntityKind, id: string) => void;
+  onToast: ShowToast;
 }
 
 interface GraphNode {
@@ -24,10 +22,7 @@ interface GraphNode {
 export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   compact,
   spaceId,
-  onOpenNote,
-  onJumpToCanvas,
-  onJumpToTodos,
-  onJumpToCommonplace,
+  onOpenItem,
   onToast,
 }) => {
   const { state, addConnection, deleteConnection } = useWorkspace();
@@ -43,9 +38,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
 
     const list: Omit<GraphNode, 'x' | 'y'>[] = [
       ...notes.map((n) => ({ id: n.id, type: 'note' as const, title: n.title || 'Untitled note' })),
-      ...cards.map((c) => ({ id: c.id, type: 'canvas_item' as const, title: c.title || 'Board card' })),
+      ...cards.map((c) => ({ id: c.id, type: 'canvas_item' as const, title: cardLabel(c) })),
       ...todos.map((t) => ({ id: t.id, type: 'todo' as const, title: t.title })),
-      ...cp.map((c) => ({ id: c.id, type: 'commonplace' as const, title: c.sourceTitle })),
+      ...cp.map((c) => ({ id: c.id, type: 'commonplace' as const, title: quoteLabel(c) })),
     ];
 
     // Preserve readable targets on narrow screens and avoid crowding a single ring.
@@ -130,30 +125,36 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       (edge.fromId === fromKey && edge.toId === toKey) ||
       (edge.fromId === toKey && edge.toId === fromKey)
     )) {
-      onToast('These items are already connected');
+      onToast('These are already linked');
       return;
     }
     addConnection(spaceId, fromNode.id, fromNode.type, toNode.id, toNode.type, label.trim() || 'linked');
     setFromKey('');
     setToKey('');
     setLabel('');
-    onToast('Connection created');
+    onToast('Linked');
   };
 
-  const handleNodeClick = (node: GraphNode) => {
-    if (node.type === 'note') onOpenNote(node.id);
-    else if (node.type === 'canvas_item') onJumpToCanvas(node.id);
-    else if (node.type === 'commonplace') onJumpToCommonplace();
-    else onJumpToTodos();
-  };
+  const handleNodeClick = (node: GraphNode) => onOpenItem(node.type, node.id);
+
+  const options = ([
+    ['note', 'Notes'], ['todo', 'Tasks'], ['canvas_item', 'Canvas cards'], ['commonplace', 'Quotes'],
+  ] as [EntityKind, string][]).map(([type, label]) => {
+    const items = nodes.filter((n) => n.type === type);
+    return items.length > 0 && (
+      <optgroup key={type} label={label}>
+        {items.map((n) => <option key={n.id} value={n.id}>{n.title}</option>)}
+      </optgroup>
+    );
+  });
 
   return (
     <section className="connections-layout" aria-label="Connections map">
       <div className="connections-container">
         <header className="connections-header">
           <div>
-            <h2>Connections</h2>
-            <p className="muted-hint">Choose two items to link, or select one on the map to open it.</p>
+            <h2>Map</h2>
+            <p className="muted-hint">See how things in this space belong together. Tap anything to open it.</p>
           </div>
           <form className="connection-creator" onSubmit={handleConnect}>
             <select
@@ -162,12 +163,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               value={fromKey}
               onChange={(e) => setFromKey(e.target.value)}
             >
-              <option value="">From item...</option>
-              {nodes.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.title}
-                </option>
-              ))}
+              <option value="">Link this…</option>
+              {options}
             </select>
             <select
               className="field-select"
@@ -175,17 +172,13 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               value={toKey}
               onChange={(e) => setToKey(e.target.value)}
             >
-              <option value="">To item...</option>
-              {nodes.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.title}
-                </option>
-              ))}
+              <option value="">…to this</option>
+              {options}
             </select>
             <input
               type="text"
               className="field-input"
-              placeholder="Relation label"
+              placeholder="Why? (optional)"
               aria-label="Connection label"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
@@ -204,8 +197,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         <div className="graph-stage">
           {nodes.length === 0 ? (
             <div className="empty-panel empty-panel--center">
-              <h3>No items in this space yet</h3>
-              <p>Create a note, task, quote, or moodboard card to see your map come alive.</p>
+              <h3>Nothing to show yet</h3>
+              <p>Add a note, a task or a card and it will appear here.</p>
             </div>
           ) : (
             <div
@@ -252,9 +245,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         </div>
 
         <div className="connections-table-wrap">
-          <h3>Active connections ({edges.length})</h3>
+          <h3>Links ({edges.length})</h3>
           {edges.length === 0 ? (
-            <p className="muted-hint">Link any two items above or connect cards on the canvas.</p>
+            <p className="muted-hint">No links yet. Choose two things above and press Link.</p>
           ) : (
             <ul className="connections-list">
               {edges.map((edge) => {
@@ -293,8 +286,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                       <button
                         type="button"
                         className="icon-btn icon-btn--danger"
-                        aria-label="Delete connection"
-                        onClick={() => deleteConnection(edge.id)}
+                        aria-label="Remove link"
+                        onClick={() => onToast('Link removed', deleteConnection(edge.id))}
                       >
                         <Trash2 size={14} />
                       </button>

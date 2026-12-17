@@ -1,0 +1,105 @@
+import { useEffect, useRef, useState } from 'react';
+import { useWorkspace } from '../store/WorkspaceContext';
+import type { CanvasItem, ShowToast } from '../types/workspace';
+import { friendlyError } from './friendlyError';
+import { readUrl } from './safeUrl';
+
+type Box = { x: number; y: number; width: number; height: number };
+export type Place = (width: number, height: number, justPlaced: Box[]) => { x: number; y: number };
+
+function isPicture(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const timer = window.setTimeout(() => resolve(false), 5000);
+    const answer = (ok: boolean) => {
+      window.clearTimeout(timer);
+      resolve(ok);
+    };
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => answer(true);
+    img.onerror = () => answer(false);
+    img.src = url;
+  });
+}
+
+const looksLikePhoto = (file: File) => file.type.startsWith('image/') || /\.hei[cf]$/i.test(file.name);
+
+/** Adds photos and links the same way on the canvas and the board. */
+export function useAddThings(spaceId: string, place: Place, onToast: ShowToast) {
+  const { addCanvasItem, uploadMoodboardImage } = useWorkspace();
+  const [busy, setBusy] = useState(false);
+
+  const addPhotos = async (picked: Iterable<File>): Promise<CanvasItem[]> => {
+    const files = Array.from(picked);
+    const photos = files.filter(looksLikePhoto);
+    if (!photos.length) {
+      if (files.length) onToast('Only photos can be added here');
+      return [];
+    }
+    setBusy(true);
+    const added: CanvasItem[] = [];
+    let problem = '';
+    for (const file of photos) {
+      try {
+        const photo = await uploadMoodboardImage(file);
+        const width = 280;
+        const height = Math.min(420, Math.max(210, Math.round(width * photo.height / Math.max(1, photo.width)) + 64));
+        added.push(addCanvasItem({
+          spaceId, kind: 'image', ...place(width, height, added), width, height, tone: 'paper',
+          title: file.name.replace(/\.[^.]+$/, ''), content: '',
+          imageUrl: photo.imageUrl, storageId: photo.storageId, tags: [],
+        }));
+      } catch (err) {
+        problem = friendlyError(err, `“${file.name}” couldn’t be added. Please try again.`);
+      }
+    }
+    setBusy(false);
+    if (problem) onToast(added.length ? `Added ${added.length} of ${photos.length}. ${problem}` : problem);
+    else onToast(added.length === 1 ? 'Photo added' : `${added.length} photos added`);
+    return added;
+  };
+
+  /** Shows the picture when the address is one, otherwise keeps it as a link. */
+  const addLink = async (raw: string, title = ''): Promise<CanvasItem | null> => {
+    const url = readUrl(raw);
+    if (!url) {
+      onToast('That doesn’t look like a web address');
+      return null;
+    }
+    setBusy(true);
+    const picture = await isPicture(url);
+    setBusy(false);
+    const [width, height] = picture ? [280, 310] : [268, 156];
+    const site = new URL(url).hostname.replace(/^www\./, '');
+    const card = addCanvasItem({
+      spaceId, ...place(width, height, []), width, height, title: title.trim() || site, tags: [],
+      ...(picture
+        ? { kind: 'image' as const, tone: 'paper' as const, content: '', imageUrl: url }
+        : { kind: 'link' as const, tone: 'orchid' as const, content: url, linkUrl: url }),
+    });
+    onToast(picture ? 'Picture added' : 'Link added');
+    return card;
+  };
+
+  return { busy, addPhotos, addLink };
+}
+
+/** Ctrl+V anywhere on the page, as long as nobody is typing in a field. */
+export function usePaste(onFiles: (files: File[]) => void, onText: (text: string) => void) {
+  const handlers = useRef({ onFiles, onText });
+  handlers.current = { onFiles, onText };
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if ((e.target as Element | null)?.closest?.('input, textarea, select')) return;
+      if (document.querySelector('dialog[open]')) return;
+      const files = Array.from(e.clipboardData?.files ?? []);
+      const text = e.clipboardData?.getData('text/plain').trim() ?? '';
+      if (!files.length && !text) return;
+      e.preventDefault();
+      if (files.length) handlers.current.onFiles(files);
+      else handlers.current.onText(text);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+}
