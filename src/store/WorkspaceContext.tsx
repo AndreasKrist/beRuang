@@ -1115,7 +1115,8 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
 
   const auth = useMemo<AuthState>(
     () => ({
-      checking: authStatus === undefined,
+      // Nobody is signed in without a token, so don't show a loading screen first.
+      checking: Boolean(sessionToken) && authStatus === undefined,
       authenticated: isAuthenticated,
       user: authStatus?.user ?? null,
       registerWithEmail,
@@ -1123,7 +1124,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       loginWithGoogle,
       logout,
     }),
-    [authStatus, isAuthenticated, registerWithEmail, loginWithEmail, loginWithGoogle, logout]
+    [sessionToken, authStatus, isAuthenticated, registerWithEmail, loginWithEmail, loginWithGoogle, logout]
   );
 
   const base = useMemo<WorkspaceBase>(

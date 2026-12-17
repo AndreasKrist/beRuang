@@ -1,0 +1,288 @@
+/* Sign-in: a film-grain card on a canvas you can play with */
+
+.vault-screen > .vault-card {
+  position: relative;
+  z-index: 2;
+}
+
+.vault-screen .vault-back-row {
+  z-index: 3;
+}
+
+.vault-card[data-over] {
+  outline: 4px solid var(--color-vermilion);
+  outline-offset: 3px;
+}
+
+/* Grainy gradient. The plain one below shows if WebGL isn't available. */
+.vault-card__body--film {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(to top, #2B2826, #5A4B2C 60px, #B99238 130px, #F0CB66 205px, #FBE9B8 300px, #FDFBF5 430px);
+}
+
+.vault-card__body--film > * {
+  position: relative;
+}
+
+.vault-card__body--film > .grain-glow {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+}
+
+/* Frosted glass over the gradient, with a bright rim like a real edge */
+.vault-card__body--film .glass,
+.vault-card__body--film .vault-form .field-input {
+  border-color: rgb(22 22 26 / .6);
+  background: linear-gradient(180deg, rgb(255 255 255 / .9), rgb(255 255 255 / .74) 50%, rgb(255 255 255 / .84));
+  box-shadow: inset 0 1.5px 0 #fff, inset 0 0 0 1px rgb(255 255 255 / .55),
+    inset 0 -10px 16px -10px rgb(255 255 255 / .95), 0 8px 20px -9px rgb(22 22 26 / .4);
+}
+
+.vault-card__body--film .vault-form .field-input:focus-visible {
+  border-color: var(--color-cobalt);
+  background: rgb(255 255 255 / .94);
+  box-shadow: inset 0 1.5px 0 #fff, 0 0 0 3.5px rgb(38 83 245 / .35);
+}
+
+.vault-card__body--film .vault-form .field-input::placeholder,
+.vault-card__body--film .fade-in-out {
+  color: var(--color-ink-muted);
+}
+
+.vault-card__body--film .vault-submit {
+  border-color: rgb(255 255 255 / .28);
+  box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .35), 0 8px 20px -8px rgb(22 22 26 / .55);
+}
+
+.vault-card__body--film .vault-legal-links a {
+  color: #F4F1E8;
+}
+
+.vault-card__body--film .vault-legal-links a:hover {
+  color: #fff;
+}
+
+/* ---- Playground ---- */
+.playground {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.play-cords {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.play-cords path {
+  fill: none;
+  stroke: var(--color-ink);
+  stroke-width: 2;
+  stroke-dasharray: 7 5;
+  stroke-linecap: round;
+}
+
+.play-cords .is-pulling {
+  stroke: var(--color-vermilion);
+  stroke-width: 2.5;
+}
+
+.play-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 18px 16px 15px;
+  border: 1.5px solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-studio-sm);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  will-change: transform;
+  transition: box-shadow var(--dur-short) var(--ease-out);
+}
+
+.play-card[data-held] {
+  cursor: grabbing;
+  box-shadow: var(--shadow-studio), 0 26px 44px -12px rgb(22 22 26 / .34);
+}
+
+.play-card[data-over] {
+  outline: 3px solid var(--color-vermilion);
+  outline-offset: 2px;
+}
+
+.play-card strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  line-height: 1.25;
+  letter-spacing: -.02em;
+}
+
+.play-card strong + p {
+  margin-top: 4px;
+}
+
+.play-pin {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  border: 1.5px solid var(--color-ink);
+  border-radius: 50%;
+  background: radial-gradient(circle at 36% 30%, #FFB49C, var(--color-vermilion) 55%);
+  box-shadow: 0 2px 3px rgb(22 22 26 / .3);
+  cursor: crosshair;
+  transition: scale var(--dur-micro) var(--ease-out);
+}
+
+/* These two belong to the sign-in card, on its left and right edges */
+.play-pin--card {
+  position: fixed;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  margin: -8px 0 0 -8px;
+}
+
+/* A bigger target than the dot itself */
+.play-pin::before {
+  content: '';
+  position: absolute;
+  inset: -10px;
+}
+
+.play-pin:hover {
+  scale: 1.35;
+}
+
+.play-steps {
+  list-style: none;
+  margin: 9px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 7px;
+}
+
+.play-steps li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.play-steps li[data-done] {
+  text-decoration: line-through;
+  color: var(--color-ink-muted);
+}
+
+.play-check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--color-ink);
+  border-radius: 5px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+li[data-done] .play-check {
+  background: var(--color-mint);
+  animation: checkPop 260ms var(--ease-spring);
+}
+
+.play-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  margin-top: 12px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  background: var(--color-ink);
+  color: var(--color-ink-inverse);
+  font-weight: 700;
+  animation: labelIn 320ms var(--ease-spring);
+}
+
+.play-card--photo {
+  padding: 8px;
+}
+
+.play-card--photo img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 11px;
+}
+
+.play-colors {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.play-colors button {
+  flex: 1;
+  height: 34px;
+  border: 1.5px solid var(--color-ink);
+  border-radius: 10px;
+  transition: translate var(--dur-micro) var(--ease-out);
+}
+
+.play-colors button:hover {
+  translate: 0 -3px;
+}
+
+.play-colors button[aria-pressed=true] {
+  box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-ink);
+}
+
+.play-quote {
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -.02em;
+}
+
+.play-card small {
+  display: block;
+  margin-top: 5px;
+  font-size: var(--text-xs);
+  color: var(--color-ink-muted);
+}
+
+.play-card textarea {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  resize: none;
+  background: transparent;
+  line-height: 1.45;
+  cursor: inherit;
+}
+
+.play-card textarea:focus {
+  outline: none;
+  cursor: text;
+}

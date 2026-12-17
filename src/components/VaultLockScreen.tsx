@@ -1,112 +1,69 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Eye, EyeOff, LockKeyhole } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole } from 'lucide-react';
 import { BrandMark } from './BrandMark';
+import { GoogleButton } from './GoogleButton';
+import { GrainGlow } from './GrainGlow';
+import { Reveal } from './Reveal';
 import { friendlyError } from '../utils/friendlyError';
+import '../styles/signin.css';
+
+const Playground = lazy(() => import('./Playground'));
+/** The canvas needs empty space on both sides of the form. */
+const ROOMY = '(min-width: 1080px) and (min-height: 560px) and (pointer: fine)';
 
 interface VaultLockScreenProps {
+  initialTab?: 'signin' | 'signup';
+  onBack?: () => void;
   onRegister: (name: string, email: string, password: string) => Promise<void>;
   onLogin: (email: string, password: string) => Promise<void>;
   onLoginWithGoogle: (idToken: string) => Promise<void>;
-}
-
-declare global {
-  interface Window {
-    google?: {
-      accounts?: {
-        id?: {
-          initialize: (opts: {
-            client_id: string;
-            callback: (res: { credential?: string }) => void;
-          }) => void;
-          renderButton: (
-            parent: HTMLElement,
-            options: Record<string, string | number>
-          ) => void;
-        };
-      };
-    };
-  }
 }
 
 const GOOGLE_CLIENT_ID =
   (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim() || '';
 
 export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
+  initialTab = 'signin',
+  onBack,
   onRegister,
   onLogin,
   onLoginWithGoogle,
 }) => {
-  const [authTab, setAuthTab] = useState<'signin' | 'signup'>('signin');
+  const [authTab, setAuthTab] = useState<'signin' | 'signup'>(initialTab);
   const [nameInput, setNameInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const googleBtnRef = useRef<HTMLDivElement | null>(null);
-
+  const [googleOff, setGoogleOff] = useState(!GOOGLE_CLIENT_ID);
+  const signup = authTab === 'signup';
+  const card = useRef<HTMLDivElement>(null);
+  const [glow, setGlow] = useState('#FFC928');
+  const [roomy, setRoomy] = useState(() => window.matchMedia(ROOMY).matches);
   useEffect(() => {
-    if (!GOOGLE_CLIENT_ID) return;
+    const media = window.matchMedia(ROOMY);
+    const onChange = () => setRoomy(media.matches);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
 
-    let cancelled = false;
-    let observer: ResizeObserver | undefined;
-    const initGoogle = () => {
-      if (cancelled || !window.google?.accounts?.id || !googleBtnRef.current) return;
-      window.google.accounts.id.initialize({
-        client_id: GOOGLE_CLIENT_ID,
-        callback: async (response) => {
-          if (!response.credential) return;
-          setError(null);
-          setSubmitting(true);
-          try {
-            await onLoginWithGoogle(response.credential);
-          } catch (err) {
-            setError(friendlyError(err, 'Google sign-in didn’t work. Please try again.'));
-          } finally {
-            setSubmitting(false);
-          }
-        },
-      });
-      const slot = googleBtnRef.current;
-      let renderedWidth = 0;
-      const render = () => {
-        const width = Math.min(400, slot.clientWidth);
-        if (!width || width === renderedWidth) return;
-        renderedWidth = width;
-        slot.replaceChildren();
-        window.google?.accounts?.id?.renderButton(slot, {
-          theme: 'outline',
-          size: 'large',
-          shape: 'rectangular',
-          width,
-          text: 'continue_with',
-        });
-      };
-      render();
-      observer = new ResizeObserver(render);
-      observer.observe(slot);
-    };
-
-    if (window.google?.accounts?.id) {
-      initGoogle();
-      return () => {
-        cancelled = true;
-        observer?.disconnect();
-      };
+  const handleGoogle = useCallback(async (idToken: string) => {
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onLoginWithGoogle(idToken);
+    } catch (err) {
+      setError(friendlyError(err, 'Google sign-in didn’t work. Please try again.'));
+    } finally {
+      setSubmitting(false);
     }
-
-    const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.defer = true;
-    script.onload = initGoogle;
-    document.head.appendChild(script);
-
-    return () => {
-      cancelled = true;
-      observer?.disconnect();
-    };
   }, [onLoginWithGoogle]);
+
+  const switchTo = (tab: 'signin' | 'signup') => {
+    setAuthTab(tab);
+    setError(null);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,7 +101,15 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
 
   return (
     <div className="vault-screen">
-      <div className="vault-card">
+      {onBack && (
+        <div className="vault-back-row">
+          <button type="button" className="btn btn--secondary btn--sm" onClick={onBack}>
+            <ArrowLeft size={14} />
+            <span>Back to beRuang</span>
+          </button>
+        </div>
+      )}
+      <div className="vault-card" ref={card}>
         <svg className="vault-card__art" viewBox="0 0 456 102" aria-hidden="true">
           <rect width="456" height="102" fill="var(--color-cobalt)" />
           <circle cx="65" cy="57" r="37" fill="var(--color-marigold)" />
@@ -160,7 +125,8 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
           <path d="M410 102a46 46 0 0 1 46-46m-24 46a24 24 0 0 1 24-24" stroke="var(--color-paper)" strokeWidth="8" fill="none" />
         </svg>
 
-        <div className="vault-card__body">
+        <div className="vault-card__body vault-card__body--film">
+          <GrainGlow color={glow} />
           <div className="vault-card__brand">
             <BrandMark />
             <span className="vault-lock-badge">
@@ -170,46 +136,39 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
           </div>
 
           <div className="vault-card__intro">
-            <h1>{authTab === 'signin' ? 'Welcome back' : 'Create your account'}</h1>
-            <p className="muted-hint">One place for your notes, tasks, photos and ideas, on every device.</p>
+            <h1 className="swap">
+              <span data-on={!signup || undefined} aria-hidden={signup}>Welcome back</span>
+              <span data-on={signup || undefined} aria-hidden={!signup}>Create your account</span>
+            </h1>
+            <p className="muted-hint">Your notes, tasks, photos and ideas in one place.</p>
           </div>
 
-          {GOOGLE_CLIENT_ID && (
+          <Reveal open={!googleOff}>
             <div className="vault-google-wrap">
-              <div ref={googleBtnRef} className="vault-google-slot" />
+              {GOOGLE_CLIENT_ID && (
+                <GoogleButton
+                  clientId={GOOGLE_CLIENT_ID}
+                  onCredential={handleGoogle}
+                  onUnavailable={() => setGoogleOff(true)}
+                />
+              )}
               <div className="vault-divider">
                 <span>or with email</span>
               </div>
             </div>
-          )}
+          </Reveal>
 
-          <div className="auth-mode-tabs" role="group" aria-label="Account mode">
-            <button
-              type="button"
-              aria-pressed={authTab === 'signin'}
-              className={`auth-mode-tab ${authTab === 'signin' ? 'is-active' : ''}`}
-              onClick={() => {
-                setAuthTab('signin');
-                setError(null);
-              }}
-            >
+          <div className="auth-mode-tabs glass" role="group" aria-label="Account mode" data-mode={authTab}>
+            <button type="button" aria-pressed={!signup} className="auth-mode-tab" onClick={() => switchTo('signin')}>
               Sign in
             </button>
-            <button
-              type="button"
-              aria-pressed={authTab === 'signup'}
-              className={`auth-mode-tab ${authTab === 'signup' ? 'is-active' : ''}`}
-              onClick={() => {
-                setAuthTab('signup');
-                setError(null);
-              }}
-            >
+            <button type="button" aria-pressed={signup} className="auth-mode-tab" onClick={() => switchTo('signup')}>
               Create account
             </button>
           </div>
 
           <form className="vault-form" noValidate onSubmit={handleSubmit}>
-            {authTab === 'signup' && (
+            <Reveal open={signup}>
               <label className="vault-field">
                 <span>Your name</span>
                 <input
@@ -221,7 +180,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
                   autoComplete="name"
                 />
               </label>
-            )}
+            </Reveal>
 
             <label className="vault-field">
               <span>Email</span>
@@ -237,7 +196,9 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
             </label>
 
             <label className="vault-field">
-              <span>{authTab === 'signup' ? 'Password (min 8 characters)' : 'Password'}</span>
+              <span>
+                Password <span className="fade-in-out" data-on={signup || undefined} aria-hidden={!signup}>(at least 8 characters)</span>
+              </span>
               <div className="password-input-wrap">
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -259,25 +220,19 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
               </div>
             </label>
 
-            {error && (
-              <div className="vault-error" role="alert">
-                {error}
-              </div>
-            )}
+            <Reveal open={!!error} role="alert">
+              <div className="vault-error">{error}</div>
+            </Reveal>
 
             <button
               type="submit"
               className="btn btn--primary btn--full vault-submit"
               disabled={submitting}
             >
-              <span>
+              <span key={authTab + submitting} className="label-in">
                 {submitting
-                  ? authTab === 'signup'
-                    ? 'Creating your account…'
-                    : 'Signing in…'
-                  : authTab === 'signup'
-                  ? 'Create account'
-                  : 'Sign in'}
+                  ? signup ? 'Creating your account…' : 'Signing in…'
+                  : signup ? 'Create account' : 'Sign in'}
               </span>
               <ArrowRight size={16} />
             </button>
@@ -289,6 +244,11 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
           </footer>
         </div>
       </div>
+      {roomy && (
+        <Suspense fallback={null}>
+          <Playground card={card} glow={glow} onGlow={setGlow} onStart={() => switchTo('signup')} />
+        </Suspense>
+      )}
     </div>
   );
 };

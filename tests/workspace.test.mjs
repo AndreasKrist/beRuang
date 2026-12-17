@@ -140,3 +140,18 @@ test('a card added where someone is looking moves aside only when it must', () =
     spot.y >= taken.y + taken.height || spot.y + box.height <= taken.y);
   assert.ok(Math.hypot(spot.x - box.x, spot.y - box.y) <= 300);
 });
+
+test('a string stays tied at both ends, hangs below them and comes to rest', async () => {
+  const { makeCord, stepCord, cordPath } = await import('../src/utils/stringPhysics.ts');
+  const a = { x: 0, y: 0 }, b = { x: 300, y: 0 };
+  const cord = makeCord(a, b);
+  let motion = 1;
+  for (let i = 0; i < 900; i++) motion = stepCord(cord, a, b, 0.5);
+  assert.deepEqual([cord.knots[0].x, cord.knots.at(-1).x], [0, 300]);
+  assert.ok(Math.max(...cord.knots.map((k) => k.y)) > 20);
+  assert.ok(motion < 0.06, `still moving: ${motion}`);
+  // Yanked across the screen, it must stay finite and follow.
+  for (let i = 0; i < 200; i++) stepCord(cord, a, { x: 2500, y: -900 }, 1);
+  assert.ok(cord.knots.every((k) => Number.isFinite(k.x + k.y)));
+  assert.doesNotMatch(cordPath(cord), /NaN|Infinity/);
+});
