@@ -29,12 +29,14 @@ import { NotesView } from './components/NotesView';
 import { TodosView } from './components/TodosView';
 import { CommonplaceView } from './components/CommonplaceView';
 import { ConnectionsView } from './components/ConnectionsView';
+import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { useWorkspace } from './store/WorkspaceContext';
 import type { EntityKind, Space, ShowToast, ViewMode } from './types/workspace';
 import { freeSpot } from './utils/canvasGeometry';
 import { friendlyError } from './utils/friendlyError';
 import { readUrl } from './utils/safeUrl';
+import { smoothly } from './utils/smoothly';
 import type { Spotlight } from './utils/useSpotlight';
 import { useStoredFlag } from './utils/useStoredFlag';
 
@@ -93,6 +95,10 @@ export const App: React.FC = () => {
   );
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null);
   const [creatingSpace, setCreatingSpace] = useState(false);
+  const [authModalTab, setAuthModalTab] = useState<'signin' | 'signup' | null>(() => {
+    const p = new URLSearchParams(window.location.search).get('auth');
+    return p === 'signin' || p === 'signup' ? p : null;
+  });
   const [restoring, setRestoring] = useState(false);
   const [backupFile, setBackupFile] = useState<File | null>(null);
 
@@ -243,11 +249,23 @@ export const App: React.FC = () => {
   }
 
   if (!auth.authenticated) {
+    if (authModalTab) {
+      return (
+        <VaultLockScreen
+          initialTab={authModalTab}
+          onBack={() => smoothly(() => setAuthModalTab(null))}
+          onRegister={auth.registerWithEmail}
+          onLogin={auth.loginWithEmail}
+          onLoginWithGoogle={auth.loginWithGoogle}
+        />
+      );
+    }
     return (
-      <VaultLockScreen
-        onRegister={auth.registerWithEmail}
-        onLogin={auth.loginWithEmail}
-        onLoginWithGoogle={auth.loginWithGoogle}
+      <LandingPage
+        onOpenAuth={(mode) => smoothly(() => {
+          setAuthModalTab(mode);
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        })}
       />
     );
   }

@@ -262,12 +262,19 @@ function useUndoableDeletes(base: WorkspaceBase): WorkspaceActions {
   return useMemo(() => ({ ...base, ...actions, state, auth }), [base, actions, state, auth]);
 }
 
-export const LocalWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<WorkspaceState>(() => createStarterWorkspace());
-  const [isLoading, setIsLoading] = useState(true);
-  const loadedRef = useRef(false);
+export const LocalWorkspaceProvider: React.FC<{
+  children: React.ReactNode;
+  persist?: boolean;
+  initialState?: () => WorkspaceState;
+}> = ({ children, persist = true, initialState }) => {
+  const [state, setState] = useState<WorkspaceState>(() =>
+    initialState ? initialState() : createStarterWorkspace()
+  );
+  const [isLoading, setIsLoading] = useState(persist);
+  const loadedRef = useRef(!persist);
 
   useEffect(() => {
+    if (!persist) return;
     let active = true;
     readLocalState().then((saved) => {
       if (!active) return;
@@ -284,12 +291,12 @@ export const LocalWorkspaceProvider: React.FC<{ children: React.ReactNode }> = (
     return () => {
       active = false;
     };
-  }, []);
+  }, [persist]);
 
   useEffect(() => {
-    if (!loadedRef.current) return;
+    if (!persist || !loadedRef.current) return;
     void writeLocalState(state);
-  }, [state]);
+  }, [persist, state]);
 
   const auth = useMemo<AuthState>(
     () => ({

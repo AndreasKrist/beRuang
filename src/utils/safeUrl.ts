@@ -1,4 +1,5 @@
 const SAFE_POSTER_RE = /^\/posters\/[a-z0-9-]+\.svg$/;
+const SAFE_LANDING_ART_RE = /^\/landing\/[a-z0-9-]+\.(jpg|png|webp)$/;
 const SAFE_DATA_IMAGE_RE = /^data:image\/(webp|png|jpeg|gif);base64,[a-zA-Z0-9+/=]+$/;
 
 /** Allows ONLY http:// or https:// URLs — blocks javascript:, vbscript:, data: XSS */
@@ -23,6 +24,7 @@ export function safeImageUrl(raw?: string): string | undefined {
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   if (SAFE_POSTER_RE.test(trimmed)) return trimmed;
+  if (SAFE_LANDING_ART_RE.test(trimmed)) return trimmed;
   if (SAFE_DATA_IMAGE_RE.test(trimmed)) return trimmed;
   return safeHttpUrl(trimmed);
 }
