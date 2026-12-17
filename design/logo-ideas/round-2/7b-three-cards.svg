@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - The space between: three cards</title>
+  <clipPath id="c7b">
+  <rect width="64" height="64" rx="18"/>
+  </clipPath>
+  <g clip-path="url(#c7b)">
+  <rect x="0" y="0" width="64" height="64" fill="#FAF7F0"/>
+  <rect x="0" y="0" width="30.5" height="64" fill="#2653F5"/>
+  <rect x="33.5" y="0" width="31" height="33" fill="#FFC928"/>
+  <rect x="33.5" y="36" width="31" height="28" fill="#FF5626"/>
+  <circle cx="17.5" cy="19" r="8" fill="#FAF7F0"/>
+  <circle cx="46.5" cy="19" r="8" fill="#FAF7F0"/>
+  <rect x="11" y="16" width="42" height="37" rx="18.5" fill="#FAF7F0"/>
+  <circle cx="24" cy="32" r="2.7" fill="#16161A"/>
+  <circle cx="40" cy="32" r="2.7" fill="#16161A"/>
+  <ellipse cx="32" cy="40" rx="4.2" ry="2.9" fill="#16161A"/>
+  </g>
+</svg>

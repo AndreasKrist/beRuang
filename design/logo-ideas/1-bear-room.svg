@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - bear room</title>
+  <rect width="64" height="64" rx="18" fill="#FFC928"/>
+  <!-- ears -->
+  <circle cx="17.5" cy="19" r="7.5" fill="#16161A"/>
+  <circle cx="46.5" cy="19" r="7.5" fill="#16161A"/>
+  <!-- head, which is also an arched house -->
+  <path d="M12 54V32a20 20 0 0 1 40 0v22Z" fill="#16161A"/>
+  <!-- eyes, which are also windows -->
+  <circle cx="23.5" cy="29" r="2.6" fill="#FAF7F0"/>
+  <circle cx="40.5" cy="29" r="2.6" fill="#FAF7F0"/>
+  <!-- muzzle, which is also the doorway -->
+  <path d="M24 54V42a8 8 0 0 1 16 0v12Z" fill="#FAF7F0"/>
+  <ellipse cx="32" cy="40.2" rx="3.2" ry="2.2" fill="#16161A"/>
+</svg>

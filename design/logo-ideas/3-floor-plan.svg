@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - floor plan moodboard</title>
+  <rect width="64" height="64" rx="18" fill="#FAF7F0"/>
+  <!-- moodboard blocks laid out as furniture -->
+  <rect x="17.5" y="17.5" width="11" height="29" rx="2" fill="#2653F5"/>
+  <circle cx="40" cy="24" r="7" fill="#FF5626"/>
+  <!-- door swing -->
+  <path d="M34 52V35.5A16.5 16.5 0 0 1 50.5 52Z" fill="#FFC928"/>
+  <!-- walls, open at the doorway, ending in the open door -->
+  <path d="M52 52V12H12V52H34V36" stroke="#16161A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

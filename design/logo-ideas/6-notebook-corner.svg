@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - notebook corner</title>
+  <rect width="64" height="64" rx="18" fill="#14B87A"/>
+  <!-- two pages of an open notebook, which are also two walls meeting in a corner -->
+  <path d="M9 11L32 18V41L9 53Z" fill="#FAF7F0"/>
+  <path d="M55 11L32 18V41L55 53Z" fill="#DDD6C8"/>
+  <!-- floor -->
+  <path d="M32 41L55 53H9Z" fill="#16161A"/>
+  <!-- writing on one wall, a picture on the other -->
+  <path d="M15.5 23.5L26 24.5M15.5 31L21.5 30.7" stroke="#16161A" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M38 23.5L49 22V37.5L38 34.5Z" fill="#FF5626"/>
+</svg>

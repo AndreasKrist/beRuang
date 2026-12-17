@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - Bear room: close-up</title>
+  <clipPath id="c1b">
+  <rect width="64" height="64" rx="18"/>
+  </clipPath>
+  <g clip-path="url(#c1b)">
+  <rect x="0" y="0" width="64" height="64" fill="#FFC928"/>
+  <circle cx="14" cy="18.5" r="9.5" fill="#16161A"/>
+  <circle cx="50" cy="18.5" r="9.5" fill="#16161A"/>
+  <path d="M6 64V34a26 26 0 0 1 52 0V64Z" fill="#16161A"/>
+  <circle cx="21" cy="33" r="3.5" fill="#FAF7F0"/>
+  <circle cx="43" cy="33" r="3.5" fill="#FAF7F0"/>
+  <path d="M21 64V50a11 11 0 0 1 22 0V64Z" fill="#FAF7F0"/>
+  <ellipse cx="32" cy="47.5" rx="4.4" ry="3" fill="#16161A"/>
+  </g>
+</svg>

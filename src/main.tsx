@@ -1,0 +1,29 @@
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import { ConvexProvider, ConvexReactClient } from 'convex/react';
+import { App } from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ConvexWorkspaceProvider, LocalWorkspaceProvider } from './store/WorkspaceContext';
+import './styles/base.css';
+import './styles/app.css';
+
+const convexUrl = import.meta.env.VITE_CONVEX_URL as string | undefined;
+const convexClient = convexUrl ? new ConvexReactClient(convexUrl) : null;
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <ErrorBoundary>
+      {convexClient ? (
+        <ConvexProvider client={convexClient}>
+          <ConvexWorkspaceProvider>
+            <App />
+          </ConvexWorkspaceProvider>
+        </ConvexProvider>
+      ) : (
+        <LocalWorkspaceProvider>
+          <App />
+        </LocalWorkspaceProvider>
+      )}
+    </ErrorBoundary>
+  </React.StrictMode>
+);

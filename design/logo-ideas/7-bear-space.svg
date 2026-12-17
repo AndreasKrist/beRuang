@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - the space between</title>
+  <rect width="64" height="64" rx="18" fill="#FAF7F0"/>
+  <!-- four moodboard cards, staggered like a pinned layout -->
+  <path d="M34.5 4V34.5H4V18A14 14 0 0 1 18 4Z" fill="#2653F5"/>
+  <path d="M37.5 4H46A14 14 0 0 1 60 18V29.5H37.5Z" fill="#FFC928"/>
+  <path d="M4 37.5H26.5V60H18A14 14 0 0 1 4 46Z" fill="#EC3D96"/>
+  <path d="M29.5 32.5H60V46A14 14 0 0 1 46 60H29.5Z" fill="#FF5626"/>
+  <!-- the bear is the empty space they leave -->
+  <circle cx="19.5" cy="21" r="7" fill="#FAF7F0"/>
+  <circle cx="44.5" cy="21" r="7" fill="#FAF7F0"/>
+  <rect x="14" y="18" width="36" height="32" rx="16" fill="#FAF7F0"/>
+  <circle cx="25" cy="32" r="2.4" fill="#16161A"/>
+  <circle cx="39" cy="32" r="2.4" fill="#16161A"/>
+  <ellipse cx="32" cy="39" rx="3.8" ry="2.6" fill="#16161A"/>
+</svg>

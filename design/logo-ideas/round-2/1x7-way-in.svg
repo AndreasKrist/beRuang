@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - Bear room x the space between</title>
+  <clipPath id="c1x7">
+  <rect width="64" height="64" rx="18"/>
+  </clipPath>
+  <g clip-path="url(#c1x7)">
+  <rect x="0" y="0" width="64" height="64" fill="#FAF7F0"/>
+  <rect x="0" y="0" width="30.5" height="64" fill="#2653F5"/>
+  <rect x="33.5" y="0" width="31" height="35" fill="#FF5626"/>
+  <rect x="33.5" y="38" width="31" height="27" fill="#16161A"/>
+  <circle cx="17" cy="19.5" r="8" fill="#FAF7F0"/>
+  <circle cx="47" cy="19.5" r="8" fill="#FAF7F0"/>
+  <path d="M11 64V35a21 21 0 0 1 42 0V64Z" fill="#FAF7F0"/>
+  <circle cx="23.5" cy="32.5" r="2.8" fill="#16161A"/>
+  <circle cx="40.5" cy="32.5" r="2.8" fill="#16161A"/>
+  <path d="M23 64V48a9 9 0 0 1 18 0V64Z" fill="#FFC928"/>
+  <ellipse cx="32" cy="46" rx="3.7" ry="2.6" fill="#16161A"/>
+  </g>
+</svg>

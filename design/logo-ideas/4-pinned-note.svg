@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - pinned note</title>
+  <rect width="64" height="64" rx="18" fill="#FF5626"/>
+  <!-- sticky note, which is also the bear's face -->
+  <path d="M16 16H48a3 3 0 0 1 3 3V41L40 52H16a3 3 0 0 1-3-3V19a3 3 0 0 1 3-3Z" fill="#FAF7F0"/>
+  <path d="M51 41H43a3 3 0 0 0-3 3v8Z" fill="#D5CEBE"/>
+  <!-- two pins, which are also the ears -->
+  <circle cx="16" cy="18" r="7.5" fill="#16161A"/>
+  <circle cx="48" cy="18" r="7.5" fill="#16161A"/>
+  <circle cx="13.6" cy="15.6" r="1.8" fill="#FAF7F0"/>
+  <circle cx="45.6" cy="15.6" r="1.8" fill="#FAF7F0"/>
+  <!-- face -->
+  <circle cx="25" cy="31" r="2.8" fill="#16161A"/>
+  <circle cx="39" cy="31" r="2.8" fill="#16161A"/>
+  <ellipse cx="32" cy="38.5" rx="4" ry="2.8" fill="#16161A"/>
+</svg>

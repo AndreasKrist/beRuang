@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 382 100" fill="none">
+  <title>beRuang - wordmark</title>
+  <g stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="#FF5626">
+      <path d="M14 12V64"/><circle cx="31" cy="47" r="17"/>
+      <path d="M63 47H97A17 17 0 1 0 92 59"/>
+    </g>
+    <g stroke="#16161A">
+      <path d="M121 64V12H136.5a14.5 14.5 0 0 1 0 29H121M137 41L151 64"/>
+      <path d="M171 30V47a17 17 0 0 0 34 0V30"/>
+      <circle cx="242" cy="47" r="17"/><path d="M259 30V64"/>
+      <path d="M279 64V30M279 47a17 17 0 0 1 34 0V64"/>
+      <circle cx="350" cy="47" r="17"/><path d="M367 30V70a17 17 0 0 1-31 9.5"/>
+    </g>
+  </g>
+  <!-- the u is a room, with a bear in it -->
+  <circle cx="181.5" cy="33" r="4" fill="#FFC928"/><circle cx="194.5" cy="33" r="4" fill="#FFC928"/>
+  <circle cx="188" cy="41" r="9.5" fill="#FFC928"/>
+  <circle cx="184.5" cy="40" r="1.4" fill="#16161A"/><circle cx="191.5" cy="40" r="1.4" fill="#16161A"/>
+  <ellipse cx="188" cy="44.5" rx="2.2" ry="1.5" fill="#16161A"/>
+</svg>

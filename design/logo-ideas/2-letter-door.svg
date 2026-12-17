@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - letter b with a door</title>
+  <rect width="64" height="64" rx="18" fill="#2653F5"/>
+  <!-- lowercase b: stem plus an arched room as the bowl -->
+  <path d="M14 10h11v13.6A18 18 0 0 1 51 40v4a10 10 0 0 1-10 10H14Z" fill="#FAF7F0"/>
+  <!-- lit doorway as the counter -->
+  <path d="M25 48V39a7.5 7.5 0 0 1 15 0v9Z" fill="#FFC928"/>
+  <circle cx="36.4" cy="42" r="1.6" fill="#16161A"/>
+</svg>

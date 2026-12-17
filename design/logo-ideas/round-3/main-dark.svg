@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - bear room, dark cards</title>
+  <!-- four staggered cards, the gaps are the room's walls -->
+  <clipPath id="main-dark"><path d="M18 0H46A18 18 0 0 1 64 18V51L51 64H18A18 18 0 0 1 0 46V18A18 18 0 0 1 18 0Z"/></clipPath>
+  <g clip-path="url(#main-dark)">
+    <rect width="64" height="64" fill="#FAF7F0"/>
+    <rect width="34.5" height="34.5" fill="#16161A"/>
+    <rect x="37.5" width="26.5" height="29.5" fill="#FFC928"/>
+    <rect y="37.5" width="26.5" height="26.5" fill="#16161A"/>
+    <rect x="29.5" y="32.5" width="34.5" height="31.5" fill="#16161A"/>
+  </g>
+  <!-- doorway, which is also the muzzle -->
+  <rect x="24.01" y="31.69" width="15.98" height="19.27" fill="#16161A"/>
+  <!-- ears -->
+  <circle cx="18.37" cy="18.06" r="7.05" fill="#FAF7F0"/>
+  <circle cx="45.63" cy="18.06" r="7.05" fill="#FAF7F0"/>
+  <!-- head, which is also an arched house -->
+  <path d="M13.2 50.96V30.28a18.8 18.8 0 0 1 37.6 0V50.96H39.52V39.68a7.52 7.52 0 0 0-15.04 0V50.96Z" fill="#FAF7F0"/>
+  <!-- eyes and nose -->
+  <circle cx="24.01" cy="27.46" r="2.44" fill="#16161A"/>
+  <circle cx="39.99" cy="27.46" r="2.44" fill="#16161A"/>
+  <ellipse cx="32" cy="37.99" rx="3.01" ry="2.07" fill="#FAF7F0"/>
+  <!-- paper fold -->
+  <path d="M64 51H54a3 3 0 0 0-3 3V64Z" fill="#D5CEBE"/>
+</svg>

@@ -1,0 +1,1086 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useAction, useMutation, useQuery } from 'convex/react';
+import { makeFunctionReference } from 'convex/server';
+import { createStarterWorkspace } from '../data/starterWorkspace';
+import { compressImageToWebP } from '../utils/imageCompress';
+import type {
+  AccentColor,
+  CanvasItem,
+  CommonplaceEntry,
+  Connection,
+  DrawingStroke,
+  EntityKind,
+  Note,
+  Space,
+  SpaceMotif,
+  TodoItem,
+  TodoPriority,
+  WorkspaceState,
+} from '../types/workspace';
+
+const LOCAL_DB_NAME = 'beruang_workspace_v3';
+const LOCAL_STORE_NAME = 'snapshot';
+const LOCAL_KEY = 'state';
+const SESSION_STORAGE_KEY = 'beruang_session_token_v1';
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function openLocalDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(LOCAL_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(LOCAL_STORE_NAME)) {
+        req.result.createObjectStore(LOCAL_STORE_NAME);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function readLocalState(): Promise<WorkspaceState | null> {
+  try {
+    const db = await openLocalDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(LOCAL_STORE_NAME, 'readonly');
+      const req = tx.objectStore(LOCAL_STORE_NAME).get(LOCAL_KEY);
+      req.onsuccess = () => resolve((req.result as WorkspaceState) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    const raw = localStorage.getItem(LOCAL_DB_NAME);
+    return raw ? (JSON.parse(raw) as WorkspaceState) : null;
+  }
+}
+
+async function writeLocalState(state: WorkspaceState): Promise<void> {
+  try {
+    const db = await openLocalDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(LOCAL_STORE_NAME, 'readwrite');
+      tx.objectStore(LOCAL_STORE_NAME).put(state, LOCAL_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    localStorage.setItem(LOCAL_DB_NAME, JSON.stringify(state));
+  }
+}
+
+// Auth function references
+const qGetAuthStatus = makeFunctionReference<'query'>('auth:getAuthStatus');
+const mRegisterWithEmail = makeFunctionReference<'mutation'>('auth:registerWithEmail');
+const mLoginWithEmail = makeFunctionReference<'mutation'>('auth:loginWithEmail');
+const aLoginWithGoogle = makeFunctionReference<'action'>('auth:loginWithGoogle');
+const mLogout = makeFunctionReference<'mutation'>('auth:logout');
+
+// Workspace function references
+const qGetWorkspace = makeFunctionReference<'query'>('workspace:getWorkspace');
+const mSeedIfEmpty = makeFunctionReference<'mutation'>('workspace:seedIfEmpty');
+const mUpsertSpace = makeFunctionReference<'mutation'>('workspace:upsertSpace');
+const mDeleteSpace = makeFunctionReference<'mutation'>('workspace:deleteSpace');
+const mUpsertNote = makeFunctionReference<'mutation'>('workspace:upsertNote');
+const mDeleteNote = makeFunctionReference<'mutation'>('workspace:deleteNote');
+const mUpsertTodo = makeFunctionReference<'mutation'>('workspace:upsertTodo');
+const mDeleteTodo = makeFunctionReference<'mutation'>('workspace:deleteTodo');
+const mUpsertCanvasItem = makeFunctionReference<'mutation'>('workspace:upsertCanvasItem');
+const mDeleteCanvasItem = makeFunctionReference<'mutation'>('workspace:deleteCanvasItem');
+const mAddDrawing = makeFunctionReference<'mutation'>('workspace:addDrawing');
+const mDeleteDrawing = makeFunctionReference<'mutation'>('workspace:deleteDrawing');
+const mClearSpaceDrawings = makeFunctionReference<'mutation'>('workspace:clearSpaceDrawings');
+const mUpsertCommonplace = makeFunctionReference<'mutation'>('workspace:upsertCommonplace');
+const mDeleteCommonplace = makeFunctionReference<'mutation'>('workspace:deleteCommonplace');
+const mCreateConnection = makeFunctionReference<'mutation'>('workspace:createConnection');
+const mDeleteConnection = makeFunctionReference<'mutation'>('workspace:deleteConnection');
+const mGenerateUploadUrl = makeFunctionReference<'mutation'>('workspace:generateUploadUrl');
+
+export interface AuthUser {
+  name: string;
+  email: string;
+  avatarUrl: string;
+}
+
+export interface AuthState {
+  checking: boolean;
+  authenticated: boolean;
+  user: AuthUser | null;
+  registerWithEmail: (name: string, email: string, password: string) => Promise<void>;
+  loginWithEmail: (email: string, password: string) => Promise<void>;
+  loginWithGoogle: (idToken: string) => Promise<void>;
+  logout: () => Promise<void>;
+}
+
+export interface WorkspaceActions {
+  state: WorkspaceState;
+  isLoading: boolean;
+  syncMode: 'convex' | 'local';
+  lastError: string | null;
+  clearError: () => void;
+  auth: AuthState;
+  addSpace: (name: string, accent: AccentColor, motif: SpaceMotif) => Space;
+  deleteSpace: (id: string) => void;
+  addNote: (spaceId: string, title?: string) => Note;
+  updateNote: (note: Note) => void;
+  deleteNote: (id: string) => void;
+  addTodo: (
+    spaceId: string,
+    title: string,
+    priority: TodoPriority,
+    linkedNoteId?: string,
+    dueDate?: string
+  ) => TodoItem;
+  updateTodo: (todo: TodoItem) => void;
+  deleteTodo: (id: string) => void;
+  addCanvasItem: (item: Omit<CanvasItem, 'id' | 'updatedAt' | 'zIndex'>) => CanvasItem;
+  updateCanvasItem: (item: CanvasItem) => void;
+  deleteCanvasItem: (id: string) => void;
+  addDrawing: (stroke: Omit<DrawingStroke, 'id' | 'createdAt'>) => DrawingStroke;
+  deleteDrawing: (id: string) => void;
+  clearSpaceDrawings: (spaceId: string) => void;
+  addCommonplace: (entry: Omit<CommonplaceEntry, 'id' | 'createdAt'>) => CommonplaceEntry;
+  updateCommonplace: (entry: CommonplaceEntry) => void;
+  deleteCommonplace: (id: string) => void;
+  uploadMoodboardImage: (
+    file: File
+  ) => Promise<{ imageUrl: string; storageId?: string; width: number; height: number; sizeKb: number }>;
+  addConnection: (
+    spaceId: string,
+    fromId: string,
+    fromType: EntityKind,
+    toId: string,
+    toType: EntityKind,
+    label?: string
+  ) => void;
+  deleteConnection: (id: string) => void;
+  exportBackup: () => void;
+  importBackup: (file: File) => Promise<void>;
+}
+
+const WorkspaceContext = createContext<WorkspaceActions | null>(null);
+
+export const LocalWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [state, setState] = useState<WorkspaceState>(() => createStarterWorkspace());
+  const [isLoading, setIsLoading] = useState(true);
+  const loadedRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    readLocalState().then((saved) => {
+      if (!active) return;
+      if (saved && Array.isArray(saved.spaces) && saved.spaces.length > 0) {
+        setState({
+          ...saved,
+          drawings: saved.drawings ?? [],
+          commonplace: saved.commonplace ?? [],
+        });
+      }
+      loadedRef.current = true;
+      setIsLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!loadedRef.current) return;
+    void writeLocalState(state);
+  }, [state]);
+
+  const auth = useMemo<AuthState>(
+    () => ({
+      checking: false,
+      authenticated: true,
+      user: { name: 'Local studio', email: 'local@beruang', avatarUrl: '' },
+      registerWithEmail: async () => {},
+      loginWithEmail: async () => {},
+      loginWithGoogle: async () => {},
+      logout: async () => {},
+    }),
+    []
+  );
+
+  const addSpace = useCallback((name: string, accent: AccentColor, motif: SpaceMotif): Space => {
+    const space: Space = { id: makeId('space'), name, accent, motif, createdAt: Date.now() };
+    setState((prev) => ({ ...prev, spaces: [...prev.spaces, space] }));
+    return space;
+  }, []);
+
+  const deleteSpace = useCallback((id: string) => {
+    setState((prev) => ({
+      spaces: prev.spaces.filter((s) => s.id !== id),
+      notes: prev.notes.filter((n) => n.spaceId !== id),
+      todos: prev.todos.filter((t) => t.spaceId !== id),
+      canvasItems: prev.canvasItems.filter((c) => c.spaceId !== id),
+      drawings: prev.drawings.filter((d) => d.spaceId !== id),
+      commonplace: prev.commonplace.filter((cp) => cp.spaceId !== id),
+      connections: prev.connections.filter((c) => c.spaceId !== id),
+    }));
+  }, []);
+
+  const addNote = useCallback((spaceId: string, title = 'Untitled note'): Note => {
+    const note: Note = {
+      id: makeId('note'),
+      spaceId,
+      title,
+      body: '',
+      tags: [],
+      pinned: false,
+      updatedAt: Date.now(),
+    };
+    setState((prev) => ({ ...prev, notes: [note, ...prev.notes] }));
+    return note;
+  }, []);
+
+  const updateNote = useCallback((note: Note) => {
+    const updated = { ...note, updatedAt: Date.now() };
+    setState((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) => (n.id === note.id ? updated : n)),
+      canvasItems: prev.canvasItems.map((ci) =>
+        ci.refNoteId === note.id ? { ...ci, title: note.title } : ci
+      ),
+    }));
+  }, []);
+
+  const deleteNote = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      notes: prev.notes.filter((n) => n.id !== id),
+      connections: prev.connections.filter((c) => c.fromId !== id && c.toId !== id),
+    }));
+  }, []);
+
+  const addTodo = useCallback(
+    (
+      spaceId: string,
+      title: string,
+      priority: TodoPriority,
+      linkedNoteId?: string,
+      dueDate?: string
+    ): TodoItem => {
+      const todo: TodoItem = {
+        id: makeId('todo'),
+        spaceId,
+        title,
+        done: false,
+        priority,
+        dueDate,
+        linkedNoteId,
+        createdAt: Date.now(),
+      };
+      setState((prev) => ({ ...prev, todos: [todo, ...prev.todos] }));
+      return todo;
+    },
+    []
+  );
+
+  const updateTodo = useCallback((todo: TodoItem) => {
+    setState((prev) => ({
+      ...prev,
+      todos: prev.todos.map((t) => (t.id === todo.id ? todo : t)),
+    }));
+  }, []);
+
+  const deleteTodo = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      todos: prev.todos.filter((t) => t.id !== id),
+      connections: prev.connections.filter((c) => c.fromId !== id && c.toId !== id),
+    }));
+  }, []);
+
+  const addCanvasItem = useCallback(
+    (partial: Omit<CanvasItem, 'id' | 'updatedAt' | 'zIndex'>): CanvasItem => {
+      let created: CanvasItem = {
+        ...partial,
+        id: makeId('ci'),
+        zIndex: 10,
+        updatedAt: Date.now(),
+      };
+      setState((prev) => {
+        const maxZ = prev.canvasItems.reduce((m, c) => Math.max(m, c.zIndex), 0);
+        created = { ...created, zIndex: maxZ + 1 };
+        return { ...prev, canvasItems: [...prev.canvasItems, created] };
+      });
+      return created;
+    },
+    []
+  );
+
+  const updateCanvasItem = useCallback((item: CanvasItem) => {
+    const updated = { ...item, updatedAt: Date.now() };
+    setState((prev) => ({
+      ...prev,
+      canvasItems: prev.canvasItems.map((c) => (c.id === item.id ? updated : c)),
+    }));
+  }, []);
+
+  const deleteCanvasItem = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      canvasItems: prev.canvasItems.filter((c) => c.id !== id),
+      connections: prev.connections.filter((c) => c.fromId !== id && c.toId !== id),
+    }));
+  }, []);
+
+  const addDrawing = useCallback((stroke: Omit<DrawingStroke, 'id' | 'createdAt'>): DrawingStroke => {
+    const created: DrawingStroke = {
+      ...stroke,
+      id: makeId('drw'),
+      createdAt: Date.now(),
+    };
+    setState((prev) => ({ ...prev, drawings: [...prev.drawings, created] }));
+    return created;
+  }, []);
+
+  const deleteDrawing = useCallback((id: string) => {
+    setState((prev) => ({ ...prev, drawings: prev.drawings.filter((d) => d.id !== id) }));
+  }, []);
+
+  const clearSpaceDrawings = useCallback((spaceId: string) => {
+    setState((prev) => ({
+      ...prev,
+      drawings: prev.drawings.filter((d) => d.spaceId !== spaceId),
+    }));
+  }, []);
+
+  const addCommonplace = useCallback(
+    (entry: Omit<CommonplaceEntry, 'id' | 'createdAt'>): CommonplaceEntry => {
+      const created: CommonplaceEntry = {
+        ...entry,
+        id: makeId('cp'),
+        createdAt: Date.now(),
+      };
+      setState((prev) => ({ ...prev, commonplace: [created, ...prev.commonplace] }));
+      return created;
+    },
+    []
+  );
+
+  const updateCommonplace = useCallback((entry: CommonplaceEntry) => {
+    setState((prev) => ({
+      ...prev,
+      commonplace: prev.commonplace.map((c) => (c.id === entry.id ? entry : c)),
+    }));
+  }, []);
+
+  const deleteCommonplace = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      commonplace: prev.commonplace.filter((c) => c.id !== id),
+      connections: prev.connections.filter((c) => c.fromId !== id && c.toId !== id),
+    }));
+  }, []);
+
+  const uploadMoodboardImage = useCallback(async (file: File) => {
+    const compressed = await compressImageToWebP(file);
+    return {
+      imageUrl: compressed.dataUrl,
+      width: compressed.width,
+      height: compressed.height,
+      sizeKb: compressed.sizeKb,
+    };
+  }, []);
+
+  const addConnection = useCallback(
+    (
+      spaceId: string,
+      fromId: string,
+      fromType: EntityKind,
+      toId: string,
+      toType: EntityKind,
+      label?: string
+    ) => {
+      if (fromId === toId) return;
+      setState((prev) => {
+        const exists = prev.connections.some(
+          (c) =>
+            (c.fromId === fromId && c.toId === toId) ||
+            (c.fromId === toId && c.toId === fromId)
+        );
+        if (exists) return prev;
+        const conn: Connection = {
+          id: makeId('conn'),
+          spaceId,
+          fromId,
+          fromType,
+          toId,
+          toType,
+          label,
+          createdAt: Date.now(),
+        };
+        return { ...prev, connections: [...prev.connections, conn] };
+      });
+    },
+    []
+  );
+
+  const deleteConnection = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      connections: prev.connections.filter((c) => c.id !== id),
+    }));
+  }, []);
+
+  const exportBackup = useCallback(() => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `beruang-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [state]);
+
+  const importBackup = useCallback(async (file: File) => {
+    const text = await file.text();
+    const parsed = JSON.parse(text) as WorkspaceState;
+    if (Array.isArray(parsed.spaces)) {
+      setState({
+        ...parsed,
+        drawings: parsed.drawings ?? [],
+        commonplace: parsed.commonplace ?? [],
+      });
+    }
+  }, []);
+
+  const value = useMemo<WorkspaceActions>(
+    () => ({
+      state,
+      isLoading,
+      syncMode: 'local',
+      lastError: null,
+      clearError: () => {},
+      auth,
+      addSpace,
+      deleteSpace,
+      addNote,
+      updateNote,
+      deleteNote,
+      addTodo,
+      updateTodo,
+      deleteTodo,
+      addCanvasItem,
+      updateCanvasItem,
+      deleteCanvasItem,
+      addDrawing,
+      deleteDrawing,
+      clearSpaceDrawings,
+      addCommonplace,
+      updateCommonplace,
+      deleteCommonplace,
+      uploadMoodboardImage,
+      addConnection,
+      deleteConnection,
+      exportBackup,
+      importBackup,
+    }),
+    [
+      state,
+      isLoading,
+      auth,
+      addSpace,
+      deleteSpace,
+      addNote,
+      updateNote,
+      deleteNote,
+      addTodo,
+      updateTodo,
+      deleteTodo,
+      addCanvasItem,
+      updateCanvasItem,
+      deleteCanvasItem,
+      addDrawing,
+      deleteDrawing,
+      clearSpaceDrawings,
+      addCommonplace,
+      updateCommonplace,
+      deleteCommonplace,
+      uploadMoodboardImage,
+      addConnection,
+      deleteConnection,
+      exportBackup,
+      importBackup,
+    ]
+  );
+
+  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
+};
+
+export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [sessionToken, setSessionToken] = useState<string>(() => {
+    try {
+      return localStorage.getItem(SESSION_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const authStatus = useQuery(qGetAuthStatus, {
+    sessionToken: sessionToken || undefined,
+  }) as { authenticated: boolean; user: AuthUser | null } | undefined;
+
+  const isAuthenticated = Boolean(authStatus?.authenticated);
+
+  const remote = useQuery(
+    qGetWorkspace,
+    isAuthenticated && sessionToken ? { sessionToken } : 'skip'
+  ) as WorkspaceState | null | undefined;
+
+  const registerWithEmailMut = useMutation(mRegisterWithEmail);
+  const loginWithEmailMut = useMutation(mLoginWithEmail);
+  const loginWithGoogleAct = useAction(aLoginWithGoogle);
+  const logoutMut = useMutation(mLogout);
+
+  const seedIfEmpty = useMutation(mSeedIfEmpty);
+  const upsertSpaceMut = useMutation(mUpsertSpace);
+  const deleteSpaceMut = useMutation(mDeleteSpace);
+  const upsertNoteMut = useMutation(mUpsertNote);
+  const deleteNoteMut = useMutation(mDeleteNote);
+  const upsertTodoMut = useMutation(mUpsertTodo);
+  const deleteTodoMut = useMutation(mDeleteTodo);
+  const upsertCanvasItemMut = useMutation(mUpsertCanvasItem);
+  const deleteCanvasItemMut = useMutation(mDeleteCanvasItem);
+  const addDrawingMut = useMutation(mAddDrawing);
+  const deleteDrawingMut = useMutation(mDeleteDrawing);
+  const clearSpaceDrawingsMut = useMutation(mClearSpaceDrawings);
+  const upsertCommonplaceMut = useMutation(mUpsertCommonplace);
+  const deleteCommonplaceMut = useMutation(mDeleteCommonplace);
+  const createConnectionMut = useMutation(mCreateConnection);
+  const deleteConnectionMut = useMutation(mDeleteConnection);
+  const generateUploadUrlMut = useMutation(mGenerateUploadUrl);
+
+  const seededRef = useRef(false);
+  const [lastError, setLastError] = useState<string | null>(null);
+  const clearError = useCallback(() => setLastError(null), []);
+  const [draftNotes, setDraftNotes] = useState<Record<string, Note>>({});
+  const draftNotesRef = useRef<Record<string, Note>>({});
+  draftNotesRef.current = draftNotes;
+  const noteTimersRef = useRef<Record<string, number>>({});
+
+  const reportError = useCallback((err: unknown) => {
+    const raw = err instanceof Error ? err.message : String(err || 'Action could not be saved.');
+    const cleaned = raw.replace(/^Uncaught Error:\s*/i, '').split('\n')[0].trim();
+    setLastError(cleaned || 'Could not save change.');
+  }, []);
+
+  const runSafe = useCallback(
+    (promise: Promise<unknown>) => {
+      promise.catch(reportError);
+    },
+    [reportError]
+  );
+
+  const saveToken = useCallback((token: string) => {
+    setSessionToken(token);
+    try {
+      if (token) localStorage.setItem(SESSION_STORAGE_KEY, token);
+      else localStorage.removeItem(SESSION_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const registerWithEmail = useCallback(
+    async (name: string, email: string, password: string) => {
+      const res = (await registerWithEmailMut({ name, email, password })) as {
+        sessionToken: string;
+      };
+      seededRef.current = false;
+      saveToken(res.sessionToken);
+    },
+    [registerWithEmailMut, saveToken]
+  );
+
+  const loginWithEmail = useCallback(
+    async (email: string, password: string) => {
+      const res = (await loginWithEmailMut({ email, password })) as { sessionToken: string };
+      seededRef.current = false;
+      saveToken(res.sessionToken);
+    },
+    [loginWithEmailMut, saveToken]
+  );
+
+  const loginWithGoogle = useCallback(
+    async (idToken: string) => {
+      const res = (await loginWithGoogleAct({ idToken })) as { sessionToken: string };
+      seededRef.current = false;
+      saveToken(res.sessionToken);
+    },
+    [loginWithGoogleAct, saveToken]
+  );
+
+  const logout = useCallback(async () => {
+    if (sessionToken) {
+      try {
+        await logoutMut({ sessionToken });
+      } catch {
+        // ignore
+      }
+    }
+    saveToken('');
+  }, [logoutMut, sessionToken, saveToken]);
+
+  useEffect(() => {
+    if (
+      isAuthenticated &&
+      sessionToken &&
+      remote &&
+      remote.spaces.length === 0 &&
+      !seededRef.current
+    ) {
+      seededRef.current = true;
+      void seedIfEmpty({ sessionToken });
+    }
+  }, [isAuthenticated, sessionToken, remote, seedIfEmpty]);
+
+  const state: WorkspaceState = useMemo(
+    () =>
+      remote
+        ? {
+            ...remote,
+            notes: remote.notes.map((n) => draftNotes[n.id] ?? n),
+            drawings: remote.drawings ?? [],
+            commonplace: remote.commonplace ?? [],
+          }
+        : {
+            spaces: [],
+            notes: [],
+            todos: [],
+            canvasItems: [],
+            drawings: [],
+            commonplace: [],
+            connections: [],
+          },
+    [remote, draftNotes]
+  );
+
+  // Flush any debounced note edits immediately when user switches apps or closes tab
+  useEffect(() => {
+    const flushPendingNotes = () => {
+      if (!sessionToken) return;
+      const pending = draftNotesRef.current;
+      for (const id of Object.keys(pending)) {
+        if (noteTimersRef.current[id]) {
+          window.clearTimeout(noteTimersRef.current[id]);
+          delete noteTimersRef.current[id];
+        }
+        runSafe(upsertNoteMut({ sessionToken, ...pending[id] }));
+      }
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') flushPendingNotes();
+    };
+    window.addEventListener('pagehide', flushPendingNotes);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingNotes);
+      document.removeEventListener('visibilitychange', onVisChange);
+      flushPendingNotes();
+    };
+  }, [sessionToken, upsertNoteMut, runSafe]);
+
+  const addSpace = useCallback(
+    (name: string, accent: AccentColor, motif: SpaceMotif): Space => {
+      const space: Space = { id: makeId('space'), name, accent, motif, createdAt: Date.now() };
+      if (sessionToken) runSafe(upsertSpaceMut({ sessionToken, ...space }));
+      return space;
+    },
+    [sessionToken, upsertSpaceMut, runSafe]
+  );
+
+  const deleteSpace = useCallback(
+    (id: string) => {
+      if (sessionToken) runSafe(deleteSpaceMut({ sessionToken, id }));
+    },
+    [sessionToken, deleteSpaceMut, runSafe]
+  );
+
+  const addNote = useCallback(
+    (spaceId: string, title = 'Untitled note'): Note => {
+      const note: Note = {
+        id: makeId('note'),
+        spaceId,
+        title,
+        body: '',
+        tags: [],
+        pinned: false,
+        updatedAt: Date.now(),
+      };
+      if (sessionToken) runSafe(upsertNoteMut({ sessionToken, ...note }));
+      return note;
+    },
+    [sessionToken, upsertNoteMut, runSafe]
+  );
+
+  const updateNote = useCallback(
+    (note: Note) => {
+      const updated = { ...note, updatedAt: Date.now() };
+      setDraftNotes((prev) => ({ ...prev, [note.id]: updated }));
+      if (noteTimersRef.current[note.id]) {
+        window.clearTimeout(noteTimersRef.current[note.id]);
+      }
+      noteTimersRef.current[note.id] = window.setTimeout(() => {
+        delete noteTimersRef.current[note.id];
+        if (sessionToken) runSafe(upsertNoteMut({ sessionToken, ...updated }));
+        setDraftNotes((prev) => {
+          const next = { ...prev };
+          delete next[note.id];
+          return next;
+        });
+      }, 450);
+    },
+    [sessionToken, upsertNoteMut, runSafe]
+  );
+
+  const deleteNote = useCallback(
+    (id: string) => {
+      if (sessionToken) runSafe(deleteNoteMut({ sessionToken, id }));
+    },
+    [sessionToken, deleteNoteMut, runSafe]
+  );
+
+  const addTodo = useCallback(
+    (
+      spaceId: string,
+      title: string,
+      priority: TodoPriority,
+      linkedNoteId?: string,
+      dueDate?: string
+    ): TodoItem => {
+      const todo: TodoItem = {
+        id: makeId('todo'),
+        spaceId,
+        title,
+        done: false,
+        priority,
+        dueDate,
+        linkedNoteId,
+        createdAt: Date.now(),
+      };
+      if (sessionToken) runSafe(upsertTodoMut({ sessionToken, ...todo }));
+      return todo;
+    },
+    [sessionToken, upsertTodoMut, runSafe]
+  );
+
+  const updateTodo = useCallback(
+    (todo: TodoItem) => {
+      if (sessionToken) runSafe(upsertTodoMut({ sessionToken, ...todo }));
+    },
+    [sessionToken, upsertTodoMut, runSafe]
+  );
+
+  const deleteTodo = useCallback(
+    (id: string) => {
+      if (sessionToken) runSafe(deleteTodoMut({ sessionToken, id }));
+    },
+    [sessionToken, deleteTodoMut, runSafe]
+  );
+
+  const addCanvasItem = useCallback(
+    (partial: Omit<CanvasItem, 'id' | 'updatedAt' | 'zIndex'>): CanvasItem => {
+      const maxZ = state.canvasItems.reduce((m, c) => Math.max(m, c.zIndex), 0);
+      const item: CanvasItem = {
+        ...partial,
+        id: makeId('ci'),
+        zIndex: maxZ + 1,
+        updatedAt: Date.now(),
+      };
+      if (sessionToken) runSafe(upsertCanvasItemMut({ sessionToken, ...item }));
+      return item;
+    },
+    [sessionToken, state.canvasItems, upsertCanvasItemMut, runSafe]
+  );
+
+  const updateCanvasItem = useCallback(
+    (item: CanvasItem) => {
+      if (sessionToken) runSafe(upsertCanvasItemMut({ sessionToken, ...item, updatedAt: Date.now() }));
+    },
+    [sessionToken, upsertCanvasItemMut, runSafe]
+  );
+
+  const deleteCanvasItem = useCallback(
+    (id: string) => {
+      if (sessionToken) runSafe(deleteCanvasItemMut({ sessionToken, id }));
+    },
+    [sessionToken, deleteCanvasItemMut, runSafe]
+  );
+
+  const addDrawing = useCallback(
+    (stroke: Omit<DrawingStroke, 'id' | 'createdAt'>): DrawingStroke => {
+      const created: DrawingStroke = {
+        ...stroke,
+        id: makeId('drw'),
+        createdAt: Date.now(),
+      };
+      if (sessionToken) {
+        runSafe(
+          addDrawingMut({
+            sessionToken,
+            id: created.id,
+            spaceId: created.spaceId,
+            tool: created.tool,
+            color: created.color,
+            size: created.size,
+            pointsJson: JSON.stringify(created.points),
+            createdAt: created.createdAt,
+          })
+        );
+      }
+      return created;
+    },
+    [sessionToken, addDrawingMut, runSafe]
+  );
+
+  const deleteDrawing = useCallback(
+    (id: string) => {
+      if (sessionToken) runSafe(deleteDrawingMut({ sessionToken, id }));
+    },
+    [sessionToken, deleteDrawingMut, runSafe]
+  );
+
+  const clearSpaceDrawings = useCallback(
+    (spaceId: string) => {
+      if (sessionToken) runSafe(clearSpaceDrawingsMut({ sessionToken, spaceId }));
+    },
+    [sessionToken, clearSpaceDrawingsMut, runSafe]
+  );
+
+  const addCommonplace = useCallback(
+    (entry: Omit<CommonplaceEntry, 'id' | 'createdAt'>): CommonplaceEntry => {
+      const created: CommonplaceEntry = {
+        ...entry,
+        id: makeId('cp'),
+        createdAt: Date.now(),
+      };
+      if (sessionToken) runSafe(upsertCommonplaceMut({ sessionToken, ...created }));
+      return created;
+    },
+    [sessionToken, upsertCommonplaceMut, runSafe]
+  );
+
+  const updateCommonplace = useCallback(
+    (entry: CommonplaceEntry) => {
+      if (sessionToken) runSafe(upsertCommonplaceMut({ sessionToken, ...entry }));
+    },
+    [sessionToken, upsertCommonplaceMut, runSafe]
+  );
+
+  const deleteCommonplace = useCallback(
+    (id: string) => {
+      if (sessionToken) runSafe(deleteCommonplaceMut({ sessionToken, id }));
+    },
+    [sessionToken, deleteCommonplaceMut, runSafe]
+  );
+
+  const uploadMoodboardImage = useCallback(
+    async (file: File) => {
+      const compressed = await compressImageToWebP(file);
+      const postUrl = (await generateUploadUrlMut({ sessionToken })) as string;
+      const response = await fetch(postUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': compressed.blob.type || 'image/webp' },
+        body: compressed.blob,
+      });
+      if (!response.ok) {
+        throw new Error('Image upload to Convex storage failed.');
+      }
+      const { storageId } = (await response.json()) as { storageId: string };
+      // Never write base64 data: URLs into Convex DB — Convex resolves storageId -> signed CDN URL
+      return {
+        imageUrl: '',
+        storageId,
+        width: compressed.width,
+        height: compressed.height,
+        sizeKb: compressed.sizeKb,
+      };
+    },
+    [sessionToken, generateUploadUrlMut]
+  );
+
+  const addConnection = useCallback(
+    (
+      spaceId: string,
+      fromId: string,
+      fromType: EntityKind,
+      toId: string,
+      toType: EntityKind,
+      label?: string
+    ) => {
+      if (!sessionToken || fromId === toId) return;
+      const exists = state.connections.some(
+        (c) =>
+          (c.fromId === fromId && c.toId === toId) ||
+          (c.fromId === toId && c.toId === fromId)
+      );
+      if (exists) return;
+      void createConnectionMut({
+        sessionToken,
+        id: makeId('conn'),
+        spaceId,
+        fromId,
+        fromType,
+        toId,
+        toType,
+        label,
+        createdAt: Date.now(),
+      });
+    },
+    [sessionToken, state.connections, createConnectionMut]
+  );
+
+  const deleteConnection = useCallback(
+    (id: string) => {
+      if (sessionToken) void deleteConnectionMut({ sessionToken, id });
+    },
+    [sessionToken, deleteConnectionMut]
+  );
+
+  const exportBackup = useCallback(() => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `beruang-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [state]);
+
+  const importBackup = useCallback(
+    async (file: File) => {
+      if (!sessionToken) return;
+      if (file.size > 2 * 1024 * 1024) {
+        throw new Error('Backup file is too large (max 2 MB).');
+      }
+      const text = await file.text();
+      const parsed = JSON.parse(text) as WorkspaceState;
+      if (!Array.isArray(parsed.spaces)) return;
+      for (const s of parsed.spaces.slice(0, 20)) await upsertSpaceMut({ sessionToken, ...s });
+      for (const n of (parsed.notes ?? []).slice(0, 200)) await upsertNoteMut({ sessionToken, ...n });
+      for (const t of (parsed.todos ?? []).slice(0, 300)) await upsertTodoMut({ sessionToken, ...t });
+      for (const ci of (parsed.canvasItems ?? []).slice(0, 200)) {
+        // Strip storageId & base64 data URLs on import to prevent cross-account or DB bloat issues
+        const { storageId: _ignored, ...rest } = ci;
+        const safeUrl =
+          rest.imageUrl && rest.imageUrl.startsWith('data:') ? undefined : rest.imageUrl;
+        await upsertCanvasItemMut({ sessionToken, ...rest, imageUrl: safeUrl });
+      }
+      for (const cp of (parsed.commonplace ?? []).slice(0, 200)) {
+        await upsertCommonplaceMut({ sessionToken, ...cp });
+      }
+      for (const d of (parsed.drawings ?? []).slice(0, 300)) {
+        await addDrawingMut({
+          sessionToken,
+          id: d.id,
+          spaceId: d.spaceId,
+          tool: d.tool,
+          color: d.color,
+          size: d.size,
+          pointsJson: JSON.stringify(d.points),
+          createdAt: d.createdAt,
+        });
+      }
+      for (const c of (parsed.connections ?? []).slice(0, 300)) {
+        await createConnectionMut({ sessionToken, ...c });
+      }
+    },
+    [
+      sessionToken,
+      upsertSpaceMut,
+      upsertNoteMut,
+      upsertTodoMut,
+      upsertCanvasItemMut,
+      upsertCommonplaceMut,
+      addDrawingMut,
+      createConnectionMut,
+    ]
+  );
+
+  const auth = useMemo<AuthState>(
+    () => ({
+      checking: authStatus === undefined,
+      authenticated: isAuthenticated,
+      user: authStatus?.user ?? null,
+      registerWithEmail,
+      loginWithEmail,
+      loginWithGoogle,
+      logout,
+    }),
+    [authStatus, isAuthenticated, registerWithEmail, loginWithEmail, loginWithGoogle, logout]
+  );
+
+  const value = useMemo<WorkspaceActions>(
+    () => ({
+      state,
+      isLoading: isAuthenticated && remote === undefined,
+      syncMode: 'convex',
+      lastError,
+      clearError,
+      auth,
+      addSpace,
+      deleteSpace,
+      addNote,
+      updateNote,
+      deleteNote,
+      addTodo,
+      updateTodo,
+      deleteTodo,
+      addCanvasItem,
+      updateCanvasItem,
+      deleteCanvasItem,
+      addDrawing,
+      deleteDrawing,
+      clearSpaceDrawings,
+      addCommonplace,
+      updateCommonplace,
+      deleteCommonplace,
+      uploadMoodboardImage,
+      addConnection,
+      deleteConnection,
+      exportBackup,
+      importBackup,
+    }),
+    [
+      state,
+      isAuthenticated,
+      remote,
+      lastError,
+      clearError,
+      auth,
+      addSpace,
+      deleteSpace,
+      addNote,
+      updateNote,
+      deleteNote,
+      addTodo,
+      updateTodo,
+      deleteTodo,
+      addCanvasItem,
+      updateCanvasItem,
+      deleteCanvasItem,
+      addDrawing,
+      deleteDrawing,
+      clearSpaceDrawings,
+      addCommonplace,
+      updateCommonplace,
+      deleteCommonplace,
+      uploadMoodboardImage,
+      addConnection,
+      deleteConnection,
+      exportBackup,
+      importBackup,
+    ]
+  );
+
+  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
+};
+
+export function useWorkspace(): WorkspaceActions {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) throw new Error('useWorkspace must be used inside a WorkspaceProvider');
+  return ctx;
+}

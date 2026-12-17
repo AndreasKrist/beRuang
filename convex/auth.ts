@@ -1,0 +1,557 @@
+import { action, internalMutation, mutation, query } from './_generated/server';
+import { internal } from './_generated/api';
+import type { Id } from './_generated/dataModel';
+import { v } from 'convex/values';
+import { enforceRateLimit } from './rateLimit';
+
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+const MAX_SESSIONS_PER_USER = 10;
+const MAX_FAILED_BEFORE_BACKOFF = 5;
+const BACKOFF_STEPS_MS = [30_000, 120_000, 600_000, 1_800_000, 3_600_000]; // 30s -> 2m -> 10m -> 30m -> 1h
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function randomHex(byteLength = 32): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return bytesToHex(bytes);
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return bytesToHex(new Uint8Array(buf));
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function pbkdf2Hash(password: string, salt: string): Promise<string> {
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(password),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  );
+  const derived = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: enc.encode(`beruang:${salt}`),
+      iterations: 100_000,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    256
+  );
+  return `pbkdf2:${bytesToHex(new Uint8Array(derived))}`;
+}
+
+function sanitizeHttpsUrl(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:') return parsed.toString().slice(0, 1024);
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export interface SessionUser {
+  userId: string;
+  email: string;
+  name: string;
+  avatarUrl?: string;
+}
+
+export async function requireSessionUser(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ctx: { db: any },
+  sessionToken?: string
+): Promise<SessionUser> {
+  if (!sessionToken || sessionToken.length < 32 || sessionToken.length > 128) {
+    throw new Error('UNAUTHORIZED');
+  }
+
+  const tokenHash = await sha256Hex(sessionToken);
+  const session = await ctx.db
+    .query('sessions')
+    .withIndex('by_tokenHash', (q: { eq: (f: string, val: string) => unknown }) =>
+      q.eq('tokenHash', tokenHash)
+    )
+    .first();
+
+  if (!session || session.expiresAt <= Date.now() || !session.userId) {
+    throw new Error('UNAUTHORIZED');
+  }
+
+  const user = await ctx.db.get(session.userId);
+  if (!user) {
+    throw new Error('UNAUTHORIZED');
+  }
+
+  return {
+    userId: String(user._id),
+    email: user.email,
+    name: user.name,
+    avatarUrl: user.avatarUrl,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function issueSession(ctx: { db: any }, userId: any): Promise<string> {
+  const now = Date.now();
+  // Prune expired or excess sessions for this user
+  const existing = await ctx.db
+    .query('sessions')
+    .withIndex('by_userId', (q: { eq: (f: string, val: unknown) => unknown }) =>
+      q.eq('userId', userId)
+    )
+    .collect();
+
+  const active = [];
+  for (const s of existing) {
+    if (s.expiresAt <= now) {
+      await ctx.db.delete(s._id);
+    } else {
+      active.push(s);
+    }
+  }
+  if (active.length >= MAX_SESSIONS_PER_USER) {
+    active.sort((a, b) => a.createdAt - b.createdAt);
+    const toRemove = active.slice(0, active.length - MAX_SESSIONS_PER_USER + 1);
+    for (const old of toRemove) {
+      await ctx.db.delete(old._id);
+    }
+  }
+
+  const rawToken = randomHex(32);
+  const tokenHash = await sha256Hex(rawToken);
+  await ctx.db.insert('sessions', {
+    tokenHash,
+    userId,
+    createdAt: now,
+    expiresAt: now + SESSION_TTL_MS,
+  });
+  return rawToken;
+}
+
+export const getAuthStatus = query({
+  args: { sessionToken: v.optional(v.string()) },
+  handler: async (ctx, { sessionToken }) => {
+    if (!sessionToken) {
+      return { authenticated: false, user: null };
+    }
+    try {
+      const user = await requireSessionUser(ctx, sessionToken);
+      return {
+        authenticated: true,
+        user: {
+          name: user.name,
+          email: user.email,
+          avatarUrl: user.avatarUrl ?? '',
+        },
+      };
+    } catch {
+      return { authenticated: false, user: null };
+    }
+  },
+});
+
+export const registerWithEmail = mutation({
+  args: {
+    name: v.string(),
+    email: v.string(),
+    password: v.string(),
+  },
+  handler: async (ctx, { name, email, password }) => {
+    // Global anti-spam signup cap + per-email cap
+    await enforceRateLimit(
+      ctx,
+      'signup:global',
+      30,
+      60 * 60 * 1000,
+      'Too many new accounts created recently. Please try again shortly.'
+    );
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(cleanEmail) || cleanEmail.length > 254) {
+      throw new Error('Please enter a valid email address.');
+    }
+
+    await enforceRateLimit(
+      ctx,
+      `signup:email:${cleanEmail}`,
+      5,
+      15 * 60 * 1000,
+      'Too many signup attempts for this email.'
+    );
+
+    if (password.length < 8 || password.length > 128) {
+      throw new Error('Password must be between 8 and 128 characters.');
+    }
+
+    const cleanName = name.trim().slice(0, 80) || cleanEmail.split('@')[0].slice(0, 80);
+
+    const existing = await ctx.db
+      .query('users')
+      .withIndex('by_email', (q) => q.eq('email', cleanEmail))
+      .first();
+
+    if (existing) {
+      throw new Error('Could not create account with that email. Try signing in or using Google.');
+    }
+
+    const salt = randomHex(16);
+    const passwordHash = await pbkdf2Hash(password, salt);
+    const userId = await ctx.db.insert('users', {
+      email: cleanEmail,
+      name: cleanName,
+      emailVerified: false,
+      salt,
+      passwordHash,
+      failedAttempts: 0,
+      lockoutStep: 0,
+      lockedUntil: 0,
+      createdAt: Date.now(),
+    });
+
+    const sessionToken = await issueSession(ctx, userId);
+    return { sessionToken };
+  },
+});
+
+export const loginWithEmail = mutation({
+  args: {
+    email: v.string(),
+    password: v.string(),
+  },
+  handler: async (ctx, { email, password }) => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || cleanEmail.length > 254 || password.length === 0 || password.length > 128) {
+      throw new Error('Invalid email or password.');
+    }
+
+    await enforceRateLimit(
+      ctx,
+      `login:email:${cleanEmail}`,
+      12,
+      10 * 60 * 1000,
+      'Too many sign-in attempts. Please wait a bit.'
+    );
+
+    const user = await ctx.db
+      .query('users')
+      .withIndex('by_email', (q) => q.eq('email', cleanEmail))
+      .first();
+
+    // Prevent timing / account-enumeration oracle when user does not exist or is Google-only
+    if (!user || !user.passwordHash || !user.salt) {
+      await pbkdf2Hash(password, 'beruang-dummy-salt-00000000');
+      throw new Error('Invalid email or password.');
+    }
+
+    const now = Date.now();
+    if (user.lockedUntil && user.lockedUntil > now) {
+      const waitSec = Math.ceil((user.lockedUntil - now) / 1000);
+      throw new Error(`Account temporarily locked after failed attempts. Try again in ${waitSec}s.`);
+    }
+
+    const attemptHash = await pbkdf2Hash(password, user.salt);
+    if (!constantTimeEqual(attemptHash, user.passwordHash)) {
+      const fails = (user.failedAttempts ?? 0) + 1;
+      if (fails >= MAX_FAILED_BEFORE_BACKOFF) {
+        const step = Math.min(BACKOFF_STEPS_MS.length - 1, user.lockoutStep ?? 0);
+        await ctx.db.patch(user._id, {
+          failedAttempts: 0,
+          lockoutStep: step + 1,
+          lockedUntil: now + BACKOFF_STEPS_MS[step],
+        });
+      } else {
+        await ctx.db.patch(user._id, { failedAttempts: fails });
+      }
+      throw new Error('Invalid email or password.');
+    }
+
+    await ctx.db.patch(user._id, {
+      failedAttempts: 0,
+      lockoutStep: 0,
+      lockedUntil: 0,
+    });
+
+    const sessionToken = await issueSession(ctx, user._id);
+    return { sessionToken };
+  },
+});
+
+export const completeGoogleSession = internalMutation({
+  args: {
+    googleSub: v.string(),
+    email: v.string(),
+    name: v.string(),
+    avatarUrl: v.optional(v.string()),
+  },
+  handler: async (ctx, { googleSub, email, name, avatarUrl }) => {
+    await enforceRateLimit(
+      ctx,
+      `google:sub:${googleSub}`,
+      15,
+      10 * 60 * 1000,
+      'Too many Google sign-in attempts.'
+    );
+
+    const normalized = email.trim().toLowerCase();
+    const safeName = name.trim().slice(0, 80) || normalized.split('@')[0].slice(0, 80);
+    const safeAvatar = sanitizeHttpsUrl(avatarUrl);
+
+    // 1. Match immutable Google subject ID first
+    let user = await ctx.db
+      .query('users')
+      .withIndex('by_googleSub', (q) => q.eq('googleSub', googleSub))
+      .first();
+
+    // 2. Fallback match by email
+    if (!user) {
+      user = await ctx.db
+        .query('users')
+        .withIndex('by_email', (q) => q.eq('email', normalized))
+        .first();
+    }
+
+    let userId: Id<'users'>;
+    if (!user) {
+      await enforceRateLimit(
+        ctx,
+        'signup:global',
+        30,
+        60 * 60 * 1000,
+        'Too many new accounts created recently. Please try again shortly.'
+      );
+      userId = await ctx.db.insert('users', {
+        email: normalized,
+        name: safeName,
+        avatarUrl: safeAvatar,
+        googleSub,
+        emailVerified: true,
+        createdAt: Date.now(),
+      });
+    } else {
+      userId = user._id;
+      // Anti-pre-hijack defense: if the row was created via unverified email signup,
+      // clear the unverified password and revoke all existing attacker sessions!
+      if (!user.emailVerified && user.passwordHash) {
+        const oldSessions = await ctx.db
+          .query('sessions')
+          .withIndex('by_userId', (q) => q.eq('userId', userId))
+          .collect();
+        for (const s of oldSessions) {
+          await ctx.db.delete(s._id);
+        }
+        await ctx.db.patch(user._id, {
+          name: safeName,
+          avatarUrl: safeAvatar || user.avatarUrl,
+          googleSub,
+          emailVerified: true,
+          passwordHash: undefined,
+          salt: undefined,
+          failedAttempts: 0,
+          lockoutStep: 0,
+          lockedUntil: 0,
+        });
+      } else {
+        await ctx.db.patch(user._id, {
+          name: safeName,
+          avatarUrl: safeAvatar || user.avatarUrl,
+          googleSub,
+          emailVerified: true,
+        });
+      }
+    }
+
+    const sessionToken = await issueSession(ctx, userId);
+    return { sessionToken };
+  },
+});
+
+export const loginWithGoogle = action({
+  args: { idToken: v.string() },
+  handler: async (ctx, { idToken }): Promise<{ sessionToken: string }> => {
+    if (!idToken || idToken.length > 8192) {
+      throw new Error('Invalid Google sign-in token.');
+    }
+
+    const expectedClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+    if (!expectedClientId) {
+      throw new Error('Google Sign-In is not configured on the server yet.');
+    }
+
+    const res = await fetch('https://oauth2.googleapis.com/tokeninfo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ id_token: idToken }),
+    });
+    if (!res.ok) {
+      throw new Error('Could not verify Google sign-in token.');
+    }
+
+    const payload = (await res.json()) as {
+      sub?: string;
+      iss?: string;
+      aud?: string;
+      exp?: string | number;
+      email?: string;
+      email_verified?: string | boolean;
+      name?: string;
+      picture?: string;
+    };
+
+    const validIssuer =
+      payload.iss === 'https://accounts.google.com' || payload.iss === 'accounts.google.com';
+    const expMs = Number(payload.exp || 0) * 1000;
+    const verified = payload.email_verified === true || payload.email_verified === 'true';
+
+    if (
+      !validIssuer ||
+      payload.aud !== expectedClientId ||
+      !payload.sub ||
+      !payload.email ||
+      !verified ||
+      expMs <= Date.now()
+    ) {
+      throw new Error('Google sign-in verification failed.');
+    }
+
+    return await ctx.runMutation(internal.auth.completeGoogleSession, {
+      googleSub: payload.sub,
+      email: payload.email,
+      name: payload.name || payload.email.split('@')[0],
+      avatarUrl: payload.picture,
+    });
+  },
+});
+
+export const logout = mutation({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const tokenHash = await sha256Hex(sessionToken);
+    const session = await ctx.db
+      .query('sessions')
+      .withIndex('by_tokenHash', (q) => q.eq('tokenHash', tokenHash))
+      .first();
+    if (session) {
+      await ctx.db.delete(session._id);
+    }
+  },
+});
+
+/**
+ * One-time migration helper to backfill ownerId on legacy pre-multi-user rows
+ * and purge legacy vaultConfig + plaintext sessions cleanly.
+ */
+export const migrateLegacyOwnerData = internalMutation({
+  args: { ownerEmail: v.string() },
+  handler: async (ctx, { ownerEmail }) => {
+    const email = ownerEmail.trim().toLowerCase();
+    let owner = await ctx.db
+      .query('users')
+      .withIndex('by_email', (q) => q.eq('email', email))
+      .first();
+
+    if (!owner) {
+      const id = await ctx.db.insert('users', {
+        email,
+        name: email.split('@')[0],
+        emailVerified: true,
+        createdAt: Date.now(),
+      });
+      owner = await ctx.db.get(id);
+    }
+    if (!owner) return { migrated: 0 };
+
+    const ownerId = String(owner._id);
+    let count = 0;
+
+    const tables = [
+      'spaces',
+      'notes',
+      'todos',
+      'canvasItems',
+      'drawings',
+      'commonplace',
+      'connections',
+    ] as const;
+
+    for (const table of tables) {
+      const rows = await ctx.db.query(table).collect();
+      for (const row of rows) {
+        if (!row.ownerId) {
+          await ctx.db.patch(row._id, { ownerId });
+          count++;
+        }
+      }
+    }
+
+    // Purge legacy vaultConfig hashes and plaintext sessions without tokenHash
+    const legacyVaults = await ctx.db.query('vaultConfig').collect();
+    for (const vRow of legacyVaults) {
+      await ctx.db.delete(vRow._id);
+    }
+    const oldSessions = await ctx.db.query('sessions').collect();
+    for (const s of oldSessions) {
+      if (!s.tokenHash) await ctx.db.delete(s._id);
+    }
+
+    return { migrated: count };
+  },
+});
+
+/** Scheduled cleanup: removes expired sessions, stale rate-limit windows, and unattached storage blobs */
+export const runSecurityCleanup = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+
+    const expiredSessions = await ctx.db
+      .query('sessions')
+      .withIndex('by_expiresAt', (q) => q.lt('expiresAt', now))
+      .take(200);
+    for (const s of expiredSessions) {
+      await ctx.db.delete(s._id);
+    }
+
+    const expiredLimits = await ctx.db
+      .query('rateLimits')
+      .withIndex('by_resetAt', (q) => q.lt('resetAt', now))
+      .take(200);
+    for (const rl of expiredLimits) {
+      await ctx.db.delete(rl._id);
+    }
+
+    // Delete orphaned storage blobs older than 20 minutes not registered in userFiles
+    const orphanCutoff = now - 20 * 60 * 1000;
+    const blobs = await ctx.db.system.query('_storage').take(100);
+    for (const blob of blobs) {
+      if (blob._creationTime < orphanCutoff) {
+        const tracked = await ctx.db
+          .query('userFiles')
+          .withIndex('by_storageId', (q) => q.eq('storageId', blob._id))
+          .first();
+        if (!tracked) {
+          await ctx.storage.delete(blob._id);
+        }
+      }
+    }
+  },
+});

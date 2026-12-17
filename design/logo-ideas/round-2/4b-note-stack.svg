@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - Pinned note: stack</title>
+  <rect width="64" height="64" rx="18" fill="#FF5626"/>
+  <rect x="13" y="17" width="38" height="36" rx="3" fill="#16161A" transform="rotate(-13 32 35)"/>
+  <rect x="13" y="17" width="38" height="36" rx="3" fill="#FAF7F0" transform="rotate(11 32 35)"/>
+  <rect x="14" y="16" width="36" height="35" rx="3" fill="#FFC928"/>
+  <circle cx="16.5" cy="18" r="7.5" fill="#16161A"/>
+  <circle cx="14.2" cy="15.6" r="1.8" fill="#FAF7F0"/>
+  <circle cx="47.5" cy="18" r="7.5" fill="#16161A"/>
+  <circle cx="45.2" cy="15.6" r="1.8" fill="#FAF7F0"/>
+  <circle cx="25" cy="30" r="2.8" fill="#16161A"/>
+  <circle cx="39" cy="30" r="2.8" fill="#16161A"/>
+  <ellipse cx="32" cy="38.5" rx="7.5" ry="6" fill="#FFF4CC"/>
+  <ellipse cx="32" cy="36.5" rx="3.6" ry="2.5" fill="#16161A"/>
+</svg>

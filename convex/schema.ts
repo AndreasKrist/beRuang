@@ -1,0 +1,193 @@
+import { defineSchema, defineTable } from 'convex/server';
+import { v } from 'convex/values';
+
+export default defineSchema({
+  // Kept only so existing deployments can cleanly purge legacy vaultConfig rows
+  vaultConfig: defineTable({
+    ownerName: v.string(),
+    ownerEmail: v.optional(v.string()),
+    salt: v.string(),
+    passwordHash: v.string(),
+    failedAttempts: v.optional(v.number()),
+    lockedUntil: v.optional(v.number()),
+    createdAt: v.number(),
+  }),
+
+  rateLimits: defineTable({
+    key: v.string(),
+    count: v.number(),
+    resetAt: v.number(),
+  })
+    .index('by_key', ['key'])
+    .index('by_resetAt', ['resetAt']),
+
+  users: defineTable({
+    email: v.string(),
+    name: v.string(),
+    avatarUrl: v.optional(v.string()),
+    googleSub: v.optional(v.string()),
+    emailVerified: v.optional(v.boolean()),
+    salt: v.optional(v.string()),
+    passwordHash: v.optional(v.string()),
+    failedAttempts: v.optional(v.number()),
+    lockoutStep: v.optional(v.number()),
+    lockedUntil: v.optional(v.number()),
+    isOriginalOwner: v.optional(v.boolean()),
+    createdAt: v.number(),
+  })
+    .index('by_email', ['email'])
+    .index('by_googleSub', ['googleSub']),
+
+  sessions: defineTable({
+    token: v.optional(v.string()),
+    tokenHash: v.optional(v.string()),
+    userId: v.optional(v.id('users')),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index('by_token', ['token'])
+    .index('by_tokenHash', ['tokenHash'])
+    .index('by_userId', ['userId'])
+    .index('by_expiresAt', ['expiresAt']),
+
+  userFiles: defineTable({
+    ownerId: v.string(),
+    storageId: v.id('_storage'),
+    sizeBytes: v.number(),
+    contentType: v.string(),
+    createdAt: v.number(),
+  })
+    .index('by_storageId', ['storageId'])
+    .index('by_ownerId', ['ownerId']),
+
+  spaces: defineTable({
+    ownerId: v.optional(v.string()),
+    clientId: v.string(),
+    name: v.string(),
+    accent: v.string(),
+    motif: v.string(),
+    createdAt: v.number(),
+  })
+    .index('by_clientId', ['clientId'])
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_clientId', ['ownerId', 'clientId']),
+
+  notes: defineTable({
+    ownerId: v.optional(v.string()),
+    clientId: v.string(),
+    spaceId: v.string(),
+    title: v.string(),
+    body: v.string(),
+    tags: v.array(v.string()),
+    pinned: v.boolean(),
+    updatedAt: v.number(),
+  })
+    .index('by_clientId', ['clientId'])
+    .index('by_spaceId', ['spaceId'])
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_clientId', ['ownerId', 'clientId'])
+    .index('by_owner_spaceId', ['ownerId', 'spaceId']),
+
+  todos: defineTable({
+    ownerId: v.optional(v.string()),
+    clientId: v.string(),
+    spaceId: v.string(),
+    title: v.string(),
+    done: v.boolean(),
+    priority: v.string(),
+    dueDate: v.optional(v.string()),
+    linkedNoteId: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index('by_clientId', ['clientId'])
+    .index('by_spaceId', ['spaceId'])
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_clientId', ['ownerId', 'clientId'])
+    .index('by_owner_spaceId', ['ownerId', 'spaceId']),
+
+  canvasItems: defineTable({
+    ownerId: v.optional(v.string()),
+    clientId: v.string(),
+    spaceId: v.string(),
+    kind: v.string(),
+    x: v.number(),
+    y: v.number(),
+    width: v.number(),
+    height: v.number(),
+    zIndex: v.number(),
+    tone: v.string(),
+    title: v.string(),
+    content: v.string(),
+    imageUrl: v.optional(v.string()),
+    storageId: v.optional(v.id('_storage')),
+    swatches: v.optional(v.array(v.string())),
+    refNoteId: v.optional(v.string()),
+    linkUrl: v.optional(v.string()),
+    tags: v.optional(v.array(v.string())),
+    sourceLabel: v.optional(v.string()),
+    updatedAt: v.number(),
+  })
+    .index('by_clientId', ['clientId'])
+    .index('by_spaceId', ['spaceId'])
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_clientId', ['ownerId', 'clientId'])
+    .index('by_owner_spaceId', ['ownerId', 'spaceId'])
+    .index('by_storageId', ['storageId']),
+
+  drawings: defineTable({
+    ownerId: v.optional(v.string()),
+    clientId: v.string(),
+    spaceId: v.string(),
+    tool: v.string(),
+    color: v.string(),
+    size: v.number(),
+    pointsJson: v.string(),
+    createdAt: v.number(),
+  })
+    .index('by_clientId', ['clientId'])
+    .index('by_spaceId', ['spaceId'])
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_clientId', ['ownerId', 'clientId'])
+    .index('by_owner_spaceId', ['ownerId', 'spaceId']),
+
+  commonplace: defineTable({
+    ownerId: v.optional(v.string()),
+    clientId: v.string(),
+    spaceId: v.string(),
+    kind: v.string(),
+    content: v.string(),
+    reflection: v.optional(v.string()),
+    sourceTitle: v.string(),
+    sourceAuthor: v.optional(v.string()),
+    sourceUrl: v.optional(v.string()),
+    sourceMeta: v.optional(v.string()),
+    tags: v.array(v.string()),
+    tone: v.string(),
+    linkedNoteId: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index('by_clientId', ['clientId'])
+    .index('by_spaceId', ['spaceId'])
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_clientId', ['ownerId', 'clientId'])
+    .index('by_owner_spaceId', ['ownerId', 'spaceId']),
+
+  connections: defineTable({
+    ownerId: v.optional(v.string()),
+    clientId: v.string(),
+    spaceId: v.string(),
+    fromId: v.string(),
+    fromType: v.string(),
+    toId: v.string(),
+    toType: v.string(),
+    label: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index('by_clientId', ['clientId'])
+    .index('by_spaceId', ['spaceId'])
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_clientId', ['ownerId', 'clientId'])
+    .index('by_owner_spaceId', ['ownerId', 'spaceId'])
+    .index('by_owner_fromId', ['ownerId', 'fromId'])
+    .index('by_owner_toId', ['ownerId', 'toId']),
+});

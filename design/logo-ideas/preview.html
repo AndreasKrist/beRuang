@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>beRuang logo ideas</title>
+<style>
+body{margin:0;padding:40px 24px;background:#F2ECE0;color:#16161A;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;display:grid;gap:40px 32px;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}
+h1{max-width:1100px;margin:0 auto 32px;font-size:28px}h2{font-size:18px;margin:14px 0 2px}p{margin:0}
+.s{display:flex;align-items:flex-end;gap:14px}.w{grid-column:1/-1}.w img{width:min(560px,100%)}
+</style><h1>beRuang logo ideas</h1><main id="m"></main>
+<script>
+[['1-bear-room','Bear room','The head is a house, the muzzle is its door.'],
+['2-letter-door','Letter b with a door','The hole in the b is a lit doorway.'],
+['3-floor-plan','Floor plan moodboard','A room from above, furnished with blocks.'],
+['4-pinned-note','Pinned note','Two pins on a note become a bear.'],
+['5-great-bear','The Great Bear','Seven connected stars, seven letters.'],
+['6-notebook-corner','Notebook corner','Open a notebook and its pages are walls.'],
+['7-bear-space','The space between','Four cards leave a bear-shaped space.'],
+['8-wordmark','Wordmark','The u is a room with a bear in it.']].forEach(([f,t,d])=>{
+const w=f[0]==='8',i=s=>`<img src="${f}.svg" width="${s}" height="${s}" alt="">`;
+m.insertAdjacentHTML('beforeend',`<section class="${w?'w':''}"><div class="s">${w?`<img src="${f}.svg" alt="">`:[160,38,16].map(i).join('')}</div><h2>${f[0]}. ${t}</h2><p>${d}</p></section>`)})
+</script></html>

@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>beRuang logos, round 2</title>
+<style>
+body{margin:0;padding:40px 24px;background:#F2ECE0;color:#16161A;font:16px/1.5 system-ui,sans-serif}
+.in{max-width:1100px;margin:auto}h1{margin:0 0 8px;font-size:28px}h2{font-size:21px;margin:40px 0 18px}h3{font-size:17px;margin:12px 0 2px}p{margin:0}
+.g{display:grid;gap:32px;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr))}.s{display:flex;align-items:flex-end;gap:12px}
+</style><div class="in" id="m"><h1>beRuang logos, round 2</h1><p>Each logo at 150, 38 (sidebar) and 16 px (browser tab).</p></div>
+<script>
+const G=[['Bear room (1)',[['../1-bear-room','Original',''],['1a-open-door','1a. Open door','Light falls out of the doorway.'],['1b-close-up','1b. Close-up','The bear fills the whole icon.']]],
+['Pinned note (4)',[['../4-pinned-note','Original',''],['4a-golden-note','4a. Golden note','A yellow sticky note with red pins.'],['4b-note-stack','4b. Note stack','Several notes under one pair of pins.']]],
+['The space between (7)',[['../7-bear-space','Original',''],['7a-quiet','7a. Quiet','Black cards and a single yellow one.'],['7b-three-cards','7b. Three cards','Fewer cards, running to the edge.']]],
+['Combinations',[['1x4-note-house','1 + 4. Note house','A pinned note with a doorway muzzle.'],['1x7-way-in','1 + 7. Way in','The space between cards is a bear with a door.'],['4x7-pinned-board','4 + 7. Pinned board','A moodboard held up by two ears.'],['1x4x7-all-three','1 + 4 + 7. All three','House, pins and cards together.']]]];
+m.insertAdjacentHTML('beforeend',G.map(([h,a])=>`<h2>${h}</h2><div class="g">${a.map(([f,t,d])=>`<section><div class="s">${[150,38,16].map(s=>`<img src="${f}.svg" width="${s}" height="${s}" alt="">`).join('')}</div><h3>${t}</h3><p>${d}</p></section>`).join('')}</div>`).join(''));
+</script></html>

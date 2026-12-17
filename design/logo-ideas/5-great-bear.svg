@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - the Great Bear</title>
+  <rect width="64" height="64" rx="18" fill="#16161A"/>
+  <!-- bowl of the Big Dipper (stylised), which is also a lit room -->
+  <path d="M54 29L50.5 48L32 50L29 33.5Z" fill="#FFC928" stroke="#FFC928" stroke-width="2.8" stroke-linejoin="round"/>
+  <!-- handle, drawn like the wires between notes -->
+  <path d="M29 33.5L23.5 24.5L18 16.5L9.5 17" stroke="#FFC928" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- seven stars, one per letter of beRuang -->
+  <g fill="#FAF7F0">
+    <circle cx="9.5" cy="17" r="3.4"/>
+    <circle cx="18" cy="16.5" r="3.4"/>
+    <circle cx="23.5" cy="24.5" r="3.4"/>
+    <circle cx="29" cy="33.5" r="3.4"/>
+    <circle cx="32" cy="50" r="3.4"/>
+    <circle cx="50.5" cy="48" r="3.4"/>
+    <circle cx="54" cy="29" r="3.4"/>
+  </g>
+</svg>

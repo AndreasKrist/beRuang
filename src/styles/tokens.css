@@ -1,0 +1,88 @@
+/* Hallmark · shape: app screen · genre: playful · theme: beruang-studio (custom) · contrast: pass · v2.0.0
+ * critique: warm studio paper with sharp ink rules and five abstract bright space accents; restraint keeps the canvas the star while color codes spaces and sticky cards.
+ */
+
+:root {
+  /* Surfaces */
+  --color-paper: #FAF7F0;
+  --color-surface: #FFFFFF;
+  --color-panel: #F2ECE0;
+  --color-panel-hover: #E9E1D2;
+  --color-canvas-dot: #D5CEBE;
+
+  /* Inks */
+  --color-ink: #16161A;
+  --color-ink-muted: #56534C;
+  --color-ink-subtle: #736F66;
+  --color-ink-inverse: #FAF7F0;
+
+  /* Lines */
+  --color-line: #DDD6C8;
+  --color-line-strong: #16161A;
+
+  /* Abstract Bright Studio Palette */
+  --color-cobalt: #2653F5;
+  --color-cobalt-hover: #1A42D9;
+  --color-cobalt-soft: #E3EAFF;
+  --color-cobalt-ink: #1334B5;
+
+  --color-vermilion: #FF5626;
+  --color-vermilion-soft: #FFE5DC;
+  --color-vermilion-ink: #A32906;
+
+  --color-marigold: #FFC928;
+  --color-marigold-soft: #FFF4CC;
+  --color-marigold-ink: #664900;
+
+  --color-mint: #14B87A;
+  --color-mint-soft: #DAF8EB;
+  --color-mint-ink: #086140;
+
+  --color-orchid: #EC3D96;
+  --color-orchid-soft: #FFE0F0;
+  --color-orchid-ink: #99175A;
+
+  /* Semantic aliases */
+  --color-accent: var(--color-cobalt);
+  --color-accent-hover: var(--color-cobalt-hover);
+  --color-accent-soft: var(--color-cobalt-soft);
+  --color-accent-ink: var(--color-cobalt-ink);
+  --color-danger: #D92D20;
+  --color-danger-soft: #FEE4E2;
+  --color-focus: var(--color-cobalt);
+  --color-backdrop: rgba(22, 22, 26, 0.35);
+
+  /* Typography */
+  --font-display: 'Bricolage Grotesque', system-ui, -apple-system, sans-serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+
+  /* Fixed app type scale (1.15 ratio) */
+  --text-xs: 0.78rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.15rem;
+  --text-xl: 1.35rem;
+  --text-2xl: 1.65rem;
+
+  /* Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+
+  /* Elevation */
+  --shadow-card: 0 2px 10px rgba(22, 22, 26, 0.06);
+  --shadow-float: 0 12px 32px rgba(22, 22, 26, 0.12);
+  --shadow-studio: 3px 3px 0 var(--color-line-strong);
+  --shadow-studio-sm: 2px 2px 0 var(--color-line-strong);
+
+  /* Spacing & Layout */
+  --sidebar-width: 264px;
+  --topbar-height: 60px;
+
+  /* Motion */
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
