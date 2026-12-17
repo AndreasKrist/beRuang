@@ -66,6 +66,82 @@
   color: #fff;
 }
 
+.vault-hanging {
+  display: none;
+}
+
+@keyframes hangIn {
+  from { transform: translateY(-100%); }
+}
+
+/* ---- Phones: the form is the whole screen, not a card on top of it ---- */
+@media (max-width: 640px) {
+  .vault-screen:not(:has(> .vault-checking)) {
+    position: relative;
+    padding: 0;
+    scrollbar-gutter: auto;
+    overscroll-behavior: none;
+    background: var(--color-paper);
+  }
+
+  .vault-screen > .vault-card {
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .vault-card > .vault-card__art {
+    display: none;
+  }
+
+  /* The shapes take whatever height the longer form leaves free. */
+  .vault-card > .vault-card__body--film {
+    --art: clamp(84px, 100dvh - 630px, 220px);
+    min-height: 100dvh;
+    padding: calc(var(--art) + 14px) max(22px, (100% - 440px) / 2) max(22px, env(safe-area-inset-bottom));
+  }
+
+  .vault-card__body--film > .vault-hanging {
+    display: block;
+    position: absolute;
+    inset: 0 0 auto;
+    width: 100%;
+    height: var(--art);
+  }
+
+  .vault-hanging g {
+    animation: hangIn 720ms var(--ease-spring) backwards;
+  }
+
+  .vault-hanging g:nth-child(2) { animation-delay: 70ms; }
+  .vault-hanging g:nth-child(3) { animation-delay: 140ms; }
+  .vault-hanging g:nth-child(4) { animation-delay: 210ms; }
+
+  .vault-card__body--film > footer {
+    margin-top: auto;
+  }
+
+  .vault-screen .vault-back-row {
+    position: absolute;
+    top: max(12px, env(safe-area-inset-top));
+    left: 12px;
+    width: auto;
+    margin: 0;
+  }
+
+  .vault-back-row .btn {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
+  }
+
+  .vault-back-row .btn span {
+    display: none;
+  }
+}
+
 /* ---- Playground ---- */
 .playground {
   position: fixed;

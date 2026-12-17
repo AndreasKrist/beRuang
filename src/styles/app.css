@@ -2609,10 +2609,13 @@
   gap: 6px;
 }
 
+/* The plain text font, so the heading doesn't look like part of the logo */
 .vault-card__intro h1 {
-  font-size: clamp(1.7rem, 7vw, 2rem);
-  line-height: 1.12;
-  letter-spacing: -.035em;
+  font-family: var(--font-body);
+  font-size: clamp(1.5rem, 6.4vw, 1.75rem);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -.03em;
 }
 
 /* Clear, rounded glass shared by the Google button, tabs and fields */
@@ -2731,8 +2734,8 @@
 .reveal > div {
   min-height: 0;
   overflow: hidden;
-  margin: -8px;
-  padding: 8px;
+  margin: -8px -8px -24px;
+  padding: 8px 8px 24px;
 }
 
 /* Two texts in one spot, trading places */

@@ -103,7 +103,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
     <div className="vault-screen">
       {onBack && (
         <div className="vault-back-row">
-          <button type="button" className="btn btn--secondary btn--sm" onClick={onBack}>
+          <button type="button" className="btn btn--secondary btn--sm" aria-label="Back to beRuang" onClick={onBack}>
             <ArrowLeft size={14} />
             <span>Back to beRuang</span>
           </button>
@@ -127,6 +127,27 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
 
         <div className="vault-card__body vault-card__body--film">
           <GrainGlow color={glow} />
+          {/* Phones only: the same shapes hang from the top edge, without a frame. */}
+          <svg className="vault-hanging" viewBox="0 0 393 220" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+            <g>
+              <path d="M0 0h92v132a46 46 0 0 1-92 0z" fill="var(--color-cobalt)" />
+              <circle cx="46" cy="132" r="27" stroke="var(--color-paper)" strokeWidth="8" fill="none" />
+              <circle cx="46" cy="132" r="9" fill="var(--color-paper)" />
+            </g>
+            <g>
+              <path d="M96 0h164v126a82 82 0 0 1-164 0z" fill="var(--color-vermilion)" />
+              <path d="M124 0h108v126a54 54 0 0 1-108 0z" fill="var(--color-marigold)" />
+              <path d="M152 0h52v126a26 26 0 0 1-52 0z" fill="var(--color-ink)" />
+            </g>
+            <g>
+              <path d="M264 0h84v112a42 42 0 0 1-84 0z" fill="var(--color-mint)" />
+              <circle cx="306" cy="112" r="19" fill="var(--color-ink)" />
+            </g>
+            <g>
+              <path d="M352 0h92v148a46 46 0 0 1-92 0z" fill="var(--color-cobalt)" />
+              <circle cx="398" cy="148" r="24" fill="var(--color-marigold)" />
+            </g>
+          </svg>
           <div className="vault-card__brand">
             <BrandMark />
             <span className="vault-lock-badge">
@@ -140,7 +161,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
               <span data-on={!signup || undefined} aria-hidden={signup}>Welcome back</span>
               <span data-on={signup || undefined} aria-hidden={!signup}>Create your account</span>
             </h1>
-            <p className="muted-hint">Your notes, tasks, photos and ideas in one place.</p>
+            <p className="muted-hint">Open up your space.</p>
           </div>
 
           <Reveal open={!googleOff}>
