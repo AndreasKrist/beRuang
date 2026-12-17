@@ -1,221 +1,139 @@
-import React, { useRef } from 'react';
-import { ArrowRight } from 'lucide-react';
+import React from 'react';
+import { ArrowRight, ArrowUp, Menu, Plus, X } from 'lucide-react';
+import { LocalWorkspaceProvider } from '../store/WorkspaceContext';
+import { createLandingDemoWorkspace } from './landingProject';
 import { BrandMark } from './BrandMark';
 import { ScrollFeatureStory } from './ScrollFeatureStory';
-import { LiveProductDemo } from './LiveProductDemo';
+
+const LiveProductDemo = React.lazy(async () => ({
+  default: (await import('./LiveProductDemo')).LiveProductDemo,
+}));
 
 interface LandingPageProps {
   onOpenAuth: (mode: 'signin' | 'signup') => void;
 }
 
-export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
-  const heroStageRef = useRef<HTMLDivElement | null>(null);
+const questions = [
+  ['Is beRuang free?', 'Yes. Create a free account with Google or email to save your work. You can try the demo above without signing in.'],
+  ['Who can see my spaces?', 'Your spaces are private to your account. Sign in on another device to pick up right where you left off.'],
+  ['Can I use it on my phone?', 'Yes. Open beRuang in your mobile browser or add it to your home screen. Pinch to zoom on the canvas and switch views from the bottom bar.'],
+  ['Can I take my work with me?', 'You can export your workspace as a JSON backup and restore it in beRuang whenever you need it.'],
+];
 
-  const handleHeroPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    if (e.pointerType !== 'mouse' || !heroStageRef.current) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const nx = (e.clientX - rect.left) / rect.width - 0.5;
-    const ny = (e.clientY - rect.top) / rect.height - 0.5;
-    const rx = -ny * 7.5;
-    const ry = nx * 9.5;
-    heroStageRef.current.style.transform = `perspective(1200px) rotateX(${rx.toFixed(
-      2
-    )}deg) rotateY(${ry.toFixed(2)}deg) scale(1.01)`;
-  };
+function LandingNav({ onOpenAuth }: LandingPageProps) {
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  const [section, setSection] = React.useState('');
+  const menuButton = React.useRef<HTMLButtonElement>(null);
+  const header = React.useRef<HTMLElement>(null);
 
-  const handleHeroPointerLeave = () => {
-    if (!heroStageRef.current) return;
-    heroStageRef.current.style.transform =
-      'perspective(1200px) rotateX(0deg) rotateY(0deg) scale(1)';
-  };
+  React.useLayoutEffect(() => {
+    const faq = document.getElementById('faq')!;
+    const sync = () => {
+      const line = window.innerHeight * .32;
+      const y = window.scrollY;
+      if (y < 40) return setSection('');
+      const bounds = faq.getBoundingClientRect();
+      if (bounds.top <= line) return setSection(bounds.bottom > line ? 'faq' : 'end');
+      // Resetting the sample project replaces the demo element.
+      if (document.getElementById('workspace')!.getBoundingClientRect().top <= line) return setSection('workspace');
+      setSection(y > window.innerHeight * .54 ? 'story' : 'intro');
+    };
+    sync();
+    window.addEventListener('scroll', sync, { passive: true });
+    window.addEventListener('resize', sync);
+    return () => {
+      window.removeEventListener('scroll', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    if (!menuOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!header.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [menuOpen]);
 
   return (
-    <div className="landing-page">
-      <a href="#top" className="landing-skip-link">
-        Skip to content
-      </a>
-
-      {/* Sticky Top Bar */}
-      <header className="landing-nav-wrap">
-        <div className="landing-container landing-nav">
-          <a href="#top" aria-label="beRuang home" className="landing-nav__brand">
-            <BrandMark />
-          </a>
-
-          <nav className="landing-nav__links" aria-label="Primary">
-            <a href="#story">How it works</a>
-            <a href="#workspace">Try live</a>
-            <a href="#built">Daily use</a>
-          </nav>
-
-          <div className="landing-nav__actions">
-            <button
-              type="button"
-              className="btn btn--secondary landing-nav__btn"
-              onClick={() => onOpenAuth('signin')}
-            >
-              Sign in
-            </button>
-            <button
-              type="button"
-              className="btn btn--primary landing-nav__btn"
-              onClick={() => onOpenAuth('signup')}
-            >
-              <span>Start free</span>
-              <ArrowRight size={14} aria-hidden="true" />
-            </button>
-          </div>
+    <header ref={header} className={`landing-nav-wrap${section ? ' is-compact' : ''}`} onKeyDown={(e) => {
+      if (menuOpen && e.key === 'Escape') {
+        setMenuOpen(false);
+        menuButton.current?.focus();
+      }
+    }} onBlur={(e) => {
+      if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setMenuOpen(false);
+    }}>
+      <div className="landing-nav" onClick={(e) => {
+        if ((e.target as Element).closest('a')) setMenuOpen(false);
+      }}>
+        <a href="#top" aria-label="beRuang home"><BrandMark /></a>
+        <nav className={menuOpen ? 'is-open' : ''} id="landing-links" aria-label="Primary">
+          <a href="#story" aria-current={section === 'story' ? 'location' : undefined}>How it works</a>
+          <a href="#workspace" aria-current={section === 'workspace' ? 'location' : undefined}>Live demo</a>
+          <a href="#faq" aria-current={section === 'faq' ? 'location' : undefined}>FAQ</a>
+        </nav>
+        <div className="landing-nav__actions">
+          <button type="button" className="landing-login" onClick={() => onOpenAuth('signin')}>Sign in</button>
+          <button type="button" className="landing-button landing-button--dark" onClick={() => onOpenAuth('signup')}>
+            Start free <ArrowRight size={17} />
+          </button>
+          <button ref={menuButton} type="button" className="landing-menu" aria-label="Navigation menu"
+            aria-controls="landing-links" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+            {menuOpen ? <X /> : <Menu />}
+          </button>
         </div>
-      </header>
+      </div>
+    </header>
+  );
+}
 
-      <main id="top">
-        {/* Hero Stage — Bespoke 3D Bear Room Diorama */}
-        <section className="landing-hero">
-          <div className="landing-container landing-hero__grid">
-            <div className="landing-hero__copy">
-              <h1 className="landing-hero__title">One bright room for every idea.</h1>
-              <p className="landing-hero__lead">
-                Pin moodboards, sketch on canvas, write checklist notes, and collect quotes with
-                their sources in one connected space.
-              </p>
-              <div className="landing-hero__actions">
-                <button
-                  type="button"
-                  className="btn btn--primary landing-btn-lg"
-                  onClick={() => onOpenAuth('signup')}
-                >
-                  <span>Start free</span>
-                  <ArrowRight size={17} aria-hidden="true" />
-                </button>
-                <a href="#story" className="btn btn--secondary landing-btn-lg">
-                  See it in motion
-                </a>
-              </div>
-              <p className="landing-hero__note">
-                Free to use. Private to your account and synced live across phone and laptop.
-              </p>
-            </div>
+export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
+  const [project, setProject] = React.useState(0);
+  const start = () => onOpenAuth('signup');
 
-            <div
-              className="landing-3d-slot"
-              onPointerMove={handleHeroPointerMove}
-              onPointerLeave={handleHeroPointerLeave}
-            >
-              <div ref={heroStageRef} className="landing-hero__stage">
-                <img
-                  src="/landing/hero-3d.jpg"
-                  width={1200}
-                  height={900}
-                  fetchPriority="high"
-                  alt="3D studio illustration of the beRuang bear inside a yellow room surrounded by floating moodboard cards, checklist tile, color swatch, and ceramic stylus pen"
-                  className="landing-hero__img"
-                />
-              </div>
+  return (
+    <div className="landing-page" id="top">
+      <a href="#workspace" className="landing-skip-link">Skip to live demo</a>
+      <LandingNav onOpenAuth={onOpenAuth} />
+      <main>
+        <LocalWorkspaceProvider key={project} initialState={createLandingDemoWorkspace} persist={false}>
+          <ScrollFeatureStory onStart={start} />
+          <section id="workspace" className="landing-demo">
+            <div className="landing-container">
+              <h2 className="landing-title">Take it for a spin.</h2>
+              <p>Keep playing with your postcard project. Your edits stay here until you reset or leave.</p>
+              <React.Suspense fallback={<div className="live-demo-stage" role="status">Opening demo…</div>}>
+                <LiveProductDemo onStartFree={start} onReset={() => setProject(n => n + 1)} />
+              </React.Suspense>
             </div>
+          </section>
+        </LocalWorkspaceProvider>
+        <section id="faq" className="landing-faq landing-container">
+          <h2 className="landing-title">A few <br />questions<span>?</span></h2>
+          <div>
+            {questions.map(([question, answer]) => (
+              <details key={question}>
+                <summary>{question}<Plus size={24} /></summary>
+                <p>{answer}</p>
+              </details>
+            ))}
           </div>
         </section>
-
-        {/* Pinned 5-Chapter Scroll-Choreographed Feature Showcase */}
-        <ScrollFeatureStory />
-
-        {/* Real Embedded Interactive Product Sandbox */}
-        <section id="workspace" className="landing-section">
-          <div className="landing-container">
-            <div className="landing-section__head">
-              <div>
-                <h2 className="landing-section__title">Now try the real beRuang right here.</h2>
-                <p className="landing-section__sub">
-                  Not a video or mockup — switch spaces, drag wired cards, draw with the Pen,
-                  browse the Moodboard, check off tasks, and explore your live Map.
-                </p>
-              </div>
-            </div>
-
-            <LiveProductDemo onStartFree={() => onOpenAuth('signup')} />
-          </div>
-        </section>
-
-        {/* Built for Daily Use — Semantic Definition List */}
-        <section id="built" className="landing-section landing-section--panel landing-section--compact">
-          <div className="landing-container">
-            <div className="landing-section__head">
-              <div>
-                <h2 className="landing-section__title">Made to feel light and stay yours.</h2>
-              </div>
-            </div>
-
-            <dl className="spec-table">
-              <div className="spec-row">
-                <dt>Private accounts</dt>
-                <dd>
-                  Sign in with Google or email. Every space, photo, sketch, and note is isolated to
-                  your own account on the server.
-                </dd>
-              </div>
-              <div className="spec-row">
-                <dt>Installable on mobile</dt>
-                <dd>
-                  Add beRuang to your iPhone or Android home screen for a thumb-friendly bottom bar
-                  and smooth pinch-to-zoom canvas.
-                </dd>
-              </div>
-              <div className="spec-row">
-                <dt>Portable backups</dt>
-                <dd>
-                  Export your entire workspace as a clean JSON file anytime, or restore a backup in
-                  one click.
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </section>
-
-        {/* Closing Marigold CTA Band */}
-        <section className="landing-cta-section">
-          <div className="landing-container">
-            <div className="landing-cta-box">
-              <div className="landing-cta-box__copy">
-                <h2>Make your space yours.</h2>
-                <p>Create your free private beRuang studio in seconds with Google or email.</p>
-              </div>
-              <div className="landing-cta-box__actions">
-                <button
-                  type="button"
-                  className="btn btn--primary landing-btn-lg"
-                  onClick={() => onOpenAuth('signup')}
-                >
-                  <span>Start free</span>
-                  <ArrowRight size={17} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--secondary landing-btn-lg"
-                  onClick={() => onOpenAuth('signin')}
-                >
-                  Sign in
-                </button>
-              </div>
-            </div>
-          </div>
+        <section className="landing-close">
+          <img src="/landing/artist.webp" width="136" height="136" alt="" />
+          <h2 className="landing-title">What will you make?</h2>
+          <button type="button" className="landing-button" onClick={start}>
+            Start for free <ArrowRight size={21} />
+          </button>
         </section>
       </main>
-
-      {/* Footer Mast */}
       <footer className="landing-footer">
-        <div className="landing-container landing-footer__inner">
-          <BrandMark />
-          <div className="landing-footer__links">
-            <button type="button" onClick={() => onOpenAuth('signin')}>
-              Sign in
-            </button>
-            <button type="button" onClick={() => onOpenAuth('signup')}>
-              Start free
-            </button>
-            <a href="/privacy">Privacy Policy</a>
-            <a href="/terms">Terms of Service</a>
-          </div>
-        </div>
+        <a href="#top" aria-label="beRuang home"><BrandMark /></a>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="#top">Back to top <ArrowUp size={17} /></a>
       </footer>
     </div>
   );

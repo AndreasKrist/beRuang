@@ -33,10 +33,46 @@ export default defineSchema({
     lockoutStep: v.optional(v.number()),
     lockedUntil: v.optional(v.number()),
     isOriginalOwner: v.optional(v.boolean()),
+    role: v.optional(v.union(v.literal('user'), v.literal('admin'))),
+    planId: v.optional(v.id('plans')),
     createdAt: v.number(),
   })
     .index('by_email', ['email'])
-    .index('by_googleSub', ['googleSub']),
+    .index('by_googleSub', ['googleSub'])
+    .index('by_role', ['role'])
+    .index('by_planId', ['planId']),
+
+  plans: defineTable({
+    slug: v.string(),
+    name: v.string(),
+    description: v.optional(v.string()),
+    accent: v.string(),
+    priceMonthly: v.number(),
+    currency: v.string(),
+    billingPeriod: v.string(),
+    maxSpaces: v.union(v.number(), v.null()),
+    maxStorageMb: v.union(v.number(), v.null()),
+    maxFiles: v.union(v.number(), v.null()),
+    maxFileSizeKb: v.number(),
+    maxNotes: v.optional(v.union(v.number(), v.null())),
+    maxTodos: v.optional(v.union(v.number(), v.null())),
+    maxCanvasItems: v.optional(v.union(v.number(), v.null())),
+    maxDrawings: v.optional(v.union(v.number(), v.null())),
+    maxCommonplace: v.optional(v.union(v.number(), v.null())),
+    maxConnections: v.optional(v.union(v.number(), v.null())),
+    features: v.array(v.string()),
+    addons: v.array(v.string()),
+    showOnLanding: v.boolean(),
+    isDefault: v.boolean(),
+    isHighlighted: v.optional(v.boolean()),
+    sortOrder: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index('by_slug', ['slug'])
+    .index('by_isDefault', ['isDefault'])
+    .index('by_showOnLanding', ['showOnLanding'])
+    .index('by_sortOrder', ['sortOrder']),
 
   sessions: defineTable({
     token: v.optional(v.string()),

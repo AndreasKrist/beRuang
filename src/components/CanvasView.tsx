@@ -31,6 +31,7 @@ import type { CanvasItem, CardTone, DrawingTool, ShowToast } from '../types/work
 interface CanvasViewProps {
   targetId: string | null;
   spaceId: string;
+  initialMobileZoom?: number;
   onOpenNote: (noteId: string) => void;
   onTasks: () => void;
   onToast: ShowToast;
@@ -84,7 +85,9 @@ function pointsToSmoothPath(pts: [number, number][]): string {
   return d;
 }
 
-export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpenNote, onTasks, onToast }) => {
+export const CanvasView: React.FC<CanvasViewProps> = ({
+  spaceId, targetId, initialMobileZoom, onOpenNote, onTasks, onToast,
+}) => {
   const {
     state,
     addCanvasItem,
@@ -202,11 +205,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({ spaceId, targetId, onOpe
 
     const card = target ?? spaceItems.reduce((a, b) => a.x + a.y <= b.x + b.y ? a : b);
     const availableHeight = Math.max(120, height - 156);
-    const scale = clampZoom(Math.min(1, (width - 40) / card.width, availableHeight / card.height));
+    const preview = !target && width <= 640 && initialMobileZoom !== undefined;
+    const scale = clampZoom(Math.min(preview ? initialMobileZoom : 1, (width - 40) / card.width, availableHeight / card.height));
+    // Leave room for the neighboring column in a compact preview.
+    const left = preview && spaceItems.length > 1
+      ? Math.max(22, (width - 2 * card.width * scale - 24) / 2)
+      : (width - card.width * scale) / 2;
     const top = target ? (height - card.height * scale) / 2 : 78;
     setZoom(scale);
-    setPan({ x: (width - card.width * scale) / 2 - card.x * scale, y: top - card.y * scale });
-  }, [targetId, spaceItems]);
+    setPan({ x: left - card.x * scale, y: top - card.y * scale });
+  }, [targetId, spaceItems, initialMobileZoom]);
 
   const spaceDrawings = useMemo(
     () => state.drawings.filter((d) => d.spaceId === spaceId),

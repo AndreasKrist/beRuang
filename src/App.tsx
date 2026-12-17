@@ -11,10 +11,12 @@ import {
   Pencil,
   Plus,
   Search,
+  Shield,
   Upload,
   WifiOff,
   X,
 } from 'lucide-react';
+import { AdminView } from './components/AdminView';
 import { StudioGuide, StudioTip, views } from './components/StudioGuide';
 import { FindDialog } from './components/FindDialog';
 import type { SaveKind } from './components/FindDialog';
@@ -35,6 +37,12 @@ import { useWorkspace } from './store/WorkspaceContext';
 import type { EntityKind, Space, ShowToast, ViewMode } from './types/workspace';
 import { freeSpot } from './utils/canvasGeometry';
 import { friendlyError } from './utils/friendlyError';
+import {
+  formatBytes,
+  formatCountCap,
+  formatStorageCap,
+  isAtOrOverLimit,
+} from './utils/planLimits';
 import { readUrl } from './utils/safeUrl';
 import { smoothly } from './utils/smoothly';
 import type { Spotlight } from './utils/useSpotlight';
@@ -101,6 +109,11 @@ export const App: React.FC = () => {
   });
   const [restoring, setRestoring] = useState(false);
   const [backupFile, setBackupFile] = useState<File | null>(null);
+  const [adminOpen, setAdminOpen] = useState<boolean>(() => {
+    const p = new URLSearchParams(window.location.search);
+    return window.location.pathname === '/admin' || p.get('admin') === '1';
+  });
+  const isAdmin = syncMode === 'convex' && auth.user?.role === 'admin';
 
   const [toast, setToast] = useState<{ message: string; action?: () => void; label: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -155,9 +168,30 @@ export const App: React.FC = () => {
   // view or note instead of leaving the app.
   const placed = useRef(false);
   useEffect(() => {
-    if (isLoading || !activeSpace || !auth.authenticated) return;
+    if (isLoading || !auth.authenticated) return;
+    if (adminOpen) {
+      if (!isAdmin) {
+        setAdminOpen(false);
+        showToast('You don’t have permission to open the Admin Console.');
+        if (window.location.pathname === '/admin') {
+          window.history.replaceState(null, '', '/');
+        }
+        return;
+      }
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('admin') !== '1' || window.location.pathname === '/admin') {
+        params.set('admin', '1');
+        const nextUrl = `/?${params.toString()}`;
+        if (placed.current) window.history.pushState(null, '', nextUrl);
+        else window.history.replaceState(null, '', nextUrl);
+      }
+      placed.current = true;
+      return;
+    }
+    if (!activeSpace) return;
     const params = new URLSearchParams(window.location.search);
-    const current = params.toString();
+    params.delete('admin');
+    const current = new URLSearchParams(window.location.search).toString();
     const known = state.spaces.some((s) => s.id === params.get('space'));
     params.set('space', activeSpace.id);
     params.set('view', viewMode);
@@ -166,16 +200,19 @@ export const App: React.FC = () => {
     const next = params.toString();
     try { localStorage.setItem(PLACE_KEY, next); }
     catch { /* Private browsing can disable storage. */ }
-    if (next !== current) {
-      const url = `${window.location.pathname}?${next}`;
+    if (next !== current || window.location.pathname === '/admin') {
+      const url = `/?${next}`;
       if (placed.current && known) window.history.pushState(null, '', url);
       else window.history.replaceState(null, '', url);
     }
     placed.current = true;
-  }, [activeSpace, state.spaces, viewMode, selectedNoteId, auth.authenticated, isLoading]);
+  }, [activeSpace, state.spaces, viewMode, selectedNoteId, auth.authenticated, isLoading, adminOpen, isAdmin]);
 
   useEffect(() => {
     const onBack = () => {
+      const params = new URLSearchParams(window.location.search);
+      const wantsAdmin = window.location.pathname === '/admin' || params.get('admin') === '1';
+      setAdminOpen(wantsAdmin);
       const place = readPlace();
       if (place.spaceId) setActiveSpaceId(place.spaceId);
       setViewMode(place.view);
@@ -270,8 +307,20 @@ export const App: React.FC = () => {
     );
   }
 
+  const spaceLimit = syncMode === 'convex' ? auth.user?.plan?.limits.maxSpaces ?? null : null;
+  const atSpaceLimit = isAtOrOverLimit(state.spaces.length, spaceLimit);
+
   const handleCreateSpace = (look: Pick<Space, 'name' | 'accent' | 'motif'>) => {
+    if (atSpaceLimit && spaceLimit !== null) {
+      const planName = auth.user?.plan?.name ?? 'current';
+      showToast(
+        `You’ve reached your ${planName} plan limit of ${spaceLimit} ${spaceLimit === 1 ? 'space' : 'spaces'}. Delete one to make room, or upgrade your plan.`
+      );
+      setCreatingSpace(false);
+      return;
+    }
     setCanvasTarget(null);
+    setAdminOpen(false);
     const created = addSpace(look.name, look.accent, look.motif);
     setActiveSpaceId(created.id);
     setSelectedNoteId(null);
@@ -301,6 +350,7 @@ export const App: React.FC = () => {
     const home = spaceId ?? lists[kind].find((item) => item.id === id)?.spaceId;
     if (!home) return;
     setActiveSpaceId(home);
+    setAdminOpen(false);
     setFindOpen(false);
     setSidebarOpen(false);
     setCanvasTarget(kind === 'canvas_item' ? id : null);
@@ -467,6 +517,13 @@ export const App: React.FC = () => {
               aria-expanded={creatingSpace}
               title="New space"
               onClick={() => {
+                if (atSpaceLimit && spaceLimit !== null) {
+                  const planName = auth.user?.plan?.name ?? 'current';
+                  showToast(
+                    `You’ve reached your ${planName} plan limit of ${spaceLimit} ${spaceLimit === 1 ? 'space' : 'spaces'}. Delete one to make room, or upgrade your plan.`
+                  );
+                  return;
+                }
                 if (rail) setCollapsed(false);
                 setEditingSpaceId(null);
                 setCreatingSpace((v) => !v);
@@ -519,6 +576,7 @@ export const App: React.FC = () => {
                         setCanvasTarget(null);
                         setSelectedNoteId(null);
                       }
+                      setAdminOpen(false);
                       setActiveSpaceId(space.id);
                       setSidebarOpen(false);
                     }}
@@ -546,6 +604,46 @@ export const App: React.FC = () => {
         </div>
 
         <footer className="sidebar-footer">
+          {isAdmin && (
+            <button
+              type="button"
+              className={`admin-nav-btn ${adminOpen ? 'is-active' : ''}`}
+              title="Admin Console"
+              aria-current={adminOpen ? 'page' : undefined}
+              onClick={() => {
+                setAdminOpen((v) => !v);
+                setSidebarOpen(false);
+              }}
+            >
+              <Shield size={15} />
+              <span>Admin Console</span>
+            </button>
+          )}
+          {syncMode === 'convex' && auth.user?.plan && (
+            <div className="plan-usage-card">
+              <div className="plan-usage-card__head">
+                <span className={`plan-usage-pill plan-usage-pill--${auth.user.plan.accent}`}>
+                  {auth.user.plan.name}
+                </span>
+                {auth.user.role === 'admin' && <span className="admin-chip">Admin</span>}
+              </div>
+              <div className="plan-usage-card__rows">
+                <div className="plan-usage-row">
+                  <span>Spaces</span>
+                  <strong>
+                    {state.spaces.length} / {formatCountCap(auth.user.plan.limits.maxSpaces)}
+                  </strong>
+                </div>
+                <div className="plan-usage-row">
+                  <span>Storage</span>
+                  <strong>
+                    {formatBytes(auth.user.usage?.storageBytes ?? 0)} /{' '}
+                    {formatStorageCap(auth.user.plan.limits.maxStorageMb)}
+                  </strong>
+                </div>
+              </div>
+            </div>
+          )}
           {auth.user && (
             <div className="user-badge" title={rail ? auth.user.name : undefined}>
               {auth.user.avatarUrl ? (
@@ -620,6 +718,16 @@ export const App: React.FC = () => {
       </aside>
 
       {/* Main Studio Area */}
+      {adminOpen && isAdmin ? (
+        <div className="studio-main studio-main--admin" inert={drawerOpen}>
+          <AdminView
+            sessionToken={auth.sessionToken}
+            currentUserId={auth.user?.id}
+            onClose={() => setAdminOpen(false)}
+            onToast={showToast}
+          />
+        </div>
+      ) : (
       <div className="studio-main" inert={drawerOpen}>
         <header className="studio-topbar">
           <h1 className="active-space-banner">
@@ -761,6 +869,7 @@ export const App: React.FC = () => {
           )}
         </main>
       </div>
+      )}
 
       {toast && (
         <div className={`studio-toast ${toast.action ? 'has-action' : ''}`} role="status" aria-live="polite">

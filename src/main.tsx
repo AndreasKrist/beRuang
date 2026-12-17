@@ -6,6 +6,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ConvexWorkspaceProvider, LocalWorkspaceProvider } from './store/WorkspaceContext';
 import './styles/base.css';
 import './styles/app.css';
+import './styles/admin.css';
 import './styles/landing.css';
 
 const convexUrl = import.meta.env.VITE_CONVEX_URL as string | undefined;

@@ -1,0 +1,330 @@
+import type { Doc, Id } from './_generated/dataModel';
+
+export const PRIMARY_OWNER_EMAIL = 'andreaskrist2004@gmail.com';
+
+export type UserRole = 'user' | 'admin';
+
+export interface EffectivePlanLimits {
+  maxSpaces: number | null;
+  maxStorageMb: number | null;
+  maxFiles: number | null;
+  maxFileSizeKb: number;
+  maxNotes: number | null;
+  maxTodos: number | null;
+  maxCanvasItems: number | null;
+  maxDrawings: number | null;
+  maxCommonplace: number | null;
+  maxConnections: number | null;
+}
+
+export interface EffectivePlan {
+  id: Id<'plans'> | null;
+  slug: string;
+  name: string;
+  accent: string;
+  isDefault: boolean;
+  limits: EffectivePlanLimits;
+  features: string[];
+  addons: string[];
+}
+
+export interface UserUsage {
+  spacesCount: number;
+  filesCount: number;
+  storageBytes: number;
+}
+
+export const FALLBACK_LIMITS: EffectivePlanLimits = {
+  maxSpaces: 20,
+  maxStorageMb: 15,
+  maxFiles: 40,
+  maxFileSizeKb: 600,
+  maxNotes: 300,
+  maxTodos: 400,
+  maxCanvasItems: 300,
+  maxDrawings: 600,
+  maxCommonplace: 300,
+  maxConnections: 600,
+};
+
+export const FALLBACK_PLAN: EffectivePlan = {
+  id: null,
+  slug: 'free',
+  name: 'Free',
+  accent: 'cobalt',
+  isDefault: true,
+  limits: FALLBACK_LIMITS,
+  features: [
+    'Up to 20 spaces',
+    '15 MB photo storage (40 photos)',
+    'Canvas, moodboard, notes, tasks & map',
+    'JSON backup & restore',
+  ],
+  addons: ['json_backup'],
+};
+
+export function starterPlansSeed(now: number) {
+  return [
+    {
+      slug: 'free',
+      name: 'Free',
+      description: 'Everything you need to start organizing ideas in your own quiet studio.',
+      accent: 'cobalt',
+      priceMonthly: 0,
+      currency: 'USD',
+      billingPeriod: 'free',
+      maxSpaces: 5,
+      maxStorageMb: 15,
+      maxFiles: 40,
+      maxFileSizeKb: 600,
+      maxNotes: 300,
+      maxTodos: 400,
+      maxCanvasItems: 300,
+      maxDrawings: 600,
+      maxCommonplace: 300,
+      maxConnections: 600,
+      features: [
+        'Up to 5 studio spaces',
+        '15 MB storage (up to 40 photos)',
+        'Infinite canvas, moodboard, notes, tasks & map',
+        'JSON backup & restore',
+      ],
+      addons: ['json_backup'],
+      showOnLanding: true,
+      isDefault: true,
+      isHighlighted: false,
+      sortOrder: 0,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      slug: 'bronze',
+      name: 'Bronze',
+      description: 'Extra room for growing personal projects and visual moodboards.',
+      accent: 'vermilion',
+      priceMonthly: 4,
+      currency: 'USD',
+      billingPeriod: 'month',
+      maxSpaces: 15,
+      maxStorageMb: 75,
+      maxFiles: 150,
+      maxFileSizeKb: 1024,
+      maxNotes: 800,
+      maxTodos: 1000,
+      maxCanvasItems: 800,
+      maxDrawings: 1500,
+      maxCommonplace: 800,
+      maxConnections: 1500,
+      features: [
+        'Up to 15 studio spaces',
+        '75 MB storage (up to 150 photos)',
+        'Up to 1 MB per photo upload',
+        'JSON backup & restore',
+      ],
+      addons: ['json_backup', 'hd_uploads'],
+      showOnLanding: false,
+      isDefault: false,
+      isHighlighted: false,
+      sortOrder: 1,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      slug: 'silver',
+      name: 'Silver',
+      description: 'Built for designers, writers, and multi-project studios.',
+      accent: 'mint',
+      priceMonthly: 9,
+      currency: 'USD',
+      billingPeriod: 'month',
+      maxSpaces: 40,
+      maxStorageMb: 250,
+      maxFiles: 500,
+      maxFileSizeKb: 2048,
+      maxNotes: 2500,
+      maxTodos: 3000,
+      maxCanvasItems: 2500,
+      maxDrawings: 4000,
+      maxCommonplace: 2500,
+      maxConnections: 4000,
+      features: [
+        'Up to 40 studio spaces',
+        '250 MB storage (up to 500 photos)',
+        'Up to 2 MB per photo upload',
+        'Priority support add-on',
+      ],
+      addons: ['json_backup', 'hd_uploads', 'priority_support'],
+      showOnLanding: false,
+      isDefault: false,
+      isHighlighted: true,
+      sortOrder: 2,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      slug: 'gold',
+      name: 'Gold',
+      description: 'Unlimited spaces and generous storage for heavy creative archives.',
+      accent: 'marigold',
+      priceMonthly: 19,
+      currency: 'USD',
+      billingPeriod: 'month',
+      maxSpaces: null,
+      maxStorageMb: 1024,
+      maxFiles: null,
+      maxFileSizeKb: 5120,
+      maxNotes: null,
+      maxTodos: null,
+      maxCanvasItems: null,
+      maxDrawings: null,
+      maxCommonplace: null,
+      maxConnections: null,
+      features: [
+        'Unlimited studio spaces',
+        '1 GB photo storage with unlimited photo count',
+        'Up to 5 MB per photo upload',
+        'All future studio add-ons included',
+      ],
+      addons: ['json_backup', 'hd_uploads', 'priority_support', 'early_access'],
+      showOnLanding: false,
+      isDefault: false,
+      isHighlighted: false,
+      sortOrder: 3,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
+
+export function isPrimaryOwnerEmail(email: string): boolean {
+  return email.trim().toLowerCase() === PRIMARY_OWNER_EMAIL;
+}
+
+export function isBootstrapAdminEmail(email: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  if (normalized === PRIMARY_OWNER_EMAIL) return true;
+  const extra = (typeof process !== 'undefined' ? process.env.ADMIN_EMAILS : '') || '';
+  if (!extra) return false;
+  return extra
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+    .includes(normalized);
+}
+
+/**
+ * Resolves a user's effective role.
+ * Security rule: bootstrap email auto-promotion ONLY applies when `emailVerified === true`
+ * (or when explicitly persisted as `role: 'admin'`), blocking unverified email pre-hijacking.
+ */
+export function resolveUserRole(user: {
+  email: string;
+  role?: UserRole;
+  emailVerified?: boolean;
+}): UserRole {
+  if (user.role === 'admin') return 'admin';
+  if (user.emailVerified === true && isBootstrapAdminEmail(user.email)) {
+    return 'admin';
+  }
+  return 'user';
+}
+
+export function planDocToEffective(plan: Doc<'plans'>): EffectivePlan {
+  return {
+    id: plan._id,
+    slug: plan.slug,
+    name: plan.name,
+    accent: plan.accent,
+    isDefault: plan.isDefault,
+    limits: {
+      maxSpaces: plan.maxSpaces,
+      maxStorageMb: plan.maxStorageMb,
+      maxFiles: plan.maxFiles,
+      maxFileSizeKb: plan.maxFileSizeKb,
+      maxNotes: plan.maxNotes === undefined ? FALLBACK_LIMITS.maxNotes : plan.maxNotes,
+      maxTodos: plan.maxTodos === undefined ? FALLBACK_LIMITS.maxTodos : plan.maxTodos,
+      maxCanvasItems:
+        plan.maxCanvasItems === undefined ? FALLBACK_LIMITS.maxCanvasItems : plan.maxCanvasItems,
+      maxDrawings: plan.maxDrawings === undefined ? FALLBACK_LIMITS.maxDrawings : plan.maxDrawings,
+      maxCommonplace:
+        plan.maxCommonplace === undefined ? FALLBACK_LIMITS.maxCommonplace : plan.maxCommonplace,
+      maxConnections:
+        plan.maxConnections === undefined ? FALLBACK_LIMITS.maxConnections : plan.maxConnections,
+    },
+    features: plan.features,
+    addons: plan.addons,
+  };
+}
+
+export async function getDefaultPlanDoc(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ctx: { db: any }
+): Promise<Doc<'plans'> | null> {
+  const def = await ctx.db
+    .query('plans')
+    .withIndex('by_isDefault', (q: { eq: (f: string, val: boolean) => unknown }) =>
+      q.eq('isDefault', true)
+    )
+    .first();
+  if (def) return def as Doc<'plans'>;
+
+  const first = await ctx.db.query('plans').withIndex('by_sortOrder').first();
+  return (first as Doc<'plans'> | null) ?? null;
+}
+
+export async function resolveEffectivePlanForUser(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ctx: { db: any },
+  userDoc: Pick<Doc<'users'>, 'planId'> | null | undefined
+): Promise<EffectivePlan> {
+  if (userDoc?.planId) {
+    const assigned = (await ctx.db.get(userDoc.planId)) as Doc<'plans'> | null;
+    if (assigned) return planDocToEffective(assigned);
+  }
+  const fallbackDoc = await getDefaultPlanDoc(ctx);
+  if (fallbackDoc) return planDocToEffective(fallbackDoc);
+  return FALLBACK_PLAN;
+}
+
+export async function resolveUserUsage(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ctx: { db: any },
+  userId: string
+): Promise<UserUsage> {
+  const [spaces, userFiles] = await Promise.all([
+    ctx.db
+      .query('spaces')
+      .withIndex('by_ownerId', (q: { eq: (f: string, val: string) => unknown }) =>
+        q.eq('ownerId', userId)
+      )
+      .collect(),
+    ctx.db
+      .query('userFiles')
+      .withIndex('by_ownerId', (q: { eq: (f: string, val: string) => unknown }) =>
+        q.eq('ownerId', userId)
+      )
+      .collect(),
+  ]);
+  const storageBytes = (userFiles as { sizeBytes: number }[]).reduce(
+    (sum, f) => sum + f.sizeBytes,
+    0
+  );
+  return {
+    spacesCount: spaces.length,
+    filesCount: userFiles.length,
+    storageBytes,
+  };
+}
+
+export function formatStorageMb(mb: number): string {
+  if (mb >= 1024 && mb % 1024 === 0) return `${mb / 1024} GB`;
+  return `${mb} MB`;
+}
+
+export function storageLimitError(plan: EffectivePlan): string {
+  const parts: string[] = [];
+  if (plan.limits.maxFiles !== null) parts.push(`${plan.limits.maxFiles} photos`);
+  if (plan.limits.maxStorageMb !== null) parts.push(formatStorageMb(plan.limits.maxStorageMb));
+  const detail = parts.length > 0 ? ` (${parts.join(' or ')})` : '';
+  return `Your ${plan.name} plan photo space is full${detail}. Delete a few photos, paste an image link, or upgrade your plan.`;
+}

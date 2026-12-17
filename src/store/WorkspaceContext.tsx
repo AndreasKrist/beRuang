@@ -8,6 +8,7 @@ import { createStarterWorkspace } from '../data/starterWorkspace';
 import { compressImageToWebP } from '../utils/imageCompress';
 import { friendlyError } from '../utils/friendlyError';
 import { parseBackup } from '../utils/workspaceText';
+import type { UserPlanSummary, UserRole, UserUsageSummary } from '../utils/planLimits';
 import type {
   AccentColor,
   CanvasItem,
@@ -120,14 +121,20 @@ function putPending<K extends keyof WorkspaceState>(
 }
 
 export interface AuthUser {
+  id?: string;
   name: string;
   email: string;
   avatarUrl: string;
+  role: UserRole;
+  isPrimaryOwner?: boolean;
+  plan?: UserPlanSummary;
+  usage?: UserUsageSummary;
 }
 
 export interface AuthState {
   checking: boolean;
   authenticated: boolean;
+  sessionToken: string;
   user: AuthUser | null;
   registerWithEmail: (name: string, email: string, password: string) => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
@@ -302,7 +309,8 @@ export const LocalWorkspaceProvider: React.FC<{
     () => ({
       checking: false,
       authenticated: true,
-      user: { name: 'This device', email: 'Not signed in', avatarUrl: '' },
+      sessionToken: '',
+      user: { name: 'This device', email: 'Not signed in', avatarUrl: '', role: 'user' },
       registerWithEmail: async () => {},
       loginWithEmail: async () => {},
       loginWithGoogle: async () => {},
@@ -1125,6 +1133,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       // Nobody is signed in without a token, so don't show a loading screen first.
       checking: Boolean(sessionToken) && authStatus === undefined,
       authenticated: isAuthenticated,
+      sessionToken,
       user: authStatus?.user ?? null,
       registerWithEmail,
       loginWithEmail,

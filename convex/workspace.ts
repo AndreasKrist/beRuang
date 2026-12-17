@@ -3,18 +3,8 @@ import { ConvexError, v } from 'convex/values';
 import { requireSessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
 import { starterContent } from './starterContent';
+import { resolveEffectivePlanForUser, storageLimitError } from './plansHelper';
 
-const MAX_SPACES_PER_USER = 20;
-const MAX_NOTES_PER_USER = 300;
-const MAX_TODOS_PER_USER = 400;
-const MAX_CANVAS_ITEMS_PER_USER = 300;
-const MAX_DRAWINGS_PER_USER = 600;
-const MAX_COMMONPLACE_PER_USER = 300;
-const MAX_CONNECTIONS_PER_USER = 600;
-
-const MAX_FILES_PER_USER = 40;
-const MAX_BYTES_PER_USER = 15 * 1024 * 1024; // 15 MB per user
-const MAX_SINGLE_FILE_BYTES = 600 * 1024; // 600 KB per compressed WebP/photo
 const ALLOWED_IMAGE_MIME = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -287,7 +277,8 @@ export const upsertSpace = mutation({
     createdAt: v.number(),
   },
   handler: async (ctx, args) => {
-    const { userId } = await requireSessionUser(ctx, args.sessionToken);
+    const user = await requireSessionUser(ctx, args.sessionToken);
+    const { userId } = user;
     await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
     assertId(args.id, 'space id');
 
@@ -305,12 +296,17 @@ export const upsertSpace = mutation({
         motif: args.motif,
       });
     } else {
-      const current = await ctx.db
-        .query('spaces')
-        .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
-        .collect();
-      if (current.length >= MAX_SPACES_PER_USER) {
-        throw new ConvexError(`You’ve reached the limit of ${MAX_SPACES_PER_USER} spaces. Delete some to make room.`);
+      const [plan, current] = await Promise.all([
+        resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+        ctx.db
+          .query('spaces')
+          .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+          .collect(),
+      ]);
+      if (plan.limits.maxSpaces !== null && current.length >= plan.limits.maxSpaces) {
+        throw new ConvexError(
+          `You’ve reached your ${plan.name} plan limit of ${plan.limits.maxSpaces} ${plan.limits.maxSpaces === 1 ? 'space' : 'spaces'}. Delete one to make room, or upgrade your plan.`
+        );
       }
       await ctx.db.insert('spaces', {
         ownerId: userId,
@@ -379,7 +375,8 @@ export const upsertNote = mutation({
     updatedAt: v.number(),
   },
   handler: async (ctx, args) => {
-    const { userId } = await requireSessionUser(ctx, args.sessionToken);
+    const user = await requireSessionUser(ctx, args.sessionToken);
+    const { userId } = user;
     await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
     assertId(args.id, 'note id');
     assertId(args.spaceId, 'space id');
@@ -407,12 +404,17 @@ export const upsertNote = mutation({
     if (existing) {
       await ctx.db.patch(existing._id, payload);
     } else {
-      const current = await ctx.db
-        .query('notes')
-        .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
-        .collect();
-      if (current.length >= MAX_NOTES_PER_USER) {
-        throw new ConvexError(`You’ve reached the limit of ${MAX_NOTES_PER_USER} notes. Delete some to make room.`);
+      const [plan, current] = await Promise.all([
+        resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+        ctx.db
+          .query('notes')
+          .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+          .collect(),
+      ]);
+      if (plan.limits.maxNotes !== null && current.length >= plan.limits.maxNotes) {
+        throw new ConvexError(
+          `You’ve reached your ${plan.name} plan limit of ${plan.limits.maxNotes} notes. Delete some to make room.`
+        );
       }
       await ctx.db.insert('notes', { ownerId: userId, clientId: args.id, ...payload });
     }
@@ -452,7 +454,8 @@ export const upsertTodo = mutation({
     createdAt: v.number(),
   },
   handler: async (ctx, args) => {
-    const { userId } = await requireSessionUser(ctx, args.sessionToken);
+    const user = await requireSessionUser(ctx, args.sessionToken);
+    const { userId } = user;
     await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
     assertId(args.id, 'todo id');
     assertId(args.spaceId, 'space id');
@@ -480,12 +483,17 @@ export const upsertTodo = mutation({
     if (existing) {
       await ctx.db.patch(existing._id, payload);
     } else {
-      const current = await ctx.db
-        .query('todos')
-        .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
-        .collect();
-      if (current.length >= MAX_TODOS_PER_USER) {
-        throw new ConvexError(`You’ve reached the limit of ${MAX_TODOS_PER_USER} tasks. Delete some to make room.`);
+      const [plan, current] = await Promise.all([
+        resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+        ctx.db
+          .query('todos')
+          .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+          .collect(),
+      ]);
+      if (plan.limits.maxTodos !== null && current.length >= plan.limits.maxTodos) {
+        throw new ConvexError(
+          `You’ve reached your ${plan.name} plan limit of ${plan.limits.maxTodos} tasks. Delete some to make room.`
+        );
       }
       await ctx.db.insert('todos', {
         ownerId: userId,
@@ -541,15 +549,19 @@ export const upsertCanvasItem = mutation({
     updatedAt: v.number(),
   },
   handler: async (ctx, args) => {
-    const { userId } = await requireSessionUser(ctx, args.sessionToken);
+    const user = await requireSessionUser(ctx, args.sessionToken);
+    const { userId } = user;
     await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
     assertId(args.id, 'card id');
     assertId(args.spaceId, 'space id');
 
-    const ownedSpace = await ctx.db
-      .query('spaces')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
-      .first();
+    const [ownedSpace, plan] = await Promise.all([
+      ctx.db
+        .query('spaces')
+        .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
+        .first(),
+      resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+    ]);
     if (!ownedSpace) throw new ConvexError('Space not found.');
 
     // Strict storageId ownership + file size & MIME validation (blocks IDOR & storage DoS!)
@@ -579,9 +591,12 @@ export const upsertCanvasItem = mutation({
           throw new ConvexError('Uploaded file not found.');
         }
         const mime = meta.contentType ?? '';
-        if (!ALLOWED_IMAGE_MIME.has(mime) || meta.size > MAX_SINGLE_FILE_BYTES) {
+        const maxSingleBytes = plan.limits.maxFileSizeKb * 1024;
+        if (!ALLOWED_IMAGE_MIME.has(mime) || meta.size > maxSingleBytes) {
           await ctx.storage.delete(validatedStorageId);
-          throw new ConvexError('Only WebP, PNG, JPG, or GIF images up to 600 KB are allowed.');
+          throw new ConvexError(
+            `Only WebP, PNG, JPG, or GIF images up to ${plan.limits.maxFileSizeKb} KB are allowed on your ${plan.name} plan.`
+          );
         }
 
         const userFiles = await ctx.db
@@ -589,9 +604,15 @@ export const upsertCanvasItem = mutation({
           .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
           .collect();
         const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
-        if (userFiles.length >= MAX_FILES_PER_USER || totalBytes + meta.size > MAX_BYTES_PER_USER) {
+        const maxStorageBytes =
+          plan.limits.maxStorageMb !== null ? plan.limits.maxStorageMb * 1024 * 1024 : null;
+        const overFileCount =
+          plan.limits.maxFiles !== null && userFiles.length >= plan.limits.maxFiles;
+        const overStorageBytes =
+          maxStorageBytes !== null && totalBytes + meta.size > maxStorageBytes;
+        if (overFileCount || overStorageBytes) {
           await ctx.storage.delete(validatedStorageId);
-          throw new ConvexError('Your photo space is full (40 photos or 15 MB). Delete a few photos to add more.');
+          throw new ConvexError(storageLimitError(plan));
         }
 
         await ctx.db.insert('userFiles', {
@@ -646,8 +667,10 @@ export const upsertCanvasItem = mutation({
         .query('canvasItems')
         .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
         .collect();
-      if (current.length >= MAX_CANVAS_ITEMS_PER_USER) {
-        throw new ConvexError(`You’ve reached the limit of ${MAX_CANVAS_ITEMS_PER_USER} cards. Delete some to make room.`);
+      if (plan.limits.maxCanvasItems !== null && current.length >= plan.limits.maxCanvasItems) {
+        throw new ConvexError(
+          `You’ve reached your ${plan.name} plan limit of ${plan.limits.maxCanvasItems} cards. Delete some to make room.`
+        );
       }
       await ctx.db.insert('canvasItems', {
         clientId: args.id,
@@ -702,7 +725,8 @@ export const addDrawing = mutation({
     createdAt: v.number(),
   },
   handler: async (ctx, args) => {
-    const { userId } = await requireSessionUser(ctx, args.sessionToken);
+    const user = await requireSessionUser(ctx, args.sessionToken);
+    const { userId } = user;
     await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
     assertId(args.id, 'drawing id');
     assertId(args.spaceId, 'space id');
@@ -747,12 +771,17 @@ export const addDrawing = mutation({
       .first();
     if (dup) return;
 
-    const current = await ctx.db
-      .query('drawings')
-      .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
-      .collect();
-    if (current.length >= MAX_DRAWINGS_PER_USER) {
-      throw new ConvexError(`You’ve reached the limit of ${MAX_DRAWINGS_PER_USER} strokes. Delete some to make room.`);
+    const [plan, current] = await Promise.all([
+      resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+      ctx.db
+        .query('drawings')
+        .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+        .collect(),
+    ]);
+    if (plan.limits.maxDrawings !== null && current.length >= plan.limits.maxDrawings) {
+      throw new ConvexError(
+        `You’ve reached your ${plan.name} plan limit of ${plan.limits.maxDrawings} strokes. Delete some to make room.`
+      );
     }
 
     await ctx.db.insert('drawings', {
@@ -814,7 +843,8 @@ export const upsertCommonplace = mutation({
     createdAt: v.number(),
   },
   handler: async (ctx, args) => {
-    const { userId } = await requireSessionUser(ctx, args.sessionToken);
+    const user = await requireSessionUser(ctx, args.sessionToken);
+    const { userId } = user;
     await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
     assertId(args.id, 'entry id');
     assertId(args.spaceId, 'space id');
@@ -848,12 +878,17 @@ export const upsertCommonplace = mutation({
     if (existing) {
       await ctx.db.patch(existing._id, payload);
     } else {
-      const current = await ctx.db
-        .query('commonplace')
-        .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
-        .collect();
-      if (current.length >= MAX_COMMONPLACE_PER_USER) {
-        throw new ConvexError(`You’ve reached the limit of ${MAX_COMMONPLACE_PER_USER} quotes. Delete some to make room.`);
+      const [plan, current] = await Promise.all([
+        resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+        ctx.db
+          .query('commonplace')
+          .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+          .collect(),
+      ]);
+      if (plan.limits.maxCommonplace !== null && current.length >= plan.limits.maxCommonplace) {
+        throw new ConvexError(
+          `You’ve reached your ${plan.name} plan limit of ${plan.limits.maxCommonplace} quotes. Delete some to make room.`
+        );
       }
       await ctx.db.insert('commonplace', {
         clientId: args.id,
@@ -897,7 +932,8 @@ export const createConnection = mutation({
     createdAt: v.number(),
   },
   handler: async (ctx, args) => {
-    const { userId } = await requireSessionUser(ctx, args.sessionToken);
+    const user = await requireSessionUser(ctx, args.sessionToken);
+    const { userId } = user;
     await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
     assertId(args.id, 'connection id');
     assertId(args.spaceId, 'space id');
@@ -909,12 +945,17 @@ export const createConnection = mutation({
       .first();
     if (dup) return;
 
-    const current = await ctx.db
-      .query('connections')
-      .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
-      .collect();
-    if (current.length >= MAX_CONNECTIONS_PER_USER) {
-      throw new ConvexError(`You’ve reached the limit of ${MAX_CONNECTIONS_PER_USER} connections. Delete some to make room.`);
+    const [plan, current] = await Promise.all([
+      resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+      ctx.db
+        .query('connections')
+        .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+        .collect(),
+    ]);
+    if (plan.limits.maxConnections !== null && current.length >= plan.limits.maxConnections) {
+      throw new ConvexError(
+        `You’ve reached your ${plan.name} plan limit of ${plan.limits.maxConnections} connections. Delete some to make room.`
+      );
     }
 
     await ctx.db.insert('connections', {
@@ -948,7 +989,8 @@ export const deleteConnection = mutation({
 export const generateUploadUrl = mutation({
   args: { sessionToken: v.string() },
   handler: async (ctx, { sessionToken }) => {
-    const { userId } = await requireSessionUser(ctx, sessionToken);
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
 
     // Anti-spam file upload rate limit (20 uploads / hour per user)
     await enforceRateLimit(
@@ -959,13 +1001,20 @@ export const generateUploadUrl = mutation({
       'You’ve added a lot of photos this hour.'
     );
 
-    const userFiles = await ctx.db
-      .query('userFiles')
-      .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
-      .collect();
+    const [plan, userFiles] = await Promise.all([
+      resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+      ctx.db
+        .query('userFiles')
+        .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+        .collect(),
+    ]);
     const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
-    if (userFiles.length >= MAX_FILES_PER_USER || totalBytes >= MAX_BYTES_PER_USER) {
-      throw new ConvexError('Your photo space is full (40 photos or 15 MB). Delete a few photos, or paste an image link instead.');
+    const maxStorageBytes =
+      plan.limits.maxStorageMb !== null ? plan.limits.maxStorageMb * 1024 * 1024 : null;
+    const overFileCount = plan.limits.maxFiles !== null && userFiles.length >= plan.limits.maxFiles;
+    const overStorageBytes = maxStorageBytes !== null && totalBytes >= maxStorageBytes;
+    if (overFileCount || overStorageBytes) {
+      throw new ConvexError(storageLimitError(plan));
     }
 
     return await ctx.storage.generateUploadUrl();

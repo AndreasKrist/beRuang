@@ -1,5 +1,6 @@
 const KNOWN: Record<string, string> = {
   UNAUTHORIZED: 'Your session ended. Please sign in again.',
+  FORBIDDEN: 'You don’t have permission to access that.',
 };
 
 /** Turns a server or network error into one sentence a person can act on. */

@@ -1,0 +1,1623 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useMutation, useQuery } from 'convex/react';
+import { makeFunctionReference } from 'convex/server';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Crown,
+  Eye,
+  EyeOff,
+  FolderKanban,
+  HardDrive,
+  Layers,
+  Lock,
+  Pencil,
+  Plus,
+  Search,
+  Shield,
+  SlidersHorizontal,
+  Sparkles,
+  Star,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import type { AccentColor, ShowToast } from '../types/workspace';
+import { ConfirmDialog } from './ConfirmDialog';
+import { friendlyError } from '../utils/friendlyError';
+import {
+  BUILTIN_ADDONS,
+  formatBytes,
+  formatCountCap,
+  formatPlanPrice,
+  formatStorageCap,
+  normalizeAddonKey,
+  slugifyPlanName,
+  usageRatio,
+  type AdminOverviewData,
+  type AdminPlanRow,
+  type AdminUserRow,
+  type BillingPeriod,
+  type UserRole,
+} from '../utils/planLimits';
+
+const qAdminOverview = makeFunctionReference<'query'>('admin:getOverview');
+const mSeedStarterPlans = makeFunctionReference<'mutation'>('admin:seedStarterPlans');
+const mUpdateUserAccess = makeFunctionReference<'mutation'>('admin:updateUserAccess');
+const mUpsertPlan = makeFunctionReference<'mutation'>('admin:upsertPlan');
+const mTogglePlanLanding = makeFunctionReference<'mutation'>('admin:togglePlanLanding');
+const mSetDefaultPlan = makeFunctionReference<'mutation'>('admin:setDefaultPlan');
+const mReorderPlan = makeFunctionReference<'mutation'>('admin:reorderPlan');
+const mDeletePlan = makeFunctionReference<'mutation'>('admin:deletePlan');
+
+const ACCENTS: { id: AccentColor; label: string }[] = [
+  { id: 'cobalt', label: 'Cobalt' },
+  { id: 'vermilion', label: 'Vermilion' },
+  { id: 'marigold', label: 'Marigold' },
+  { id: 'mint', label: 'Mint' },
+  { id: 'orchid', label: 'Orchid' },
+];
+
+const BILLING_PERIODS: { id: BillingPeriod; label: string }[] = [
+  { id: 'free', label: 'Free' },
+  { id: 'month', label: 'Per month' },
+  { id: 'year', label: 'Per year' },
+  { id: 'once', label: 'One-time' },
+];
+
+interface PlanFormState {
+  planId?: string;
+  name: string;
+  slug: string;
+  slugTouched: boolean;
+  description: string;
+  accent: AccentColor;
+  priceMonthly: string;
+  currency: string;
+  billingPeriod: BillingPeriod;
+  maxSpaces: string;
+  unlimitedSpaces: boolean;
+  maxStorageMb: string;
+  unlimitedStorage: boolean;
+  maxFiles: string;
+  unlimitedFiles: boolean;
+  maxFileSizeKb: string;
+  maxNotes: string;
+  unlimitedNotes: boolean;
+  maxTodos: string;
+  unlimitedTodos: boolean;
+  maxCanvasItems: string;
+  unlimitedCanvasItems: boolean;
+  maxDrawings: string;
+  unlimitedDrawings: boolean;
+  maxCommonplace: string;
+  unlimitedCommonplace: boolean;
+  maxConnections: string;
+  unlimitedConnections: boolean;
+  features: string[];
+  addons: string[];
+  showOnLanding: boolean;
+  isDefault: boolean;
+  isHighlighted: boolean;
+}
+
+function emptyPlanForm(): PlanFormState {
+  return {
+    name: '',
+    slug: '',
+    slugTouched: false,
+    description: '',
+    accent: 'cobalt',
+    priceMonthly: '0',
+    currency: 'USD',
+    billingPeriod: 'month',
+    maxSpaces: '10',
+    unlimitedSpaces: false,
+    maxStorageMb: '50',
+    unlimitedStorage: false,
+    maxFiles: '120',
+    unlimitedFiles: false,
+    maxFileSizeKb: '1024',
+    maxNotes: '500',
+    unlimitedNotes: false,
+    maxTodos: '600',
+    unlimitedTodos: false,
+    maxCanvasItems: '500',
+    unlimitedCanvasItems: false,
+    maxDrawings: '1000',
+    unlimitedDrawings: false,
+    maxCommonplace: '500',
+    unlimitedCommonplace: false,
+    maxConnections: '1000',
+    unlimitedConnections: false,
+    features: ['Up to 10 studio spaces', '50 MB image storage'],
+    addons: ['json_backup'],
+    showOnLanding: false,
+    isDefault: false,
+    isHighlighted: false,
+  };
+}
+
+function planToForm(plan: AdminPlanRow, duplicate = false): PlanFormState {
+  return {
+    planId: duplicate ? undefined : plan.id,
+    name: duplicate ? `${plan.name} Copy` : plan.name,
+    slug: duplicate ? `${plan.slug}-copy` : plan.slug,
+    slugTouched: !duplicate,
+    description: plan.description,
+    accent: plan.accent,
+    priceMonthly: String(plan.priceMonthly),
+    currency: plan.currency,
+    billingPeriod: plan.billingPeriod,
+    maxSpaces: plan.maxSpaces === null ? '20' : String(plan.maxSpaces),
+    unlimitedSpaces: plan.maxSpaces === null,
+    maxStorageMb: plan.maxStorageMb === null ? '250' : String(plan.maxStorageMb),
+    unlimitedStorage: plan.maxStorageMb === null,
+    maxFiles: plan.maxFiles === null ? '250' : String(plan.maxFiles),
+    unlimitedFiles: plan.maxFiles === null,
+    maxFileSizeKb: String(plan.maxFileSizeKb),
+    maxNotes: plan.maxNotes === null ? '500' : String(plan.maxNotes),
+    unlimitedNotes: plan.maxNotes === null,
+    maxTodos: plan.maxTodos === null ? '600' : String(plan.maxTodos),
+    unlimitedTodos: plan.maxTodos === null,
+    maxCanvasItems: plan.maxCanvasItems === null ? '500' : String(plan.maxCanvasItems),
+    unlimitedCanvasItems: plan.maxCanvasItems === null,
+    maxDrawings: plan.maxDrawings === null ? '1000' : String(plan.maxDrawings),
+    unlimitedDrawings: plan.maxDrawings === null,
+    maxCommonplace: plan.maxCommonplace === null ? '500' : String(plan.maxCommonplace),
+    unlimitedCommonplace: plan.maxCommonplace === null,
+    maxConnections: plan.maxConnections === null ? '1000' : String(plan.maxConnections),
+    unlimitedConnections: plan.maxConnections === null,
+    features: [...plan.features],
+    addons: [...plan.addons],
+    showOnLanding: duplicate ? false : plan.showOnLanding,
+    isDefault: duplicate ? false : plan.isDefault,
+    isHighlighted: duplicate ? false : plan.isHighlighted,
+  };
+}
+
+function parseLimitField(raw: string, unlimited: boolean, label: string): number | null {
+  if (unlimited) return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 1) {
+    throw new Error(`${label} must be at least 1 (or choose Unlimited).`);
+  }
+  return Math.round(num);
+}
+
+function formatDate(ts: number): string {
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }).format(new Date(ts));
+  } catch {
+    return '';
+  }
+}
+
+interface AdminViewProps {
+  sessionToken: string;
+  currentUserId?: string;
+  onClose: () => void;
+  onToast: ShowToast;
+}
+
+export const AdminView: React.FC<AdminViewProps> = ({
+  sessionToken,
+  currentUserId,
+  onClose,
+  onToast,
+}) => {
+  const overview = useQuery(
+    qAdminOverview,
+    sessionToken ? { sessionToken } : 'skip'
+  ) as AdminOverviewData | undefined;
+
+  const seedStarterPlansMut = useMutation(mSeedStarterPlans);
+  const updateUserAccessMut = useMutation(mUpdateUserAccess);
+  const upsertPlanMut = useMutation(mUpsertPlan);
+  const togglePlanLandingMut = useMutation(mTogglePlanLanding);
+  const setDefaultPlanMut = useMutation(mSetDefaultPlan);
+  const reorderPlanMut = useMutation(mReorderPlan);
+  const deletePlanMut = useMutation(mDeletePlan);
+
+  const [tab, setTab] = useState<'users' | 'plans'>('users');
+  const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'user'>('all');
+  const [planFilter, setPlanFilter] = useState<string>('all');
+
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [busyPlanId, setBusyPlanId] = useState<string | null>(null);
+  const [seedingPlans, setSeedingPlans] = useState(false);
+
+  const [pendingRoleChange, setPendingRoleChange] = useState<{
+    user: AdminUserRow;
+    nextRole: UserRole;
+  } | null>(null);
+
+  const [editorForm, setEditorForm] = useState<PlanFormState | null>(null);
+  const [showAdvancedLimits, setShowAdvancedLimits] = useState(false);
+  const [featureDraft, setFeatureDraft] = useState('');
+  const [addonDraft, setAddonDraft] = useState('');
+  const [savingPlan, setSavingPlan] = useState(false);
+  const [editorError, setEditorError] = useState<string | null>(null);
+
+  const [planToDelete, setPlanToDelete] = useState<AdminPlanRow | null>(null);
+
+  const editorDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = editorDialogRef.current;
+    if (!dialog) return;
+    if (editorForm && !dialog.open) {
+      dialog.showModal();
+    } else if (!editorForm && dialog.open) {
+      dialog.close();
+    }
+  }, [editorForm]);
+
+  const filteredUsers = useMemo(() => {
+    if (!overview) return [];
+    const q = search.trim().toLowerCase();
+    return overview.users.filter((u) => {
+      if (roleFilter !== 'all' && u.role !== roleFilter) return false;
+      if (planFilter !== 'all' && u.effectivePlanId !== planFilter) return false;
+      if (!q) return true;
+      return (
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.effectivePlanName.toLowerCase().includes(q)
+      );
+    });
+  }, [overview, search, roleFilter, planFilter]);
+
+  const handleSeedStarterPlans = async () => {
+    setSeedingPlans(true);
+    try {
+      const res = (await seedStarterPlansMut({ sessionToken })) as {
+        seeded: boolean;
+        count: number;
+      };
+      if (res.seeded) {
+        onToast(`Created ${res.count} starter plans (Free, Bronze, Silver, Gold).`);
+      } else {
+        onToast('Plans are already set up.');
+      }
+    } catch (err) {
+      onToast(friendlyError(err, 'Could not create starter plans.'));
+    } finally {
+      setSeedingPlans(false);
+    }
+  };
+
+  const handleConfirmRoleChange = async () => {
+    if (!pendingRoleChange) return;
+    const { user, nextRole } = pendingRoleChange;
+    setPendingRoleChange(null);
+    setBusyUserId(user.id);
+    try {
+      await updateUserAccessMut({
+        sessionToken,
+        targetUserId: user.id,
+        role: nextRole,
+      });
+      onToast(
+        nextRole === 'admin'
+          ? `${user.name} is now an admin.`
+          : `${user.name} is now a standard user.`
+      );
+    } catch (err) {
+      onToast(friendlyError(err, 'Could not update role.'));
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handlePlanAssignment = async (user: AdminUserRow, rawPlanId: string) => {
+    setBusyUserId(user.id);
+    try {
+      const nextPlanId = rawPlanId === '__default__' ? null : rawPlanId;
+      await updateUserAccessMut({
+        sessionToken,
+        targetUserId: user.id,
+        planId: nextPlanId,
+      });
+      const label =
+        nextPlanId === null
+          ? 'default plan'
+          : overview?.plans.find((p) => p.id === nextPlanId)?.name ?? 'selected plan';
+      onToast(`Assigned ${user.name} to ${label}.`);
+    } catch (err) {
+      onToast(friendlyError(err, 'Could not update user plan.'));
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleToggleLanding = async (plan: AdminPlanRow) => {
+    setBusyPlanId(plan.id);
+    try {
+      const next = !plan.showOnLanding;
+      await togglePlanLandingMut({
+        sessionToken,
+        planId: plan.id,
+        showOnLanding: next,
+      });
+      onToast(
+        next
+          ? `“${plan.name}” will show on the landing page.`
+          : `“${plan.name}” hidden from the landing page.`
+      );
+    } catch (err) {
+      onToast(friendlyError(err, 'Could not update landing page visibility.'));
+    } finally {
+      setBusyPlanId(null);
+    }
+  };
+
+  const handleSetDefault = async (plan: AdminPlanRow) => {
+    if (plan.isDefault) return;
+    setBusyPlanId(plan.id);
+    try {
+      await setDefaultPlanMut({ sessionToken, planId: plan.id });
+      onToast(`“${plan.name}” is now the default plan for new users.`);
+    } catch (err) {
+      onToast(friendlyError(err, 'Could not set default plan.'));
+    } finally {
+      setBusyPlanId(null);
+    }
+  };
+
+  const handleReorder = async (plan: AdminPlanRow, direction: 'up' | 'down') => {
+    setBusyPlanId(plan.id);
+    try {
+      await reorderPlanMut({ sessionToken, planId: plan.id, direction });
+    } catch (err) {
+      onToast(friendlyError(err, 'Could not reorder plans.'));
+    } finally {
+      setBusyPlanId(null);
+    }
+  };
+
+  const handleDeletePlan = async () => {
+    if (!planToDelete) return;
+    const target = planToDelete;
+    setPlanToDelete(null);
+    setBusyPlanId(target.id);
+    try {
+      await deletePlanMut({ sessionToken, planId: target.id });
+      onToast(`Deleted “${target.name}”.`);
+    } catch (err) {
+      onToast(friendlyError(err, 'Could not delete plan.'));
+    } finally {
+      setBusyPlanId(null);
+    }
+  };
+
+  const openNewPlan = () => {
+    setEditorError(null);
+    setFeatureDraft('');
+    setAddonDraft('');
+    setShowAdvancedLimits(false);
+    setEditorForm(emptyPlanForm());
+  };
+
+  const openEditPlan = (plan: AdminPlanRow, duplicate = false) => {
+    setEditorError(null);
+    setFeatureDraft('');
+    setAddonDraft('');
+    setShowAdvancedLimits(false);
+    setEditorForm(planToForm(plan, duplicate));
+  };
+
+  const handleSavePlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editorForm) return;
+    setEditorError(null);
+
+    try {
+      const name = editorForm.name.trim();
+      if (!name) throw new Error('Enter a plan name (for example, Gold or Silver).');
+      const slug = slugifyPlanName(editorForm.slug || name);
+      if (!slug) throw new Error('Enter a valid slug using letters or numbers.');
+
+      const price = editorForm.billingPeriod === 'free' ? 0 : Number(editorForm.priceMonthly);
+      if (!Number.isFinite(price) || price < 0) {
+        throw new Error('Price must be 0 or higher.');
+      }
+
+      const maxFileSizeKb = Number(editorForm.maxFileSizeKb);
+      if (!Number.isFinite(maxFileSizeKb) || maxFileSizeKb < 64 || maxFileSizeKb > 25_600) {
+        throw new Error('Max single photo size must be between 64 KB and 25,600 KB.');
+      }
+
+      const payload = {
+        sessionToken,
+        ...(editorForm.planId ? { planId: editorForm.planId } : {}),
+        slug,
+        name,
+        description: editorForm.description.trim(),
+        accent: editorForm.accent,
+        priceMonthly: price,
+        currency: editorForm.currency.trim().toUpperCase() || 'USD',
+        billingPeriod: editorForm.billingPeriod,
+        maxSpaces: parseLimitField(editorForm.maxSpaces, editorForm.unlimitedSpaces, 'Max spaces'),
+        maxStorageMb: parseLimitField(
+          editorForm.maxStorageMb,
+          editorForm.unlimitedStorage,
+          'Max storage (MB)'
+        ),
+        maxFiles: parseLimitField(editorForm.maxFiles, editorForm.unlimitedFiles, 'Max photos'),
+        maxFileSizeKb: Math.round(maxFileSizeKb),
+        maxNotes: parseLimitField(editorForm.maxNotes, editorForm.unlimitedNotes, 'Max notes'),
+        maxTodos: parseLimitField(editorForm.maxTodos, editorForm.unlimitedTodos, 'Max tasks'),
+        maxCanvasItems: parseLimitField(
+          editorForm.maxCanvasItems,
+          editorForm.unlimitedCanvasItems,
+          'Max canvas cards'
+        ),
+        maxDrawings: parseLimitField(
+          editorForm.maxDrawings,
+          editorForm.unlimitedDrawings,
+          'Max drawings'
+        ),
+        maxCommonplace: parseLimitField(
+          editorForm.maxCommonplace,
+          editorForm.unlimitedCommonplace,
+          'Max quotes'
+        ),
+        maxConnections: parseLimitField(
+          editorForm.maxConnections,
+          editorForm.unlimitedConnections,
+          'Max connections'
+        ),
+        features: editorForm.features.map((f) => f.trim()).filter(Boolean),
+        addons: editorForm.addons,
+        showOnLanding: editorForm.showOnLanding,
+        isDefault: editorForm.isDefault,
+        isHighlighted: editorForm.isHighlighted,
+      };
+
+      setSavingPlan(true);
+      await upsertPlanMut(payload);
+      onToast(editorForm.planId ? `Saved “${name}”.` : `Created “${name}” plan.`);
+      setEditorForm(null);
+    } catch (err) {
+      setEditorError(friendlyError(err, 'Could not save plan.'));
+    } finally {
+      setSavingPlan(false);
+    }
+  };
+
+  const addFeatureToForm = () => {
+    if (!editorForm) return;
+    const text = featureDraft.trim();
+    if (!text) return;
+    setEditorForm({ ...editorForm, features: [...editorForm.features, text] });
+    setFeatureDraft('');
+  };
+
+  const addCustomAddonToForm = () => {
+    if (!editorForm) return;
+    const key = normalizeAddonKey(addonDraft);
+    if (!key) return;
+    if (!editorForm.addons.includes(key)) {
+      setEditorForm({ ...editorForm, addons: [...editorForm.addons, key] });
+    }
+    setAddonDraft('');
+  };
+
+  const toggleAddonInForm = (key: string) => {
+    if (!editorForm) return;
+    const exists = editorForm.addons.includes(key);
+    setEditorForm({
+      ...editorForm,
+      addons: exists
+        ? editorForm.addons.filter((k) => k !== key)
+        : [...editorForm.addons, key],
+    });
+  };
+
+  return (
+    <div className="admin-view">
+      {/* Header */}
+      <header className="admin-header">
+        <div className="admin-header__left">
+          <button type="button" className="btn btn--secondary btn--sm" onClick={onClose}>
+            <ArrowLeft size={14} />
+            <span>Back to studio</span>
+          </button>
+          <div className="admin-title-group">
+            <span className="admin-kicker">
+              <Shield size={13} />
+              Admin Console
+            </span>
+            <h1>Users, roles &amp; plan tiers</h1>
+          </div>
+        </div>
+
+        <div className="admin-tabs" role="tablist" aria-label="Admin sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'users'}
+            className={`admin-tab ${tab === 'users' ? 'is-active' : ''}`}
+            onClick={() => setTab('users')}
+          >
+            <Users size={15} />
+            <span>Users</span>
+            {overview && <span className="admin-tab__count">{overview.summary.totalUsers}</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'plans'}
+            className={`admin-tab ${tab === 'plans' ? 'is-active' : ''}`}
+            onClick={() => setTab('plans')}
+          >
+            <Layers size={15} />
+            <span>Plans &amp; limits</span>
+            {overview && <span className="admin-tab__count">{overview.summary.totalPlans}</span>}
+          </button>
+        </div>
+      </header>
+
+      {!overview ? (
+        <div className="loading-skeleton admin-loading" aria-busy="true">
+          <div className="skeleton-card" />
+          <div className="skeleton-card" />
+          <div className="skeleton-card" />
+        </div>
+      ) : (
+        <div className="admin-body">
+          {/* Live Summary Cards */}
+          <section className="admin-stats" aria-label="Workspace totals">
+            <article className="admin-stat admin-stat--cobalt">
+              <div className="admin-stat__icon">
+                <Users size={18} />
+              </div>
+              <div>
+                <span className="admin-stat__label">Total users</span>
+                <strong className="admin-stat__value">{overview.summary.totalUsers}</strong>
+                <span className="admin-stat__sub">
+                  {overview.summary.adminCount}{' '}
+                  {overview.summary.adminCount === 1 ? 'admin' : 'admins'}
+                </span>
+              </div>
+            </article>
+
+            <article className="admin-stat admin-stat--mint">
+              <div className="admin-stat__icon">
+                <FolderKanban size={18} />
+              </div>
+              <div>
+                <span className="admin-stat__label">Active spaces</span>
+                <strong className="admin-stat__value">{overview.summary.totalSpaces}</strong>
+                <span className="admin-stat__sub">Across all accounts</span>
+              </div>
+            </article>
+
+            <article className="admin-stat admin-stat--vermilion">
+              <div className="admin-stat__icon">
+                <HardDrive size={18} />
+              </div>
+              <div>
+                <span className="admin-stat__label">Storage used</span>
+                <strong className="admin-stat__value">
+                  {formatBytes(overview.summary.totalStorageBytes)}
+                </strong>
+                <span className="admin-stat__sub">
+                  {overview.summary.totalFiles}{' '}
+                  {overview.summary.totalFiles === 1 ? 'photo' : 'photos'}
+                </span>
+              </div>
+            </article>
+
+            <article className="admin-stat admin-stat--marigold">
+              <div className="admin-stat__icon">
+                <Sparkles size={18} />
+              </div>
+              <div>
+                <span className="admin-stat__label">Plans configured</span>
+                <strong className="admin-stat__value">{overview.summary.totalPlans}</strong>
+                <span className="admin-stat__sub">
+                  {overview.summary.landingPlansCount} marked for landing page
+                </span>
+              </div>
+            </article>
+          </section>
+
+          {/* USERS TAB */}
+          {tab === 'users' && (
+            <section className="admin-panel" aria-label="All users">
+              <div className="admin-toolbar">
+                <div className="admin-search">
+                  <Search size={15} />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search by name, email, or plan…"
+                    aria-label="Search users"
+                  />
+                </div>
+
+                <div className="admin-filters">
+                  <div className="filter-tabs" role="group" aria-label="Filter by role">
+                    {(['all', 'admin', 'user'] as const).map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        className={`filter-tab ${roleFilter === r ? 'is-active' : ''}`}
+                        onClick={() => setRoleFilter(r)}
+                      >
+                        {r === 'all' ? 'All roles' : r === 'admin' ? 'Admins' : 'Users'}
+                      </button>
+                    ))}
+                  </div>
+
+                  {overview.plans.length > 0 && (
+                    <select
+                      className="admin-select"
+                      aria-label="Filter by plan"
+                      value={planFilter}
+                      onChange={(e) => setPlanFilter(e.target.value)}
+                    >
+                      <option value="all">All plans</option>
+                      {overview.plans.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.userCount})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+
+              {overview.plans.length === 0 && (
+                <div className="admin-notice">
+                  <div>
+                    <strong>No custom plans created yet.</strong>
+                    <span>
+                      Users are currently on the built-in Free limits (20 spaces, 15 MB). Seed
+                      starter plans or create your own in Plans &amp; limits.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={handleSeedStarterPlans}
+                    disabled={seedingPlans}
+                  >
+                    <Sparkles size={14} />
+                    <span>{seedingPlans ? 'Creating…' : 'Create starter plans'}</span>
+                  </button>
+                </div>
+              )}
+
+              {filteredUsers.length === 0 ? (
+                <div className="admin-empty">
+                  <p>No users match that filter.</p>
+                </div>
+              ) : (
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Account</th>
+                        <th>Spaces</th>
+                        <th>Storage</th>
+                        <th>Role</th>
+                        <th>Plan tier</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredUsers.map((u) => {
+                        const spacesPct = usageRatio(u.usage.spacesCount, u.limits.maxSpaces);
+                        const storageMb = u.usage.storageBytes / (1024 * 1024);
+                        const storagePct = usageRatio(storageMb, u.limits.maxStorageMb);
+                        const isBusy = busyUserId === u.id;
+                        const isSelf = currentUserId === u.id;
+
+                        return (
+                          <tr key={u.id} className={isBusy ? 'is-busy' : undefined}>
+                            <td>
+                              <div className="admin-user-cell">
+                                {u.avatarUrl ? (
+                                  <img
+                                    src={u.avatarUrl}
+                                    alt={u.name}
+                                    className="admin-user-avatar"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                ) : (
+                                  <span className="admin-user-initial" aria-hidden="true">
+                                    {(u.name[0] || u.email[0] || 'U').toUpperCase()}
+                                  </span>
+                                )}
+                                <div className="admin-user-meta">
+                                  <div className="admin-user-name-row">
+                                    <strong>{u.name}</strong>
+                                    {isSelf && <span className="admin-chip">You</span>}
+                                    {u.isPrimaryOwner && (
+                                      <span className="admin-chip admin-chip--owner">
+                                        <Crown size={11} />
+                                        Owner
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="admin-user-email">{u.email}</span>
+                                  <span className="admin-user-sub">
+                                    {u.hasGoogle ? 'Google' : 'Email'}
+                                    {u.createdAt ? ` · Joined ${formatDate(u.createdAt)}` : ''}
+                                  </span>
+                                </div>
+                              </div>
+                            </td>
+
+                            <td>
+                              <div className="admin-meter">
+                                <div className="admin-meter__row">
+                                  <strong>{u.usage.spacesCount}</strong>
+                                  <span>/ {formatCountCap(u.limits.maxSpaces)}</span>
+                                </div>
+                                {u.limits.maxSpaces !== null && (
+                                  <div className="admin-meter__track" aria-hidden="true">
+                                    <span
+                                      className={`admin-meter__fill ${spacesPct >= 0.9 ? 'is-high' : ''}`}
+                                      style={{ width: `${Math.round(spacesPct * 100)}%` }}
+                                    />
+                                  </div>
+                                )}
+                                <span className="admin-meter__sub">
+                                  {u.usage.notesCount} notes · {u.usage.canvasItemsCount} cards
+                                </span>
+                              </div>
+                            </td>
+
+                            <td>
+                              <div className="admin-meter">
+                                <div className="admin-meter__row">
+                                  <strong>{formatBytes(u.usage.storageBytes)}</strong>
+                                  <span>/ {formatStorageCap(u.limits.maxStorageMb)}</span>
+                                </div>
+                                {u.limits.maxStorageMb !== null && (
+                                  <div className="admin-meter__track" aria-hidden="true">
+                                    <span
+                                      className={`admin-meter__fill ${storagePct >= 0.9 ? 'is-high' : ''}`}
+                                      style={{ width: `${Math.round(storagePct * 100)}%` }}
+                                    />
+                                  </div>
+                                )}
+                                <span className="admin-meter__sub">
+                                  {u.usage.filesCount} / {formatCountCap(u.limits.maxFiles)} photos
+                                </span>
+                              </div>
+                            </td>
+
+                            <td>
+                              {u.isPrimaryOwner ? (
+                                <div className="admin-role-locked" title="Primary owner cannot be demoted">
+                                  <Lock size={13} />
+                                  <span>Admin</span>
+                                </div>
+                              ) : (
+                                <select
+                                  className={`admin-select admin-select--role ${u.role === 'admin' ? 'is-admin' : ''}`}
+                                  aria-label={`Role for ${u.email}`}
+                                  value={u.role}
+                                  disabled={isBusy}
+                                  onChange={(e) => {
+                                    const nextRole = e.target.value as UserRole;
+                                    if (nextRole !== u.role) {
+                                      setPendingRoleChange({ user: u, nextRole });
+                                    }
+                                  }}
+                                >
+                                  <option value="user">User</option>
+                                  <option value="admin">Admin</option>
+                                </select>
+                              )}
+                            </td>
+
+                            <td>
+                              {overview.plans.length === 0 ? (
+                                <span className="admin-plan-pill admin-plan-pill--cobalt">
+                                  Free (built-in)
+                                </span>
+                              ) : (
+                                <select
+                                  className={`admin-select admin-select--plan accent-border--${u.effectivePlanAccent}`}
+                                  aria-label={`Plan for ${u.email}`}
+                                  value={u.planId ?? '__default__'}
+                                  disabled={isBusy}
+                                  onChange={(e) => void handlePlanAssignment(u, e.target.value)}
+                                >
+                                  <option value="__default__">
+                                    Default ({overview.plans.find((p) => p.isDefault)?.name ?? 'Free'})
+                                  </option>
+                                  {overview.plans.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name} ({formatCountCap(p.maxSpaces)} sp ·{' '}
+                                      {formatStorageCap(p.maxStorageMb)})
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* PLANS TAB */}
+          {tab === 'plans' && (
+            <section className="admin-panel" aria-label="Plans and tier limits">
+              <div className="admin-toolbar">
+                <div className="admin-plans-intro">
+                  <h2>Custom tiers &amp; limits</h2>
+                  <p>
+                    Create or rename tiers (like Bronze, Silver, Gold), set space and storage
+                    caps, attach future add-ons, and choose which tiers are ready for the landing
+                    page.
+                  </p>
+                </div>
+                <div className="admin-toolbar__actions">
+                  {overview.plans.length === 0 && (
+                    <button
+                      type="button"
+                      className="btn btn--secondary"
+                      onClick={handleSeedStarterPlans}
+                      disabled={seedingPlans}
+                    >
+                      <Sparkles size={15} />
+                      <span>{seedingPlans ? 'Creating…' : 'Seed starter tiers'}</span>
+                    </button>
+                  )}
+                  <button type="button" className="btn btn--primary" onClick={openNewPlan}>
+                    <Plus size={15} />
+                    <span>New plan</span>
+                  </button>
+                </div>
+              </div>
+
+              {overview.plans.length === 0 ? (
+                <div className="admin-empty admin-empty--plans">
+                  <h3>No plans configured yet</h3>
+                  <p>
+                    Start with our preset Free, Bronze, Silver, and Gold tiers (you can rename or
+                    customize everything), or create a plan from scratch.
+                  </p>
+                  <div className="admin-empty__actions">
+                    <button
+                      type="button"
+                      className="btn btn--primary"
+                      onClick={handleSeedStarterPlans}
+                      disabled={seedingPlans}
+                    >
+                      <Sparkles size={15} />
+                      <span>{seedingPlans ? 'Creating…' : 'Create starter plans'}</span>
+                    </button>
+                    <button type="button" className="btn btn--secondary" onClick={openNewPlan}>
+                      <Plus size={15} />
+                      <span>Create from scratch</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="plan-grid">
+                  {overview.plans.map((plan, index) => {
+                    const isBusy = busyPlanId === plan.id;
+                    return (
+                      <article
+                        key={plan.id}
+                        className={`plan-card plan-card--${plan.accent} ${isBusy ? 'is-busy' : ''}`}
+                      >
+                        <div className="plan-card__top">
+                          <div className="plan-card__badges">
+                            {plan.isDefault && (
+                              <span className="plan-badge plan-badge--default">
+                                <Star size={11} />
+                                Default
+                              </span>
+                            )}
+                            {plan.isHighlighted && (
+                              <span className="plan-badge plan-badge--highlight">
+                                Highlighted
+                              </span>
+                            )}
+                            <span className="plan-badge plan-badge--users">
+                              {plan.userCount} {plan.userCount === 1 ? 'user' : 'users'}
+                            </span>
+                          </div>
+
+                          <div className="plan-card__reorder">
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              title="Move earlier"
+                              aria-label={`Move ${plan.name} earlier`}
+                              disabled={index === 0 || isBusy}
+                              onClick={() => void handleReorder(plan, 'up')}
+                            >
+                              <ChevronLeft size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              title="Move later"
+                              aria-label={`Move ${plan.name} later`}
+                              disabled={index === overview.plans.length - 1 || isBusy}
+                              onClick={() => void handleReorder(plan, 'down')}
+                            >
+                              <ChevronRight size={15} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="plan-card__title">
+                          <div>
+                            <h3>{plan.name}</h3>
+                            <span className="plan-card__slug">/{plan.slug}</span>
+                          </div>
+                          <strong className="plan-card__price">
+                            {formatPlanPrice(plan.priceMonthly, plan.currency, plan.billingPeriod)}
+                          </strong>
+                        </div>
+
+                        {plan.description && (
+                          <p className="plan-card__desc">{plan.description}</p>
+                        )}
+
+                        {/* Prominent Show on Landing Page Toggle Button */}
+                        <button
+                          type="button"
+                          className={`landing-toggle-btn ${plan.showOnLanding ? 'is-shown' : ''}`}
+                          aria-pressed={plan.showOnLanding}
+                          disabled={isBusy}
+                          onClick={() => void handleToggleLanding(plan)}
+                        >
+                          {plan.showOnLanding ? <Eye size={14} /> : <EyeOff size={14} />}
+                          <span>
+                            {plan.showOnLanding
+                              ? 'Shown on landing page'
+                              : 'Show on landing page'}
+                          </span>
+                          <span className="landing-toggle-btn__pill" aria-hidden="true">
+                            {plan.showOnLanding ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+
+                        {/* Core Quotas */}
+                        <dl className="plan-limits-grid">
+                          <div>
+                            <dt>Spaces</dt>
+                            <dd>{formatCountCap(plan.maxSpaces)}</dd>
+                          </div>
+                          <div>
+                            <dt>Storage</dt>
+                            <dd>{formatStorageCap(plan.maxStorageMb)}</dd>
+                          </div>
+                          <div>
+                            <dt>Photos</dt>
+                            <dd>{formatCountCap(plan.maxFiles)}</dd>
+                          </div>
+                          <div>
+                            <dt>Per photo</dt>
+                            <dd>{plan.maxFileSizeKb} KB</dd>
+                          </div>
+                        </dl>
+
+                        {/* Display features */}
+                        {plan.features.length > 0 && (
+                          <ul className="plan-feature-list">
+                            {plan.features.map((feat, i) => (
+                              <li key={i}>{feat}</li>
+                            ))}
+                          </ul>
+                        )}
+
+                        {/* Future add-on keys */}
+                        {plan.addons.length > 0 && (
+                          <div className="plan-addons-row" aria-label="Included add-ons">
+                            {plan.addons.map((key) => (
+                              <span key={key} className="plan-addon-chip">
+                                {key}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Actions */}
+                        <div className="plan-card__actions">
+                          <button
+                            type="button"
+                            className="btn btn--secondary btn--sm"
+                            onClick={() => openEditPlan(plan, false)}
+                          >
+                            <Pencil size={13} />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            title="Duplicate tier"
+                            onClick={() => openEditPlan(plan, true)}
+                          >
+                            <Copy size={13} />
+                            <span>Duplicate</span>
+                          </button>
+                          {!plan.isDefault && (
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--sm"
+                              disabled={isBusy}
+                              onClick={() => void handleSetDefault(plan)}
+                            >
+                              <Star size={13} />
+                              <span>Set default</span>
+                            </button>
+                          )}
+                          {!plan.isDefault && (
+                            <button
+                              type="button"
+                              className="icon-btn icon-btn--danger plan-card__delete"
+                              title={`Delete ${plan.name}`}
+                              aria-label={`Delete ${plan.name}`}
+                              disabled={isBusy}
+                              onClick={() => setPlanToDelete(plan)}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* Role change confirmation */}
+      {pendingRoleChange && (
+        <ConfirmDialog
+          title={
+            pendingRoleChange.nextRole === 'admin'
+              ? `Make ${pendingRoleChange.user.name} an admin?`
+              : `Remove admin access from ${pendingRoleChange.user.name}?`
+          }
+          action={pendingRoleChange.nextRole === 'admin' ? 'Grant admin' : 'Make user'}
+          onConfirm={() => void handleConfirmRoleChange()}
+          onClose={() => setPendingRoleChange(null)}
+        >
+          {pendingRoleChange.nextRole === 'admin'
+            ? `Admins can view all accounts, change user roles, and edit plan limits across beRuang.`
+            : `${pendingRoleChange.user.email} will no longer be able to open the Admin Console.`}
+        </ConfirmDialog>
+      )}
+
+      {/* Plan deletion confirmation */}
+      {planToDelete && (
+        <ConfirmDialog
+          title={`Delete the “${planToDelete.name}” plan?`}
+          action="Delete plan"
+          onConfirm={() => void handleDeletePlan()}
+          onClose={() => setPlanToDelete(null)}
+        >
+          {planToDelete.userCount > 0
+            ? `${planToDelete.userCount} ${planToDelete.userCount === 1 ? 'user is' : 'users are'} currently on this plan and will be moved back to the default plan.`
+            : 'No users are currently assigned to this plan.'}
+        </ConfirmDialog>
+      )}
+
+      {/* Plan Create / Edit Dialog */}
+      <dialog
+        ref={editorDialogRef}
+        className="plan-editor-dialog"
+        aria-label={editorForm?.planId ? 'Edit plan' : 'Create plan'}
+        onCancel={(e) => {
+          e.preventDefault();
+          if (!savingPlan) setEditorForm(null);
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !savingPlan) setEditorForm(null);
+        }}
+      >
+        {editorForm && (
+          <form className="plan-editor" onSubmit={(e) => void handleSavePlan(e)}>
+            <header className="plan-editor__head">
+              <div>
+                <h2>{editorForm.planId ? `Edit ${editorForm.name || 'plan'}` : 'New plan tier'}</h2>
+                <p>Customize the name, limits, price, landing visibility, and add-ons.</p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close editor"
+                onClick={() => !savingPlan && setEditorForm(null)}
+              >
+                <X size={18} />
+              </button>
+            </header>
+
+            <div className="plan-editor__scroll">
+              {editorError && (
+                <div className="admin-error-banner" role="alert">
+                  {editorError}
+                </div>
+              )}
+
+              {/* Identity */}
+              <div className="plan-editor__section">
+                <h3>Identity &amp; pricing</h3>
+                <div className="plan-form-grid">
+                  <label className="plan-field">
+                    <span>Plan name</span>
+                    <input
+                      type="text"
+                      required
+                      maxLength={48}
+                      placeholder="e.g. Bronze, Silver, Gold"
+                      value={editorForm.name}
+                      onChange={(e) => {
+                        const name = e.target.value;
+                        setEditorForm({
+                          ...editorForm,
+                          name,
+                          slug: editorForm.slugTouched ? editorForm.slug : slugifyPlanName(name),
+                        });
+                      }}
+                    />
+                  </label>
+
+                  <label className="plan-field">
+                    <span>Slug</span>
+                    <input
+                      type="text"
+                      required
+                      maxLength={40}
+                      placeholder="e.g. gold"
+                      value={editorForm.slug}
+                      onChange={(e) =>
+                        setEditorForm({
+                          ...editorForm,
+                          slug: e.target.value,
+                          slugTouched: true,
+                        })
+                      }
+                    />
+                  </label>
+
+                  <label className="plan-field plan-field--full">
+                    <span>Short description</span>
+                    <input
+                      type="text"
+                      maxLength={240}
+                      placeholder="One line describing who this plan is for"
+                      value={editorForm.description}
+                      onChange={(e) =>
+                        setEditorForm({ ...editorForm, description: e.target.value })
+                      }
+                    />
+                  </label>
+
+                  <label className="plan-field">
+                    <span>Billing period</span>
+                    <select
+                      value={editorForm.billingPeriod}
+                      onChange={(e) => {
+                        const period = e.target.value as BillingPeriod;
+                        setEditorForm({
+                          ...editorForm,
+                          billingPeriod: period,
+                          priceMonthly: period === 'free' ? '0' : editorForm.priceMonthly,
+                        });
+                      }}
+                    >
+                      {BILLING_PERIODS.map((bp) => (
+                        <option key={bp.id} value={bp.id}>
+                          {bp.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="plan-field">
+                    <span>Price</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      disabled={editorForm.billingPeriod === 'free'}
+                      value={editorForm.billingPeriod === 'free' ? '0' : editorForm.priceMonthly}
+                      onChange={(e) =>
+                        setEditorForm({ ...editorForm, priceMonthly: e.target.value })
+                      }
+                    />
+                  </label>
+
+                  <label className="plan-field">
+                    <span>Currency</span>
+                    <input
+                      type="text"
+                      maxLength={8}
+                      placeholder="USD / IDR"
+                      value={editorForm.currency}
+                      onChange={(e) =>
+                        setEditorForm({ ...editorForm, currency: e.target.value.toUpperCase() })
+                      }
+                    />
+                  </label>
+                </div>
+
+                <div className="plan-accent-row">
+                  <span>Accent color</span>
+                  <div className="plan-accent-swatches">
+                    {ACCENTS.map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        className={`accent-swatch accent-swatch--${a.id} ${
+                          editorForm.accent === a.id ? 'is-selected' : ''
+                        }`}
+                        title={a.label}
+                        aria-label={a.label}
+                        aria-pressed={editorForm.accent === a.id}
+                        onClick={() => setEditorForm({ ...editorForm, accent: a.id })}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="plan-toggles-row">
+                  <label className="plan-toggle">
+                    <input
+                      type="checkbox"
+                      checked={editorForm.showOnLanding}
+                      onChange={(e) =>
+                        setEditorForm({ ...editorForm, showOnLanding: e.target.checked })
+                      }
+                    />
+                    <span>Show on landing page</span>
+                  </label>
+
+                  <label className="plan-toggle">
+                    <input
+                      type="checkbox"
+                      checked={editorForm.isDefault}
+                      onChange={(e) =>
+                        setEditorForm({ ...editorForm, isDefault: e.target.checked })
+                      }
+                    />
+                    <span>Default plan for new users</span>
+                  </label>
+
+                  <label className="plan-toggle">
+                    <input
+                      type="checkbox"
+                      checked={editorForm.isHighlighted}
+                      onChange={(e) =>
+                        setEditorForm({ ...editorForm, isHighlighted: e.target.checked })
+                      }
+                    />
+                    <span>Highlight as recommended</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Core Limits */}
+              <div className="plan-editor__section">
+                <h3>Spaces &amp; storage limits</h3>
+                <div className="plan-limit-inputs">
+                  <div className="plan-limit-box">
+                    <div className="plan-limit-box__head">
+                      <label htmlFor="limit-spaces">Max spaces</label>
+                      <label className="plan-unlimited-check">
+                        <input
+                          type="checkbox"
+                          checked={editorForm.unlimitedSpaces}
+                          onChange={(e) =>
+                            setEditorForm({ ...editorForm, unlimitedSpaces: e.target.checked })
+                          }
+                        />
+                        <span>Unlimited</span>
+                      </label>
+                    </div>
+                    <input
+                      id="limit-spaces"
+                      type="number"
+                      min="1"
+                      max="10000"
+                      disabled={editorForm.unlimitedSpaces}
+                      value={editorForm.maxSpaces}
+                      onChange={(e) =>
+                        setEditorForm({ ...editorForm, maxSpaces: e.target.value })
+                      }
+                    />
+                  </div>
+
+                  <div className="plan-limit-box">
+                    <div className="plan-limit-box__head">
+                      <label htmlFor="limit-storage">Storage cap (MB)</label>
+                      <label className="plan-unlimited-check">
+                        <input
+                          type="checkbox"
+                          checked={editorForm.unlimitedStorage}
+                          onChange={(e) =>
+                            setEditorForm({ ...editorForm, unlimitedStorage: e.target.checked })
+                          }
+                        />
+                        <span>Unlimited</span>
+                      </label>
+                    </div>
+                    <input
+                      id="limit-storage"
+                      type="number"
+                      min="1"
+                      max="1000000"
+                      disabled={editorForm.unlimitedStorage}
+                      value={editorForm.maxStorageMb}
+                      onChange={(e) =>
+                        setEditorForm({ ...editorForm, maxStorageMb: e.target.value })
+                      }
+                    />
+                  </div>
+
+                  <div className="plan-limit-box">
+                    <div className="plan-limit-box__head">
+                      <label htmlFor="limit-files">Max photos / files</label>
+                      <label className="plan-unlimited-check">
+                        <input
+                          type="checkbox"
+                          checked={editorForm.unlimitedFiles}
+                          onChange={(e) =>
+                            setEditorForm({ ...editorForm, unlimitedFiles: e.target.checked })
+                          }
+                        />
+                        <span>Unlimited</span>
+                      </label>
+                    </div>
+                    <input
+                      id="limit-files"
+                      type="number"
+                      min="1"
+                      max="100000"
+                      disabled={editorForm.unlimitedFiles}
+                      value={editorForm.maxFiles}
+                      onChange={(e) =>
+                        setEditorForm({ ...editorForm, maxFiles: e.target.value })
+                      }
+                    />
+                  </div>
+
+                  <div className="plan-limit-box">
+                    <div className="plan-limit-box__head">
+                      <label htmlFor="limit-file-kb">Max single photo (KB)</label>
+                    </div>
+                    <input
+                      id="limit-file-kb"
+                      type="number"
+                      min="64"
+                      max="25600"
+                      value={editorForm.maxFileSizeKb}
+                      onChange={(e) =>
+                        setEditorForm({ ...editorForm, maxFileSizeKb: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+
+                {/* Expandable advanced item limits */}
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm plan-advanced-toggle"
+                  onClick={() => setShowAdvancedLimits((v) => !v)}
+                >
+                  <SlidersHorizontal size={13} />
+                  <span>
+                    {showAdvancedLimits
+                      ? 'Hide item limits (notes, tasks, cards…)'
+                      : 'Tune item limits (notes, tasks, cards, drawings…)'}
+                  </span>
+                </button>
+
+                {showAdvancedLimits && (
+                  <div className="plan-limit-inputs plan-limit-inputs--advanced">
+                    {(
+                      [
+                        ['Notes', 'maxNotes', 'unlimitedNotes'],
+                        ['Tasks', 'maxTodos', 'unlimitedTodos'],
+                        ['Canvas cards', 'maxCanvasItems', 'unlimitedCanvasItems'],
+                        ['Drawings', 'maxDrawings', 'unlimitedDrawings'],
+                        ['Quotes', 'maxCommonplace', 'unlimitedCommonplace'],
+                        ['Connections', 'maxConnections', 'unlimitedConnections'],
+                      ] as const
+                    ).map(([label, valKey, unlimKey]) => (
+                      <div key={valKey} className="plan-limit-box">
+                        <div className="plan-limit-box__head">
+                          <label htmlFor={`limit-${valKey}`}>{label}</label>
+                          <label className="plan-unlimited-check">
+                            <input
+                              type="checkbox"
+                              checked={editorForm[unlimKey]}
+                              onChange={(e) =>
+                                setEditorForm({ ...editorForm, [unlimKey]: e.target.checked })
+                              }
+                            />
+                            <span>Unlimited</span>
+                          </label>
+                        </div>
+                        <input
+                          id={`limit-${valKey}`}
+                          type="number"
+                          min="1"
+                          max="100000"
+                          disabled={editorForm[unlimKey]}
+                          value={editorForm[valKey]}
+                          onChange={(e) =>
+                            setEditorForm({ ...editorForm, [valKey]: e.target.value })
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Display features (for pricing card / landing page) */}
+              <div className="plan-editor__section">
+                <h3>Plan features (shown on pricing card)</h3>
+                <div className="plan-inline-add">
+                  <input
+                    type="text"
+                    maxLength={120}
+                    placeholder="Add a feature bullet (e.g. Up to 15 spaces)"
+                    value={featureDraft}
+                    onChange={(e) => setFeatureDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addFeatureToForm();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    onClick={addFeatureToForm}
+                  >
+                    <Plus size={14} />
+                    <span>Add</span>
+                  </button>
+                </div>
+                {editorForm.features.length > 0 && (
+                  <ul className="plan-edit-features">
+                    {editorForm.features.map((feat, idx) => (
+                      <li key={idx}>
+                        <span>{feat}</span>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label={`Remove feature ${feat}`}
+                          onClick={() =>
+                            setEditorForm({
+                              ...editorForm,
+                              features: editorForm.features.filter((_, i) => i !== idx),
+                            })
+                          }
+                        >
+                          <X size={13} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* Future feature add-ons */}
+              <div className="plan-editor__section">
+                <h3>Feature add-ons &amp; entitlements</h3>
+                <p className="plan-section-hint">
+                  Toggle built-in capabilities or add custom keys for future paid add-ons.
+                </p>
+                <div className="addon-grid">
+                  {BUILTIN_ADDONS.map((addon) => {
+                    const active = editorForm.addons.includes(addon.key);
+                    return (
+                      <button
+                        key={addon.key}
+                        type="button"
+                        className={`addon-option ${active ? 'is-active' : ''}`}
+                        aria-pressed={active}
+                        onClick={() => toggleAddonInForm(addon.key)}
+                      >
+                        <strong>{addon.label}</strong>
+                        <span>{addon.hint}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="plan-inline-add">
+                  <input
+                    type="text"
+                    maxLength={40}
+                    placeholder="Custom add-on key (e.g. custom_themes, pdf_export)"
+                    value={addonDraft}
+                    onChange={(e) => setAddonDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addCustomAddonToForm();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    onClick={addCustomAddonToForm}
+                  >
+                    <Plus size={14} />
+                    <span>Add key</span>
+                  </button>
+                </div>
+
+                {editorForm.addons.filter((k) => !BUILTIN_ADDONS.some((b) => b.key === k)).length >
+                  0 && (
+                  <div className="plan-addons-row">
+                    {editorForm.addons
+                      .filter((k) => !BUILTIN_ADDONS.some((b) => b.key === k))
+                      .map((key) => (
+                        <span key={key} className="plan-addon-chip plan-addon-chip--removable">
+                          {key}
+                          <button
+                            type="button"
+                            aria-label={`Remove add-on ${key}`}
+                            onClick={() => toggleAddonInForm(key)}
+                          >
+                            <X size={11} />
+                          </button>
+                        </span>
+                      ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <footer className="plan-editor__foot">
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={savingPlan}
+                onClick={() => setEditorForm(null)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn--primary" disabled={savingPlan}>
+                <span>
+                  {savingPlan
+                    ? 'Saving…'
+                    : editorForm.planId
+                      ? 'Save plan changes'
+                      : 'Create plan'}
+                </span>
+              </button>
+            </footer>
+          </form>
+        )}
+      </dialog>
+    </div>
+  );
+};

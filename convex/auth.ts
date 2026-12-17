@@ -3,6 +3,15 @@ import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
 import { enforceRateLimit, waitText } from './rateLimit';
+import {
+  getDefaultPlanDoc,
+  isBootstrapAdminEmail,
+  isPrimaryOwnerEmail,
+  resolveEffectivePlanForUser,
+  resolveUserRole,
+  resolveUserUsage,
+  type UserRole,
+} from './plansHelper';
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 const MAX_SESSIONS_PER_USER = 10;
@@ -71,9 +80,13 @@ function sanitizeHttpsUrl(raw?: string): string | undefined {
 
 export interface SessionUser {
   userId: string;
+  userDocId: Id<'users'>;
   email: string;
   name: string;
   avatarUrl?: string;
+  role: UserRole;
+  isPrimaryOwner: boolean;
+  planId?: Id<'plans'>;
 }
 
 export async function requireSessionUser(
@@ -102,12 +115,30 @@ export async function requireSessionUser(
     throw new ConvexError('UNAUTHORIZED');
   }
 
+  const role = resolveUserRole(user);
+
   return {
     userId: String(user._id),
+    userDocId: user._id as Id<'users'>,
     email: user.email,
     name: user.name,
     avatarUrl: user.avatarUrl,
+    role,
+    isPrimaryOwner: isPrimaryOwnerEmail(user.email),
+    planId: user.planId as Id<'plans'> | undefined,
   };
+}
+
+export async function requireAdminUser(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ctx: { db: any },
+  sessionToken?: string
+): Promise<SessionUser> {
+  const user = await requireSessionUser(ctx, sessionToken);
+  if (user.role !== 'admin') {
+    throw new ConvexError('FORBIDDEN');
+  }
+  return user;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -156,12 +187,29 @@ export const getAuthStatus = query({
     }
     try {
       const user = await requireSessionUser(ctx, sessionToken);
+      const [plan, usage] = await Promise.all([
+        resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+        resolveUserUsage(ctx, user.userId),
+      ]);
       return {
         authenticated: true,
         user: {
+          id: user.userId,
           name: user.name,
           email: user.email,
           avatarUrl: user.avatarUrl ?? '',
+          role: user.role,
+          isPrimaryOwner: user.isPrimaryOwner,
+          plan: {
+            id: plan.id ? String(plan.id) : null,
+            slug: plan.slug,
+            name: plan.name,
+            accent: plan.accent,
+            limits: plan.limits,
+            features: plan.features,
+            addons: plan.addons,
+          },
+          usage,
         },
       };
     } catch {
@@ -216,10 +264,13 @@ export const registerWithEmail = mutation({
 
     const salt = randomHex(16);
     const passwordHash = await pbkdf2Hash(password, salt);
+    const defaultPlan = await getDefaultPlanDoc(ctx);
     const userId = await ctx.db.insert('users', {
       email: cleanEmail,
       name: cleanName,
       emailVerified: false,
+      role: 'user',
+      planId: defaultPlan?._id,
       salt,
       passwordHash,
       failedAttempts: 0,
@@ -334,6 +385,7 @@ export const completeGoogleSession = internalMutation({
     }
 
     let userId: Id<'users'>;
+    const shouldBootstrapAdmin = isBootstrapAdminEmail(normalized);
     if (!user) {
       await enforceRateLimit(
         ctx,
@@ -342,16 +394,20 @@ export const completeGoogleSession = internalMutation({
         60 * 60 * 1000,
         'Too many new accounts were created recently.'
       );
+      const defaultPlan = await getDefaultPlanDoc(ctx);
       userId = await ctx.db.insert('users', {
         email: normalized,
         name: safeName,
         avatarUrl: safeAvatar,
         googleSub,
         emailVerified: true,
+        role: shouldBootstrapAdmin ? 'admin' : 'user',
+        planId: defaultPlan?._id,
         createdAt: Date.now(),
       });
     } else {
       userId = user._id;
+      const nextRole = shouldBootstrapAdmin ? 'admin' : user.role;
       // Anti-pre-hijack defense: if the row was created via unverified email signup,
       // clear the unverified password and revoke all existing attacker sessions!
       if (!user.emailVerified && user.passwordHash) {
@@ -367,6 +423,7 @@ export const completeGoogleSession = internalMutation({
           avatarUrl: safeAvatar || user.avatarUrl,
           googleSub,
           emailVerified: true,
+          role: nextRole,
           passwordHash: undefined,
           salt: undefined,
           failedAttempts: 0,
@@ -379,6 +436,7 @@ export const completeGoogleSession = internalMutation({
           avatarUrl: safeAvatar || user.avatarUrl,
           googleSub,
           emailVerified: true,
+          ...(nextRole && nextRole !== user.role ? { role: nextRole } : {}),
         });
       }
     }
