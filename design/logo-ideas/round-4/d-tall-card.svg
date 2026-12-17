@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>beRuang - tall card, folded bear</title>
+  <!-- three cards, the gaps are the room's walls -->
+  <clipPath id="d-tall-card"><rect width="64" height="64" rx="18"/></clipPath>
+  <g clip-path="url(#d-tall-card)">
+    <rect width="64" height="64" fill="#FAF7F0"/>
+    <rect x="0" y="0" width="34.5" height="34" fill="#FFC928"/>
+    <rect x="0" y="37" width="34.5" height="27" fill="#FFC928"/>
+    <rect x="37.5" y="0" width="26.5" height="64" fill="#FFC928"/>
+  </g>
+  <!-- doorway, which is also the muzzle -->
+  <rect x="23.5" y="33.5" width="17" height="20.5" fill="#FAF7F0"/>
+  <!-- ears -->
+  <circle cx="17.5" cy="19" r="7.5" fill="#16161A"/>
+  <circle cx="46.5" cy="19" r="7.5" fill="#16161A"/>
+  <!-- head, which is also an arched house, with its corner folded -->
+  <path d="M12 54V32a20 20 0 0 1 40 0V45H51L43 53V54H40V42a8 8 0 0 0-16 0V54Z" fill="#16161A"/>
+  <path d="M52 45H45.5a2.5 2.5 0 0 0-2.5 2.5V54Z" fill="#D5CEBE"/>
+  <!-- eyes and nose -->
+  <circle cx="23.5" cy="29" r="2.6" fill="#FAF7F0"/>
+  <circle cx="40.5" cy="29" r="2.6" fill="#FAF7F0"/>
+  <ellipse cx="32" cy="40.2" rx="3.2" ry="2.2" fill="#16161A"/>
+</svg>
