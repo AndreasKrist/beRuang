@@ -90,7 +90,10 @@
   font-size: var(--text-sm);
   font-weight: 700;
   box-shadow: var(--shadow-studio-sm);
-  transition: transform var(--dur-micro) var(--ease-out),
+  white-space: nowrap;
+  transition: padding 260ms var(--ease-spring),
+    gap 260ms var(--ease-spring),
+    transform var(--dur-micro) var(--ease-out),
     background-color var(--dur-micro) var(--ease-out);
 }
 

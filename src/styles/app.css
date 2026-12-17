@@ -3740,6 +3740,64 @@
 
 /* Folded sidebar: a strip of icons, so spaces stay one click away */
 @media (min-width: 961px) {
+  .app-shell {
+    transition: grid-template-columns 300ms var(--ease-spring);
+  }
+
+  .studio-sidebar {
+    overflow-x: hidden;
+    transition: padding 280ms var(--ease-spring), gap 280ms var(--ease-spring);
+  }
+
+  .sidebar-brand,
+  .find-trigger,
+  .space-nav-btn,
+  .sidebar-footer,
+  .admin-nav-btn {
+    transition: padding 260ms var(--ease-spring),
+      gap 260ms var(--ease-spring),
+      background-color var(--dur-micro) var(--ease-out),
+      border-color var(--dur-micro) var(--ease-out),
+      transform var(--dur-micro) var(--ease-out);
+  }
+
+  .studio-sidebar :is(
+    .find-trigger > span,
+    .find-trigger kbd,
+    .sidebar-heading,
+    .space-nav-btn__name,
+    .space-nav-btn__count,
+    .user-badge__info,
+    .sync-pill span,
+    .plan-usage-card,
+    .backup-actions,
+    .sidebar-footer > .btn,
+    .admin-nav-btn span
+  ) {
+    opacity: 1;
+    transform: translateX(0);
+    transition: opacity 200ms var(--ease-out) 70ms, transform 260ms var(--ease-spring) 50ms;
+  }
+
+  @starting-style {
+    .studio-sidebar :is(
+      .find-trigger > span,
+      .find-trigger kbd,
+      .sidebar-heading,
+      .space-nav-btn__name,
+      .space-nav-btn__count,
+      .user-badge__info,
+      .sync-pill span,
+      .plan-usage-card,
+      .backup-actions,
+      .sidebar-footer > .btn,
+      .admin-nav-btn span
+    ) {
+      opacity: 0;
+      transform: translateX(-8px);
+    }
+  }
+
   .app-shell.is-rail {
     grid-template-columns: 61px minmax(0, 1fr);
   }
@@ -3792,6 +3850,13 @@
 
 .sidebar-fold, .list-fold {
   color: var(--color-ink-muted);
+  transition: transform var(--dur-micro) var(--ease-spring),
+    color var(--dur-micro) var(--ease-out),
+    background-color var(--dur-micro) var(--ease-out);
+}
+
+.sidebar-fold:active {
+  transform: scale(0.9);
 }
 
 .note-editor__list-tools {
@@ -3917,11 +3982,13 @@
     padding-left: max(14px, env(safe-area-inset-left));
     z-index: 50;
     transform: translateX(-105%);
-    transition: transform var(--dur-short) var(--ease-out);
+    box-shadow: 0 0 0 transparent;
+    transition: transform 300ms var(--ease-spring), box-shadow 300ms var(--ease-out);
   }
 
   .studio-sidebar.is-open {
     transform: translateX(0);
+    box-shadow: 12px 0 36px rgba(22, 22, 26, 0.18);
   }
 
   .sidebar-backdrop {
@@ -3929,7 +3996,14 @@
     position: fixed;
     inset: 0;
     background-color: var(--color-backdrop);
+    backdrop-filter: blur(2px);
     z-index: 45;
+    animation: sidebarBackdropIn 220ms var(--ease-out) both;
+  }
+
+  @keyframes sidebarBackdropIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
 
   .icon-btn.sidebar-close-btn, .sidebar-section__head .icon-btn, .space-edit-btn {

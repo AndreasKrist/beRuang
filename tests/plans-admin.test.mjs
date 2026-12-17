@@ -17,6 +17,7 @@ import {
   starterPlansSeed,
 } from '../convex/plansHelper.ts';
 import { friendlyError } from '../src/utils/friendlyError.ts';
+import { resolvePathname } from '../src/utils/routes.ts';
 
 test('primary owner becomes admin only when email is verified or explicitly promoted', () => {
   assert.equal(isPrimaryOwnerEmail(PRIMARY_OWNER_EMAIL), true);
@@ -89,4 +90,15 @@ test('limit checks, slugify, and add-on key sanitization stay safe and bounded',
     friendlyError(Object.assign(new Error('Server Error'), { data: 'FORBIDDEN' })),
     'You don’t have permission to access that.'
   );
+});
+
+test('unknown pathnames resolve cleanly to not_found while known routes stay intact', () => {
+  assert.equal(resolvePathname('/'), 'home');
+  assert.equal(resolvePathname(''), 'home');
+  assert.equal(resolvePathname('/index.html'), 'home');
+  assert.equal(resolvePathname('/admin'), 'admin');
+  assert.equal(resolvePathname('/admin/'), 'admin');
+  assert.equal(resolvePathname('/404'), 'not_found');
+  assert.equal(resolvePathname('/missing/page'), 'not_found');
+  assert.equal(resolvePathname('/admin/extra'), 'not_found');
 });

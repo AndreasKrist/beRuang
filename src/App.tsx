@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { AdminView } from './components/AdminView';
+import { StudioStatusPage } from './components/StudioStatusPage';
 import { StudioGuide, StudioTip, views } from './components/StudioGuide';
 import { FindDialog } from './components/FindDialog';
 import type { SaveKind } from './components/FindDialog';
@@ -44,6 +45,7 @@ import {
   isAtOrOverLimit,
 } from './utils/planLimits';
 import { readUrl } from './utils/safeUrl';
+import { resolvePathname } from './utils/routes';
 import { smoothly } from './utils/smoothly';
 import type { Spotlight } from './utils/useSpotlight';
 import { useStoredFlag } from './utils/useStoredFlag';
@@ -109,9 +111,11 @@ export const App: React.FC = () => {
   });
   const [restoring, setRestoring] = useState(false);
   const [backupFile, setBackupFile] = useState<File | null>(null);
+  const [pathname, setPathname] = useState<string>(() => window.location.pathname);
+  const route = resolvePathname(pathname);
   const [adminOpen, setAdminOpen] = useState<boolean>(() => {
     const p = new URLSearchParams(window.location.search);
-    return window.location.pathname === '/admin' || p.get('admin') === '1';
+    return resolvePathname(window.location.pathname) === 'admin' || p.get('admin') === '1';
   });
   const isAdmin = syncMode === 'convex' && auth.user?.role === 'admin';
 
@@ -168,22 +172,16 @@ export const App: React.FC = () => {
   // view or note instead of leaving the app.
   const placed = useRef(false);
   useEffect(() => {
-    if (isLoading || !auth.authenticated) return;
-    if (adminOpen) {
-      if (!isAdmin) {
-        setAdminOpen(false);
-        showToast('You don’t have permission to open the Admin Console.');
-        if (window.location.pathname === '/admin') {
-          window.history.replaceState(null, '', '/');
-        }
-        return;
-      }
+    if (route === 'not_found' || isLoading || !auth.authenticated) return;
+    if (adminOpen || route === 'admin') {
+      if (!isAdmin) return;
       const params = new URLSearchParams(window.location.search);
       if (params.get('admin') !== '1' || window.location.pathname === '/admin') {
         params.set('admin', '1');
         const nextUrl = `/?${params.toString()}`;
         if (placed.current) window.history.pushState(null, '', nextUrl);
         else window.history.replaceState(null, '', nextUrl);
+        if (pathname !== '/') setPathname('/');
       }
       placed.current = true;
       return;
@@ -204,14 +202,17 @@ export const App: React.FC = () => {
       const url = `/?${next}`;
       if (placed.current && known) window.history.pushState(null, '', url);
       else window.history.replaceState(null, '', url);
+      if (pathname !== '/') setPathname('/');
     }
     placed.current = true;
-  }, [activeSpace, state.spaces, viewMode, selectedNoteId, auth.authenticated, isLoading, adminOpen, isAdmin]);
+  }, [activeSpace, state.spaces, viewMode, selectedNoteId, auth.authenticated, isLoading, adminOpen, isAdmin, route, pathname]);
 
   useEffect(() => {
     const onBack = () => {
+      const nextPath = window.location.pathname;
+      setPathname(nextPath);
       const params = new URLSearchParams(window.location.search);
-      const wantsAdmin = window.location.pathname === '/admin' || params.get('admin') === '1';
+      const wantsAdmin = resolvePathname(nextPath) === 'admin' || params.get('admin') === '1';
       setAdminOpen(wantsAdmin);
       const place = readPlace();
       if (place.spaceId) setActiveSpaceId(place.spaceId);
@@ -274,6 +275,36 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const goHome = () => {
+    smoothly(() => {
+      setPathname('/');
+      setAdminOpen(false);
+      setAuthModalTab(null);
+      window.history.pushState(null, '', '/');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    });
+  };
+
+  const goBack = () => {
+    if (window.history.length > 1) {
+      window.history.back();
+    } else {
+      goHome();
+    }
+  };
+
+  if (route === 'not_found') {
+    return (
+      <StudioStatusPage
+        kind="404"
+        pathname={pathname}
+        authenticated={auth.authenticated}
+        onPrimaryAction={goHome}
+        onSecondaryAction={goBack}
+      />
+    );
+  }
+
   if (auth.checking) {
     return (
       <div className="vault-screen">
@@ -286,11 +317,11 @@ export const App: React.FC = () => {
   }
 
   if (!auth.authenticated) {
-    if (authModalTab) {
+    if (authModalTab || route === 'admin') {
       return (
         <VaultLockScreen
-          initialTab={authModalTab}
-          onBack={() => smoothly(() => setAuthModalTab(null))}
+          initialTab={authModalTab ?? 'signin'}
+          onBack={goHome}
           onRegister={auth.registerWithEmail}
           onLogin={auth.loginWithEmail}
           onLoginWithGoogle={auth.loginWithGoogle}
@@ -303,6 +334,17 @@ export const App: React.FC = () => {
           setAuthModalTab(mode);
           window.scrollTo({ top: 0, behavior: 'auto' });
         })}
+      />
+    );
+  }
+
+  if ((route === 'admin' || adminOpen) && !isAdmin) {
+    return (
+      <StudioStatusPage
+        kind="403"
+        authenticated
+        onPrimaryAction={goHome}
+        onSecondaryAction={goBack}
       />
     );
   }
