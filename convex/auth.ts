@@ -4,9 +4,11 @@ import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
 import { enforceRateLimit, waitText } from './rateLimit';
 import {
+  DUMMY_TEST_EMAIL,
   getDefaultPlanDoc,
   isBootstrapAdminEmail,
   isPrimaryOwnerEmail,
+  isRestrictedTestAccount,
   resolveEffectivePlanForUser,
   resolveUserRole,
   resolveUserUsage,
@@ -86,6 +88,7 @@ export interface SessionUser {
   avatarUrl?: string;
   role: UserRole;
   isPrimaryOwner: boolean;
+  isTestAccount: boolean;
   planId?: Id<'plans'>;
 }
 
@@ -125,6 +128,7 @@ export async function requireSessionUser(
     avatarUrl: user.avatarUrl,
     role,
     isPrimaryOwner: isPrimaryOwnerEmail(user.email),
+    isTestAccount: isRestrictedTestAccount(user),
     planId: user.planId as Id<'plans'> | undefined,
   };
 }
@@ -188,7 +192,11 @@ export const getAuthStatus = query({
     try {
       const user = await requireSessionUser(ctx, sessionToken);
       const [plan, usage] = await Promise.all([
-        resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+        resolveEffectivePlanForUser(ctx, {
+          planId: user.planId,
+          email: user.email,
+          isTestAccount: user.isTestAccount,
+        }),
         resolveUserUsage(ctx, user.userId),
       ]);
       return {
@@ -200,6 +208,7 @@ export const getAuthStatus = query({
           avatarUrl: user.avatarUrl ?? '',
           role: user.role,
           isPrimaryOwner: user.isPrimaryOwner,
+          isTestAccount: user.isTestAccount,
           plan: {
             id: plan.id ? String(plan.id) : null,
             slug: plan.slug,
@@ -575,6 +584,66 @@ export const migrateLegacyOwnerData = internalMutation({
     }
 
     return { migrated: count };
+  },
+});
+
+/**
+ * CLI-only helper to create or reset a strictly rate-limited & hard-capped test account.
+ * Even if assigned to an Unlimited plan tier in Admin, its hard caps and tight rate limits stay active.
+ */
+export const upsertTestAccount = internalMutation({
+  args: {
+    email: v.optional(v.string()),
+    password: v.string(),
+    name: v.optional(v.string()),
+  },
+  handler: async (ctx, { email, password, name }) => {
+    const cleanEmail = (email ?? DUMMY_TEST_EMAIL).trim().toLowerCase();
+    const cleanName = (name ?? 'Testing Account').trim().slice(0, 80);
+    if (password.length < 8 || password.length > 128) {
+      throw new ConvexError('Password must be between 8 and 128 characters.');
+    }
+
+    const salt = randomHex(16);
+    const passwordHash = await pbkdf2Hash(password, salt);
+    const defaultPlan = await getDefaultPlanDoc(ctx);
+
+    const existing = await ctx.db
+      .query('users')
+      .withIndex('by_email', (q) => q.eq('email', cleanEmail))
+      .first();
+
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        name: cleanName,
+        emailVerified: true,
+        role: 'user',
+        isTestAccount: true,
+        salt,
+        passwordHash,
+        failedAttempts: 0,
+        lockoutStep: 0,
+        lockedUntil: 0,
+        ...(existing.planId ? {} : defaultPlan ? { planId: defaultPlan._id } : {}),
+      });
+      return { email: cleanEmail, created: false, isTestAccount: true };
+    }
+
+    await ctx.db.insert('users', {
+      email: cleanEmail,
+      name: cleanName,
+      emailVerified: true,
+      role: 'user',
+      isTestAccount: true,
+      planId: defaultPlan?._id,
+      salt,
+      passwordHash,
+      failedAttempts: 0,
+      lockoutStep: 0,
+      lockedUntil: 0,
+      createdAt: Date.now(),
+    });
+    return { email: cleanEmail, created: true, isTestAccount: true };
   },
 });
 

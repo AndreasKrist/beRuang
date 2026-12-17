@@ -127,6 +127,7 @@ export interface AuthUser {
   avatarUrl: string;
   role: UserRole;
   isPrimaryOwner?: boolean;
+  isTestAccount?: boolean;
   plan?: UserPlanSummary;
   usage?: UserUsageSummary;
 }

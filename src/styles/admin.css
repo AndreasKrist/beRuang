@@ -579,6 +579,12 @@
   border-color: var(--color-line-strong);
 }
 
+.admin-chip--test {
+  background-color: var(--color-vermilion-soft);
+  color: var(--color-vermilion-ink);
+  border-color: var(--color-vermilion);
+}
+
 .admin-role-locked {
   display: inline-flex;
   align-items: center;
@@ -591,6 +597,11 @@
   border: 1.5px solid var(--color-line-strong);
   font-size: var(--text-sm);
   font-weight: 700;
+}
+
+.admin-role-locked--test {
+  background-color: var(--color-vermilion-soft);
+  color: var(--color-vermilion-ink);
 }
 
 .admin-meter {

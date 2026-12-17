@@ -1,11 +1,44 @@
-import { mutation, query } from './_generated/server';
+import { mutation, query, type MutationCtx } from './_generated/server';
 import { ConvexError, v } from 'convex/values';
-import { requireSessionUser } from './auth';
+import { requireSessionUser, type SessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
 import { starterContent } from './starterContent';
-import { resolveEffectivePlanForUser, storageLimitError } from './plansHelper';
+import {
+  TEST_ACCOUNT_RATE_LIMITS,
+  resolveEffectivePlanForUser,
+  storageLimitError,
+} from './plansHelper';
 
 const ALLOWED_IMAGE_MIME = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
+
+async function enforceWorkspaceWriteLimit(ctx: MutationCtx, user: SessionUser): Promise<void> {
+  if (user.isTestAccount) {
+    await enforceRateLimit(
+      ctx,
+      `write:test:min:${user.userId}`,
+      TEST_ACCOUNT_RATE_LIMITS.writesPerMinute,
+      60_000,
+      `Test account rate limit reached (${TEST_ACCOUNT_RATE_LIMITS.writesPerMinute} changes/min).`
+    );
+    await enforceRateLimit(
+      ctx,
+      `write:test:hr:${user.userId}`,
+      TEST_ACCOUNT_RATE_LIMITS.writesPerHour,
+      60 * 60 * 1000,
+      `Test account hourly limit reached (${TEST_ACCOUNT_RATE_LIMITS.writesPerHour} changes/hour).`
+    );
+    return;
+  }
+  await enforceRateLimit(ctx, `write:${user.userId}`, 150, 60_000);
+}
+
+function userPlanInput(user: SessionUser) {
+  return {
+    planId: user.planId,
+    email: user.email,
+    isTestAccount: user.isTestAccount,
+  };
+}
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const SAFE_POSTER_RE = /^\/posters\/[a-z0-9-]+\.svg$/;
@@ -237,7 +270,15 @@ export const getWorkspace = query({
 export const seedIfEmpty = mutation({
   args: { sessionToken: v.string() },
   handler: async (ctx, { sessionToken }) => {
-    const { userId } = await requireSessionUser(ctx, sessionToken);
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+    await enforceRateLimit(
+      ctx,
+      `seed:${userId}`,
+      user.isTestAccount ? 2 : 10,
+      60 * 60 * 1000,
+      'Starter workspace reset limit reached.'
+    );
     const existing = await ctx.db
       .query('spaces')
       .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
@@ -279,7 +320,7 @@ export const upsertSpace = mutation({
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
     const { userId } = user;
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    await enforceWorkspaceWriteLimit(ctx, user);
     assertId(args.id, 'space id');
 
     const existing = await ctx.db
@@ -297,7 +338,7 @@ export const upsertSpace = mutation({
       });
     } else {
       const [plan, current] = await Promise.all([
-        resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+        resolveEffectivePlanForUser(ctx, userPlanInput(user)),
         ctx.db
           .query('spaces')
           .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
@@ -323,8 +364,9 @@ export const upsertSpace = mutation({
 export const deleteSpace = mutation({
   args: { sessionToken: v.string(), id: v.string() },
   handler: async (ctx, { sessionToken, id }) => {
-    const { userId } = await requireSessionUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+    await enforceWorkspaceWriteLimit(ctx, user);
 
     const space = await ctx.db
       .query('spaces')
@@ -377,7 +419,7 @@ export const upsertNote = mutation({
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
     const { userId } = user;
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    await enforceWorkspaceWriteLimit(ctx, user);
     assertId(args.id, 'note id');
     assertId(args.spaceId, 'space id');
 
@@ -405,7 +447,7 @@ export const upsertNote = mutation({
       await ctx.db.patch(existing._id, payload);
     } else {
       const [plan, current] = await Promise.all([
-        resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+        resolveEffectivePlanForUser(ctx, userPlanInput(user)),
         ctx.db
           .query('notes')
           .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
@@ -424,8 +466,9 @@ export const upsertNote = mutation({
 export const deleteNote = mutation({
   args: { sessionToken: v.string(), id: v.string() },
   handler: async (ctx, { sessionToken, id }) => {
-    const { userId } = await requireSessionUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+    await enforceWorkspaceWriteLimit(ctx, user);
 
     const existing = await ctx.db
       .query('notes')
@@ -456,7 +499,7 @@ export const upsertTodo = mutation({
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
     const { userId } = user;
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    await enforceWorkspaceWriteLimit(ctx, user);
     assertId(args.id, 'todo id');
     assertId(args.spaceId, 'space id');
 
@@ -484,7 +527,7 @@ export const upsertTodo = mutation({
       await ctx.db.patch(existing._id, payload);
     } else {
       const [plan, current] = await Promise.all([
-        resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+        resolveEffectivePlanForUser(ctx, userPlanInput(user)),
         ctx.db
           .query('todos')
           .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
@@ -508,8 +551,9 @@ export const upsertTodo = mutation({
 export const deleteTodo = mutation({
   args: { sessionToken: v.string(), id: v.string() },
   handler: async (ctx, { sessionToken, id }) => {
-    const { userId } = await requireSessionUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+    await enforceWorkspaceWriteLimit(ctx, user);
 
     const existing = await ctx.db
       .query('todos')
@@ -551,7 +595,7 @@ export const upsertCanvasItem = mutation({
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
     const { userId } = user;
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    await enforceWorkspaceWriteLimit(ctx, user);
     assertId(args.id, 'card id');
     assertId(args.spaceId, 'space id');
 
@@ -560,7 +604,7 @@ export const upsertCanvasItem = mutation({
         .query('spaces')
         .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
         .first(),
-      resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+      resolveEffectivePlanForUser(ctx, userPlanInput(user)),
     ]);
     if (!ownedSpace) throw new ConvexError('Space not found.');
 
@@ -683,8 +727,9 @@ export const upsertCanvasItem = mutation({
 export const deleteCanvasItem = mutation({
   args: { sessionToken: v.string(), id: v.string() },
   handler: async (ctx, { sessionToken, id }) => {
-    const { userId } = await requireSessionUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+    await enforceWorkspaceWriteLimit(ctx, user);
 
     const existing = await ctx.db
       .query('canvasItems')
@@ -727,7 +772,7 @@ export const addDrawing = mutation({
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
     const { userId } = user;
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    await enforceWorkspaceWriteLimit(ctx, user);
     assertId(args.id, 'drawing id');
     assertId(args.spaceId, 'space id');
 
@@ -772,7 +817,7 @@ export const addDrawing = mutation({
     if (dup) return;
 
     const [plan, current] = await Promise.all([
-      resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+      resolveEffectivePlanForUser(ctx, userPlanInput(user)),
       ctx.db
         .query('drawings')
         .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
@@ -800,8 +845,9 @@ export const addDrawing = mutation({
 export const deleteDrawing = mutation({
   args: { sessionToken: v.string(), id: v.string() },
   handler: async (ctx, { sessionToken, id }) => {
-    const { userId } = await requireSessionUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+    await enforceWorkspaceWriteLimit(ctx, user);
 
     const existing = await ctx.db
       .query('drawings')
@@ -814,8 +860,9 @@ export const deleteDrawing = mutation({
 export const clearSpaceDrawings = mutation({
   args: { sessionToken: v.string(), spaceId: v.string() },
   handler: async (ctx, { sessionToken, spaceId }) => {
-    const { userId } = await requireSessionUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+    await enforceWorkspaceWriteLimit(ctx, user);
 
     const list = await ctx.db
       .query('drawings')
@@ -845,7 +892,7 @@ export const upsertCommonplace = mutation({
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
     const { userId } = user;
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    await enforceWorkspaceWriteLimit(ctx, user);
     assertId(args.id, 'entry id');
     assertId(args.spaceId, 'space id');
 
@@ -879,7 +926,7 @@ export const upsertCommonplace = mutation({
       await ctx.db.patch(existing._id, payload);
     } else {
       const [plan, current] = await Promise.all([
-        resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+        resolveEffectivePlanForUser(ctx, userPlanInput(user)),
         ctx.db
           .query('commonplace')
           .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
@@ -902,8 +949,9 @@ export const upsertCommonplace = mutation({
 export const deleteCommonplace = mutation({
   args: { sessionToken: v.string(), id: v.string() },
   handler: async (ctx, { sessionToken, id }) => {
-    const { userId } = await requireSessionUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+    await enforceWorkspaceWriteLimit(ctx, user);
 
     const existing = await ctx.db
       .query('commonplace')
@@ -934,7 +982,7 @@ export const createConnection = mutation({
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
     const { userId } = user;
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    await enforceWorkspaceWriteLimit(ctx, user);
     assertId(args.id, 'connection id');
     assertId(args.spaceId, 'space id');
     if (args.fromId === args.toId) return;
@@ -946,7 +994,7 @@ export const createConnection = mutation({
     if (dup) return;
 
     const [plan, current] = await Promise.all([
-      resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+      resolveEffectivePlanForUser(ctx, userPlanInput(user)),
       ctx.db
         .query('connections')
         .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
@@ -975,8 +1023,9 @@ export const createConnection = mutation({
 export const deleteConnection = mutation({
   args: { sessionToken: v.string(), id: v.string() },
   handler: async (ctx, { sessionToken, id }) => {
-    const { userId } = await requireSessionUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `write:${userId}`, 150, 60_000);
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+    await enforceWorkspaceWriteLimit(ctx, user);
 
     const existing = await ctx.db
       .query('connections')
@@ -992,17 +1041,27 @@ export const generateUploadUrl = mutation({
     const user = await requireSessionUser(ctx, sessionToken);
     const { userId } = user;
 
-    // Anti-spam file upload rate limit (20 uploads / hour per user)
-    await enforceRateLimit(
-      ctx,
-      `upload:${userId}`,
-      20,
-      60 * 60 * 1000,
-      'You’ve added a lot of photos this hour.'
-    );
+    if (user.isTestAccount) {
+      await enforceRateLimit(
+        ctx,
+        `upload:test:${userId}`,
+        TEST_ACCOUNT_RATE_LIMITS.uploadsPerHour,
+        60 * 60 * 1000,
+        `Test account photo upload limit reached (${TEST_ACCOUNT_RATE_LIMITS.uploadsPerHour} uploads/hour).`
+      );
+    } else {
+      // Anti-spam file upload rate limit (20 uploads / hour per user)
+      await enforceRateLimit(
+        ctx,
+        `upload:${userId}`,
+        20,
+        60 * 60 * 1000,
+        'You’ve added a lot of photos this hour.'
+      );
+    }
 
     const [plan, userFiles] = await Promise.all([
-      resolveEffectivePlanForUser(ctx, { planId: user.planId }),
+      resolveEffectivePlanForUser(ctx, userPlanInput(user)),
       ctx.db
         .query('userFiles')
         .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))

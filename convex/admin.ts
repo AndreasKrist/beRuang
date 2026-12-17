@@ -6,8 +6,10 @@ import { enforceRateLimit } from './rateLimit';
 import {
   FALLBACK_LIMITS,
   PRIMARY_OWNER_EMAIL,
+  applyTestAccountHardCaps,
   getDefaultPlanDoc,
   isPrimaryOwnerEmail,
+  isRestrictedTestAccount,
   planDocToEffective,
   resolveUserRole,
   starterPlansSeed,
@@ -194,7 +196,9 @@ export const getOverview = query({
           planUserCounts.set(effectivePlanId, (planUserCounts.get(effectivePlanId) ?? 0) + 1);
         }
 
-        const effectiveLimits = effective ? planDocToEffective(effective).limits : FALLBACK_LIMITS;
+        const isTest = isRestrictedTestAccount(u);
+        const rawLimits = effective ? planDocToEffective(effective).limits : FALLBACK_LIMITS;
+        const effectiveLimits = isTest ? applyTestAccountHardCaps(rawLimits) : rawLimits;
         const fileStats = filesByOwner.get(uid) ?? { count: 0, bytes: 0 };
 
         return {
@@ -204,6 +208,7 @@ export const getOverview = query({
           avatarUrl: u.avatarUrl ?? '',
           role,
           isPrimaryOwner: isPrimaryOwnerEmail(u.email),
+          isTestAccount: isTest,
           emailVerified: Boolean(u.emailVerified),
           hasGoogle: Boolean(u.googleSub),
           hasPassword: Boolean(u.passwordHash),
@@ -318,6 +323,9 @@ export const updateUserAccess = mutation({
     const patch: { role?: 'user' | 'admin'; planId?: Id<'plans'> | undefined } = {};
 
     if (role !== undefined) {
+      if (role === 'admin' && isRestrictedTestAccount(target)) {
+        throw new ConvexError('Restricted test accounts cannot be granted admin access.');
+      }
       const currentRole = resolveUserRole(target);
       if (role === 'user' && currentRole === 'admin') {
         if (isPrimaryOwnerEmail(target.email)) {

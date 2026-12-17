@@ -33,6 +33,7 @@ export default defineSchema({
     lockoutStep: v.optional(v.number()),
     lockedUntil: v.optional(v.number()),
     isOriginalOwner: v.optional(v.boolean()),
+    isTestAccount: v.optional(v.boolean()),
     role: v.optional(v.union(v.literal('user'), v.literal('admin'))),
     planId: v.optional(v.id('plans')),
     createdAt: v.number(),

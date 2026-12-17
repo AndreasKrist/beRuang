@@ -1,8 +1,32 @@
 import type { Doc, Id } from './_generated/dataModel';
 
 export const PRIMARY_OWNER_EMAIL = 'andreaskrist2004@gmail.com';
+export const DUMMY_TEST_EMAIL = 'testing@testing.testing';
 
 export type UserRole = 'user' | 'admin';
+
+/**
+ * Hard ceiling applied to restricted dummy/test accounts (e.g. testing@testing.testing).
+ * Cannot be bypassed even if the account is assigned to an Unlimited / Gold tier.
+ */
+export const TEST_ACCOUNT_HARD_CAPS: EffectivePlanLimits = {
+  maxSpaces: 3,
+  maxStorageMb: 2,
+  maxFiles: 5,
+  maxFileSizeKb: 300,
+  maxNotes: 15,
+  maxTodos: 20,
+  maxCanvasItems: 20,
+  maxDrawings: 30,
+  maxCommonplace: 15,
+  maxConnections: 25,
+};
+
+export const TEST_ACCOUNT_RATE_LIMITS = {
+  writesPerMinute: 15,
+  writesPerHour: 60,
+  uploadsPerHour: 2,
+} as const;
 
 export interface EffectivePlanLimits {
   maxSpaces: number | null;
@@ -200,6 +224,40 @@ export function isPrimaryOwnerEmail(email: string): boolean {
   return email.trim().toLowerCase() === PRIMARY_OWNER_EMAIL;
 }
 
+export function isRestrictedTestAccount(user: {
+  email?: string;
+  isTestAccount?: boolean;
+}): boolean {
+  if (user.isTestAccount === true) return true;
+  if (user.email && user.email.trim().toLowerCase() === DUMMY_TEST_EMAIL) return true;
+  return false;
+}
+
+function clampCap(limit: number | null, hardCap: number | null): number | null {
+  if (hardCap === null) return limit;
+  if (limit === null) return hardCap;
+  return Math.min(limit, hardCap);
+}
+
+/**
+ * Clamps any plan's limits (including Unlimited / `null`) against hard caps
+ * for restricted test accounts.
+ */
+export function applyTestAccountHardCaps(limits: EffectivePlanLimits): EffectivePlanLimits {
+  return {
+    maxSpaces: clampCap(limits.maxSpaces, TEST_ACCOUNT_HARD_CAPS.maxSpaces),
+    maxStorageMb: clampCap(limits.maxStorageMb, TEST_ACCOUNT_HARD_CAPS.maxStorageMb),
+    maxFiles: clampCap(limits.maxFiles, TEST_ACCOUNT_HARD_CAPS.maxFiles),
+    maxFileSizeKb: Math.min(limits.maxFileSizeKb, TEST_ACCOUNT_HARD_CAPS.maxFileSizeKb),
+    maxNotes: clampCap(limits.maxNotes, TEST_ACCOUNT_HARD_CAPS.maxNotes),
+    maxTodos: clampCap(limits.maxTodos, TEST_ACCOUNT_HARD_CAPS.maxTodos),
+    maxCanvasItems: clampCap(limits.maxCanvasItems, TEST_ACCOUNT_HARD_CAPS.maxCanvasItems),
+    maxDrawings: clampCap(limits.maxDrawings, TEST_ACCOUNT_HARD_CAPS.maxDrawings),
+    maxCommonplace: clampCap(limits.maxCommonplace, TEST_ACCOUNT_HARD_CAPS.maxCommonplace),
+    maxConnections: clampCap(limits.maxConnections, TEST_ACCOUNT_HARD_CAPS.maxConnections),
+  };
+}
+
 export function isBootstrapAdminEmail(email: string): boolean {
   const normalized = email.trim().toLowerCase();
   if (normalized === PRIMARY_OWNER_EMAIL) return true;
@@ -221,7 +279,10 @@ export function resolveUserRole(user: {
   email: string;
   role?: UserRole;
   emailVerified?: boolean;
+  isTestAccount?: boolean;
 }): UserRole {
+  // Restricted test accounts can never hold admin permissions.
+  if (isRestrictedTestAccount(user)) return 'user';
   if (user.role === 'admin') return 'admin';
   if (user.emailVerified === true && isBootstrapAdminEmail(user.email)) {
     return 'admin';
@@ -275,15 +336,24 @@ export async function getDefaultPlanDoc(
 export async function resolveEffectivePlanForUser(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ctx: { db: any },
-  userDoc: Pick<Doc<'users'>, 'planId'> | null | undefined
+  userDoc: Pick<Doc<'users'>, 'planId' | 'email' | 'isTestAccount'> | null | undefined
 ): Promise<EffectivePlan> {
+  let base: EffectivePlan = FALLBACK_PLAN;
   if (userDoc?.planId) {
     const assigned = (await ctx.db.get(userDoc.planId)) as Doc<'plans'> | null;
-    if (assigned) return planDocToEffective(assigned);
+    if (assigned) base = planDocToEffective(assigned);
   }
-  const fallbackDoc = await getDefaultPlanDoc(ctx);
-  if (fallbackDoc) return planDocToEffective(fallbackDoc);
-  return FALLBACK_PLAN;
+  if (base === FALLBACK_PLAN) {
+    const fallbackDoc = await getDefaultPlanDoc(ctx);
+    if (fallbackDoc) base = planDocToEffective(fallbackDoc);
+  }
+  if (userDoc && isRestrictedTestAccount(userDoc)) {
+    return {
+      ...base,
+      limits: applyTestAccountHardCaps(base.limits),
+    };
+  }
+  return base;
 }
 
 export async function resolveUserUsage(

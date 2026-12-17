@@ -11,8 +11,12 @@ import {
   usageRatio,
 } from '../src/utils/planLimits.ts';
 import {
+  DUMMY_TEST_EMAIL,
   PRIMARY_OWNER_EMAIL,
+  TEST_ACCOUNT_HARD_CAPS,
+  applyTestAccountHardCaps,
   isPrimaryOwnerEmail,
+  isRestrictedTestAccount,
   resolveUserRole,
   starterPlansSeed,
 } from '../convex/plansHelper.ts';
@@ -101,4 +105,40 @@ test('unknown pathnames resolve cleanly to not_found while known routes stay int
   assert.equal(resolvePathname('/404'), 'not_found');
   assert.equal(resolvePathname('/missing/page'), 'not_found');
   assert.equal(resolvePathname('/admin/extra'), 'not_found');
+});
+
+test('dummy test account stays strictly hard-capped even on an Unlimited tier and can never be admin', () => {
+  assert.equal(isRestrictedTestAccount({ email: DUMMY_TEST_EMAIL }), true);
+  assert.equal(isRestrictedTestAccount({ email: 'other@example.com', isTestAccount: true }), true);
+  assert.equal(isRestrictedTestAccount({ email: 'other@example.com' }), false);
+
+  // Even if role were tampered to admin, test account resolves to user
+  assert.equal(
+    resolveUserRole({ email: DUMMY_TEST_EMAIL, role: 'admin', emailVerified: true }),
+    'user'
+  );
+
+  // Unlimited tier (null caps + 5 MB file) gets strictly clamped to TEST_ACCOUNT_HARD_CAPS
+  const clampedUnlimited = applyTestAccountHardCaps({
+    maxSpaces: null,
+    maxStorageMb: null,
+    maxFiles: null,
+    maxFileSizeKb: 5120,
+    maxNotes: null,
+    maxTodos: null,
+    maxCanvasItems: null,
+    maxDrawings: null,
+    maxCommonplace: null,
+    maxConnections: null,
+  });
+  assert.deepEqual(clampedUnlimited, TEST_ACCOUNT_HARD_CAPS);
+
+  // If a plan has a LOWER limit than the test cap, the lower limit still applies
+  const clampedTiny = applyTestAccountHardCaps({
+    ...TEST_ACCOUNT_HARD_CAPS,
+    maxSpaces: 1,
+    maxStorageMb: 1,
+  });
+  assert.equal(clampedTiny.maxSpaces, 1);
+  assert.equal(clampedTiny.maxStorageMb, 1);
 });

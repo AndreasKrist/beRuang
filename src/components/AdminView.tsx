@@ -749,6 +749,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                         Owner
                                       </span>
                                     )}
+                                    {u.isTestAccount && (
+                                      <span
+                                        className="admin-chip admin-chip--test"
+                                        title="Hard-capped test account: tight rate limits and resource ceilings stay locked even on an Unlimited plan"
+                                      >
+                                        Test cap
+                                      </span>
+                                    )}
                                   </div>
                                   <span className="admin-user-email">{u.email}</span>
                                   <span className="admin-user-sub">
@@ -804,6 +812,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 <div className="admin-role-locked" title="Primary owner cannot be demoted">
                                   <Lock size={13} />
                                   <span>Admin</span>
+                                </div>
+                              ) : u.isTestAccount ? (
+                                <div
+                                  className="admin-role-locked admin-role-locked--test"
+                                  title="Restricted test accounts cannot be promoted to admin"
+                                >
+                                  <Lock size={13} />
+                                  <span>User</span>
                                 </div>
                               ) : (
                                 <select

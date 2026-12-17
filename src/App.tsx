@@ -668,6 +668,7 @@ export const App: React.FC = () => {
                   {auth.user.plan.name}
                 </span>
                 {auth.user.role === 'admin' && <span className="admin-chip">Admin</span>}
+                {auth.user.isTestAccount && <span className="admin-chip admin-chip--test">Test cap</span>}
               </div>
               <div className="plan-usage-card__rows">
                 <div className="plan-usage-row">

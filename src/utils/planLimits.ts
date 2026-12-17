@@ -69,6 +69,7 @@ export interface AdminUserRow {
   avatarUrl: string;
   role: UserRole;
   isPrimaryOwner: boolean;
+  isTestAccount?: boolean;
   emailVerified: boolean;
   hasGoogle: boolean;
   hasPassword: boolean;
