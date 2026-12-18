@@ -314,6 +314,22 @@ export default defineSchema({
     .index('by_ownerId', ['ownerId'])
     .index('by_owner_week', ['ownerId', 'weekKey']),
 
+  aiUsageLogs: defineTable({
+    ownerId: v.string(),
+    feature: v.union(v.literal('recap'), v.literal('find'), v.literal('bear_chat')),
+    monthKey: v.string(),
+    promptTokens: v.number(),
+    outputTokens: v.number(),
+    totalTokens: v.number(),
+    model: v.string(),
+    blocked: v.optional(v.boolean()),
+    blockReason: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index('by_ownerId', ['ownerId'])
+    .index('by_monthKey', ['monthKey'])
+    .index('by_owner_month', ['ownerId', 'monthKey']),
+
   connections: defineTable({
     ownerId: v.optional(v.string()),
     clientId: v.string(),

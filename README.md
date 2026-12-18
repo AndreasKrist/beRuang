@@ -21,7 +21,7 @@ beRuang solves that in three calm loops:
 
 ### Home & The Bear Mascot
 - **Daily resurfacing (zero AI):** Picks one older, unconnected thought from across your spaces and keeps it steady for the day unless you tap **Another one**.
-- **Optional Weekly AI Recap (Gemini, OFF by default):** Summarizes your week's private thoughts and suggests up to 3 connections (`Connect` or `No` — never auto-links). Includes both a per-user ON/OFF switch in Settings and a global Admin kill-switch, plus hard server-side monthly caps and private-only filtering (never sends shared spaces, photos, or emails).
+- **Optional Bear AI (Gemini, OFF by default):** Includes **Weekly AI Recap** on Home, **Ask Bear AI** inside **Find or Add (`Ctrl+K`)**, and an **Ask the Bear** thinking chatbot. Each feature has its own global Admin ON/OFF switch (plus a Master kill-switch), whole-app & per-person token usage tracking in **Admin Console → AI & Usage**, strict anti-coding/anti-abuse guardrails (`convex/aiGuard.ts`), hard monthly caps, and private-only filtering (never sends shared spaces, photos, or emails).
 - **Add a line & Connect:** Append dated reflections without overwriting the original thought, or link two thoughts directly from Home.
 - **Today’s tasks & Latest 3 thoughts:** Calm, one-screen layout — never a noisy wall of saved reels.
 - **Dress up the bear:** 6 fur colors and 6 accessories (beret, glasses, scarf, sprout, headphones) reflected everywhere the bear appears.
@@ -116,8 +116,9 @@ convex/
   workspace.ts       # Auth-scoped workspace queries/mutations, migration, file management, safe link title action
   sharing.ts         # Per-space invite links (no expiry / 7d / 30d), member management, and revocation
   sharingRules.ts    # Pure access-control & conflict-detection helpers
-  aiRecap.ts         # Optional Gemini Weekly AI Recap action, user & admin switches, monthly caps
+  aiRecap.ts         # Optional Gemini AI (Recap, Find AI, Ask Bear), per-feature switches, usage analytics, caps
   aiRecapHelpers.ts  # Pure private-thought filtering, prompt fencing, and output validation
+  aiGuard.ts         # Anti-coding, anti-jailbreak, and output-sanitizing guardrails
   plansHelper.ts     # Plan tiers, 16 MB default Free limits, test-account hard caps
   admin.ts           # Admin console queries/mutations & Free-plan 16 MB upgrade helper
   crons.ts           # 30-min cleanup for expired sessions, rate limits, and orphaned blobs

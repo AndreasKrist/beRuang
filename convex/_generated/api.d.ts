@@ -9,6 +9,7 @@
  */
 
 import type * as admin from "../admin.js";
+import type * as aiGuard from "../aiGuard.js";
 import type * as aiRecap from "../aiRecap.js";
 import type * as aiRecapHelpers from "../aiRecapHelpers.js";
 import type * as auth from "../auth.js";
@@ -28,6 +29,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
+  aiGuard: typeof aiGuard;
   aiRecap: typeof aiRecap;
   aiRecapHelpers: typeof aiRecapHelpers;
   auth: typeof auth;

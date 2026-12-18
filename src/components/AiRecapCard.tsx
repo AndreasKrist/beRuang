@@ -13,6 +13,7 @@ const mRespondToSuggestion = makeFunctionReference<'mutation'>('aiRecap:respondT
 
 interface AiRecapStateData {
   globalEnabled: boolean;
+  features?: { recap: boolean; find: boolean; chat: boolean };
   userEnabled: boolean;
   latestRecap: {
     id: string;
@@ -51,8 +52,8 @@ export const AiRecapCard: React.FC<AiRecapCardProps> = ({
   const respondMut = useMutation(mRespondToSuggestion);
   const [busy, setBusy] = useState(false);
 
-  // Stay completely invisible when AI is turned off (either globally by owner or per-user in Settings).
-  if (!data || !data.globalEnabled || !data.userEnabled) return null;
+  // Stay completely invisible when AI or Weekly Recap is turned off.
+  if (!data || !data.globalEnabled || !(data.features?.recap ?? true) || !data.userEnabled) return null;
 
   const recap = data.latestRecap;
   const pendingSuggestions = (recap?.suggestions ?? []).filter((s) => s.status === 'pending');

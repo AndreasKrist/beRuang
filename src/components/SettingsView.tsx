@@ -51,7 +51,7 @@ const qListUserFiles = makeFunctionReference<'query'>('workspace:listUserFiles')
 const mDeleteUserFile = makeFunctionReference<'mutation'>('workspace:deleteUserFile');
 const qGetAiRecapState = makeFunctionReference<'query'>('aiRecap:getAiRecapState');
 const mSetUserAiRecapEnabled = makeFunctionReference<'mutation'>('aiRecap:setUserAiRecapEnabled');
-const mSetGlobalAiRecapEnabled = makeFunctionReference<'mutation'>('aiRecap:setGlobalAiRecapEnabled');
+const mSetFeatureAiEnabled = makeFunctionReference<'mutation'>('aiRecap:setFeatureAiEnabled');
 
 const AiRecapSettingsPanel: React.FC<{
   sessionToken: string;
@@ -60,13 +60,18 @@ const AiRecapSettingsPanel: React.FC<{
 }> = ({ sessionToken, isAdmin, onToast }) => {
   const [lang] = useLanguage();
   const data = useQuery(qGetAiRecapState, sessionToken ? { sessionToken } : 'skip') as
-    | { globalEnabled: boolean; userEnabled: boolean }
+    | {
+        globalEnabled: boolean;
+        features?: { recap: boolean; find: boolean; chat: boolean };
+        userEnabled: boolean;
+      }
     | undefined;
   const setUserMut = useMutation(mSetUserAiRecapEnabled);
-  const setGlobalMut = useMutation(mSetGlobalAiRecapEnabled);
+  const setFeatureMut = useMutation(mSetFeatureAiEnabled);
   const [busy, setBusy] = useState(false);
 
   if (!data) return null;
+  const features = data.features ?? { recap: true, find: true, chat: true };
 
   const toggleUser = async () => {
     setBusy(true);
@@ -75,8 +80,8 @@ const AiRecapSettingsPanel: React.FC<{
       await setUserMut({ sessionToken, enabled: next });
       onToast(
         next
-          ? lang === 'id' ? 'Ringkasan AI mingguan aktif' : 'Weekly AI recap turned on'
-          : lang === 'id' ? 'Ringkasan AI mingguan dimatikan' : 'Weekly AI recap turned off'
+          ? lang === 'id' ? 'Fitur AI beruang aktif' : 'Bear AI features turned on'
+          : lang === 'id' ? 'Fitur AI beruang dimatikan' : 'Bear AI features turned off'
       );
     } catch (err) {
       onToast(friendlyError(err));
@@ -85,16 +90,15 @@ const AiRecapSettingsPanel: React.FC<{
     }
   };
 
-  const toggleGlobal = async () => {
+  const toggleFeature = async (
+    feature: 'master' | 'recap' | 'find' | 'chat',
+    next: boolean,
+    label: string
+  ) => {
     setBusy(true);
     try {
-      const next = !data.globalEnabled;
-      await setGlobalMut({ sessionToken, enabled: next });
-      onToast(
-        next
-          ? 'Global AI feature turned ON for all accounts'
-          : 'Global AI feature turned OFF for all accounts'
-      );
+      await setFeatureMut({ sessionToken, feature, enabled: next });
+      onToast(`${label}: ${next ? 'ON' : 'OFF'}`);
     } catch (err) {
       onToast(friendlyError(err));
     } finally {
@@ -106,22 +110,26 @@ const AiRecapSettingsPanel: React.FC<{
     <div className="settings-card">
       <h3 className="settings-card__title">
         <Sparkles size={16} />
-        <span>{lang === 'id' ? 'Ringkasan AI mingguan' : 'Weekly AI recap'}</span>
+        <span>{lang === 'id' ? 'AI Beruang (Opsional)' : 'Bear AI (Optional)'}</span>
       </h3>
 
       <div className="settings-toggle-row">
         <div className="settings-toggle-copy">
-          <strong>{lang === 'id' ? 'Aktifkan ringkasan AI di Beranda' : 'Turn on AI recap on Home'}</strong>
+          <strong>
+            {lang === 'id'
+              ? 'Aktifkan fitur AI (Ringkasan, Cari, & Tanya Beruang)'
+              : 'Turn on AI features (Recap, Find, & Ask Bear)'}
+          </strong>
           <span>
             {lang === 'id'
-              ? 'Hanya teks pikiranmu sendiri yang dikirim ke Google Gemini (tanpa foto, email, atau catatan teman dari ruang bersama). AI tidak pernah menyambungkan catatan otomatis.'
-              : 'Sends only the text of your own thoughts to Google Gemini (no photos, no email, no friends’ thoughts from shared spaces). The AI never creates links by itself.'}
+              ? 'Hanya teks pikiranmu sendiri yang dikirim ke Google Gemini (tanpa foto, email, atau catatan teman dari ruang bersama). AI dijaga khusus untuk berpikir & menulis paragraf — bukan untuk ngoding.'
+              : 'Sends only the text of your own thoughts to Google Gemini (no photos, no email, no friends’ thoughts from shared spaces). Guarded for thinking & paragraphs — no code generation.'}
           </span>
           {!data.globalEnabled && (
             <em className="settings-ai-off-note">
               {lang === 'id'
                 ? 'Saat ini fitur AI sedang dimatikan secara global oleh pemilik studio.'
-                : 'AI recap is currently turned off globally by the studio owner.'}
+                : 'AI features are currently turned off globally by the studio owner.'}
             </em>
           )}
         </div>
@@ -138,21 +146,55 @@ const AiRecapSettingsPanel: React.FC<{
       </div>
 
       {isAdmin && (
-        <div className="settings-toggle-row settings-toggle-row--admin">
-          <div className="settings-toggle-copy">
-            <strong>Master AI switch (Admin — all users)</strong>
-            <span>Turn AI completely off or on across the entire app anytime.</span>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={data.globalEnabled}
-            disabled={busy}
-            className={`ai-switch-btn ${data.globalEnabled ? 'is-on' : ''}`}
-            onClick={() => void toggleGlobal()}
-          >
-            <span>{data.globalEnabled ? 'ON' : 'OFF'}</span>
-          </button>
+        <div className="settings-admin-ai-group">
+          {(
+            [
+              {
+                key: 'master' as const,
+                title: 'Master AI switch (Admin — all users)',
+                desc: 'Turn ALL AI features off or on across the entire app instantly.',
+                on: data.globalEnabled,
+              },
+              {
+                key: 'recap' as const,
+                title: 'Admin: Weekly AI Recap (Home)',
+                desc: 'Show or hide the weekly recap card for all users.',
+                on: features.recap,
+              },
+              {
+                key: 'find' as const,
+                title: 'Admin: AI in Find or Add (Ctrl+K)',
+                desc: 'Show or hide Ask Bear inside Quick Find.',
+                on: features.find,
+              },
+              {
+                key: 'chat' as const,
+                title: 'Admin: Ask the Bear chatbot',
+                desc: 'Show or hide the Ask the Bear chat button.',
+                on: features.chat,
+              },
+            ] as const
+          ).map((item) => (
+            <div key={item.key} className="settings-toggle-row settings-toggle-row--admin">
+              <div className="settings-toggle-copy">
+                <strong>{item.title}</strong>
+                <span>{item.desc}</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={item.on}
+                disabled={busy}
+                className={`ai-switch-btn ${item.on ? 'is-on' : ''}`}
+                onClick={() => void toggleFeature(item.key, !item.on, item.title)}
+              >
+                <span>{item.on ? 'ON' : 'OFF'}</span>
+              </button>
+            </div>
+          ))}
+          <p className="muted-hint" style={{ margin: '6px 0 0' }}>
+            See whole-app &amp; per-person token usage in <strong>Admin Console → AI &amp; Usage</strong>.
+          </p>
         </div>
       )}
     </div>

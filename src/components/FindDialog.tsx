@@ -4,6 +4,7 @@ import type { EntityKind, WorkspaceState } from '../types/workspace';
 import { readUrl } from '../utils/safeUrl';
 import { searchWorkspace } from '../utils/workspaceText';
 import type { Found } from '../utils/workspaceText';
+import { FindAiSection } from './FindAiSection';
 
 export type SaveKind = 'thought' | 'todo' | 'card' | 'link';
 
@@ -25,12 +26,13 @@ const SAVES: { kind: SaveKind; label: string; Icon: typeof FileText }[] = [
 interface FindDialogProps {
   state: WorkspaceState;
   spaceName: string;
+  sessionToken?: string | null;
   onOpen: (item: Found) => void;
   onSave: (kind: SaveKind, text: string) => void;
   onClose: () => void;
 }
 
-export function FindDialog({ state, spaceName, onOpen, onSave, onClose }: FindDialogProps) {
+export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onClose }: FindDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [text, setText] = useState('');
@@ -125,6 +127,14 @@ export function FindDialog({ state, spaceName, onOpen, onSave, onClose }: FindDi
             );
           })}
         </div>
+
+        {sessionToken && query.length >= 2 && (
+          <FindAiSection
+            sessionToken={sessionToken}
+            query={query}
+            onSaveThought={(answerText) => onSave('thought', answerText)}
+          />
+        )}
 
         {saves.length > 0 && (
           <div className="find-save" role="group" aria-label={`Save in ${spaceName}`}>

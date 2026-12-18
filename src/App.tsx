@@ -36,6 +36,7 @@ import { HomeView } from './components/HomeView';
 import { FirstOpenFlow } from './components/FirstOpenFlow';
 import { SettingsView } from './components/SettingsView';
 import { InviteJoinBanner, ShareSpaceDialog } from './components/ShareSpaceDialog';
+import { BearChatLauncher } from './components/BearChatLauncher';
 import { ShareCaptureScreen } from './components/ShareCaptureScreen';
 import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
@@ -812,6 +813,7 @@ export const App: React.FC = () => {
         <FindDialog
           state={state}
           spaceName={activeSpace.name}
+          sessionToken={syncMode === 'convex' ? auth.sessionToken : null}
           onOpen={(item) => openItem(item.kind, item.id, item.spaceId)}
           onSave={handleQuickSave}
           onClose={() => setFindOpen(false)}
@@ -1377,6 +1379,16 @@ export const App: React.FC = () => {
           )}
         </main>
       </div>
+      )}
+
+      {syncMode === 'convex' && auth.sessionToken && activeSpace && !adminOpen && !settingsOpen && (
+        <BearChatLauncher
+          sessionToken={auth.sessionToken}
+          onSaveThought={(text) => {
+            addThought(activeSpace.id, { body: text });
+          }}
+          onToast={showToast}
+        />
       )}
 
       {toast && (

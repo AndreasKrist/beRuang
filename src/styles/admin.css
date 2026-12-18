@@ -1237,3 +1237,72 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+
+/* ── AI Usage & Per-Feature Controls (Admin Console) ──────────────────── */
+.admin-ai-switches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.admin-ai-switch-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--color-line-strong);
+  background: var(--color-paper);
+}
+
+.admin-ai-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.admin-ai-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--color-line-strong);
+  background: var(--color-surface);
+}
+
+.admin-ai-metric span {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-ink-muted);
+}
+
+.admin-ai-metric strong {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-ai-metric small {
+  font-size: var(--text-xs);
+  color: var(--color-ink-muted);
+}
+
+.admin-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--color-line-strong);
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: var(--color-paper);
+  color: var(--color-ink-muted);
+}
+
+.admin-pill.is-on {
+  background: var(--color-mint-soft);
+  color: var(--color-mint-ink);
+}

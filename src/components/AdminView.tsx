@@ -44,6 +44,8 @@ import {
 } from '../utils/planLimits';
 
 const qAdminOverview = makeFunctionReference<'query'>('admin:getOverview');
+const qAdminAiUsage = makeFunctionReference<'query'>('aiRecap:getAdminAiUsage');
+const mSetFeatureAiEnabled = makeFunctionReference<'mutation'>('aiRecap:setFeatureAiEnabled');
 const mSeedStarterPlans = makeFunctionReference<'mutation'>('admin:seedStarterPlans');
 const mUpdateUserAccess = makeFunctionReference<'mutation'>('admin:updateUserAccess');
 const mUpsertPlan = makeFunctionReference<'mutation'>('admin:upsertPlan');
@@ -216,7 +218,49 @@ export const AdminView: React.FC<AdminViewProps> = ({
     qAdminOverview,
     sessionToken ? { sessionToken } : 'skip'
   ) as AdminOverviewData | undefined;
+  const aiUsage = useQuery(
+    qAdminAiUsage,
+    sessionToken ? { sessionToken } : 'skip'
+  ) as
+    | {
+        monthKey: string;
+        features: { master: boolean; recap: boolean; find: boolean; chat: boolean };
+        caps: {
+          recapUserMonth: number;
+          recapGlobalMonth: number;
+          interactiveUserMonth: number;
+          interactiveGlobalMonth: number;
+        };
+        totals: {
+          monthCalls: number;
+          monthTokens: number;
+          monthPromptTokens: number;
+          monthOutputTokens: number;
+          monthBlocked: number;
+          allTimeCalls: number;
+          allTimeTokens: number;
+          allTimeBlocked: number;
+          monthByFeature: { recap: number; find: number; bear_chat: number };
+          allTimeByFeature: { recap: number; find: number; bear_chat: number };
+        };
+        perUser: Array<{
+          userId: string;
+          name: string;
+          email: string;
+          role: string;
+          aiEnabled: boolean;
+          monthCalls: number;
+          monthTokens: number;
+          allTimeCalls: number;
+          allTimeTokens: number;
+          blockedCount: number;
+          byFeature: { recap: number; find: number; bear_chat: number };
+          lastUsedAt: number | null;
+        }>;
+      }
+    | undefined;
 
+  const setFeatureAiMut = useMutation(mSetFeatureAiEnabled);
   const seedStarterPlansMut = useMutation(mSeedStarterPlans);
   const updateUserAccessMut = useMutation(mUpdateUserAccess);
   const upsertPlanMut = useMutation(mUpsertPlan);
@@ -225,7 +269,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const reorderPlanMut = useMutation(mReorderPlan);
   const deletePlanMut = useMutation(mDeletePlan);
 
-  const [tab, setTab] = useState<'users' | 'plans'>('users');
+  const [tab, setTab] = useState<'users' | 'plans' | 'ai'>('users');
+  const [busyAiFeature, setBusyAiFeature] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'user'>('all');
   const [planFilter, setPlanFilter] = useState<string>('all');
@@ -562,6 +607,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <Layers size={15} />
             <span>Plans &amp; limits</span>
             {overview && <span className="admin-tab__count">{overview.summary.totalPlans}</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'ai'}
+            className={`admin-tab ${tab === 'ai' ? 'is-active' : ''}`}
+            onClick={() => setTab('ai')}
+          >
+            <Sparkles size={15} />
+            <span>AI &amp; Usage</span>
+            {aiUsage && <span className="admin-tab__count">{aiUsage.totals.monthCalls}</span>}
           </button>
         </div>
       </header>
@@ -1100,6 +1156,170 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     );
                   })}
                 </div>
+              )}
+            </section>
+          )}
+
+          {/* AI Usage & Per-Feature Controls Tab */}
+          {tab === 'ai' && (
+            <section className="admin-panel" aria-label="AI usage and controls">
+              <div className="admin-panel__head">
+                <div>
+                  <h2>AI Controls &amp; Usage ({aiUsage?.monthKey ?? 'This month'})</h2>
+                  <p className="admin-panel__sub">
+                    Turn individual AI features ON or OFF globally, and track whole-app and per-person token usage.
+                  </p>
+                </div>
+              </div>
+
+              {!aiUsage ? (
+                <p className="muted-hint">Loading AI usage…</p>
+              ) : (
+                <>
+                  {/* Per-feature admin toggles */}
+                  <div className="admin-ai-switches">
+                    {(
+                      [
+                        {
+                          key: 'master' as const,
+                          title: 'Master AI switch (All features)',
+                          desc: 'Kill-switch for every AI feature across the entire app.',
+                          on: aiUsage.features.master,
+                        },
+                        {
+                          key: 'recap' as const,
+                          title: 'Weekly AI Recap (Home)',
+                          desc: `Monthly cap: ${aiUsage.caps.recapUserMonth}/user, ${aiUsage.caps.recapGlobalMonth} total.`,
+                          on: aiUsage.features.recap,
+                        },
+                        {
+                          key: 'find' as const,
+                          title: 'AI in Find or Add (Ctrl+K)',
+                          desc: 'Search thoughts & draft short paragraphs from Quick Find.',
+                          on: aiUsage.features.find,
+                        },
+                        {
+                          key: 'chat' as const,
+                          title: 'Ask the Bear chatbot',
+                          desc: `Guarded thinking chat (no code generation). Cap: ${aiUsage.caps.interactiveUserMonth}/user/mo.`,
+                          on: aiUsage.features.chat,
+                        },
+                      ] as const
+                    ).map((item) => (
+                      <div key={item.key} className="settings-toggle-row admin-ai-switch-card">
+                        <div className="settings-toggle-copy">
+                          <strong>{item.title}</strong>
+                          <span>{item.desc}</span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={item.on}
+                          disabled={busyAiFeature === item.key}
+                          className={`ai-switch-btn ${item.on ? 'is-on' : ''}`}
+                          onClick={async () => {
+                            setBusyAiFeature(item.key);
+                            try {
+                              await setFeatureAiMut({
+                                sessionToken,
+                                feature: item.key,
+                                enabled: !item.on,
+                              });
+                              onToast(`${item.title}: ${!item.on ? 'ON' : 'OFF'}`);
+                            } catch (err) {
+                              onToast(friendlyError(err));
+                            } finally {
+                              setBusyAiFeature(null);
+                            }
+                          }}
+                        >
+                          <span>{item.on ? 'ON' : 'OFF'}</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Whole-app usage totals */}
+                  <div className="admin-ai-totals">
+                    <div className="admin-ai-metric">
+                      <span>This month calls</span>
+                      <strong>{aiUsage.totals.monthCalls.toLocaleString()}</strong>
+                      <small>
+                        Recap {aiUsage.totals.monthByFeature.recap} · Find {aiUsage.totals.monthByFeature.find} · Bear{' '}
+                        {aiUsage.totals.monthByFeature.bear_chat}
+                      </small>
+                    </div>
+                    <div className="admin-ai-metric">
+                      <span>This month tokens</span>
+                      <strong>{aiUsage.totals.monthTokens.toLocaleString()}</strong>
+                      <small>
+                        In {aiUsage.totals.monthPromptTokens.toLocaleString()} · Out{' '}
+                        {aiUsage.totals.monthOutputTokens.toLocaleString()}
+                      </small>
+                    </div>
+                    <div className="admin-ai-metric">
+                      <span>All-time usage</span>
+                      <strong>{aiUsage.totals.allTimeTokens.toLocaleString()} tokens</strong>
+                      <small>{aiUsage.totals.allTimeCalls.toLocaleString()} total calls</small>
+                    </div>
+                    <div className="admin-ai-metric">
+                      <span>Guardrail blocks</span>
+                      <strong>{aiUsage.totals.monthBlocked} this month</strong>
+                      <small>{aiUsage.totals.allTimeBlocked} all-time (0 tokens spent)</small>
+                    </div>
+                  </div>
+
+                  {/* Per-person breakdown table */}
+                  <div className="admin-table-wrap">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th>Person</th>
+                          <th>AI opt-in</th>
+                          <th>This month</th>
+                          <th>Features (Recap / Find / Bear)</th>
+                          <th>Blocked</th>
+                          <th>All-time tokens</th>
+                          <th>Last used</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {aiUsage.perUser.map((u) => (
+                          <tr key={u.userId}>
+                            <td>
+                              <strong>{u.name}</strong>
+                              <div className="muted-hint">{u.email}</div>
+                            </td>
+                            <td>
+                              <span className={`admin-pill ${u.aiEnabled ? 'is-on' : ''}`}>
+                                {u.aiEnabled ? 'ON' : 'OFF'}
+                              </span>
+                            </td>
+                            <td>
+                              <strong>{u.monthCalls} calls</strong>
+                              <div className="muted-hint">{u.monthTokens.toLocaleString()} tokens</div>
+                            </td>
+                            <td>
+                              {u.byFeature.recap} / {u.byFeature.find} / {u.byFeature.bear_chat}
+                            </td>
+                            <td>{u.blockedCount > 0 ? `${u.blockedCount} blocked` : '—'}</td>
+                            <td>{u.allTimeTokens.toLocaleString()}</td>
+                            <td>
+                              {u.lastUsedAt
+                                ? new Date(u.lastUsedAt).toLocaleDateString(undefined, {
+                                    month: 'short',
+                                    day: 'numeric',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })
+                                : 'Never'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </section>
           )}
