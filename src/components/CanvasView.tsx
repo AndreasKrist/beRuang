@@ -304,11 +304,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     [spaceItems, updateCanvasItem]
   );
 
-  const getViewportCenter = useCallback((width: number, height: number) => {
+  const getViewportCenter = useCallback((width: number, height: number, extraBoxes: Array<{ x: number; y: number; width: number; height: number }> = []) => {
     const rect = stageRef.current?.getBoundingClientRect();
     const cx = (rect?.width ?? 840) / 2;
     const cy = (rect?.height ?? 600) / 2;
-    const { x, y } = spotNear(spaceItems, {
+    // Use real rendered card heights so tall cards (e.g. Tasks/Photos) are never covered.
+    const existingBoxes = spaceItems.map((item) => {
+      const domH = document.getElementById('item-' + item.id)?.offsetHeight;
+      return { x: item.x, y: item.y, width: item.width, height: Math.max(item.height, domH ?? item.height) };
+    });
+    const { x, y } = spotNear([...existingBoxes, ...extraBoxes], {
       x: (cx - panRef.current.x) / zoomRef.current - width / 2,
       y: (cy - panRef.current.y) / zoomRef.current - height / 2,
       width, height,
@@ -594,8 +599,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   }, [spaceItems]);
 
   const { busy, addPhotos, addLink } = useAddThings(spaceId, (width, height, placed) => {
-    const last = placed[placed.length - 1];
-    return last ? { x: last.x + last.width + 28, y: last.y } : getViewportCenter(width, height);
+    return getViewportCenter(width, height, placed);
   }, onToast);
 
   const handlePhotos = async (files: Iterable<File>) => {
@@ -732,16 +736,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     updateCanvasItem({ ...item, swatches: next });
   };
 
-  // Cards move from anywhere on them. With a mouse that includes text that
-  // isn't being edited; a plain click still starts typing.
+  // Cards move from anywhere on them except interactive inputs/buttons so typing always works.
   const startMove = (e: React.PointerEvent<HTMLElement>, item: CanvasItem) => {
     const target = e.target as HTMLElement;
-    if (target.closest('button, a, select, label')) return;
-    const field = target.closest<HTMLElement>('input, textarea');
-    if (field && (e.pointerType !== 'mouse' || field === document.activeElement)) return;
-    if (!field) e.currentTarget.setPointerCapture(e.pointerId);
+    if (target.closest('button, a, select, label, input, textarea')) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
-      mode: 'move', pointerId: e.pointerId, item, startX: e.clientX, startY: e.clientY, field,
+      mode: 'move', pointerId: e.pointerId, item, startX: e.clientX, startY: e.clientY, field: null,
     };
   };
 
@@ -829,7 +830,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   transform: `translate3d(${item.x}px, ${item.y}px, 0)`,
                   width: `${item.width}px`,
                   minHeight: `${item.height}px`,
-                  zIndex: isDraggingThis || (isSelected && !isDrawingMode) ? 950 : item.zIndex,
+                  zIndex: isDraggingThis || (isSelected && !isDrawingMode) ? 780 : Math.min(760, item.zIndex),
                 }}
                 onPointerDown={(e) => {
                   if (e.button !== 0 || isDrawingMode || pointersRef.current.size >= 2) return;
@@ -859,6 +860,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     <GripVertical size={18} />
                   </span>
                   <input
+                    type="text"
+                    autoComplete="off"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
                     className="canvas-card__title"
                     maxLength={200}
                     value={linkedNote ? linkedNote.title || preview?.text.slice(0, 80) || 'Untitled note' : item.title}
@@ -924,6 +929,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         <div className="canvas-image-block__empty">This photo is no longer available</div>
                       )}
                       <input
+                        type="text"
+                        autoComplete="off"
                         className="canvas-caption-input"
                         value={captionOf(item)}
                         aria-label="Note about this photo"
@@ -962,6 +969,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         ))}
                       </div>
                       <input
+                        type="text"
+                        autoComplete="off"
                         className="canvas-caption-input"
                         value={item.content}
                         aria-label="Note about these colors"
@@ -1024,8 +1033,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         addTodo(spaceId, field.value.trim(), 'medium');
                         field.value = '';
                       }}>
-                        <input className="canvas-caption-input" placeholder="Add a task, then Enter"
-                          aria-label="Add a task" maxLength={240} enterKeyHint="done" />
+                        <input
+                          type="text"
+                          autoComplete="off"
+                          data-1p-ignore="true"
+                          data-lpignore="true"
+                          className="canvas-caption-input"
+                          placeholder="Add a task, then Enter"
+                          aria-label="Add a task"
+                          maxLength={240}
+                          enterKeyHint="done"
+                        />
                       </form>
                       <button type="button" className="inline-action-btn" onClick={onTasks}>
                         <CheckSquare size={14} />

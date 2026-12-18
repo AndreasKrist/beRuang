@@ -259,10 +259,21 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('popstate', onBack);
   }, []);
 
+  const dismissToast = () => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  };
+
   const showToast: ShowToast = (message, action, label = 'Undo') => {
     setToast({ message, action, label });
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), action ? 6000 : Math.max(3200, message.length * 70));
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, action ? 6000 : Math.max(3200, message.length * 70));
   };
 
   // Track browser online/offline state
@@ -453,7 +464,10 @@ export const App: React.FC = () => {
 
   const chooseView = (id: ViewMode) => {
     setGuideOpen(false);
-    if (id !== viewMode) setCanvasTarget(null);
+    if (id !== viewMode) {
+      setCanvasTarget(null);
+      dismissToast();
+    }
     setViewMode(id);
   };
 
@@ -656,7 +670,7 @@ export const App: React.FC = () => {
                 state.notes.filter((n) => n.spaceId === space.id).length +
                 state.canvasItems.filter((c) => c.spaceId === space.id).length +
                 state.commonplace.filter((cp) => cp.spaceId === space.id).length +
-                state.todos.filter((t) => t.spaceId === space.id).length;
+                state.todos.filter((t) => t.spaceId === space.id && !t.done).length;
 
               if (editingSpaceId === space.id) {
                 return (
@@ -687,6 +701,7 @@ export const App: React.FC = () => {
                       if (!isCurrent) {
                         setCanvasTarget(null);
                         setSelectedNoteId(null);
+                        dismissToast();
                       }
                       setAdminOpen(false);
                       setActiveSpaceId(space.id);

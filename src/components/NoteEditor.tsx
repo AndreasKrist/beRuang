@@ -228,6 +228,12 @@ export function NoteEditor({
           value={row.text}
           onChange={(e) => edit(index, e.currentTarget)}
           onKeyDown={(e) => onRowKey(index, e)}
+          onBlur={(e) => {
+            if (row.kind !== 'check' || row.text.trim() || rows.length <= 1) return;
+            const nextEl = e.relatedTarget as HTMLElement | null;
+            if (nextEl && nextEl.closest('[data-row="' + index + '"]')) return;
+            remove(index);
+          }}
         />
         {row.kind !== 'text' && (
           <button type="button" className="row-remove" aria-label={'Remove ' + name}

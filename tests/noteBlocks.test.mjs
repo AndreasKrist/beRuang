@@ -20,7 +20,7 @@ test('blank, uppercase, Markdown and indented checkboxes work alongside prose', 
   const body = 'Before\n\n - [X] read\n  [x]foo\n[]\n> Quote\nAfter\n';
   const rows = parseNote(body);
   assert.equal(noteBody(rows), body);
-  assert.deepEqual(notePreview(body), { text: 'Before · read · foo · Quote · After', done: 2, total: 3 });
+  assert.deepEqual(notePreview(body), { text: 'Before · read · foo · Quote · After', done: 2, total: 2 });
   assert.equal(noteBody(rows.map(row => row.done ? toggleCheck(row) : row)),
     'Before\n\n - [ ] read\n  [ ]foo\n[]\n> Quote\nAfter\n');
 });

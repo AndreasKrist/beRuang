@@ -902,7 +902,7 @@
 }
 
 .canvas-wires--labels {
-  z-index: 900;
+  z-index: 1050;
 }
 
 .canvas-wire-path {

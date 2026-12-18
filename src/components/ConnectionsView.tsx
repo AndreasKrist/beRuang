@@ -29,11 +29,17 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   const [fromKey, setFromKey] = useState('');
   const [toKey, setToKey] = useState('');
   const [label, setLabel] = useState('');
+  const [showDoneTasks, setShowDoneTasks] = useState(false);
+
+  const doneTaskCount = useMemo(
+    () => state.todos.filter((t) => t.spaceId === spaceId && t.done).length,
+    [state.todos, spaceId]
+  );
 
   const nodes = useMemo<GraphNode[]>(() => {
     const notes = state.notes.filter((n) => n.spaceId === spaceId);
     const cards = state.canvasItems.filter((c) => c.spaceId === spaceId);
-    const todos = state.todos.filter((t) => t.spaceId === spaceId);
+    const todos = state.todos.filter((t) => t.spaceId === spaceId && (showDoneTasks || !t.done));
     const cp = state.commonplace.filter((c) => c.spaceId === spaceId);
 
     const list: Omit<GraphNode, 'x' | 'y'>[] = [
@@ -65,7 +71,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         y: Math.round(centerY + Math.sin(angle) * ry),
       };
     });
-  }, [state.notes, state.canvasItems, state.todos, state.commonplace, spaceId, compact]);
+  }, [state.notes, state.canvasItems, state.todos, state.commonplace, spaceId, compact, showDoneTasks]);
 
   const columns = compact || nodes.length > 10;
   const graphHeight = columns ? Math.ceil(nodes.length / 2) * 64 : 470;
@@ -154,7 +160,21 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         <header className="connections-header">
           <div>
             <h2>Map</h2>
-            <p className="muted-hint">See how things in this space belong together. Tap anything to open it.</p>
+            <p className="muted-hint">
+              See how things in this space belong together. Tap anything to open it.
+              {doneTaskCount > 0 && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => setShowDoneTasks((v) => !v)}
+                  >
+                    {showDoneTasks ? 'Hide done tasks' : `Show done tasks (${doneTaskCount})`}
+                  </button>
+                </>
+              )}
+            </p>
           </div>
           <form className="connection-creator" onSubmit={handleConnect}>
             <select

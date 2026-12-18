@@ -69,7 +69,7 @@ export function editBlock(rows: NoteBlock[], index: number, text: string) {
 
 export function notePreview(body: string) {
   const rows = parseNote(body);
-  const items = rows.filter((row) => row.kind === 'check');
+  const items = rows.filter((row) => row.kind === 'check' && row.text.trim().length > 0);
   const done = items.filter((row) => row.done).length;
   const text = rows.map((row) => row.text.trim()).filter(Boolean).join(' · ');
   return { text, done, total: items.length };

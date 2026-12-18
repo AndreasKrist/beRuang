@@ -10,7 +10,7 @@ export const quoteLabel = (entry: CommonplaceEntry) =>
   entry.sourceTitle || shorten(entry.content, 60) || 'Quote';
 
 export const cardLabel = (card: CanvasItem) =>
-  card.title || shorten(card.content, 60) || 'Untitled card';
+  card.title || shorten(captionOf(card), 60) || (card.kind === 'image' ? 'Photo' : 'Untitled card');
 
 // Earlier versions wrote file details into the caption. Never show those.
 const AUTO_CAPTION = /^(Compressed WebP \(\d+ KB\)|External image link \(0 KB stored\)|Saved image URL)$/;
