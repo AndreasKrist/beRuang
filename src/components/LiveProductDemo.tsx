@@ -3,9 +3,8 @@ import { ArrowRight, Check, ChevronDown, MousePointerClick, RotateCcw } from 'lu
 import { useWorkspace } from '../store/WorkspaceContext';
 import { CanvasView } from './CanvasView';
 import { MoodboardView } from './MoodboardView';
-import { NotesView } from './NotesView';
+import { ThoughtsView } from './ThoughtsView';
 import { TodosView } from './TodosView';
-import { CommonplaceView } from './CommonplaceView';
 import { ConnectionsView } from './ConnectionsView';
 import { SpaceMotifIcon } from './SpaceMotifIcon';
 import { ViewIcon } from './ViewIcon';
@@ -111,28 +110,29 @@ export const LiveProductDemo: React.FC<{
   };
 
   const openItem = (kind: EntityKind, id: string, spaceId?: string) => {
-    const lists = {
-      note: state.notes,
+    const lists: Record<EntityKind, Array<{ id: string; spaceId: string }>> = {
+      thought: state.thoughts ?? [],
+      note: state.thoughts ?? state.notes,
       todo: state.todos,
-      commonplace: state.commonplace,
+      commonplace: state.thoughts ?? state.commonplace,
       canvas_item: state.canvasItems,
     };
     const home = spaceId ?? lists[kind].find((i) => i.id === id)?.spaceId;
     if (home) setActiveSpaceId(home);
     setCanvasTarget(kind === 'canvas_item' ? id : null);
-    if (kind === 'note') {
+    if (kind === 'thought' || kind === 'note' || kind === 'commonplace') {
       setSelectedNoteId(id);
-      setViewMode('notes');
+      setViewMode('thoughts');
     } else if (kind === 'canvas_item') {
       setViewMode('canvas');
       setCanvasInteractive(true);
     } else {
       setSpotlight({ id, at: Date.now() });
-      setViewMode(kind === 'todo' ? 'todos' : 'commonplace');
+      setViewMode('todos');
     }
   };
 
-  const handleOpenNote = (noteId: string) => openItem('note', noteId);
+  const handleOpenNote = (noteId: string) => openItem('thought', noteId);
   const handleShowCard = (cardId: string) => openItem('canvas_item', cardId, activeSpace?.id);
   const changeSpace = (id: string) => {
     setActiveSpaceId(id);
@@ -243,11 +243,11 @@ export const LiveProductDemo: React.FC<{
                 onToast={showToast}
               />
             )}
-            {viewMode === 'notes' && (
-              <NotesView
+            {(viewMode === 'thoughts' || viewMode === 'notes' || viewMode === 'commonplace') && (
+              <ThoughtsView
                 spaceId={activeSpace.id}
-                selectedNoteId={selectedNoteId}
-                onSelectNote={setSelectedNoteId}
+                selectedThoughtId={selectedNoteId}
+                onSelectThought={setSelectedNoteId}
                 onOpenItem={openItem}
                 onToast={showToast}
               />
@@ -257,15 +257,6 @@ export const LiveProductDemo: React.FC<{
                 spaceId={activeSpace.id}
                 spotlight={spotlight}
                 onOpenNote={handleOpenNote}
-                onToast={showToast}
-              />
-            )}
-            {viewMode === 'commonplace' && (
-              <CommonplaceView
-                spaceId={activeSpace.id}
-                spotlight={spotlight}
-                onOpenNote={handleOpenNote}
-                onJumpToCanvas={handleShowCard}
                 onToast={showToast}
               />
             )}

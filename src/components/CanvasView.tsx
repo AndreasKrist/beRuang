@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { notePreview } from '../utils/noteBlocks';
+import { thoughtHeadline } from '../utils/thoughtsMigration';
 import { useWorkspace } from '../store/WorkspaceContext';
 import { clampZoom, compactStroke, dragBox, pinchView, spotNear, worldCoordinate } from '../utils/canvasGeometry';
 import { groupTodos } from '../utils/dueDates';
@@ -100,7 +101,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     deleteConnection,
     addTodo,
     updateTodo,
-    addNote,
+    addThought,
+    updateThought,
   } = useWorkspace();
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -221,9 +223,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     [state.drawings, spaceId]
   );
 
-  const spaceNotes = useMemo(
-    () => state.notes.filter((n) => n.spaceId === spaceId),
-    [state.notes, spaceId]
+  const spaceThoughts = useMemo(
+    () => (state.thoughts ?? []).filter((t) => t.spaceId === spaceId),
+    [state.thoughts, spaceId]
   );
 
   const spaceTodos = useMemo(
@@ -674,12 +676,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     setSelectedId(item.id);
   };
 
-  const handleAddNoteCard = (noteId?: string) => {
+  const handleAddNoteCard = (thoughtId?: string) => {
     setMode('select');
-    const pos = getViewportCenter(300, 188);
-    let note = state.notes.find((n) => n.id === noteId);
-    if (!note) {
-      note = addNote(spaceId, 'New note');
+    const pos = getViewportCenter(300, 196);
+    let thought = (state.thoughts ?? []).find((t) => t.id === thoughtId);
+    if (!thought) {
+      thought = addThought(spaceId, { title: '', body: '' });
     }
     const item = addCanvasItem({
       spaceId,
@@ -687,11 +689,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       x: pos.x,
       y: pos.y,
       width: 300,
-      height: 188,
+      height: 196,
       tone: 'cobalt',
-      title: note.title,
+      title: thought.title || thoughtHeadline(thought),
       content: '',
-      refNoteId: note.id,
+      refNoteId: thought.id,
     });
     setSelectedId(item.id);
     setDock(null);
@@ -812,10 +814,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             const isSelected = selectedId === item.id;
             const isDraggingThis = dragOverride?.id === item.id;
             const isConnectingSource = connectingFromId === item.id;
-            const linkedNote = item.refNoteId
-              ? state.notes.find((n) => n.id === item.refNoteId)
+            const linkedThought = item.refNoteId
+              ? (state.thoughts ?? []).find((t) => t.id === item.refNoteId)
               : undefined;
-            const preview = linkedNote && notePreview(linkedNote.body);
+            const preview = linkedThought && notePreview(linkedThought.body || '');
 
             return (
               <article
@@ -866,12 +868,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     data-lpignore="true"
                     className="canvas-card__title"
                     maxLength={200}
-                    value={linkedNote ? linkedNote.title || preview?.text.slice(0, 80) || 'Untitled note' : item.title}
-                    readOnly={!!linkedNote}
-                    placeholder="Title"
-                    title={linkedNote ? 'Open the note to change its title' : item.title}
+                    value={linkedThought ? linkedThought.title ?? '' : item.title}
+                    placeholder={linkedThought ? thoughtHeadline(linkedThought) : 'Title'}
+                    title={linkedThought ? thoughtHeadline(linkedThought) : item.title}
                     aria-label="Card title"
-                    onChange={(e) => updateCanvasItem({ ...item, title: e.target.value })}
+                    onChange={(e) => {
+                      if (linkedThought) {
+                        updateThought({ ...linkedThought, title: e.target.value });
+                      } else {
+                        updateCanvasItem({ ...item, title: e.target.value });
+                      }
+                    }}
                   />
                   <div className="canvas-card__actions">
                     <button
@@ -982,23 +989,33 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
                   {item.kind === 'note_ref' && (
                     <div className="canvas-noteref-block">
-                      <p className="canvas-noteref-excerpt">
-                        {preview?.text
-                          ? preview.text.length > 118 ? preview.text.slice(0, 118) + '…' : preview.text
-                          : linkedNote ? 'Open the note to start writing.' : 'The linked note is no longer available.'}
-                      </p>
-                      {preview && preview.total > 0 && (
-                        <span className="note-progress">{preview.done} of {preview.total} checked</span>
-                      )}
-                      {linkedNote && (
-                        <button
-                          type="button"
-                          className="inline-action-btn"
-                          onClick={() => onOpenNote(linkedNote.id)}
-                        >
-                          <FileText size={14} />
-                          <span>Open note</span>
-                        </button>
+                      {linkedThought ? (
+                        <>
+                          <textarea
+                            className="canvas-sticky-input canvas-thought-input"
+                            aria-label="Thought text"
+                            maxLength={50000}
+                            placeholder="Write your thought…"
+                            value={linkedThought.body}
+                            onChange={(e) => updateThought({ ...linkedThought, body: e.target.value, needsThought: false })}
+                          />
+                          {linkedThought.passage && (
+                            <p className="canvas-thought-passage">“{linkedThought.passage.slice(0, 90)}”</p>
+                          )}
+                          {preview && preview.total > 0 && (
+                            <span className="note-progress">{preview.done} of {preview.total} checked</span>
+                          )}
+                          <button
+                            type="button"
+                            className="inline-action-btn"
+                            onClick={() => onOpenNote(linkedThought.id)}
+                          >
+                            <FileText size={14} />
+                            <span>Open thought</span>
+                          </button>
+                        </>
+                      ) : (
+                        <p className="canvas-noteref-excerpt">The linked thought is no longer available.</p>
                       )}
                     </div>
                   )}
@@ -1430,9 +1447,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         )}
 
         {dock === 'note' && (
-          <div id="canvas-options" className="dock-popover" role="dialog" aria-label="Show a note here">
+          <div id="canvas-options" className="dock-popover" role="dialog" aria-label="Show a thought here">
             <div className="dock-popover__head">
-              <h4>Show a note here</h4>
+              <h4>Show a thought here</h4>
               <button
                 type="button"
                 className="icon-btn"
@@ -1443,15 +1460,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               </button>
             </div>
             <div className="dock-note-list">
-              {spaceNotes.map((n) => (
+              {spaceThoughts.map((th) => (
                 <button
-                  key={n.id}
+                  key={th.id}
                   type="button"
                   className="dock-note-item"
-                  onClick={() => handleAddNoteCard(n.id)}
+                  onClick={() => handleAddNoteCard(th.id)}
                 >
                   <FileText size={14} />
-                  <span>{n.title || 'Untitled note'}</span>
+                  <span>{thoughtHeadline(th)}</span>
                 </button>
               ))}
               <button
@@ -1460,7 +1477,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 onClick={() => handleAddNoteCard()}
               >
                 <Plus size={14} />
-                <span>New note</span>
+                <span>New thought</span>
               </button>
             </div>
           </div>
@@ -1496,7 +1513,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             onClick={() => setDock(dock === 'note' ? null : 'note')}
           >
             <FileText size={16} />
-            <span>Note</span>
+            <span>Thought</span>
           </button>
           <button type="button" className="dock-btn" onClick={handleAddTodoCard}>
             <CheckSquare size={16} />

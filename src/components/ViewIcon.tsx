@@ -18,6 +18,12 @@ const marks: Record<ViewMode, React.ReactNode> = {
       <path d="m3 17 4-3 3 2 5-6 6.5 6" />
     </>
   ),
+  thoughts: (
+    <>
+      <path d="M4 5a2.5 2.5 0 0 1 2.5-2.5h11A2.5 2.5 0 0 1 20 5v10l-6.5 6.5h-7A2.5 2.5 0 0 1 4 19z" />
+      <path d="M20 15h-4.5a2 2 0 0 0-2 2v4.5M8 8h8m-8 4h5" />
+    </>
+  ),
   notes: (
     <>
       <path d="M4 5a2.5 2.5 0 0 1 2.5-2.5h11A2.5 2.5 0 0 1 20 5v10l-6.5 6.5h-7A2.5 2.5 0 0 1 4 19z" />

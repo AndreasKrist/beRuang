@@ -1,4 +1,4 @@
-import { mutation, query, type MutationCtx } from './_generated/server';
+import { action, mutation, query, type MutationCtx } from './_generated/server';
 import { ConvexError, v } from 'convex/values';
 import { requireSessionUser, type SessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
@@ -82,10 +82,28 @@ const vCommonplaceKind = v.union(
 );
 const vEntityKind = v.union(
   v.literal('canvas_item'),
+  v.literal('thought'),
   v.literal('note'),
   v.literal('todo'),
   v.literal('commonplace')
 );
+
+const vThoughtAttachment = v.object({
+  id: v.string(),
+  storageId: v.optional(v.id('_storage')),
+  imageUrl: v.optional(v.string()),
+  originalSizeBytes: v.optional(v.number()),
+  fileName: v.optional(v.string()),
+  width: v.optional(v.number()),
+  height: v.optional(v.number()),
+  caption: v.optional(v.string()),
+});
+
+const vThoughtFollowUp = v.object({
+  id: v.string(),
+  text: v.string(),
+  createdAt: v.number(),
+});
 
 function assertId(val: string, field: string) {
   if (!val || val.length > 64) throw new ConvexError(`Invalid ${field}.`);
@@ -141,8 +159,9 @@ export const getWorkspace = query({
 
     const { userId } = user;
 
-    const [spaces, notes, todos, canvasItems, drawings, commonplace, connections] = await Promise.all([
+    const [spaces, thoughts, notes, todos, canvasItems, drawings, commonplace, connections] = await Promise.all([
       ctx.db.query('spaces').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+      ctx.db.query('thoughts').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
       ctx.db.query('notes').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
       ctx.db.query('todos').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
       ctx.db.query('canvasItems').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
@@ -228,6 +247,61 @@ export const getWorkspace = query({
       return out;
     };
 
+    const resolvedThoughts = [];
+    for (const th of thoughts) {
+      try {
+        if (!th || typeof th.clientId !== 'string' || typeof th.spaceId !== 'string') {
+          skippedCount++;
+          continue;
+        }
+        const attachments = th.attachments
+          ? await Promise.all(
+              th.attachments.map(async (att) => {
+                let imageUrl = att.imageUrl;
+                if (att.storageId) {
+                  try {
+                    const url = await ctx.storage.getUrl(att.storageId);
+                    if (url) imageUrl = url;
+                  } catch {
+                    // Keep thought readable even if one image blob lookup fails.
+                  }
+                }
+                return {
+                  id: att.id,
+                  storageId: att.storageId,
+                  imageUrl,
+                  width: att.width,
+                  height: att.height,
+                  caption: att.caption,
+                };
+              })
+            )
+          : undefined;
+        resolvedThoughts.push({
+          id: th.clientId,
+          spaceId: th.spaceId,
+          title: typeof th.title === 'string' ? th.title : '',
+          body: typeof th.body === 'string' ? th.body : '',
+          passage: th.passage,
+          sourceTitle: th.sourceTitle,
+          sourceAuthor: th.sourceAuthor,
+          sourceUrl: th.sourceUrl,
+          sourceMeta: th.sourceMeta,
+          attachments,
+          tags: Array.isArray(th.tags) ? th.tags : [],
+          pinned: Boolean(th.pinned),
+          followUps: Array.isArray(th.followUps) ? th.followUps : undefined,
+          needsThought: th.needsThought,
+          lastSurfacedAt: th.lastSurfacedAt,
+          legacyKind: th.legacyKind,
+          createdAt: th.createdAt || 0,
+          updatedAt: th.updatedAt || 0,
+        });
+      } catch {
+        skippedCount++;
+      }
+    }
+
     return {
       skippedCount,
       spaces: safeMap(spaces, (s) => ({
@@ -237,6 +311,7 @@ export const getWorkspace = query({
         motif: s.motif || 'arch',
         createdAt: s.createdAt || 0,
       })).sort((a, b) => a.createdAt - b.createdAt),
+      thoughts: resolvedThoughts.sort((a, b) => b.updatedAt - a.updatedAt),
       notes: safeMap(notes, (n) => ({
         id: n.clientId,
         spaceId: n.spaceId,
@@ -413,7 +488,8 @@ export const deleteSpace = mutation({
     if (!space) return;
     await ctx.db.delete(space._id);
 
-    const [notes, todos, items, drawings, cpItems, conns] = await Promise.all([
+    const [thoughtsList, notes, todos, items, drawings, cpItems, conns] = await Promise.all([
+      ctx.db.query('thoughts').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', userId).eq('spaceId', id)).collect(),
       ctx.db.query('notes').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', userId).eq('spaceId', id)).collect(),
       ctx.db.query('todos').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', userId).eq('spaceId', id)).collect(),
       ctx.db.query('canvasItems').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', userId).eq('spaceId', id)).collect(),
@@ -421,6 +497,22 @@ export const deleteSpace = mutation({
       ctx.db.query('commonplace').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', userId).eq('spaceId', id)).collect(),
       ctx.db.query('connections').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', userId).eq('spaceId', id)).collect(),
     ]);
+
+    for (const th of thoughtsList) {
+      for (const att of th.attachments ?? []) {
+        if (att.storageId) {
+          const fileRec = await ctx.db
+            .query('userFiles')
+            .withIndex('by_storageId', (q) => q.eq('storageId', att.storageId!))
+            .first();
+          if (fileRec && fileRec.ownerId === userId) {
+            try { await ctx.storage.delete(att.storageId); } catch { /* ignore */ }
+            await ctx.db.delete(fileRec._id);
+          }
+        }
+      }
+      await ctx.db.delete(th._id);
+    }
 
     for (const n of notes) await ctx.db.delete(n._id);
     for (const t of todos) await ctx.db.delete(t._id);
@@ -1201,5 +1293,428 @@ export const deleteUserFile = mutation({
       // Storage blob may already be missing; still remove tracking record.
     }
     await ctx.db.delete(fileRec._id);
+  },
+});
+
+/** Create or update a Thought (unified Note + Quote + Source + Attachments + Follow-ups). */
+export const upsertThought = mutation({
+  args: {
+    sessionToken: v.string(),
+    id: v.string(),
+    spaceId: v.string(),
+    title: v.optional(v.string()),
+    body: v.string(),
+    passage: v.optional(v.string()),
+    sourceTitle: v.optional(v.string()),
+    sourceAuthor: v.optional(v.string()),
+    sourceUrl: v.optional(v.string()),
+    sourceMeta: v.optional(v.string()),
+    attachments: v.optional(v.array(vThoughtAttachment)),
+    tags: v.array(v.string()),
+    pinned: v.boolean(),
+    followUps: v.optional(v.array(vThoughtFollowUp)),
+    needsThought: v.optional(v.boolean()),
+    lastSurfacedAt: v.optional(v.number()),
+    legacyKind: v.optional(v.union(v.literal('note'), v.literal('commonplace'))),
+    createdAt: v.optional(v.number()),
+    updatedAt: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireSessionUser(ctx, args.sessionToken);
+    const { userId } = user;
+    await enforceWorkspaceWriteLimit(ctx, user);
+    assertId(args.id, 'thought id');
+    assertId(args.spaceId, 'space id');
+
+    const [ownedSpace, plan] = await Promise.all([
+      ctx.db
+        .query('spaces')
+        .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
+        .first(),
+      resolveEffectivePlanForUser(ctx, userPlanInput(user)),
+    ]);
+    if (!ownedSpace) throw new ConvexError('Space not found.');
+
+    // Validate ownership & register any uploaded attachment storageIds
+    const cleanAttachments: Array<{
+      id: string;
+      storageId?: typeof args.attachments extends Array<infer T> ? T extends { storageId?: infer S } ? S : never : never;
+      imageUrl?: string;
+      width?: number;
+      height?: number;
+      caption?: string;
+    }> = [];
+
+    if (args.attachments && args.attachments.length > 0) {
+      for (const att of args.attachments.slice(0, 12)) {
+        let validStorageId = att.storageId;
+        if (validStorageId) {
+          const existingFile = await ctx.db
+            .query('userFiles')
+            .withIndex('by_storageId', (q) => q.eq('storageId', validStorageId!))
+            .first();
+          if (existingFile) {
+            if (existingFile.ownerId !== userId) {
+              throw new ConvexError('That photo belongs to another account.');
+            }
+          } else {
+            const meta = await ctx.db.system.get(validStorageId);
+            if (!meta) throw new ConvexError('Uploaded image not found.');
+            const mime = meta.contentType ?? '';
+            const maxSingleBytes = plan.limits.maxFileSizeKb * 1024;
+            if (!ALLOWED_IMAGE_MIME.has(mime) || meta.size > maxSingleBytes) {
+              await ctx.storage.delete(validStorageId);
+              throw new ConvexError(
+                `Only WebP, PNG, JPG, or GIF images up to ${plan.limits.maxFileSizeKb} KB are allowed on your ${plan.name} plan.`
+              );
+            }
+            const userFiles = await ctx.db
+              .query('userFiles')
+              .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+              .collect();
+            const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+            const maxStorageBytes =
+              plan.limits.maxStorageMb !== null ? plan.limits.maxStorageMb * 1024 * 1024 : null;
+            if (
+              (plan.limits.maxFiles !== null && userFiles.length >= plan.limits.maxFiles) ||
+              (maxStorageBytes !== null && totalBytes + meta.size > maxStorageBytes)
+            ) {
+              await ctx.storage.delete(validStorageId);
+              throw new ConvexError(storageLimitError(plan));
+            }
+            await ctx.db.insert('userFiles', {
+              ownerId: userId,
+              storageId: validStorageId,
+              sizeBytes: meta.size,
+              originalSizeBytes:
+                att.originalSizeBytes && Number.isFinite(att.originalSizeBytes) && att.originalSizeBytes > 0
+                  ? Math.round(att.originalSizeBytes)
+                  : undefined,
+              fileName: att.fileName ? clampStr(att.fileName, 140) : undefined,
+              contentType: mime,
+              createdAt: Date.now(),
+            });
+          }
+        }
+        cleanAttachments.push({
+          id: clampStr(att.id, 64),
+          storageId: validStorageId,
+          imageUrl: validStorageId ? undefined : sanitizeImageUrl(att.imageUrl),
+          width: att.width && Number.isFinite(att.width) ? Math.round(att.width) : undefined,
+          height: att.height && Number.isFinite(att.height) ? Math.round(att.height) : undefined,
+          caption: att.caption ? clampStr(att.caption, 240) : undefined,
+        });
+      }
+    }
+
+    const cleanFollowUps = args.followUps
+      ? args.followUps.slice(0, 100).map((f) => ({
+          id: clampStr(f.id, 64),
+          text: clampStr(f.text, 4000),
+          createdAt: Number.isFinite(f.createdAt) ? f.createdAt : Date.now(),
+        }))
+      : undefined;
+
+    const existing = await ctx.db
+      .query('thoughts')
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.id))
+      .first();
+
+    const now = Date.now();
+    const payload = {
+      spaceId: args.spaceId,
+      title: args.title ? clampStr(args.title, 200) : '',
+      body: clampStr(args.body, 50_000),
+      passage: args.passage ? clampStr(args.passage, 10_000) : undefined,
+      sourceTitle: args.sourceTitle ? clampStr(args.sourceTitle, 200) : undefined,
+      sourceAuthor: args.sourceAuthor ? clampStr(args.sourceAuthor, 120) : undefined,
+      sourceUrl: sanitizeHttpUrl(args.sourceUrl),
+      sourceMeta: args.sourceMeta ? clampStr(args.sourceMeta, 120) : undefined,
+      attachments: cleanAttachments.length > 0 ? cleanAttachments : undefined,
+      tags: sanitizeTags(args.tags),
+      pinned: args.pinned,
+      followUps: cleanFollowUps && cleanFollowUps.length > 0 ? cleanFollowUps : undefined,
+      needsThought: args.needsThought ?? undefined,
+      lastSurfacedAt: args.lastSurfacedAt ?? undefined,
+      legacyKind: args.legacyKind ?? existing?.legacyKind,
+      updatedAt: now,
+    };
+
+    if (existing) {
+      await ctx.db.patch(existing._id, payload);
+    } else {
+      const current = await ctx.db
+        .query('thoughts')
+        .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+        .collect();
+      const maxThoughts =
+        plan.limits.maxNotes !== null && plan.limits.maxCommonplace !== null
+          ? plan.limits.maxNotes + plan.limits.maxCommonplace
+          : null;
+      if (maxThoughts !== null && current.length >= maxThoughts) {
+        throw new ConvexError(
+          `You’ve reached your ${plan.name} plan limit of ${maxThoughts} thoughts. Delete some to make room.`
+        );
+      }
+      await ctx.db.insert('thoughts', {
+        ownerId: userId,
+        clientId: args.id,
+        ...payload,
+        createdAt: args.createdAt && Number.isFinite(args.createdAt) ? args.createdAt : now,
+      });
+    }
+  },
+});
+
+export const deleteThought = mutation({
+  args: { sessionToken: v.string(), id: v.string() },
+  handler: async (ctx, { sessionToken, id }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+    await enforceWorkspaceWriteLimit(ctx, user);
+
+    const existing = await ctx.db
+      .query('thoughts')
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id))
+      .first();
+
+    if (existing) {
+      for (const att of existing.attachments ?? []) {
+        if (att.storageId) {
+          const fileRec = await ctx.db
+            .query('userFiles')
+            .withIndex('by_storageId', (q) => q.eq('storageId', att.storageId!))
+            .first();
+          if (fileRec && fileRec.ownerId === userId) {
+            try { await ctx.storage.delete(att.storageId); } catch { /* ignore */ }
+            await ctx.db.delete(fileRec._id);
+          }
+        }
+      }
+      await ctx.db.delete(existing._id);
+    }
+
+    const [fromConns, toConns] = await Promise.all([
+      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', userId).eq('fromId', id)).collect(),
+      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', userId).eq('toId', id)).collect(),
+    ]);
+    for (const c of [...fromConns, ...toConns]) await ctx.db.delete(c._id);
+  },
+});
+
+/**
+ * Idempotent, additive migration from legacy `notes` and `commonplace` tables into `thoughts`.
+ * Keeps old `notes` and `commonplace` rows untouched as a safety backup.
+ */
+export const migrateLegacyToThoughts = mutation({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+
+    const [notes, commonplace, existingThoughts, existingConns] = await Promise.all([
+      ctx.db.query('notes').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+      ctx.db.query('commonplace').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+      ctx.db.query('thoughts').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+      ctx.db.query('connections').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+    ]);
+
+    const seen = new Set(existingThoughts.map((t) => t.clientId));
+    let notesIn = 0;
+    let quotesIn = 0;
+
+    for (const n of notes) {
+      if (seen.has(n.clientId)) continue;
+      seen.add(n.clientId);
+      notesIn++;
+      await ctx.db.insert('thoughts', {
+        ownerId: userId,
+        clientId: n.clientId,
+        spaceId: n.spaceId,
+        title: n.title || '',
+        body: n.body || '',
+        tags: n.tags ?? [],
+        pinned: Boolean(n.pinned),
+        legacyKind: 'note',
+        createdAt: n.updatedAt || Date.now(),
+        updatedAt: n.updatedAt || Date.now(),
+      });
+    }
+
+    for (const cp of commonplace) {
+      if (seen.has(cp.clientId)) continue;
+      seen.add(cp.clientId);
+      quotesIn++;
+      const isPersonalThought = cp.kind === 'thought';
+      const body = isPersonalThought
+        ? [cp.content, cp.reflection].filter(Boolean).join('\n\n')
+        : cp.reflection || '';
+      const passage = isPersonalThought ? undefined : cp.content || undefined;
+
+      await ctx.db.insert('thoughts', {
+        ownerId: userId,
+        clientId: cp.clientId,
+        spaceId: cp.spaceId,
+        title: '',
+        body,
+        passage,
+        sourceTitle: cp.sourceTitle || undefined,
+        sourceAuthor: cp.sourceAuthor || undefined,
+        sourceUrl: cp.sourceUrl || undefined,
+        sourceMeta: cp.sourceMeta || undefined,
+        tags: cp.tags ?? [],
+        pinned: false,
+        legacyKind: 'commonplace',
+        createdAt: cp.createdAt || Date.now(),
+        updatedAt: cp.createdAt || Date.now(),
+      });
+
+      if (cp.linkedNoteId) {
+        const linked = existingConns.some(
+          (c) =>
+            (c.fromId === cp.clientId && c.toId === cp.linkedNoteId) ||
+            (c.fromId === cp.linkedNoteId && c.toId === cp.clientId)
+        );
+        if (!linked) {
+          await ctx.db.insert('connections', {
+            ownerId: userId,
+            clientId: `conn-mig-${cp.clientId}`,
+            spaceId: cp.spaceId,
+            fromId: cp.clientId,
+            fromType: 'thought',
+            toId: cp.linkedNoteId,
+            toType: 'thought',
+            label: 'linked',
+            createdAt: cp.createdAt || Date.now(),
+          });
+        }
+      }
+    }
+
+    return {
+      notesIn,
+      quotesIn,
+      thoughtsOut: existingThoughts.length + notesIn + quotesIn,
+    };
+  },
+});
+
+/** Creates one clean empty space for brand-new accounts (Phase 6: no dummy demo content). */
+export const ensureFirstEmptySpace = mutation({
+  args: { sessionToken: v.string(), name: v.optional(v.string()) },
+  handler: async (ctx, { sessionToken, name }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+    const existing = await ctx.db
+      .query('spaces')
+      .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+      .first();
+    if (existing) return { created: false, spaceId: existing.clientId };
+
+    const clientId = `space-${Date.now().toString(36)}`;
+    await ctx.db.insert('spaces', {
+      ownerId: userId,
+      clientId,
+      name: clampStr(name?.trim() || 'My space', 80),
+      accent: 'cobalt',
+      motif: 'arch',
+      createdAt: Date.now(),
+    });
+    return { created: true, spaceId: clientId };
+  },
+});
+
+function isPrivateOrBlockedHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) {
+    return true;
+  }
+  // Block IPv4 private/loopback/link-local/metadata ranges and raw IPv6 literals
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) {
+    const parts = h.split('.').map(Number);
+    if (parts.some((n) => n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true; // cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+  }
+  if (h.includes(':')) return true; // block raw IPv6 addresses
+  return false;
+}
+
+/**
+ * Safely fetches the <title> of a public web page for shared links (Phase 4).
+ * Blocks private/loopback/metadata addresses, enforces strict timeout & byte limit,
+ * and never blocks saving if it fails.
+ */
+export const fetchLinkTitle = action({
+  args: { url: v.string() },
+  handler: async (_ctx, { url }): Promise<{ title: string | null }> => {
+    let parsed: URL;
+    try {
+      parsed = new URL(url.trim());
+    } catch {
+      return { title: null };
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return { title: null };
+    if (isPrivateOrBlockedHost(parsed.hostname)) return { title: null };
+
+    // Skip social platforms that block server-side scraping; client classifies them by URL.
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (/(instagram\.com|x\.com|twitter\.com|tiktok\.com|threads\.net)$/.test(host)) {
+      return { title: null };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const res = await fetch(parsed.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          Accept: 'text/html,application/xhtml+xml',
+          'User-Agent': 'beRuang-LinkPreview/1.0',
+        },
+      });
+      if (!res.ok) return { title: null };
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('text/html') && !ct.includes('xhtml')) return { title: null };
+
+      const reader = res.body?.getReader();
+      if (!reader) return { title: null };
+      const decoder = new TextDecoder();
+      let html = '';
+      while (html.length < 32_768) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        html += decoder.decode(value, { stream: true });
+        if (/<\/title>/i.test(html) || /<\/head>/i.test(html)) break;
+      }
+      try { await reader.cancel(); } catch { /* ignore */ }
+
+      const og = /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']{1,240})["']/i.exec(html)
+        ?? /<meta[^>]+content=["']([^"']{1,240})["'][^>]+property=["']og:title["']/i.exec(html);
+      const titleTag = /<title[^>]*>([^<]{1,240})<\/title>/i.exec(html);
+      const raw = (og?.[1] ?? titleTag?.[1] ?? '').trim();
+      if (!raw) return { title: null };
+      const decoded = raw
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 160);
+      return { title: decoded || null };
+    } catch {
+      return { title: null };
+    } finally {
+      clearTimeout(timer);
+    }
   },
 });

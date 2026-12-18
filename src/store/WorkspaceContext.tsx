@@ -7,6 +7,7 @@ import { makeFunctionReference } from 'convex/server';
 import { createStarterWorkspace } from '../data/starterWorkspace';
 import { compressImageToWebP } from '../utils/imageCompress';
 import { friendlyError } from '../utils/friendlyError';
+import { mergeLegacyToThoughts } from '../utils/thoughtsMigration';
 import { parseBackup } from '../utils/workspaceText';
 import type { UserPlanSummary, UserRole, UserUsageSummary } from '../utils/planLimits';
 import type {
@@ -19,6 +20,8 @@ import type {
   Note,
   Space,
   SpaceMotif,
+  Thought,
+  ThoughtAttachment,
   TodoItem,
   TodoPriority,
   WorkspaceState,
@@ -104,12 +107,18 @@ const mRegisterWithEmail = makeFunctionReference<'mutation'>('auth:registerWithE
 const mLoginWithEmail = makeFunctionReference<'mutation'>('auth:loginWithEmail');
 const aLoginWithGoogle = makeFunctionReference<'action'>('auth:loginWithGoogle');
 const mLogout = makeFunctionReference<'mutation'>('auth:logout');
+const mCompleteOnboarding = makeFunctionReference<'mutation'>('auth:completeOnboarding');
+const mUpdateProfile = makeFunctionReference<'mutation'>('auth:updateProfile');
 
 // Workspace function references
 const qGetWorkspace = makeFunctionReference<'query'>('workspace:getWorkspace');
-const mSeedIfEmpty = makeFunctionReference<'mutation'>('workspace:seedIfEmpty');
+const mEnsureFirstEmptySpace = makeFunctionReference<'mutation'>('workspace:ensureFirstEmptySpace');
 const mUpsertSpace = makeFunctionReference<'mutation'>('workspace:upsertSpace');
 const mDeleteSpace = makeFunctionReference<'mutation'>('workspace:deleteSpace');
+const mUpsertThought = makeFunctionReference<'mutation'>('workspace:upsertThought');
+const mDeleteThought = makeFunctionReference<'mutation'>('workspace:deleteThought');
+const mMigrateLegacyToThoughts = makeFunctionReference<'mutation'>('workspace:migrateLegacyToThoughts');
+const aFetchLinkTitle = makeFunctionReference<'action'>('workspace:fetchLinkTitle');
 const mUpsertNote = makeFunctionReference<'mutation'>('workspace:upsertNote');
 const mDeleteNote = makeFunctionReference<'mutation'>('workspace:deleteNote');
 const mUpsertTodo = makeFunctionReference<'mutation'>('workspace:upsertTodo');
@@ -126,14 +135,14 @@ const mDeleteConnection = makeFunctionReference<'mutation'>('workspace:deleteCon
 const mGenerateUploadUrl = makeFunctionReference<'mutation'>('workspace:generateUploadUrl');
 
 function putPending<K extends keyof WorkspaceState>(
-  sessionToken: string, collection: K, item: WorkspaceState[K][number]
+  sessionToken: string, collection: K, item: NonNullable<WorkspaceState[K]>[number]
 ) {
   return (store: OptimisticLocalStore) => {
     const args = { sessionToken };
     const state = store.getQuery(qGetWorkspace, args) as WorkspaceState | null | undefined;
     if (!state) return;
-    const items = state[collection];
-    const newestFirst = collection === 'todos' || collection === 'notes' || collection === 'commonplace';
+    const items = (state[collection] ?? []) as NonNullable<WorkspaceState[K]>;
+    const newestFirst = collection === 'thoughts' || collection === 'todos' || collection === 'notes' || collection === 'commonplace';
     const known = items.some((row) => row.id === item.id);
     store.setQuery(qGetWorkspace, args, {
       ...state,
@@ -151,6 +160,7 @@ export interface AuthUser {
   role: UserRole;
   isPrimaryOwner?: boolean;
   isTestAccount?: boolean;
+  onboardingDone?: boolean;
   plan?: UserPlanSummary;
   usage?: UserUsageSummary;
 }
@@ -164,6 +174,8 @@ export interface AuthState {
   loginWithEmail: (email: string, password: string) => Promise<void>;
   loginWithGoogle: (idToken: string) => Promise<void>;
   logout: () => Promise<void>;
+  completeOnboarding: () => Promise<void>;
+  updateProfile: (name: string) => Promise<void>;
 }
 
 /** Puts the deleted item back. */
@@ -178,10 +190,20 @@ export interface WorkspaceActions {
   unsavedCount: number;
   retryUnsaved: () => void;
   skippedCount: number;
+  migrationNotice: { notesIn: number; quotesIn: number; thoughtsOut: number } | null;
+  clearMigrationNotice: () => void;
   auth: AuthState;
   addSpace: (name: string, accent: AccentColor, motif: SpaceMotif) => Space;
   updateSpace: (space: Space) => void;
   deleteSpace: (id: string) => Undo;
+  addThought: (
+    spaceId: string,
+    initial?: Partial<Omit<Thought, 'id' | 'spaceId' | 'createdAt' | 'updatedAt'>>
+  ) => Thought;
+  updateThought: (thought: Thought) => void;
+  deleteThought: (id: string) => Undo;
+  addThoughtFollowUp: (thoughtId: string, text: string) => void;
+  fetchLinkTitle: (url: string) => Promise<string | null>;
   addNote: (spaceId: string, title?: string, body?: string) => Note;
   updateNote: (note: Note) => void;
   deleteNote: (id: string) => Undo;
@@ -259,6 +281,7 @@ function useUndoableDeletes(base: WorkspaceBase): WorkspaceActions {
     const now = () => latest.current;
     return {
       deleteSpace: (id: string) => deletes.schedule('spaces', [id], () => now().deleteSpace(id)),
+      deleteThought: (id: string) => deletes.schedule('thoughts', [id], () => now().deleteThought(id)),
       deleteNote: (id: string) => deletes.schedule('notes', [id], () => now().deleteNote(id)),
       deleteTodo: (id: string) => deletes.schedule('todos', [id], () => now().deleteTodo(id)),
       deleteCanvasItem: (id: string) =>
@@ -310,9 +333,15 @@ export const LocalWorkspaceProvider: React.FC<{
   persist?: boolean;
   initialState?: () => WorkspaceState;
 }> = ({ children, persist = true, initialState }) => {
-  const [state, setState] = useState<WorkspaceState>(() =>
-    initialState ? initialState() : createStarterWorkspace()
-  );
+  const [state, setState] = useState<WorkspaceState>(() => {
+    const raw = initialState ? initialState() : createStarterWorkspace();
+    const merged = mergeLegacyToThoughts(raw.notes, raw.commonplace, raw.thoughts ?? [], raw.connections);
+    return {
+      ...raw,
+      thoughts: merged.thoughts,
+      connections: [...raw.connections, ...merged.newConnections],
+    };
+  });
   const [isLoading, setIsLoading] = useState(persist);
   const loadedRef = useRef(!persist);
 
@@ -322,10 +351,18 @@ export const LocalWorkspaceProvider: React.FC<{
     readLocalState().then((saved) => {
       if (!active) return;
       if (saved && Array.isArray(saved.spaces) && saved.spaces.length > 0) {
+        const merged = mergeLegacyToThoughts(
+          saved.notes ?? [],
+          saved.commonplace ?? [],
+          saved.thoughts ?? [],
+          saved.connections ?? []
+        );
         setState({
           ...saved,
+          thoughts: merged.thoughts,
           drawings: saved.drawings ?? [],
           commonplace: saved.commonplace ?? [],
+          connections: [...(saved.connections ?? []), ...merged.newConnections],
         });
       }
       loadedRef.current = true;
@@ -351,6 +388,8 @@ export const LocalWorkspaceProvider: React.FC<{
       loginWithEmail: async () => {},
       loginWithGoogle: async () => {},
       logout: async () => {},
+      completeOnboarding: async () => {},
+      updateProfile: async () => {},
     }),
     []
   );
@@ -371,6 +410,7 @@ export const LocalWorkspaceProvider: React.FC<{
   const deleteSpace = useCallback((id: string) => {
     setState((prev) => ({
       spaces: prev.spaces.filter((s) => s.id !== id),
+      thoughts: (prev.thoughts ?? []).filter((t) => t.spaceId !== id),
       notes: prev.notes.filter((n) => n.spaceId !== id),
       todos: prev.todos.filter((t) => t.spaceId !== id),
       canvasItems: prev.canvasItems.filter((c) => c.spaceId !== id),
@@ -379,6 +419,68 @@ export const LocalWorkspaceProvider: React.FC<{
       connections: prev.connections.filter((c) => c.spaceId !== id),
     }));
   }, []);
+
+  const addThought = useCallback(
+    (spaceId: string, initial: Partial<Omit<Thought, 'id' | 'spaceId' | 'createdAt' | 'updatedAt'>> = {}): Thought => {
+      const now = Date.now();
+      const thought: Thought = {
+        id: makeId('th'),
+        spaceId,
+        title: initial.title ?? '',
+        body: initial.body ?? '',
+        passage: initial.passage,
+        sourceTitle: initial.sourceTitle,
+        sourceAuthor: initial.sourceAuthor,
+        sourceUrl: initial.sourceUrl,
+        sourceMeta: initial.sourceMeta,
+        attachments: initial.attachments,
+        tags: initial.tags ?? [],
+        pinned: initial.pinned ?? false,
+        followUps: initial.followUps,
+        needsThought: initial.needsThought,
+        lastSurfacedAt: initial.lastSurfacedAt,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setState((prev) => ({ ...prev, thoughts: [thought, ...(prev.thoughts ?? [])] }));
+      return thought;
+    },
+    []
+  );
+
+  const updateThought = useCallback((thought: Thought) => {
+    const updated = { ...thought, updatedAt: Date.now() };
+    setState((prev) => ({
+      ...prev,
+      thoughts: (prev.thoughts ?? []).map((t) => (t.id === thought.id ? updated : t)),
+      canvasItems: prev.canvasItems.map((ci) =>
+        ci.refNoteId === thought.id ? { ...ci, title: thought.title ?? ci.title } : ci
+      ),
+    }));
+  }, []);
+
+  const deleteThought = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      thoughts: (prev.thoughts ?? []).filter((t) => t.id !== id),
+      connections: prev.connections.filter((c) => c.fromId !== id && c.toId !== id),
+    }));
+  }, []);
+
+  const addThoughtFollowUp = useCallback((thoughtId: string, text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    setState((prev) => ({
+      ...prev,
+      thoughts: (prev.thoughts ?? []).map((t) => {
+        if (t.id !== thoughtId) return t;
+        const followUps = [...(t.followUps ?? []), { id: makeId('fu'), text: clean, createdAt: Date.now() }];
+        return { ...t, followUps, needsThought: false, updatedAt: Date.now() };
+      }),
+    }));
+  }, []);
+
+  const fetchLinkTitle = useCallback(async () => null as string | null, []);
 
   const addNote = useCallback((spaceId: string, title = 'Untitled note', body = ''): Note => {
     const note: Note = {
@@ -606,10 +708,17 @@ export const LocalWorkspaceProvider: React.FC<{
       unsavedCount: 0,
       retryUnsaved: () => {},
       skippedCount: 0,
+      migrationNotice: null,
+      clearMigrationNotice: () => {},
       auth,
       addSpace,
       updateSpace,
       deleteSpace,
+      addThought,
+      updateThought,
+      deleteThought,
+      addThoughtFollowUp,
+      fetchLinkTitle,
       addNote,
       updateNote,
       deleteNote,
@@ -638,6 +747,11 @@ export const LocalWorkspaceProvider: React.FC<{
       addSpace,
       updateSpace,
       deleteSpace,
+      addThought,
+      updateThought,
+      deleteThought,
+      addThoughtFollowUp,
+      fetchLinkTitle,
       addNote,
       updateNote,
       deleteNote,
@@ -689,10 +803,16 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const loginWithEmailMut = useMutation(mLoginWithEmail);
   const loginWithGoogleAct = useAction(aLoginWithGoogle);
   const logoutMut = useMutation(mLogout);
+  const completeOnboardingMut = useMutation(mCompleteOnboarding);
+  const updateProfileMut = useMutation(mUpdateProfile);
 
-  const seedIfEmpty = useMutation(mSeedIfEmpty);
+  const ensureFirstEmptySpaceMut = useMutation(mEnsureFirstEmptySpace);
   const upsertSpaceMut = useMutation(mUpsertSpace);
   const deleteSpaceMut = useMutation(mDeleteSpace);
+  const upsertThoughtMut = useMutation(mUpsertThought);
+  const deleteThoughtMut = useMutation(mDeleteThought);
+  const migrateLegacyToThoughtsMut = useMutation(mMigrateLegacyToThoughts);
+  const fetchLinkTitleAct = useAction(aFetchLinkTitle);
   const upsertNoteMut = useMutation(mUpsertNote);
   const deleteNoteMut = useMutation(mDeleteNote);
   const upsertTodoMut = useMutation(mUpsertTodo);
@@ -709,6 +829,9 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const generateUploadUrlMut = useMutation(mGenerateUploadUrl);
 
   const seededRef = useRef(false);
+  const migratedRef = useRef(false);
+  const [migrationNotice, setMigrationNotice] = useState<{ notesIn: number; quotesIn: number; thoughtsOut: number } | null>(null);
+  const clearMigrationNotice = useCallback(() => setMigrationNotice(null), []);
   const [lastError, setLastError] = useState<string | null>(null);
   const clearError = useCallback(() => setLastError(null), []);
   const edits = useMemo(() => new WorkspaceEdits(), [sessionToken]);
@@ -780,6 +903,16 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     saveToken('');
   }, [edits, logoutMut, sessionToken, saveToken]);
 
+  const completeOnboarding = useCallback(async () => {
+    if (!sessionToken) return;
+    await completeOnboardingMut({ sessionToken });
+  }, [sessionToken, completeOnboardingMut]);
+
+  const updateProfile = useCallback(async (name: string) => {
+    if (!sessionToken) return;
+    await updateProfileMut({ sessionToken, name });
+  }, [sessionToken, updateProfileMut]);
+
   useEffect(() => {
     if (
       isAuthenticated &&
@@ -789,15 +922,35 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       !seededRef.current
     ) {
       seededRef.current = true;
-      runSafe(seedIfEmpty({ sessionToken }));
+      runSafe(ensureFirstEmptySpaceMut({ sessionToken }));
     }
-  }, [isAuthenticated, sessionToken, remote, seedIfEmpty, runSafe]);
+  }, [isAuthenticated, sessionToken, remote, ensureFirstEmptySpaceMut, runSafe]);
+
+  // Automatically migrate any legacy Notes + Quotes into Thoughts once per account (additive, keeps old rows).
+  useEffect(() => {
+    if (!isAuthenticated || !sessionToken || !remote || migratedRef.current) return;
+    const thoughtIds = new Set((remote.thoughts ?? []).map((t) => t.id));
+    const hasUnmigrated =
+      remote.notes.some((n) => !thoughtIds.has(n.id)) ||
+      remote.commonplace.some((c) => !thoughtIds.has(c.id));
+    if (!hasUnmigrated) return;
+    migratedRef.current = true;
+    void migrateLegacyToThoughtsMut({ sessionToken })
+      .then((res) => {
+        const stats = res as { notesIn: number; quotesIn: number; thoughtsOut: number };
+        if (stats && (stats.notesIn > 0 || stats.quotesIn > 0)) {
+          setMigrationNotice(stats);
+        }
+      })
+      .catch(reportError);
+  }, [isAuthenticated, sessionToken, remote, migrateLegacyToThoughtsMut, reportError]);
 
   const state: WorkspaceState = useMemo(
     () =>
       remote
         ? {
             ...remote,
+            thoughts: edits.overlay('thoughts', remote.thoughts ?? []),
             notes: edits.overlay('notes', remote.notes),
             canvasItems: edits.overlay('canvasItems', remote.canvasItems),
             todos: edits.overlay('todos', remote.todos),
@@ -806,6 +959,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
           }
         : {
             spaces: [],
+            thoughts: [],
             notes: [],
             todos: [],
             canvasItems: [],
@@ -870,6 +1024,113 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       if (sessionToken) return runSafe(deleteSpaceMut({ sessionToken, id }));
     },
     [edits, sessionToken, deleteSpaceMut, runSafe]
+  );
+
+  const sanitizeThoughtForServer = (thought: Thought) => ({
+    id: thought.id,
+    spaceId: thought.spaceId,
+    title: thought.title ?? '',
+    body: thought.body,
+    passage: thought.passage,
+    sourceTitle: thought.sourceTitle,
+    sourceAuthor: thought.sourceAuthor,
+    sourceUrl: thought.sourceUrl,
+    sourceMeta: thought.sourceMeta,
+    attachments: thought.attachments
+      ?.filter((a) => !a.uploading)
+      .map(({ uploading: _u, ...rest }: ThoughtAttachment) => rest),
+    tags: thought.tags,
+    pinned: thought.pinned,
+    followUps: thought.followUps,
+    needsThought: thought.needsThought,
+    lastSurfacedAt: thought.lastSurfacedAt,
+    legacyKind: thought.legacyKind,
+    createdAt: thought.createdAt,
+    updatedAt: thought.updatedAt,
+  });
+
+  const addThought = useCallback(
+    (spaceId: string, initial: Partial<Omit<Thought, 'id' | 'spaceId' | 'createdAt' | 'updatedAt'>> = {}): Thought => {
+      const now = Date.now();
+      const thought: Thought = {
+        id: makeId('th'),
+        spaceId,
+        title: initial.title ?? '',
+        body: initial.body ?? '',
+        passage: initial.passage,
+        sourceTitle: initial.sourceTitle,
+        sourceAuthor: initial.sourceAuthor,
+        sourceUrl: initial.sourceUrl,
+        sourceMeta: initial.sourceMeta,
+        attachments: initial.attachments,
+        tags: initial.tags ?? [],
+        pinned: initial.pinned ?? false,
+        followUps: initial.followUps,
+        needsThought: initial.needsThought,
+        lastSurfacedAt: initial.lastSurfacedAt,
+        createdAt: now,
+        updatedAt: now,
+      };
+      if (sessionToken) {
+        const create = upsertThoughtMut.withOptimisticUpdate(putPending(sessionToken, 'thoughts', thought));
+        runSafe(create({ ...sanitizeThoughtForServer(thought), sessionToken }));
+      }
+      return thought;
+    },
+    [sessionToken, upsertThoughtMut, runSafe]
+  );
+
+  const updateThought = useCallback(
+    (thought: Thought) => {
+      const updated = { ...thought, updatedAt: Date.now() };
+      if (sessionToken) {
+        edits.queue('thoughts', updated, () =>
+          upsertThoughtMut({ ...sanitizeThoughtForServer(updated), sessionToken }).catch((err) => {
+            reportError(err);
+            throw err;
+          })
+        );
+      }
+    },
+    [edits, sessionToken, upsertThoughtMut, reportError]
+  );
+
+  const deleteThought = useCallback(
+    (id: string) => {
+      edits.cancel('thoughts', id);
+      if (sessionToken) return runSafe(deleteThoughtMut({ sessionToken, id }));
+    },
+    [edits, sessionToken, deleteThoughtMut, runSafe]
+  );
+
+  const addThoughtFollowUp = useCallback(
+    (thoughtId: string, text: string) => {
+      const clean = text.trim();
+      if (!clean || !sessionToken) return;
+      const existing = (state.thoughts ?? []).find((t) => t.id === thoughtId);
+      if (!existing) return;
+      const updated: Thought = {
+        ...existing,
+        followUps: [...(existing.followUps ?? []), { id: makeId('fu'), text: clean, createdAt: Date.now() }],
+        needsThought: false,
+        updatedAt: Date.now(),
+      };
+      const save = upsertThoughtMut.withOptimisticUpdate(putPending(sessionToken, 'thoughts', updated));
+      runSafe(save({ ...sanitizeThoughtForServer(updated), sessionToken }));
+    },
+    [sessionToken, state.thoughts, upsertThoughtMut, runSafe]
+  );
+
+  const fetchLinkTitle = useCallback(
+    async (url: string): Promise<string | null> => {
+      try {
+        const res = (await fetchLinkTitleAct({ url })) as { title?: string | null };
+        return res?.title ?? null;
+      } catch {
+        return null;
+      }
+    },
+    [fetchLinkTitleAct]
   );
 
   const addNote = useCallback(
@@ -1175,6 +1436,22 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         }
       };
       for (const s of backup.spaces) await save(() => upsertSpaceMut({ sessionToken, ...s }));
+      const restoredThoughts = mergeLegacyToThoughts(
+        backup.notes,
+        backup.commonplace,
+        backup.thoughts ?? [],
+        backup.connections
+      );
+      for (const th of restoredThoughts.thoughts) {
+        const cleanAtts = th.attachments?.map(({ storageId: _s, imageUrl, ...rest }) => ({
+          ...rest,
+          imageUrl: imageUrl?.startsWith('data:') ? undefined : imageUrl,
+        }));
+        await save(() => upsertThoughtMut({
+          sessionToken,
+          ...sanitizeThoughtForServer({ ...th, attachments: cleanAtts }),
+        }));
+      }
       for (const n of backup.notes) await save(() => upsertNoteMut({ sessionToken, ...n }));
       for (const t of backup.todos) await save(() => upsertTodoMut({ sessionToken, ...t }));
       for (const card of backup.canvasItems) {
@@ -1192,12 +1469,15 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       for (const { points, ...d } of backup.drawings) {
         await save(() => addDrawingMut({ sessionToken, ...d, pointsJson: JSON.stringify(points) }));
       }
-      for (const c of backup.connections) await save(() => createConnectionMut({ sessionToken, ...c }));
+      for (const c of [...backup.connections, ...restoredThoughts.newConnections]) {
+        await save(() => createConnectionMut({ sessionToken, ...c }));
+      }
     },
     [
       sessionToken,
       state.canvasItems,
       upsertSpaceMut,
+      upsertThoughtMut,
       upsertNoteMut,
       upsertTodoMut,
       upsertCanvasItemMut,
@@ -1218,8 +1498,10 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       loginWithEmail,
       loginWithGoogle,
       logout,
+      completeOnboarding,
+      updateProfile,
     }),
-    [sessionToken, authStatus, isAuthenticated, registerWithEmail, loginWithEmail, loginWithGoogle, logout]
+    [sessionToken, authStatus, isAuthenticated, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeOnboarding, updateProfile]
   );
 
   const unsavedCount = useMemo(() => {
@@ -1239,10 +1521,17 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       unsavedCount,
       retryUnsaved,
       skippedCount,
+      migrationNotice,
+      clearMigrationNotice,
       auth,
       addSpace,
       updateSpace,
       deleteSpace,
+      addThought,
+      updateThought,
+      deleteThought,
+      addThoughtFollowUp,
+      fetchLinkTitle,
       addNote,
       updateNote,
       deleteNote,
@@ -1273,10 +1562,17 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       unsavedCount,
       retryUnsaved,
       skippedCount,
+      migrationNotice,
+      clearMigrationNotice,
       auth,
       addSpace,
       updateSpace,
       deleteSpace,
+      addThought,
+      updateThought,
+      deleteThought,
+      addThoughtFollowUp,
+      fetchLinkTitle,
       addNote,
       updateNote,
       deleteNote,

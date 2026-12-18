@@ -82,6 +82,7 @@ export class PendingDeletes {
       !gone.has(item.id) && !goneSpaces.has(item.spaceId);
     return {
       spaces: state.spaces.filter((space) => !goneSpaces.has(space.id)),
+      ...(state.thoughts ? { thoughts: state.thoughts.filter(keep) } : {}),
       notes: state.notes.filter(keep),
       todos: state.todos.filter(keep),
       canvasItems: state.canvasItems.filter(keep),

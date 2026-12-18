@@ -1,7 +1,7 @@
 import type { WorkspaceState } from '../types/workspace';
 
-type Collection = 'notes' | 'todos' | 'canvasItems';
-type Item<K extends Collection> = WorkspaceState[K][number];
+type Collection = 'thoughts' | 'notes' | 'todos' | 'canvasItems';
+type Item<K extends Collection> = NonNullable<WorkspaceState[K]>[number];
 type Edit = {
   collection: Collection;
   value: Item<Collection>;

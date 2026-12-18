@@ -1,22 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckSquare, FileText, Link2, Quote, Search, StickyNote, X } from 'lucide-react';
+import { CheckSquare, FileText, Link2, MessageSquareText, Quote, Search, StickyNote, X } from 'lucide-react';
 import type { EntityKind, WorkspaceState } from '../types/workspace';
 import { readUrl } from '../utils/safeUrl';
 import { searchWorkspace } from '../utils/workspaceText';
 import type { Found } from '../utils/workspaceText';
 
-export type SaveKind = 'todo' | 'note' | 'card' | 'quote' | 'link';
+export type SaveKind = 'thought' | 'todo' | 'card' | 'link';
 
 const ICONS: Record<EntityKind, typeof FileText> = {
-  note: FileText, todo: CheckSquare, commonplace: Quote, canvas_item: StickyNote,
+  thought: MessageSquareText,
+  note: FileText,
+  todo: CheckSquare,
+  commonplace: Quote,
+  canvas_item: StickyNote,
 };
 
 const SAVES: { kind: SaveKind; label: string; Icon: typeof FileText }[] = [
-  { kind: 'link', label: 'Link', Icon: Link2 },
+  { kind: 'thought', label: 'Thought', Icon: MessageSquareText },
   { kind: 'todo', label: 'Task', Icon: CheckSquare },
-  { kind: 'note', label: 'Note', Icon: FileText },
   { kind: 'card', label: 'Sticky', Icon: StickyNote },
-  { kind: 'quote', label: 'Quote', Icon: Quote },
+  { kind: 'link', label: 'Link', Icon: Link2 },
 ];
 
 interface FindDialogProps {

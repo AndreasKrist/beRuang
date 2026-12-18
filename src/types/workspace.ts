@@ -1,7 +1,7 @@
 export type AccentColor = 'cobalt' | 'vermilion' | 'marigold' | 'mint' | 'orchid';
 export type SpaceMotif = 'arch' | 'circle' | 'blocks' | 'wave';
 export type CardTone = 'paper' | AccentColor;
-export type ViewMode = 'canvas' | 'moodboard' | 'notes' | 'todos' | 'commonplace' | 'connections';
+export type ViewMode = 'canvas' | 'thoughts' | 'moodboard' | 'todos' | 'connections' | 'notes' | 'commonplace';
 
 export interface Space {
   id: string;
@@ -97,7 +97,50 @@ export interface CommonplaceEntry {
   createdAt: number;
 }
 
-export type EntityKind = 'canvas_item' | 'note' | 'todo' | 'commonplace';
+export interface ThoughtAttachment {
+  id: string;
+  storageId?: string;
+  imageUrl?: string;
+  originalSizeBytes?: number;
+  fileName?: string;
+  width?: number;
+  height?: number;
+  caption?: string;
+  uploading?: boolean;
+}
+
+export interface ThoughtFollowUp {
+  id: string;
+  text: string;
+  createdAt: number;
+}
+
+export interface Thought {
+  id: string;
+  spaceId: string;
+  title?: string;
+  /** The user's own thought (supports checklist blocks and lightweight markdown). */
+  body: string;
+  /** Exact quoted words, always kept visually & structurally separate from body. */
+  passage?: string;
+  sourceTitle?: string;
+  sourceAuthor?: string;
+  sourceUrl?: string;
+  sourceMeta?: string;
+  attachments?: ThoughtAttachment[];
+  tags: string[];
+  pinned: boolean;
+  followUps?: ThoughtFollowUp[];
+  /** True when saved (e.g. shared link) without writing a thought yet. */
+  needsThought?: boolean;
+  /** Last time the bear surfaced this thought on Home. */
+  lastSurfacedAt?: number;
+  legacyKind?: 'note' | 'commonplace';
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type EntityKind = 'canvas_item' | 'thought' | 'note' | 'todo' | 'commonplace';
 
 export interface Connection {
   id: string;
@@ -112,6 +155,7 @@ export interface Connection {
 
 export interface WorkspaceState {
   spaces: Space[];
+  thoughts?: Thought[];
   notes: Note[];
   todos: TodoItem[];
   canvasItems: CanvasItem[];

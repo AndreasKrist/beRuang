@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { BookOpen, CheckSquare, FileText, LayoutGrid, Link2, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { EntityKind, ShowToast } from '../types/workspace';
-import { cardLabel, quoteLabel } from '../utils/workspaceText';
+import { cardLabel } from '../utils/workspaceText';
+import { thoughtHeadline } from '../utils/thoughtsMigration';
 
 interface ConnectionsViewProps {
   compact: boolean;
@@ -37,16 +38,14 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   );
 
   const nodes = useMemo<GraphNode[]>(() => {
-    const notes = state.notes.filter((n) => n.spaceId === spaceId);
+    const thoughts = (state.thoughts ?? []).filter((t) => t.spaceId === spaceId);
     const cards = state.canvasItems.filter((c) => c.spaceId === spaceId);
     const todos = state.todos.filter((t) => t.spaceId === spaceId && (showDoneTasks || !t.done));
-    const cp = state.commonplace.filter((c) => c.spaceId === spaceId);
 
     const list: Omit<GraphNode, 'x' | 'y'>[] = [
-      ...notes.map((n) => ({ id: n.id, type: 'note' as const, title: n.title || 'Untitled note' })),
+      ...thoughts.map((t) => ({ id: t.id, type: 'thought' as const, title: thoughtHeadline(t) })),
       ...cards.map((c) => ({ id: c.id, type: 'canvas_item' as const, title: cardLabel(c) })),
       ...todos.map((t) => ({ id: t.id, type: 'todo' as const, title: t.title })),
-      ...cp.map((c) => ({ id: c.id, type: 'commonplace' as const, title: quoteLabel(c) })),
     ];
 
     // Preserve readable targets on narrow screens and avoid crowding a single ring.
@@ -71,7 +70,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         y: Math.round(centerY + Math.sin(angle) * ry),
       };
     });
-  }, [state.notes, state.canvasItems, state.todos, state.commonplace, spaceId, compact, showDoneTasks]);
+  }, [state.thoughts, state.canvasItems, state.todos, spaceId, compact, showDoneTasks]);
 
   const columns = compact || nodes.length > 10;
   const graphHeight = columns ? Math.ceil(nodes.length / 2) * 64 : 470;
@@ -144,7 +143,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   const handleNodeClick = (node: GraphNode) => onOpenItem(node.type, node.id);
 
   const options = ([
-    ['note', 'Notes'], ['todo', 'Tasks'], ['canvas_item', 'Canvas cards'], ['commonplace', 'Quotes'],
+    ['thought', 'Thoughts'], ['todo', 'Tasks'], ['canvas_item', 'Canvas cards'],
   ] as [EntityKind, string][]).map(([type, label]) => {
     const items = nodes.filter((n) => n.type === type);
     return items.length > 0 && (

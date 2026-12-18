@@ -28,12 +28,12 @@ import { BrandMark } from './components/BrandMark';
 import { SpaceMotifIcon } from './components/SpaceMotifIcon';
 import { CanvasView } from './components/CanvasView';
 import { MoodboardView } from './components/MoodboardView';
-import { NotesView } from './components/NotesView';
+import { ThoughtsView } from './components/ThoughtsView';
 import { TodosView } from './components/TodosView';
-import { CommonplaceView } from './components/CommonplaceView';
 import { ConnectionsView } from './components/ConnectionsView';
 import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
+import { useT } from './i18n/translations';
 import { downloadWorkspaceJson, readCachedSnapshot, useWorkspace } from './store/WorkspaceContext';
 import type { EntityKind, Space, ShowToast, ViewMode } from './types/workspace';
 import { freeSpot } from './utils/canvasGeometry';
@@ -63,15 +63,18 @@ function readPlace(): Place {
     try { params = new URLSearchParams(localStorage.getItem(PLACE_KEY) ?? ''); }
     catch { /* Private browsing can disable storage. */ }
   }
-  const view = params.get('view') as ViewMode | null;
+  const rawView = params.get('view') as ViewMode | null;
+  const normalizedView: ViewMode | null =
+    rawView === 'notes' || rawView === 'commonplace' ? 'thoughts' : rawView;
   return {
     spaceId: params.get('space'),
-    view: view && VALID_VIEWS.includes(view) ? view : 'canvas',
+    view: normalizedView && VALID_VIEWS.includes(normalizedView) ? normalizedView : 'canvas',
     noteId: params.get('note'),
   };
 }
 
 export const App: React.FC = () => {
+  const tr = useT();
   const {
     state,
     isLoading,
@@ -81,14 +84,17 @@ export const App: React.FC = () => {
     unsavedCount,
     retryUnsaved,
     skippedCount,
+    migrationNotice,
+    clearMigrationNotice,
     auth,
     addSpace,
     updateSpace,
     deleteSpace,
-    addNote,
+    addThought,
+    updateThought,
     addTodo,
     addCanvasItem,
-    addCommonplace,
+    uploadMoodboardImage,
     exportBackup,
     importBackup,
   } = useWorkspace();
@@ -100,6 +106,7 @@ export const App: React.FC = () => {
   const [jump, setJump] = useState(0);
   const [spotlight, setSpotlight] = useState<Spotlight | null>(null);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(initial.noteId);
+  const [bearPromptThoughtId, setBearPromptThoughtId] = useState<string | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -224,7 +231,7 @@ export const App: React.FC = () => {
     const known = state.spaces.some((s) => s.id === params.get('space'));
     params.set('space', activeSpace.id);
     params.set('view', viewMode);
-    if (viewMode === 'notes' && selectedNoteId) params.set('note', selectedNoteId);
+    if (viewMode === 'thoughts' && selectedNoteId) params.set('note', selectedNoteId);
     else params.delete('note');
     const next = params.toString();
     try { localStorage.setItem(PLACE_KEY, next); }
@@ -291,6 +298,68 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (!migrationNotice) return;
+    showToast(
+      tr('thoughts.migrationNotice', {
+        notes: migrationNotice.notesIn,
+        quotes: migrationNotice.quotesIn,
+        total: migrationNotice.thoughtsOut,
+      })
+    );
+    clearMigrationNotice();
+  }, [migrationNotice, clearMigrationNotice]);
+
+  // Global screenshot paste (Windows+Shift+S -> Ctrl+V) when not on Canvas, Board, or editing a thought:
+  // opens a new Thought with the pasted image and the bear asking "Ooh, what'd you think?"
+  useEffect(() => {
+    if (!auth.authenticated || !activeSpace) return;
+    const onPaste = (e: ClipboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      if (viewMode === 'canvas' || viewMode === 'moodboard') return;
+      if (viewMode === 'thoughts' && selectedNoteId) return;
+      if ((e.target as Element | null)?.closest?.('input, textarea, select')) return;
+      const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'));
+      if (!files.length) return;
+      e.preventDefault();
+      const file = files[0];
+      const previewUrl = URL.createObjectURL(file);
+      const attId = `att-${Date.now().toString(36)}`;
+      const created = addThought(activeSpace.id, {
+        body: '',
+        attachments: [{ id: attId, imageUrl: previewUrl, fileName: file.name, uploading: true }],
+      });
+      setBearPromptThoughtId(created.id);
+      setSelectedNoteId(created.id);
+      setViewMode('thoughts');
+      void uploadMoodboardImage(file)
+        .then((up) => {
+          URL.revokeObjectURL(previewUrl);
+          updateThought({
+            ...created,
+            attachments: [
+              {
+                id: attId,
+                storageId: up.storageId,
+                imageUrl: up.imageUrl || undefined,
+                width: up.width,
+                height: up.height,
+                originalSizeBytes: up.originalSizeBytes,
+                fileName: up.fileName,
+                uploading: false,
+              },
+            ],
+          });
+        })
+        .catch((err) => {
+          URL.revokeObjectURL(previewUrl);
+          updateThought({ ...created, attachments: undefined });
+          showToast(friendlyError(err, 'Image could not be saved.'));
+        });
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [auth.authenticated, activeSpace, viewMode, selectedNoteId, addThought, updateThought, uploadMoodboardImage]);
   // Surface any Convex server errors (rate limit, photo quota, etc.) cleanly to user
   useEffect(() => {
     if (!lastError) return;
@@ -472,7 +541,13 @@ export const App: React.FC = () => {
   };
 
   const openItem = (kind: EntityKind, id: string, spaceId?: string) => {
-    const lists = { note: state.notes, todo: state.todos, commonplace: state.commonplace, canvas_item: state.canvasItems };
+    const lists: Record<EntityKind, Array<{ id: string; spaceId: string }>> = {
+      thought: state.thoughts ?? [],
+      note: state.thoughts ?? state.notes,
+      todo: state.todos,
+      commonplace: state.thoughts ?? state.commonplace,
+      canvas_item: state.canvasItems,
+    };
     const home = spaceId ?? lists[kind].find((item) => item.id === id)?.spaceId;
     if (!home) return;
     setActiveSpaceId(home);
@@ -480,19 +555,19 @@ export const App: React.FC = () => {
     setFindOpen(false);
     setSidebarOpen(false);
     setCanvasTarget(kind === 'canvas_item' ? id : null);
-    if (kind === 'note') {
+    if (kind === 'thought' || kind === 'note' || kind === 'commonplace') {
       setSelectedNoteId(id);
-      setViewMode('notes');
+      setViewMode('thoughts');
     } else if (kind === 'canvas_item') {
       setJump((n) => n + 1);
       setViewMode('canvas');
     } else {
       setSpotlight({ id, at: Date.now() });
-      setViewMode(kind === 'todo' ? 'todos' : 'commonplace');
+      setViewMode('todos');
     }
   };
   const handleShowCard = (cardId: string) => openItem('canvas_item', cardId, activeSpace?.id);
-  const handleOpenNote = (noteId: string) => openItem('note', noteId);
+  const handleOpenNote = (noteId: string) => openItem('thought', noteId);
 
   const handleQuickSave = (kind: SaveKind, text: string) => {
     if (!activeSpace) return;
@@ -501,16 +576,11 @@ export const App: React.FC = () => {
       ...freeSpot(state.canvasItems.filter((c) => c.spaceId === spaceId), width, height), width, height,
     });
     let saved: [EntityKind, string, string];
-    if (kind === 'todo') {
+    if (kind === 'thought') {
+      const th = addThought(spaceId, { body: text });
+      saved = ['thought', th.id, tr('bear.saved')];
+    } else if (kind === 'todo') {
       saved = ['todo', addTodo(spaceId, text.slice(0, 240), 'medium').id, 'Task added'];
-    } else if (kind === 'note') {
-      const note = text.length <= 80 ? addNote(spaceId, text) : addNote(spaceId, '', text);
-      saved = ['note', note.id, 'Note added'];
-    } else if (kind === 'quote') {
-      const quote = addCommonplace({
-        spaceId, kind: 'quote', content: text, sourceTitle: '', tags: [], tone: 'marigold',
-      });
-      saved = ['commonplace', quote.id, 'Quote saved'];
     } else if (kind === 'link') {
       const url = readUrl(text) ?? text;
       const card = addCanvasItem({
@@ -667,9 +737,8 @@ export const App: React.FC = () => {
             {state.spaces.map((space) => {
               const isCurrent = activeSpace?.id === space.id;
               const itemCount =
-                state.notes.filter((n) => n.spaceId === space.id).length +
+                (state.thoughts ?? []).filter((t) => t.spaceId === space.id).length +
                 state.canvasItems.filter((c) => c.spaceId === space.id).length +
-                state.commonplace.filter((cp) => cp.spaceId === space.id).length +
                 state.todos.filter((t) => t.spaceId === space.id && !t.done).length;
 
               if (editingSpaceId === space.id) {
@@ -1001,11 +1070,15 @@ export const App: React.FC = () => {
                   onToast={showToast}
                 />
               )}
-              {viewMode === 'notes' && (
-                <NotesView
+              {(viewMode === 'thoughts' || viewMode === 'notes' || viewMode === 'commonplace') && (
+                <ThoughtsView
                   spaceId={activeSpace.id}
-                  selectedNoteId={selectedNoteId}
-                  onSelectNote={setSelectedNoteId}
+                  selectedThoughtId={selectedNoteId}
+                  bearPromptThoughtId={bearPromptThoughtId}
+                  onSelectThought={(id) => {
+                    setSelectedNoteId(id);
+                    if (!id) setBearPromptThoughtId(null);
+                  }}
                   onOpenItem={openItem}
                   onToast={showToast}
                 />
@@ -1015,15 +1088,6 @@ export const App: React.FC = () => {
                   spaceId={activeSpace.id}
                   spotlight={spotlight}
                   onOpenNote={handleOpenNote}
-                  onToast={showToast}
-                />
-              )}
-              {viewMode === 'commonplace' && (
-                <CommonplaceView
-                  spaceId={activeSpace.id}
-                  spotlight={spotlight}
-                  onOpenNote={handleOpenNote}
-                  onJumpToCanvas={handleShowCard}
                   onToast={showToast}
                 />
               )}

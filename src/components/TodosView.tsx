@@ -3,6 +3,7 @@ import { Calendar, Check, ChevronDown, Ellipsis, FileText, Flag, Plus, Trash2 } 
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { ShowToast, TodoItem, TodoPriority } from '../types/workspace';
 import { dayKey, dueLabel, groupTodos, nextMonday } from '../utils/dueDates';
+import { thoughtHeadline } from '../utils/thoughtsMigration';
 import { useSpotlight } from '../utils/useSpotlight';
 import type { Spotlight } from '../utils/useSpotlight';
 import { AutoField } from './AutoField';
@@ -109,7 +110,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
   };
 
   const renderTask = (todo: TodoItem, late = false) => {
-    const note = state.notes.find((n) => n.id === todo.linkedNoteId);
+    const linkedThought = (state.thoughts ?? []).find((t) => t.id === todo.linkedNoteId);
     const editing = editingId === todo.id;
     return (
       <li key={todo.id} id={'item-' + todo.id} className={`todo-row ${todo.done ? 'is-done' : ''}`}>
@@ -151,10 +152,10 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
             )}
             {todo.priority === 'high' && <span className="priority-pill priority-pill--high">Important</span>}
             {todo.priority === 'low' && <span className="priority-pill priority-pill--low">Can wait</span>}
-            {note && (
-              <button type="button" className="linked-note-pill" onClick={() => onOpenNote(note.id)}>
+            {linkedThought && (
+              <button type="button" className="linked-note-pill" onClick={() => onOpenNote(linkedThought.id)}>
                 <FileText size={12} />
-                <span>{note.title || 'Untitled note'}</span>
+                <span>{thoughtHeadline(linkedThought)}</span>
               </button>
             )}
             {everywhere && (
@@ -192,13 +193,13 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
             <div className="todo-edit__last">
               <select
                 className="field-select"
-                aria-label="Linked note"
-                value={note?.id ?? ''}
+                aria-label="Linked thought"
+                value={linkedThought?.id ?? ''}
                 onChange={(e) => updateTodo({ ...todo, linkedNoteId: e.target.value || undefined })}
               >
-                <option value="">No linked note</option>
-                {state.notes.filter((n) => n.spaceId === todo.spaceId || n.id === note?.id).map((n) => (
-                  <option key={n.id} value={n.id}>{n.title || 'Untitled note'}</option>
+                <option value="">No linked thought</option>
+                {(state.thoughts ?? []).filter((t) => t.spaceId === todo.spaceId || t.id === linkedThought?.id).map((t) => (
+                  <option key={t.id} value={t.id}>{thoughtHeadline(t)}</option>
                 ))}
               </select>
               <button type="button" className="btn btn--ghost btn--danger btn--sm" onClick={() => remove(todo)}>

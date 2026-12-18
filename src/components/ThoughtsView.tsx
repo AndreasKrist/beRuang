@@ -1,0 +1,517 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CheckSquare,
+  ExternalLink,
+  FileText,
+  Image as ImageIcon,
+  LayoutGrid,
+  Link2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pin,
+  Plus,
+  Quote,
+  Search,
+  Send,
+  X,
+} from 'lucide-react';
+import { useWorkspace } from '../store/WorkspaceContext';
+import type { EntityKind, ShowToast, Thought } from '../types/workspace';
+import { useT } from '../i18n/translations';
+import { freeSpot } from '../utils/canvasGeometry';
+import { notePreview } from '../utils/noteBlocks';
+import { safeImageUrl } from '../utils/safeUrl';
+import { thoughtHasSource, thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
+import { useStoredFlag } from '../utils/useStoredFlag';
+import { cardLabel } from '../utils/workspaceText';
+import { AutoField } from './AutoField';
+import { BearPrompt } from './BearMascot';
+import { ThoughtEditor } from './ThoughtEditor';
+
+type ThoughtFilter = 'all' | 'source' | 'notes';
+
+interface ThoughtsViewProps {
+  spaceId: string;
+  selectedThoughtId: string | null;
+  bearPromptThoughtId?: string | null;
+  onSelectThought: (id: string | null) => void;
+  onOpenItem: (kind: EntityKind, id: string, spaceId?: string) => void;
+  onToast: ShowToast;
+}
+
+export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
+  spaceId,
+  selectedThoughtId,
+  bearPromptThoughtId,
+  onSelectThought,
+  onOpenItem,
+  onToast,
+}) => {
+  const {
+    state,
+    addThought,
+    updateThought,
+    deleteThought,
+    addThoughtFollowUp,
+    uploadMoodboardImage,
+    addCanvasItem,
+    addConnection,
+    deleteConnection,
+  } = useWorkspace();
+  const tr = useT();
+
+  const [quickDraft, setQuickDraft] = useState('');
+  const [filter, setFilter] = useState<ThoughtFilter>('all');
+  const [search, setSearch] = useState('');
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [linkTargetId, setLinkTargetId] = useState('');
+  const [listHidden, setListHidden] = useStoredFlag('beruang:notes-list-hidden');
+
+  const spaceThoughts = useMemo(() => {
+    return (state.thoughts ?? [])
+      .filter((t) => t.spaceId === spaceId)
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
+  }, [state.thoughts, spaceId]);
+
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of spaceThoughts) {
+      for (const tag of t.tags) set.add(tag);
+    }
+    return Array.from(set).sort();
+  }, [spaceThoughts]);
+
+  const filtered = useMemo(() => {
+    return spaceThoughts.filter((t) => {
+      if (filter === 'source' && !thoughtHasSource(t)) return false;
+      if (filter === 'notes' && thoughtHasSource(t)) return false;
+      if (activeTag && !t.tags.includes(activeTag)) return false;
+      if (search.trim() && !thoughtMatchesQuery(t, search)) return false;
+      return true;
+    });
+  }, [spaceThoughts, filter, activeTag, search]);
+
+  const activeThought = useMemo<Thought | null>(
+    () => spaceThoughts.find((t) => t.id === selectedThoughtId) ?? null,
+    [spaceThoughts, selectedThoughtId]
+  );
+
+  const handleQuickAdd = (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = quickDraft.trim();
+    if (!text) return;
+    const created = addThought(spaceId, { body: text });
+    setQuickDraft('');
+    setFilter('all');
+    setActiveTag(null);
+    setSearch('');
+    onSelectThought(created.id);
+    onToast(tr('bear.saved'));
+  };
+
+  const handleNewBlank = () => {
+    const created = addThought(spaceId, { body: '' });
+    setFilter('all');
+    setActiveTag(null);
+    setSearch('');
+    onSelectThought(created.id);
+  };
+
+  const handlePinOnCanvas = (thought: Thought) => {
+    const existing = state.canvasItems.find((ci) => ci.spaceId === spaceId && ci.refNoteId === thought.id);
+    if (existing) {
+      onOpenItem('canvas_item', existing.id, spaceId);
+      return;
+    }
+    const spot = freeSpot(
+      state.canvasItems.filter((c) => c.spaceId === spaceId),
+      300,
+      196
+    );
+    const created = addCanvasItem({
+      spaceId,
+      kind: 'note_ref',
+      x: spot.x,
+      y: spot.y,
+      width: 300,
+      height: 196,
+      tone: 'cobalt',
+      title: thought.title || thoughtHeadline(thought),
+      content: '',
+      refNoteId: thought.id,
+    });
+    onToast('Put on canvas', () => onOpenItem('canvas_item', created.id, spaceId), 'Open');
+  };
+
+  const handleDelete = (thought: Thought) => {
+    onSelectThought(null);
+    onToast(`Deleted “${thoughtHeadline(thought)}”`, deleteThought(thought.id));
+  };
+
+  // Linked items (connections + tasks referencing this thought)
+  const linkedItems = useMemo(() => {
+    if (!activeThought) return [];
+    const results: Array<{
+      key: string;
+      connectionId?: string;
+      kind: EntityKind;
+      id: string;
+      label: string;
+      reason?: string;
+    }> = [];
+
+    for (const c of state.connections) {
+      if (c.fromId === activeThought.id || c.toId === activeThought.id) {
+        const otherId = c.fromId === activeThought.id ? c.toId : c.fromId;
+        const otherType = c.fromId === activeThought.id ? c.toType : c.fromType;
+        let label = 'Item';
+        if (otherType === 'thought' || otherType === 'note' || otherType === 'commonplace') {
+          const th = (state.thoughts ?? []).find((x) => x.id === otherId);
+          if (!th) continue;
+          label = thoughtHeadline(th);
+        } else if (otherType === 'todo') {
+          const td = state.todos.find((x) => x.id === otherId);
+          if (!td) continue;
+          label = td.title;
+        } else {
+          const ci = state.canvasItems.find((x) => x.id === otherId);
+          if (!ci) continue;
+          label = cardLabel(ci);
+        }
+        results.push({
+          key: c.id,
+          connectionId: c.id,
+          kind: otherType === 'note' || otherType === 'commonplace' ? 'thought' : otherType,
+          id: otherId,
+          label,
+          reason: c.label,
+        });
+      }
+    }
+
+    for (const td of state.todos) {
+      if (td.linkedNoteId === activeThought.id && !results.some((r) => r.id === td.id)) {
+        results.push({
+          key: `todo-${td.id}`,
+          kind: 'todo',
+          id: td.id,
+          label: td.title,
+          reason: 'task',
+        });
+      }
+    }
+    return results;
+  }, [activeThought, state.connections, state.thoughts, state.todos, state.canvasItems]);
+
+  const linkCandidates = useMemo(() => {
+    if (!activeThought) return [];
+    const linkedSet = new Set(linkedItems.map((l) => l.id));
+    linkedSet.add(activeThought.id);
+    const others: Array<{ id: string; kind: EntityKind; label: string }> = [];
+    for (const t of state.thoughts ?? []) {
+      if (!linkedSet.has(t.id)) {
+        others.push({ id: t.id, kind: 'thought', label: `Thought: ${thoughtHeadline(t)}` });
+      }
+    }
+    for (const td of state.todos) {
+      if (!td.done && !linkedSet.has(td.id)) {
+        others.push({ id: td.id, kind: 'todo', label: `Task: ${td.title}` });
+      }
+    }
+    for (const ci of state.canvasItems) {
+      if (ci.kind !== 'note_ref' && ci.kind !== 'todo_list' && !linkedSet.has(ci.id)) {
+        others.push({ id: ci.id, kind: 'canvas_item', label: `Board/Canvas: ${cardLabel(ci)}` });
+      }
+    }
+    return others;
+  }, [activeThought, linkedItems, state.thoughts, state.todos, state.canvasItems]);
+
+  const pinnedOnCanvas = Boolean(
+    activeThought && state.canvasItems.some((ci) => ci.spaceId === spaceId && ci.refNoteId === activeThought.id)
+  );
+
+  return (
+    <section
+      className={`notes-layout thoughts-layout ${activeThought ? 'has-selection' : ''} ${listHidden ? 'is-list-hidden' : ''}`}
+      aria-label={tr('thoughts.title')}
+    >
+      <aside className="notes-sidebar">
+        <div className="notes-sidebar__top">
+          <h2>{tr('thoughts.title')}</h2>
+          <button type="button" className="btn btn--primary btn--sm" onClick={handleNewBlank}>
+            <Plus size={15} />
+            <span>{tr('thoughts.newThought')}</span>
+          </button>
+        </div>
+
+        {/* Fast 1-line quick thought capture */}
+        <form className="thought-quick-bar" onSubmit={handleQuickAdd}>
+          <AutoField
+            className="thought-quick-bar__input"
+            placeholder={tr('thoughts.quickPlaceholder')}
+            aria-label={tr('thoughts.quickPlaceholder')}
+            value={quickDraft}
+            onChange={(e) => setQuickDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (quickDraft.trim()) handleQuickAdd(e);
+              }
+            }}
+          />
+          <button type="submit" className="btn btn--primary btn--sm" disabled={!quickDraft.trim()}>
+            <Send size={14} />
+            <span>{tr('thoughts.quickSave')}</span>
+          </button>
+        </form>
+
+        {/* One-tap filters */}
+        <div className="filter-tabs thought-filters" role="group" aria-label="Filter thoughts">
+          {(
+            [
+              ['all', tr('thoughts.filterAll')],
+              ['source', tr('thoughts.filterSource')],
+              ['notes', tr('thoughts.filterNotes')],
+            ] as [ThoughtFilter, string][]
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={`filter-tab ${filter === id ? 'is-active' : ''}`}
+              aria-pressed={filter === id}
+              onClick={() => setFilter(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="search-input-wrap">
+          <Search size={15} />
+          <input
+            type="search"
+            className="field-input"
+            placeholder={tr('thoughts.searchPlaceholder')}
+            aria-label={tr('thoughts.searchPlaceholder')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+
+        {allTags.length > 0 && (
+          <div className="tag-filter-strip">
+            {allTags.map((tagName) => (
+              <button
+                key={tagName}
+                type="button"
+                className={`tag-pill ${activeTag === tagName ? 'is-active' : ''}`}
+                aria-pressed={activeTag === tagName}
+                onClick={() => setActiveTag((cur) => (cur === tagName ? null : tagName))}
+              >
+                #{tagName}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="notes-list">
+          {filtered.length === 0 ? (
+            <div className="empty-panel">
+              <BearPrompt mood="calm" size={40} line={tr('bear.emptyThoughts')}>
+                <button type="button" className="btn btn--primary btn--sm" onClick={handleNewBlank}>
+                  <Plus size={14} />
+                  <span>{tr('thoughts.newThought')}</span>
+                </button>
+              </BearPrompt>
+            </div>
+          ) : (
+            filtered.map((th) => {
+              const preview = notePreview(th.body || '');
+              const headline = thoughtHeadline(th);
+              const sourceLine = [th.sourceAuthor, th.sourceTitle].filter(Boolean).join(' · ');
+              const thumb = th.attachments?.[0]?.imageUrl
+                ? safeImageUrl(th.attachments[0].imageUrl)
+                : undefined;
+
+              return (
+                <button
+                  key={th.id}
+                  type="button"
+                  className={`note-list-item thought-card ${activeThought?.id === th.id ? 'is-active' : ''}`}
+                  onClick={() => onSelectThought(th.id)}
+                >
+                  <div className="note-list-item__head">
+                    <strong className="thought-card__main">{headline}</strong>
+                    {th.pinned && <Pin size={13} className="pin-mark" />}
+                  </div>
+
+                  {th.title?.trim() && preview.text && (
+                    <p className="thought-card__body">{preview.text.slice(0, 120)}</p>
+                  )}
+
+                  {th.passage && (
+                    <p className="thought-card__passage">“{th.passage.slice(0, 110)}”</p>
+                  )}
+
+                  {th.needsThought && !th.body.trim() && (
+                    <span className="thought-waiting-chip">{tr('thoughts.waitingBadge')}</span>
+                  )}
+
+                  {thumb && (
+                    <div className="thought-card__thumb">
+                      <img src={thumb} alt="" loading="lazy" decoding="async" />
+                      {th.attachments && th.attachments.length > 1 && (
+                        <span>
+                          <ImageIcon size={11} /> +{th.attachments.length - 1}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="thought-card__meta">
+                    {sourceLine && <span className="thought-card__source">{sourceLine}</span>}
+                    {preview.total > 0 && (
+                      <span className="note-progress">
+                        {preview.done}/{preview.total}
+                      </span>
+                    )}
+                    {th.followUps && th.followUps.length > 0 && (
+                      <span className="thought-card__lines">+{th.followUps.length}</span>
+                    )}
+                  </div>
+
+                  {th.tags.length > 0 && (
+                    <div className="tag-strip tag-strip--compact">
+                      {th.tags.slice(0, 4).map((t) => (
+                        <span key={t} className="tag-pill tag-pill--static">
+                          #{t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </aside>
+
+      <div className="notes-editor-pane">
+        {activeThought ? (
+          <ThoughtEditor
+            thought={activeThought}
+            onChange={updateThought}
+            onAddFollowUp={(text) => addThoughtFollowUp(activeThought.id, text)}
+            onUploadImage={uploadMoodboardImage}
+            onBack={() => onSelectThought(null)}
+            onCanvas={() => handlePinOnCanvas(activeThought)}
+            onDelete={() => handleDelete(activeThought)}
+            onToast={onToast}
+            onFilterByTag={(tagName) => {
+              setActiveTag((cur) => (cur === tagName ? null : tagName));
+              if (window.matchMedia('(max-width: 960px)').matches) onSelectThought(null);
+            }}
+            pinnedOnCanvas={pinnedOnCanvas}
+            linkCount={linkedItems.length}
+            showBearPrompt={bearPromptThoughtId === activeThought.id}
+            leading={
+              <button
+                type="button"
+                className="icon-btn notes-list-toggle"
+                aria-label={listHidden ? 'Show list' : 'Hide list'}
+                title={listHidden ? 'Show list' : 'Hide list'}
+                onClick={() => setListHidden(!listHidden)}
+              >
+                {listHidden ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+              </button>
+            }
+          >
+            <div className="thought-links-sheet">
+              {linkedItems.length > 0 && (
+                <ul className="linked-list">
+                  {linkedItems.map((item) => (
+                    <li key={item.key} className="linked-list__row">
+                      <button
+                        type="button"
+                        className="connected-chip"
+                        onClick={() => onOpenItem(item.kind, item.id)}
+                      >
+                        {item.kind === 'todo' ? (
+                          <CheckSquare size={14} />
+                        ) : item.kind === 'canvas_item' ? (
+                          <LayoutGrid size={14} />
+                        ) : (
+                          <FileText size={14} />
+                        )}
+                        <span>{item.label}</span>
+                        {item.reason && <em className="linked-reason">{item.reason}</em>}
+                        <ExternalLink size={12} />
+                      </button>
+                      {item.connectionId && (
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn--danger"
+                          aria-label="Remove link"
+                          onClick={() => onToast('Link removed', deleteConnection(item.connectionId!))}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {linkCandidates.length > 0 && (
+                <form
+                  className="tag-add-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const picked = linkCandidates.find((c) => c.id === linkTargetId);
+                    if (!picked) return;
+                    addConnection(spaceId, activeThought.id, 'thought', picked.id, picked.kind, 'linked');
+                    setLinkTargetId('');
+                    onToast('Linked');
+                  }}
+                >
+                  <select
+                    className="field-select"
+                    aria-label="Link another item"
+                    value={linkTargetId}
+                    onChange={(e) => setLinkTargetId(e.target.value)}
+                  >
+                    <option value="">Link to a thought, task, or card…</option>
+                    {linkCandidates.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="submit" className="btn btn--primary" disabled={!linkTargetId}>
+                    <Link2 size={15} />
+                    <span>Link</span>
+                  </button>
+                </form>
+              )}
+            </div>
+          </ThoughtEditor>
+        ) : (
+          <div className="empty-panel empty-panel--center">
+            <BearPrompt mood="curious" size={52} line={tr('bear.emptyThoughts')}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                <button type="button" className="btn btn--primary" onClick={handleNewBlank}>
+                  <Plus size={16} />
+                  <span>{tr('thoughts.newThought')}</span>
+                </button>
+              </div>
+            </BearPrompt>
+            {spaceThoughts.length > 0 && (
+              <p className="muted-hint" style={{ marginTop: 12 }}>
+                <Quote size={13} style={{ verticalAlign: '-2px' }} /> Select a thought on the left to read or edit it.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};

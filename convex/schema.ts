@@ -34,6 +34,7 @@ export default defineSchema({
     lockedUntil: v.optional(v.number()),
     isOriginalOwner: v.optional(v.boolean()),
     isTestAccount: v.optional(v.boolean()),
+    onboardingDone: v.optional(v.boolean()),
     role: v.optional(v.union(v.literal('user'), v.literal('admin'))),
     planId: v.optional(v.id('plans')),
     createdAt: v.number(),
@@ -207,6 +208,50 @@ export default defineSchema({
   })
     .index('by_clientId', ['clientId'])
     .index('by_spaceId', ['spaceId'])
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_clientId', ['ownerId', 'clientId'])
+    .index('by_owner_spaceId', ['ownerId', 'spaceId']),
+
+  thoughts: defineTable({
+    ownerId: v.string(),
+    clientId: v.string(),
+    spaceId: v.string(),
+    title: v.optional(v.string()),
+    body: v.string(),
+    passage: v.optional(v.string()),
+    sourceTitle: v.optional(v.string()),
+    sourceAuthor: v.optional(v.string()),
+    sourceUrl: v.optional(v.string()),
+    sourceMeta: v.optional(v.string()),
+    attachments: v.optional(
+      v.array(
+        v.object({
+          id: v.string(),
+          storageId: v.optional(v.id('_storage')),
+          imageUrl: v.optional(v.string()),
+          width: v.optional(v.number()),
+          height: v.optional(v.number()),
+          caption: v.optional(v.string()),
+        })
+      )
+    ),
+    tags: v.array(v.string()),
+    pinned: v.boolean(),
+    followUps: v.optional(
+      v.array(
+        v.object({
+          id: v.string(),
+          text: v.string(),
+          createdAt: v.number(),
+        })
+      )
+    ),
+    needsThought: v.optional(v.boolean()),
+    lastSurfacedAt: v.optional(v.number()),
+    legacyKind: v.optional(v.union(v.literal('note'), v.literal('commonplace'))),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
     .index('by_ownerId', ['ownerId'])
     .index('by_owner_clientId', ['ownerId', 'clientId'])
     .index('by_owner_spaceId', ['ownerId', 'spaceId']),

@@ -1,5 +1,6 @@
 import type { CanvasItem, CommonplaceEntry, EntityKind, WorkspaceState } from '../types/workspace';
 import { notePreview } from './noteBlocks.ts';
+import { mergeLegacyToThoughts, normalizeSearchTokens, thoughtHeadline } from './thoughtsMigration.ts';
 
 const shorten = (text: string, max: number) => {
   const line = text.replace(/\s+/g, ' ').trim();
@@ -27,23 +28,45 @@ export interface Found {
 }
 
 function everything(state: WorkspaceState): (Found & { text: string })[] {
+  const hasThoughts = Array.isArray(state.thoughts) && state.thoughts.length > 0;
+  const thoughtEntries: (Found & { text: string })[] = hasThoughts
+    ? state.thoughts!.map((th) => {
+        const body = notePreview(th.body || '').text;
+        const source = [th.sourceTitle, th.sourceAuthor].filter(Boolean).join(', ');
+        const detail = th.title?.trim()
+          ? body || th.passage || source
+          : source || th.passage || '';
+        return {
+          id: th.id,
+          kind: 'thought' as const,
+          spaceId: th.spaceId,
+          time: th.updatedAt,
+          title: thoughtHeadline(th),
+          detail,
+          text: `${th.title ?? ''} ${body} ${th.passage ?? ''} ${th.sourceTitle ?? ''} ${th.sourceAuthor ?? ''} ${th.sourceUrl ?? ''} ${th.tags.join(' ')} ${(th.followUps ?? []).map((f) => f.text).join(' ')}`,
+        };
+      })
+    : [
+        ...state.notes.map((n) => {
+          const body = notePreview(n.body).text;
+          return {
+            id: n.id, kind: 'note' as const, spaceId: n.spaceId, time: n.updatedAt,
+            title: n.title || shorten(body, 60) || 'Untitled note', detail: body,
+            text: `${body} ${n.tags.join(' ')}`,
+          };
+        }),
+        ...state.commonplace.map((c) => ({
+          id: c.id, kind: 'commonplace' as const, spaceId: c.spaceId, time: c.createdAt,
+          title: shorten(c.content, 90), detail: [c.sourceTitle, c.sourceAuthor].filter(Boolean).join(', '),
+          text: `${c.content} ${c.reflection ?? ''} ${c.sourceTitle} ${c.sourceAuthor ?? ''} ${c.tags.join(' ')}`,
+        })),
+      ];
+
   return [
-    ...state.notes.map((n) => {
-      const body = notePreview(n.body).text;
-      return {
-        id: n.id, kind: 'note' as const, spaceId: n.spaceId, time: n.updatedAt,
-        title: n.title || shorten(body, 60) || 'Untitled note', detail: body,
-        text: `${body} ${n.tags.join(' ')}`,
-      };
-    }),
+    ...thoughtEntries,
     ...state.todos.map((t) => ({
       id: t.id, kind: 'todo' as const, spaceId: t.spaceId, time: t.createdAt,
       title: t.title, detail: '', done: t.done, text: '',
-    })),
-    ...state.commonplace.map((c) => ({
-      id: c.id, kind: 'commonplace' as const, spaceId: c.spaceId, time: c.createdAt,
-      title: shorten(c.content, 90), detail: [c.sourceTitle, c.sourceAuthor].filter(Boolean).join(', '),
-      text: `${c.content} ${c.reflection ?? ''} ${c.sourceTitle} ${c.sourceAuthor ?? ''} ${c.tags.join(' ')}`,
     })),
     // Note and task cards only mirror items that are already listed.
     ...state.canvasItems.filter((c) => c.kind !== 'note_ref' && c.kind !== 'todo_list').map((c) => ({
@@ -54,9 +77,9 @@ function everything(state: WorkspaceState): (Found & { text: string })[] {
   ];
 }
 
-/** Every word must appear somewhere. Title matches come first, then newest. */
+/** Every word must appear somewhere (#groceries and groceries both match). Title matches come first, then newest. */
 export function searchWorkspace(state: WorkspaceState, query: string, limit = 30): Found[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = normalizeSearchTokens(query);
   const score = (title: string) => words.filter((w) => title.toLowerCase().includes(w)).length;
   return everything(state)
     .filter((item) => {
@@ -68,7 +91,7 @@ export function searchWorkspace(state: WorkspaceState, query: string, limit = 30
     .map(({ text: _text, ...found }) => ({ ...found, detail: shorten(found.detail, 110) }));
 }
 
-/** Reads a backup file, or explains why it can't be used. */
+/** Reads a backup file (including older backups without `thoughts`), or explains why it can't be used. */
 export function parseBackup(text: string): WorkspaceState {
   let data: Partial<WorkspaceState> | null = null;
   try { data = JSON.parse(text); } catch { /* reported below */ }
@@ -76,13 +99,19 @@ export function parseBackup(text: string): WorkspaceState {
     throw new Error('That isn’t a beRuang backup. Choose the .json file you saved with Back up.');
   }
   const list = <T,>(value: T[] | undefined) => (Array.isArray(value) ? value : []);
+  const notes = list(data.notes);
+  const commonplace = list(data.commonplace);
+  const connections = list(data.connections);
+  const rawThoughts = Array.isArray(data.thoughts) ? data.thoughts : [];
+  const merged = mergeLegacyToThoughts(notes, commonplace, rawThoughts, connections);
   return {
     spaces: data.spaces,
-    notes: list(data.notes),
+    thoughts: merged.thoughts,
+    notes,
     todos: list(data.todos),
     canvasItems: list(data.canvasItems),
     drawings: list(data.drawings),
-    commonplace: list(data.commonplace),
-    connections: list(data.connections),
+    commonplace,
+    connections: [...connections, ...merged.newConnections],
   };
 }

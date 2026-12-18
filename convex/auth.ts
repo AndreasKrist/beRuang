@@ -90,6 +90,7 @@ export interface SessionUser {
   role: UserRole;
   isPrimaryOwner: boolean;
   isTestAccount: boolean;
+  onboardingDone?: boolean;
   planId?: Id<'plans'>;
 }
 
@@ -130,6 +131,7 @@ export async function requireSessionUser(
     role,
     isPrimaryOwner: isPrimaryOwnerEmail(user.email),
     isTestAccount: isRestrictedTestAccount(user),
+    onboardingDone: user.onboardingDone,
     planId: user.planId as Id<'plans'> | undefined,
   };
 }
@@ -218,6 +220,7 @@ export const getAuthStatus = query({
           role: user.role,
           isPrimaryOwner: user.isPrimaryOwner,
           isTestAccount: user.isTestAccount,
+          onboardingDone: user.onboardingDone,
           plan: {
             id: plan.id ? String(plan.id) : null,
             slug: plan.slug,
@@ -532,6 +535,29 @@ export const logout = mutation({
     if (session) {
       await ctx.db.delete(session._id);
     }
+  },
+});
+
+export const completeOnboarding = mutation({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await ctx.db.patch(user.userDocId, { onboardingDone: true });
+    return { ok: true };
+  },
+});
+
+export const updateProfile = mutation({
+  args: {
+    sessionToken: v.string(),
+    name: v.string(),
+  },
+  handler: async (ctx, { sessionToken, name }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    const clean = name.trim().slice(0, 80);
+    if (!clean) throw new ConvexError('Please enter a name.');
+    await ctx.db.patch(user.userDocId, { name: clean });
+    return { name: clean };
   },
 });
 

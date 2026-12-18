@@ -1,0 +1,176 @@
+import type { CommonplaceEntry, Connection, Note, Thought } from '../types/workspace';
+import { notePreview } from './noteBlocks.ts';
+
+export interface MigrationResult {
+  thoughts: Thought[];
+  newConnections: Connection[];
+  stats: {
+    notesIn: number;
+    quotesIn: number;
+    thoughtsOut: number;
+  };
+}
+
+/**
+ * Pure, idempotent conversion of legacy Notes + Quotes (Commonplace) into Thoughts.
+ * Preserves original client IDs (`note-...` and `cp-...`) so task links, canvas cards,
+ * and connections keep pointing to the exact right Thought without breaking.
+ */
+export function mergeLegacyToThoughts(
+  notes: Note[],
+  commonplace: CommonplaceEntry[],
+  existingThoughts: Thought[] = [],
+  existingConnections: Connection[] = []
+): MigrationResult {
+  const byId = new Map<string, Thought>();
+  for (const t of existingThoughts) {
+    byId.set(t.id, t);
+  }
+
+  let notesIn = 0;
+  let quotesIn = 0;
+  const newConnections: Connection[] = [];
+
+  for (const n of notes) {
+    if (byId.has(n.id)) continue;
+    notesIn++;
+    byId.set(n.id, {
+      id: n.id,
+      spaceId: n.spaceId,
+      title: n.title || '',
+      body: n.body || '',
+      tags: Array.isArray(n.tags) ? n.tags : [],
+      pinned: Boolean(n.pinned),
+      legacyKind: 'note',
+      createdAt: n.updatedAt || Date.now(),
+      updatedAt: n.updatedAt || Date.now(),
+    });
+  }
+
+  for (const cp of commonplace) {
+    if (byId.has(cp.id)) continue;
+    quotesIn++;
+    const isPersonalThought = cp.kind === 'thought';
+    const body = isPersonalThought
+      ? [cp.content, cp.reflection].filter(Boolean).join('\n\n')
+      : cp.reflection || '';
+    const passage = isPersonalThought ? undefined : cp.content || undefined;
+
+    byId.set(cp.id, {
+      id: cp.id,
+      spaceId: cp.spaceId,
+      title: '',
+      body,
+      passage,
+      sourceTitle: cp.sourceTitle || undefined,
+      sourceAuthor: cp.sourceAuthor || undefined,
+      sourceUrl: cp.sourceUrl || undefined,
+      sourceMeta: cp.sourceMeta || undefined,
+      tags: Array.isArray(cp.tags) ? cp.tags : [],
+      pinned: false,
+      legacyKind: 'commonplace',
+      createdAt: cp.createdAt || Date.now(),
+      updatedAt: cp.createdAt || Date.now(),
+    });
+
+    if (cp.linkedNoteId) {
+      const alreadyLinked = existingConnections.some(
+        (c) =>
+          (c.fromId === cp.id && c.toId === cp.linkedNoteId) ||
+          (c.fromId === cp.linkedNoteId && c.toId === cp.id)
+      );
+      if (!alreadyLinked) {
+        newConnections.push({
+          id: `conn-mig-${cp.id}`,
+          spaceId: cp.spaceId,
+          fromId: cp.id,
+          fromType: 'thought',
+          toId: cp.linkedNoteId,
+          toType: 'thought',
+          label: 'linked',
+          createdAt: cp.createdAt || Date.now(),
+        });
+      }
+    }
+  }
+
+  const thoughts = Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+  return {
+    thoughts,
+    newConnections,
+    stats: {
+      notesIn,
+      quotesIn,
+      thoughtsOut: thoughts.length,
+    },
+  };
+}
+
+/** First visible line of a thought (title if given, otherwise first line of thought or passage). */
+export function thoughtHeadline(thought: Pick<Thought, 'title' | 'body' | 'passage' | 'sourceTitle'>): string {
+  if (thought.title?.trim()) return thought.title.trim();
+  const bodyPreview = notePreview(thought.body || '').text;
+  if (bodyPreview) {
+    const first = bodyPreview.split(/\r?\n/)[0].trim();
+    return first.length > 90 ? first.slice(0, 89).trimEnd() + '…' : first;
+  }
+  if (thought.passage?.trim()) {
+    const first = thought.passage.replace(/\s+/g, ' ').trim();
+    return first.length > 90 ? first.slice(0, 89).trimEnd() + '…' : first;
+  }
+  if (thought.sourceTitle?.trim()) return thought.sourceTitle.trim();
+  return 'Untitled thought';
+}
+
+export function thoughtHasSource(t: Pick<Thought, 'sourceTitle' | 'sourceAuthor' | 'sourceUrl' | 'passage'>): boolean {
+  return Boolean(
+    t.sourceUrl?.trim() ||
+    t.sourceTitle?.trim() ||
+    t.sourceAuthor?.trim() ||
+    t.passage?.trim()
+  );
+}
+
+/** Normalize search tokens so "#groceries" and "groceries" match identically. */
+export function normalizeSearchTokens(query: string): string[] {
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .map((w) => w.replace(/^#+/, '').trim())
+    .filter(Boolean);
+}
+
+export function thoughtMatchesQuery(thought: Thought, query: string): boolean {
+  const tokens = normalizeSearchTokens(query);
+  if (!tokens.length) return true;
+  const hay = [
+    thought.title ?? '',
+    thought.body ?? '',
+    thought.passage ?? '',
+    thought.sourceTitle ?? '',
+    thought.sourceAuthor ?? '',
+    thought.sourceUrl ?? '',
+    thought.sourceMeta ?? '',
+    ...(thought.tags ?? []),
+    ...(thought.followUps ?? []).map((f) => f.text),
+  ]
+    .join(' ')
+    .toLowerCase();
+  return tokens.every((tok) => hay.includes(tok));
+}
+
+/** Normalize a URL for duplicate share detection (ignores tracking query params like igsh, utm_*). */
+export function normalizeUrlForMatch(raw?: string): string {
+  if (!raw?.trim()) return '';
+  try {
+    const url = new URL(raw.trim());
+    const stripParams = ['igsh', 'igshid', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'si', 'fbclid', 'ref', 's', 't'];
+    stripParams.forEach((p) => url.searchParams.delete(p));
+    const host = url.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+    const path = url.pathname.replace(/\/+$/, '');
+    const qs = url.searchParams.toString();
+    return `${host}${path}${qs ? '?' + qs : ''}`;
+  } catch {
+    return raw.trim().toLowerCase();
+  }
+}
