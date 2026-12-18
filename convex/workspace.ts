@@ -1,4 +1,5 @@
 import { action, mutation, query, type MutationCtx } from './_generated/server';
+import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
 import { requireSessionUser, type SessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
@@ -1415,7 +1416,7 @@ export const upsertThought = mutation({
     // Validate ownership & register any uploaded attachment storageIds
     const cleanAttachments: Array<{
       id: string;
-      storageId?: typeof args.attachments extends Array<infer T> ? T extends { storageId?: infer S } ? S : never : never;
+      storageId?: Id<'_storage'>;
       imageUrl?: string;
       width?: number;
       height?: number;
