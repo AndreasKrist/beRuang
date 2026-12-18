@@ -45,6 +45,15 @@ export function getMonthKey(nowMs = Date.now()): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+function hasMeaningfulText(text?: string): boolean {
+  if (!text) return false;
+  const cleaned = text
+    .replace(/^\s*[-*•]?\s*\[[ xX]?\]\s*/gm, '')
+    .replace(/^\s*>\s*/gm, '')
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+  return cleaned.length >= 4;
+}
+
 /**
  * Selects ONLY the current user's own text thoughts (no photos, no emails,
  * no other users' names, and NEVER friends' thoughts from shared spaces).
@@ -58,7 +67,7 @@ export function selectPrivateThoughtsForRecap(
     .filter((t) => {
       if (t.isFromSharedSpace) return false;
       if (t.addedByUserId && t.addedByUserId !== currentUserId) return false;
-      return (t.body?.trim().length ?? 0) >= 4 || (t.title?.trim().length ?? 0) >= 4;
+      return hasMeaningfulText(t.body) || hasMeaningfulText(t.title);
     })
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, limit)

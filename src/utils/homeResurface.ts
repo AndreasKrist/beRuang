@@ -14,6 +14,16 @@ function hashString(str: string): number {
   return Math.abs(h);
 }
 
+function hasRealWords(text?: string): boolean {
+  if (!text) return false;
+  // Strip empty checklist markers ([ ], [x]), blockquote prefixes (>), and punctuation-only stubs
+  const cleaned = text
+    .replace(/^\s*[-*•]?\s*\[[ xX]?\]\s*/gm, '')
+    .replace(/^\s*>\s*/gm, '')
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+  return cleaned.length >= 3;
+}
+
 /**
  * Picks ONE old thought for the bear to resurface on Home.
  * Pure, deterministic per day (unless user taps "Another one"), zero AI.
@@ -37,7 +47,7 @@ export function pickResurfacedThought(
 
   // Home stays strictly private: never resurface a friend's shared-space thoughts.
   const withWords = thoughts.filter(
-    (t) => !t.isFromSharedSpace && !excluded.has(t.id) && (t.body?.trim().length ?? 0) >= 3
+    (t) => !t.isFromSharedSpace && !excluded.has(t.id) && (hasRealWords(t.body) || hasRealWords(t.title))
   );
   if (!withWords.length) return null;
 
