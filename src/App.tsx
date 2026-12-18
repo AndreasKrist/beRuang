@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { AdminView } from './components/AdminView';
 import { StudioStatusPage } from './components/StudioStatusPage';
-import { StudioGuide, StudioTip, views } from './components/StudioGuide';
+import { StudioGuide, views } from './components/StudioGuide';
 import { FindDialog } from './components/FindDialog';
 import type { SaveKind } from './components/FindDialog';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -33,6 +33,7 @@ import { ThoughtsView } from './components/ThoughtsView';
 import { TodosView } from './components/TodosView';
 import { ConnectionsView } from './components/ConnectionsView';
 import { HomeView } from './components/HomeView';
+import { FirstOpenFlow } from './components/FirstOpenFlow';
 import { ShareCaptureScreen } from './components/ShareCaptureScreen';
 import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
@@ -121,6 +122,7 @@ export const App: React.FC = () => {
   const [canvasTarget, setCanvasTarget] = useState<string | null>(null);
   const [jump, setJump] = useState(0);
   const [spotlight, setSpotlight] = useState<Spotlight | null>(null);
+  const [localOnboardingDone, setLocalOnboardingDone] = useStoredFlag('beruang:onboarding-done');
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(initial.noteId);
   const [bearPromptThoughtId, setBearPromptThoughtId] = useState<string | null>(null);
   const [captureOpen, setCaptureOpen] = useState<boolean>(() => {
@@ -750,6 +752,36 @@ export const App: React.FC = () => {
     );
   }
 
+  // First-time open flow: only for brand-new empty accounts (never touches existing accounts with items).
+  const isBrandNewEmpty =
+    auth.authenticated &&
+    !isLoading &&
+    activeSpace &&
+    !isShareRoute &&
+    !captureOpen &&
+    !localOnboardingDone &&
+    !auth.user?.onboardingDone &&
+    (state.thoughts ?? []).length === 0 &&
+    state.notes.length === 0 &&
+    state.canvasItems.length === 0 &&
+    state.todos.length === 0 &&
+    state.commonplace.length === 0;
+
+  if (isBrandNewEmpty && activeSpace) {
+    return (
+      <FirstOpenFlow
+        onSaveFirstThought={(text) => {
+          addThought(activeSpace.id, { body: text });
+        }}
+        onFinish={() => {
+          setLocalOnboardingDone(true);
+          void auth.completeOnboarding().catch(() => {});
+          setHomeOpen(true);
+        }}
+      />
+    );
+  }
+
   return (
     <div className={`app-shell ${rail ? 'is-rail' : ''}`}>
       {captureOpen && !isShareRoute && activeSpace && (
@@ -1191,9 +1223,6 @@ export const App: React.FC = () => {
         )}
 
         <main className="studio-workspace">
-          {!isLoading && activeSpace && (
-            <StudioTip view={viewMode} onGuide={() => setGuideOpen(true)} />
-          )}
           {isLoading ? (
             loadTimedOut ? (
               <div className="empty-panel empty-panel--center load-recovery">

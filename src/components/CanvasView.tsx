@@ -27,6 +27,8 @@ import { groupTodos } from '../utils/dueDates';
 import { readUrl, safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
 import { useAddThings, usePaste } from '../utils/useAddThings';
 import { captionOf, cardLabel } from '../utils/workspaceText';
+import { useT } from '../i18n/translations';
+import { BearPrompt } from './BearMascot';
 import type { CanvasItem, CardTone, DrawingTool, ShowToast } from '../types/workspace';
 
 interface CanvasViewProps {
@@ -89,6 +91,7 @@ function pointsToSmoothPath(pts: [number, number][]): string {
 export const CanvasView: React.FC<CanvasViewProps> = ({
   spaceId, targetId, initialMobileZoom, onOpenNote, onTasks, onToast,
 }) => {
+  const tr = useT();
   const {
     state,
     addCanvasItem,
@@ -1328,14 +1331,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         {/* Empty state hint */}
         {!isDrawingMode && !dock && spaceItems.length === 0 && spaceDrawings.length === 0 && (
           <div className="canvas-empty-card canvas-hud-stop">
-            <h3>Empty canvas</h3>
-            <p>
-              Double-click anywhere to write something, or paste a photo or link.
-            </p>
-            <button type="button" className="btn btn--primary" onClick={() => handleAddSticky()}>
-              <Plus size={16} />
-              <span>Add a sticky</span>
-            </button>
+            <BearPrompt mood="curious" size={44} line={tr('bear.emptyCanvas')}>
+              <button type="button" className="btn btn--primary btn--sm" onClick={() => handleAddSticky()} style={{ alignSelf: 'flex-start', marginTop: 4 }}>
+                <Plus size={15} />
+                <span>Add a sticky</span>
+              </button>
+            </BearPrompt>
           </div>
         )}
 

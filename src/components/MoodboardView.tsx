@@ -17,6 +17,8 @@ import { freeSpot } from '../utils/canvasGeometry';
 import { useAddThings, usePaste } from '../utils/useAddThings';
 import type { Place } from '../utils/useAddThings';
 import { captionOf, cardLabel } from '../utils/workspaceText';
+import { useT } from '../i18n/translations';
+import { BearPrompt } from './BearMascot';
 
 interface MoodboardViewProps {
   spaceId: string;
@@ -31,6 +33,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   onJumpToCanvas,
   onToast,
 }) => {
+  const tr = useT();
   const { state, addCanvasItem, updateCanvasItem, deleteCanvasItem } = useWorkspace();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -397,9 +400,9 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="empty-panel">
-            <h3>Nothing here yet</h3>
-            <p>Add photos from your device, or paste a picture or link straight onto this page.</p>
-            {photoButton('Add photos')}
+            <BearPrompt mood="curious" size={44} line={tr('bear.emptyBoard')}>
+              <div style={{ marginTop: 6 }}>{photoButton('Add photos')}</div>
+            </BearPrompt>
           </div>
         ) : (
           <div className="masonry-grid">{filteredItems.map(renderPinCard)}</div>

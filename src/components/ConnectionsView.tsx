@@ -4,6 +4,8 @@ import { useWorkspace } from '../store/WorkspaceContext';
 import type { EntityKind, ShowToast } from '../types/workspace';
 import { cardLabel } from '../utils/workspaceText';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
+import { BearPrompt } from './BearMascot';
+import { useT } from '../i18n/translations';
 
 interface ConnectionsViewProps {
   compact: boolean;
@@ -26,6 +28,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   onOpenItem,
   onToast,
 }) => {
+  const tr = useT();
   const { state, addConnection, deleteConnection } = useWorkspace();
   const [fromKey, setFromKey] = useState('');
   const [toKey, setToKey] = useState('');
@@ -216,8 +219,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         <div className="graph-stage">
           {nodes.length === 0 ? (
             <div className="empty-panel empty-panel--center">
-              <h3>Nothing to show yet</h3>
-              <p>Add a note, a task or a card and it will appear here.</p>
+              <BearPrompt mood="calm" size={44} line={tr('bear.emptyMap')} />
             </div>
           ) : (
             <div

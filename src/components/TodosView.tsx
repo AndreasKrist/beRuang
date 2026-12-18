@@ -7,6 +7,8 @@ import { thoughtHeadline } from '../utils/thoughtsMigration';
 import { useSpotlight } from '../utils/useSpotlight';
 import type { Spotlight } from '../utils/useSpotlight';
 import { AutoField } from './AutoField';
+import { BearPrompt } from './BearMascot';
+import { useT } from '../i18n/translations';
 
 interface TodosViewProps {
   spaceId: string;
@@ -54,6 +56,7 @@ function DuePicker({ value, onChange }: { value: string; onChange: (due: string)
 }
 
 export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpenNote, onToast }) => {
+  const tr = useT();
   const { state, addTodo, updateTodo, deleteTodo } = useWorkspace();
   const [title, setTitle] = useState('');
   const [important, setImportant] = useState(false);
@@ -264,8 +267,11 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
 
         {openCount === 0 && (
           <div className="empty-panel">
-            <h3>{groups.done.length ? 'All done' : 'No tasks yet'}</h3>
-            <p>{groups.done.length ? 'Enjoy it, or add what’s next above.' : 'Type what you need to do above and press Add.'}</p>
+            <BearPrompt
+              mood={groups.done.length ? 'happy' : 'calm'}
+              size={42}
+              line={groups.done.length ? 'All done! Enjoy the quiet, or add what’s next above.' : tr('bear.emptyTasks')}
+            />
           </div>
         )}
 

@@ -5482,3 +5482,71 @@
   font-size: 0.78rem;
   color: var(--color-ink-muted);
 }
+
+
+/* ==========================================================================
+   Phase 6: First-Open Bear Onboarding
+   ========================================================================== */
+
+.onboarding-screen {
+  min-height: 100dvh;
+  background: var(--color-paper);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.onboarding-card {
+  width: min(500px, 100%);
+  background: var(--color-surface, #fffdf8);
+  border: 2px solid var(--color-ink);
+  border-radius: 24px;
+  box-shadow: 0 6px 0 var(--color-ink);
+  padding: 24px;
+}
+
+.onboarding-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.onboarding-form .bear-prompt {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.onboarding-tip-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(38, 83, 245, 0.07);
+  border: 1.5px solid rgba(38, 83, 245, 0.22);
+}
+
+.onboarding-tip-box__icon {
+  flex: none;
+  color: var(--color-cobalt);
+  padding-top: 2px;
+}
+
+.onboarding-tip-box p {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.5;
+  color: var(--color-ink);
+}
+
+.onboarding-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.onboarding-actions .btn--primary {
+  margin-left: auto;
+}
