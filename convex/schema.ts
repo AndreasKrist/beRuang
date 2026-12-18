@@ -165,6 +165,8 @@ export default defineSchema({
     linkUrl: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
     sourceLabel: v.optional(v.string()),
+    collection: v.optional(v.string()),
+    metaJson: v.optional(v.string()),
     updatedAt: v.number(),
   })
     .index('by_clientId', ['clientId'])

@@ -6070,3 +6070,203 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+
+/* ==========================================================================
+   Phase 11: Board Design Library (Collections, Fonts, Gradients, UI, Compare, Icons, Motion)
+   ========================================================================== */
+
+.board-library-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: var(--color-surface);
+  border: 1.5px solid var(--color-line-strong);
+}
+
+.board-collections-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.board-collection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.board-collection-chip.is-active {
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+
+.board-kind-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-ink-muted);
+}
+
+.board-font-card {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  background: var(--color-paper);
+}
+
+.board-font-card__heading {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.board-font-card__body {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+
+.board-gradient-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.board-gradient-swatch {
+  height: 120px;
+  cursor: pointer;
+}
+
+.board-gradient-swatch--lg {
+  height: 140px;
+  border-radius: 12px;
+  border: 1px solid var(--color-line);
+}
+
+.board-gradient-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--color-paper);
+}
+
+.board-gradient-bar code {
+  font-size: 0.74rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-snippet-card {
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+}
+
+.board-snippet-card img {
+  width: 100%;
+  display: block;
+}
+
+.board-snippet-why {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--color-cobalt-soft);
+  color: var(--color-cobalt-ink);
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+.board-compare-card {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 8px;
+  background: var(--color-paper);
+  cursor: pointer;
+}
+
+.board-compare-slot {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  min-height: 100px;
+  display: grid;
+  place-items: center;
+}
+
+.board-compare-slot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.board-compare-label {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(22, 22, 26, 0.78);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.board-compare-empty {
+  font-size: 0.78rem;
+  color: var(--color-ink-muted);
+}
+
+.board-icon-card,
+.board-motion-card {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--color-paper);
+  cursor: pointer;
+}
+
+.board-icon-card__name {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+}
+
+.board-motion-card img {
+  width: 100%;
+  border-radius: 8px;
+}
+
+.board-meta-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+}

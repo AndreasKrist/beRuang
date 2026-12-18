@@ -1,18 +1,35 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Columns2,
+  Copy,
   ExternalLink,
+  Film,
+  FolderOpen,
   ImagePlus,
   LayoutGrid,
   Link2,
   Palette,
   Pencil,
+  Plus,
   Search,
+  Sparkles,
+  Shapes,
   Trash2,
+  Type,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
 import { safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
 import type { CanvasItem, ShowToast } from '../types/workspace';
+import {
+  buildLinearGradientCss,
+  parseBoardMeta,
+  type BeforeAfterMeta,
+  type FontPairMeta,
+  type GradientMeta,
+  type IconMeta,
+  type UiSnippetMeta,
+} from '../utils/boardMeta';
 import { freeSpot } from '../utils/canvasGeometry';
 import { useAddThings, usePaste } from '../utils/useAddThings';
 import type { Place } from '../utils/useAddThings';
@@ -27,7 +44,19 @@ interface MoodboardViewProps {
   onToast: ShowToast;
 }
 
-type MoodFilter = 'all' | 'image' | 'swatch' | 'link';
+type MoodFilter = 'all' | 'image' | 'swatch' | 'design' | 'link';
+
+const BOARD_KINDS = new Set([
+  'image',
+  'swatch',
+  'link',
+  'font_pair',
+  'ui_snippet',
+  'before_after',
+  'gradient',
+  'icon',
+  'motion',
+]);
 
 export const MoodboardView: React.FC<MoodboardViewProps> = ({
   spaceId,
@@ -35,13 +64,15 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   onToast,
 }) => {
   const tr = useT();
-  const { state, addCanvasItem, updateCanvasItem, deleteCanvasItem } = useWorkspace();
+  const { state, addCanvasItem, updateCanvasItem, deleteCanvasItem, uploadMoodboardImage } = useWorkspace();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [filter, setFilter] = useState<MoodFilter>('all');
   const [search, setSearch] = useState('');
   const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [activeCollection, setActiveCollection] = useState<string | null>(null);
   const [addingLink, setAddingLink] = useState(false);
+  const [libraryMenuOpen, setLibraryMenuOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [tagDraft, setTagDraft] = useState('');
 
@@ -73,9 +104,17 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
 
   const visualItems = useMemo(() => {
     return state.canvasItems
-      .filter((c) => c.spaceId === spaceId && (c.kind === 'image' || c.kind === 'swatch' || c.kind === 'link'))
+      .filter((c) => c.spaceId === spaceId && BOARD_KINDS.has(c.kind))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [state.canvasItems, spaceId]);
+
+  const allCollections = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of visualItems) {
+      if (item.collection?.trim()) set.add(item.collection.trim());
+    }
+    return Array.from(set).sort();
+  }, [visualItems]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -87,16 +126,20 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
 
   const filteredItems = useMemo(() => {
     return visualItems.filter((item) => {
-      if (filter !== 'all' && item.kind !== filter) return false;
+      if (filter === 'image' && item.kind !== 'image' && item.kind !== 'ui_snippet' && item.kind !== 'before_after' && item.kind !== 'motion') return false;
+      if (filter === 'swatch' && item.kind !== 'swatch' && item.kind !== 'gradient') return false;
+      if (filter === 'design' && item.kind !== 'font_pair' && item.kind !== 'gradient' && item.kind !== 'ui_snippet' && item.kind !== 'before_after' && item.kind !== 'icon' && item.kind !== 'motion') return false;
+      if (filter === 'link' && item.kind !== 'link') return false;
+      if (activeCollection && item.collection !== activeCollection) return false;
       if (activeTag && !(item.tags ?? []).includes(activeTag)) return false;
       if (search.trim()) {
-        const q = search.toLowerCase();
-        const hay = `${item.title} ${captionOf(item)} ${item.linkUrl ?? ''} ${item.sourceLabel ?? ''} ${(item.tags ?? []).join(' ')}`.toLowerCase();
+        const q = search.toLowerCase().replace(/^#/, '');
+        const hay = `${item.title} ${captionOf(item)} ${item.collection ?? ''} ${item.metaJson ?? ''} ${item.linkUrl ?? ''} ${item.sourceLabel ?? ''} ${(item.tags ?? []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [visualItems, filter, activeTag, search]);
+  }, [visualItems, filter, activeCollection, activeTag, search]);
 
   const lightboxItem = useMemo(
     () => visualItems.find((i) => i.id === lightboxId) ?? null,
@@ -111,6 +154,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
 
   const resetFilters = () => {
     setActiveTag(null);
+    setActiveCollection(null);
     setSearch('');
     setFilter('all');
   };
@@ -142,9 +186,61 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
     resetFilters();
     const card = addCanvasItem({
       spaceId, kind: 'swatch', ...place(332, 196, []), width: 332, height: 196, tone: 'paper',
-      title: 'My colors', content: '', tags: [],
+      title: 'My colors', content: '', collection: activeCollection ?? undefined, tags: [],
       swatches: ['#2653F5', '#FF5626', '#FFC928', '#14B87A', '#EC3D96'],
     });
+    setLightboxId(card.id);
+  };
+
+  const handleAddLibraryCard = (
+    kind: 'font_pair' | 'gradient' | 'ui_snippet' | 'before_after' | 'icon' | 'motion'
+  ) => {
+    setLibraryMenuOpen(false);
+    const col = activeCollection ?? undefined;
+    let card: CanvasItem;
+    if (kind === 'font_pair') {
+      const meta: FontPairMeta = {
+        headingFont: 'Bricolage Grotesque',
+        bodyFont: 'Plus Jakarta Sans',
+        sampleHeading: 'Good design is quiet',
+        sampleBody: 'Clear hierarchy lets ideas breathe without fighting for attention.',
+      };
+      card = addCanvasItem({
+        spaceId, kind, ...place(320, 220, []), width: 320, height: 220, tone: 'paper',
+        title: 'Studio pairing', content: '', collection: col, tags: ['type'], metaJson: JSON.stringify(meta),
+      });
+    } else if (kind === 'gradient') {
+      const stops = ['#2653F5', '#EC3D96'];
+      const meta: GradientMeta = { angle: 135, stops, css: buildLinearGradientCss(135, stops) };
+      card = addCanvasItem({
+        spaceId, kind, ...place(320, 200, []), width: 320, height: 200, tone: 'paper',
+        title: 'Sunset gradient', content: '', collection: col, tags: ['gradient'], metaJson: JSON.stringify(meta),
+      });
+    } else if (kind === 'ui_snippet') {
+      const meta: UiSnippetMeta = { whyItWorks: 'Generous whitespace makes the primary action effortless to spot.' };
+      card = addCanvasItem({
+        spaceId, kind, ...place(320, 240, []), width: 320, height: 240, tone: 'paper',
+        title: 'UI reference', content: '', collection: col, tags: ['ui'], metaJson: JSON.stringify(meta),
+      });
+    } else if (kind === 'before_after') {
+      const meta: BeforeAfterMeta = { beforeUrl: '', afterUrl: '', beforeLabel: 'Before', afterLabel: 'After' };
+      card = addCanvasItem({
+        spaceId, kind, ...place(340, 240, []), width: 340, height: 240, tone: 'paper',
+        title: 'Redesign compare', content: '', collection: col, tags: ['compare'], metaJson: JSON.stringify(meta),
+      });
+    } else if (kind === 'icon') {
+      const meta: IconMeta = { iconName: 'Sparkles', library: 'Lucide' };
+      card = addCanvasItem({
+        spaceId, kind, ...place(280, 180, []), width: 280, height: 180, tone: 'paper',
+        title: 'Icon pick', content: 'Clean 1.75px stroke weight', collection: col, tags: ['icon'], metaJson: JSON.stringify(meta),
+      });
+    } else {
+      card = addCanvasItem({
+        spaceId, kind: 'motion', ...place(300, 220, []), width: 300, height: 220, tone: 'paper',
+        title: 'Motion study', content: '220ms spring ease-out', collection: col, tags: ['motion'],
+        metaJson: JSON.stringify({ durationNote: '220ms ease-out' }),
+      });
+    }
     setLightboxId(card.id);
   };
 
@@ -230,6 +326,103 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
         </div>
       )}
 
+      {item.kind === 'font_pair' && (() => {
+        const meta = parseBoardMeta<FontPairMeta>(item.metaJson);
+        return (
+          <div className="board-font-card" onClick={() => setLightboxId(item.id)}>
+            <span className="board-kind-pill">
+              <Type size={12} /> {meta?.headingFont || 'Heading'} + {meta?.bodyFont || 'Body'}
+            </span>
+            <p className="board-font-card__heading" style={{ fontFamily: meta?.headingFont }}>
+              {meta?.sampleHeading || 'Good design is quiet'}
+            </p>
+            <p className="board-font-card__body" style={{ fontFamily: meta?.bodyFont }}>
+              {meta?.sampleBody || 'Clear hierarchy lets ideas breathe.'}
+            </p>
+          </div>
+        );
+      })()}
+
+      {item.kind === 'gradient' && (() => {
+        const meta = parseBoardMeta<GradientMeta>(item.metaJson);
+        const css = meta?.css || 'linear-gradient(135deg, #2653F5, #EC3D96)';
+        return (
+          <div className="board-gradient-card">
+            <div className="board-gradient-swatch" style={{ background: css }} onClick={() => setLightboxId(item.id)} />
+            <div className="board-gradient-bar">
+              <code>{css}</code>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                onClick={() => {
+                  navigator.clipboard?.writeText(`background: ${css};`);
+                  onToast('Copied gradient CSS');
+                }}
+              >
+                <Copy size={12} /> Copy CSS
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {item.kind === 'ui_snippet' && (() => {
+        const meta = parseBoardMeta<UiSnippetMeta>(item.metaJson);
+        return (
+          <div className="board-snippet-card" onClick={() => setLightboxId(item.id)}>
+            {imgSrc && <img src={imgSrc} alt={item.title} loading="lazy" decoding="async" />}
+            {meta?.whyItWorks && (
+              <p className="board-snippet-why">
+                <strong>Why it works:</strong> {meta.whyItWorks}
+              </p>
+            )}
+          </div>
+        );
+      })()}
+
+      {item.kind === 'before_after' && (() => {
+        const meta = parseBoardMeta<BeforeAfterMeta>(item.metaJson);
+        const beforeSrc = safeImageUrl(meta?.beforeUrl || item.imageUrl);
+        const afterSrc = safeImageUrl(meta?.afterUrl);
+        return (
+          <div className="board-compare-card" onClick={() => setLightboxId(item.id)}>
+            <div className="board-compare-slot">
+              <span className="board-compare-label">{meta?.beforeLabel || 'Before'}</span>
+              {beforeSrc ? <img src={beforeSrc} alt="Before" loading="lazy" /> : <div className="board-compare-empty">Add image</div>}
+            </div>
+            <div className="board-compare-slot">
+              <span className="board-compare-label">{meta?.afterLabel || 'After'}</span>
+              {afterSrc ? <img src={afterSrc} alt="After" loading="lazy" /> : <div className="board-compare-empty">Add image</div>}
+            </div>
+          </div>
+        );
+      })()}
+
+      {item.kind === 'icon' && (() => {
+        const meta = parseBoardMeta<IconMeta>(item.metaJson);
+        return (
+          <div className="board-icon-card" onClick={() => setLightboxId(item.id)}>
+            <span className="board-kind-pill">
+              <Shapes size={12} /> {meta?.library || 'Icon'}
+            </span>
+            <strong className="board-icon-card__name">{meta?.iconName || item.title}</strong>
+          </div>
+        );
+      })()}
+
+      {item.kind === 'motion' && (
+        <div className="board-motion-card" onClick={() => setLightboxId(item.id)}>
+          <span className="board-kind-pill">
+            <Film size={12} /> Motion
+          </span>
+          {imgSrc ? (
+            <img src={imgSrc} alt={item.title} loading="lazy" />
+          ) : (
+            <p className="muted-hint" style={{ margin: 0 }}>{item.linkUrl || 'Add a GIF or motion link'}</p>
+          )}
+        </div>
+      )}
+
       <div className="masonry-pin__body">
         <div className="masonry-pin__head">
           <h3>
@@ -273,8 +466,17 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           <p className="masonry-pin__caption">{captionOf(item)}</p>
         )}
 
-        {(item.sourceLabel || (item.tags && item.tags.length > 0)) && (
+        {(item.collection || item.sourceLabel || (item.tags && item.tags.length > 0)) && (
           <div className="masonry-pin__footer">
+            {item.collection && (
+              <button
+                type="button"
+                className="board-collection-chip"
+                onClick={() => setActiveCollection((cur) => (cur === item.collection ? null : item.collection!))}
+              >
+                <FolderOpen size={11} /> {item.collection}
+              </button>
+            )}
             {item.sourceLabel && <span className="pin-source-label">From {item.sourceLabel}</span>}
             {item.tags && item.tags.length > 0 && (
               <div className="tag-strip">
@@ -322,6 +524,15 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             <p className="muted-hint">Photos, links and colors. Drop, paste or add them here.</p>
           </div>
           <div className="moodboard-header__actions">
+            <button
+              type="button"
+              className="btn btn--secondary"
+              aria-expanded={libraryMenuOpen}
+              onClick={() => setLibraryMenuOpen((v) => !v)}
+            >
+              <Plus size={15} />
+              <span>Library</span>
+            </button>
             <button type="button" className="btn btn--secondary" onClick={handleAddColors}>
               <Palette size={15} />
               <span>Colors</span>
@@ -338,6 +549,29 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             {photoButton('Photos')}
           </div>
         </header>
+
+        {libraryMenuOpen && (
+          <div className="board-library-picker" role="group" aria-label="Add design library card">
+            <button type="button" className="choice" onClick={() => handleAddLibraryCard('font_pair')}>
+              <Type size={14} /> Font pair
+            </button>
+            <button type="button" className="choice" onClick={() => handleAddLibraryCard('ui_snippet')}>
+              <Sparkles size={14} /> UI snippet
+            </button>
+            <button type="button" className="choice" onClick={() => handleAddLibraryCard('before_after')}>
+              <Columns2 size={14} /> Before &amp; after
+            </button>
+            <button type="button" className="choice" onClick={() => handleAddLibraryCard('gradient')}>
+              <Palette size={14} /> Gradient
+            </button>
+            <button type="button" className="choice" onClick={() => handleAddLibraryCard('icon')}>
+              <Shapes size={14} /> Icon
+            </button>
+            <button type="button" className="choice" onClick={() => handleAddLibraryCard('motion')}>
+              <Film size={14} /> Motion (GIF)
+            </button>
+          </div>
+        )}
         <input
           ref={fileInputRef}
           type="file"
@@ -382,7 +616,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           </div>
 
           <div className="filter-tabs" role="group" aria-label="Show only">
-            {(['all', 'image', 'swatch', 'link'] as MoodFilter[]).map((tab) => (
+            {(['all', 'image', 'swatch', 'design', 'link'] as MoodFilter[]).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -396,11 +630,35 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                   ? 'Photos'
                   : tab === 'swatch'
                   ? 'Colors'
+                  : tab === 'design'
+                  ? 'Design'
                   : 'Links'}
               </button>
             ))}
           </div>
         </div>}
+
+        {allCollections.length > 0 && (
+          <div className="board-collections-row" role="group" aria-label="Collections">
+            <button
+              type="button"
+              className={`board-collection-chip ${!activeCollection ? 'is-active' : ''}`}
+              onClick={() => setActiveCollection(null)}
+            >
+              All projects
+            </button>
+            {allCollections.map((col) => (
+              <button
+                key={col}
+                type="button"
+                className={`board-collection-chip ${activeCollection === col ? 'is-active' : ''}`}
+                onClick={() => setActiveCollection((cur) => (cur === col ? null : col))}
+              >
+                <FolderOpen size={12} /> {col}
+              </button>
+            ))}
+          </div>
+        )}
 
         {allTags.length > 0 && (
           <div className="tag-filter-row" aria-label="Filter by tag">
@@ -427,7 +685,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           </div>
         )}
 
-        {filteredItems.length === 0 && (search.trim() || filter !== 'all' || activeTag) ? (
+        {filteredItems.length === 0 && (search.trim() || filter !== 'all' || activeTag || activeCollection) ? (
           <div className="empty-panel">
             <h3>Nothing matches</h3>
             <button type="button" className="btn btn--secondary" onClick={resetFilters}>
@@ -528,6 +786,131 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                   <p className="muted-hint">Tap a color to change it.</p>
                 </div>
               )}
+              {lightboxItem.kind === 'font_pair' && (() => {
+                const meta = parseBoardMeta<FontPairMeta>(lightboxItem.metaJson) ?? {
+                  headingFont: 'Bricolage Grotesque',
+                  bodyFont: 'Plus Jakarta Sans',
+                  sampleHeading: 'Good design is quiet',
+                  sampleBody: 'Clear hierarchy lets ideas breathe.',
+                };
+                const patchMeta = (patch: Partial<FontPairMeta>) =>
+                  updateCanvasItem({ ...lightboxItem, metaJson: JSON.stringify({ ...meta, ...patch }) });
+                return (
+                  <div className="board-meta-editor">
+                    <div className="board-font-card">
+                      <p className="board-font-card__heading" style={{ fontFamily: meta.headingFont }}>
+                        {meta.sampleHeading || 'Sample heading'}
+                      </p>
+                      <p className="board-font-card__body" style={{ fontFamily: meta.bodyFont }}>
+                        {meta.sampleBody || 'Sample body text'}
+                      </p>
+                    </div>
+                    <input className="field-input" placeholder="Heading font" value={meta.headingFont} onChange={(e) => patchMeta({ headingFont: e.target.value })} />
+                    <input className="field-input" placeholder="Body font" value={meta.bodyFont} onChange={(e) => patchMeta({ bodyFont: e.target.value })} />
+                    <input className="field-input" placeholder="Sample heading" value={meta.sampleHeading ?? ''} onChange={(e) => patchMeta({ sampleHeading: e.target.value })} />
+                    <input className="field-input" placeholder="Sample body" value={meta.sampleBody ?? ''} onChange={(e) => patchMeta({ sampleBody: e.target.value })} />
+                  </div>
+                );
+              })()}
+              {lightboxItem.kind === 'gradient' && (() => {
+                const meta = parseBoardMeta<GradientMeta>(lightboxItem.metaJson) ?? {
+                  angle: 135,
+                  stops: ['#2653F5', '#EC3D96'],
+                  css: 'linear-gradient(135deg, #2653F5, #EC3D96)',
+                };
+                const updateGrad = (angle: number, stops: string[]) => {
+                  const css = buildLinearGradientCss(angle, stops);
+                  updateCanvasItem({ ...lightboxItem, metaJson: JSON.stringify({ angle, stops, css }) });
+                };
+                return (
+                  <div className="board-meta-editor">
+                    <div className="board-gradient-swatch board-gradient-swatch--lg" style={{ background: meta.css }} />
+                    <div className="choice-row">
+                      {meta.stops.map((stop, idx) => (
+                        <label key={idx} className="choice">
+                          <input type="color" value={stop} onChange={(e) => updateGrad(meta.angle, meta.stops.map((c, i) => (i === idx ? e.target.value : c)))} />
+                          <span>{stop.toUpperCase()}</span>
+                        </label>
+                      ))}
+                      <label className="choice">
+                        <span>{meta.angle}°</span>
+                        <input type="range" min={0} max={360} value={meta.angle} onChange={(e) => updateGrad(Number(e.target.value), meta.stops)} />
+                      </label>
+                    </div>
+                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => { navigator.clipboard?.writeText(`background: ${meta.css};`); onToast('Copied gradient CSS'); }}>
+                      <Copy size={13} /> Copy CSS
+                    </button>
+                  </div>
+                );
+              })()}
+              {lightboxItem.kind === 'ui_snippet' && (() => {
+                const meta = parseBoardMeta<UiSnippetMeta>(lightboxItem.metaJson) ?? { whyItWorks: '' };
+                return (
+                  <div className="board-meta-editor">
+                    <label className="btn btn--secondary btn--sm" style={{ alignSelf: 'flex-start' }}>
+                      <ImagePlus size={14} /> <span>Upload screenshot</span>
+                      <input type="file" accept="image/*" hidden onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const up = await uploadMoodboardImage(f);
+                        updateCanvasItem({ ...lightboxItem, imageUrl: up.imageUrl, storageId: up.storageId, originalSizeBytes: up.originalSizeBytes, fileName: up.fileName });
+                      }} />
+                    </label>
+                    <textarea
+                      className="field-input"
+                      rows={3}
+                      placeholder="Why does this UI work?"
+                      value={meta.whyItWorks}
+                      onChange={(e) => updateCanvasItem({ ...lightboxItem, metaJson: JSON.stringify({ whyItWorks: e.target.value }) })}
+                    />
+                  </div>
+                );
+              })()}
+              {lightboxItem.kind === 'before_after' && (() => {
+                const meta = parseBoardMeta<BeforeAfterMeta>(lightboxItem.metaJson) ?? { beforeUrl: '', afterUrl: '', beforeLabel: 'Before', afterLabel: 'After' };
+                return (
+                  <div className="board-meta-editor">
+                    <div className="board-compare-card">
+                      <div className="board-compare-slot">
+                        <span className="board-compare-label">Before</span>
+                        {safeImageUrl(meta.beforeUrl) ? <img src={safeImageUrl(meta.beforeUrl)} alt="Before" /> : <div className="board-compare-empty">No image</div>}
+                      </div>
+                      <div className="board-compare-slot">
+                        <span className="board-compare-label">After</span>
+                        {safeImageUrl(meta.afterUrl) ? <img src={safeImageUrl(meta.afterUrl)} alt="After" /> : <div className="board-compare-empty">No image</div>}
+                      </div>
+                    </div>
+                    <input className="field-input" placeholder="Before image URL (https://…)" value={meta.beforeUrl} onChange={(e) => updateCanvasItem({ ...lightboxItem, metaJson: JSON.stringify({ ...meta, beforeUrl: e.target.value }) })} />
+                    <input className="field-input" placeholder="After image URL (https://…)" value={meta.afterUrl} onChange={(e) => updateCanvasItem({ ...lightboxItem, metaJson: JSON.stringify({ ...meta, afterUrl: e.target.value }) })} />
+                  </div>
+                );
+              })()}
+              {lightboxItem.kind === 'icon' && (() => {
+                const meta = parseBoardMeta<IconMeta>(lightboxItem.metaJson) ?? { iconName: '', library: '' };
+                return (
+                  <div className="board-meta-editor">
+                    <input className="field-input" placeholder="Icon name (e.g. Sparkles)" value={meta.iconName} onChange={(e) => updateCanvasItem({ ...lightboxItem, metaJson: JSON.stringify({ ...meta, iconName: e.target.value }) })} />
+                    <input className="field-input" placeholder="Icon set / library (e.g. Lucide, Phosphor)" value={meta.library ?? ''} onChange={(e) => updateCanvasItem({ ...lightboxItem, metaJson: JSON.stringify({ ...meta, library: e.target.value }) })} />
+                  </div>
+                );
+              })()}
+              {lightboxItem.kind === 'motion' && (
+                <div className="board-meta-editor">
+                  <label className="btn btn--secondary btn--sm" style={{ alignSelf: 'flex-start' }}>
+                    <Film size={14} /> <span>Upload GIF (max 2 MB)</span>
+                    <input type="file" accept="image/gif,image/webp" hidden onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      if (f.size > 2 * 1024 * 1024) {
+                        onToast('Motion clips must be 2 MB or smaller.');
+                        return;
+                      }
+                      const up = await uploadMoodboardImage(f);
+                      updateCanvasItem({ ...lightboxItem, imageUrl: up.imageUrl, storageId: up.storageId, originalSizeBytes: up.originalSizeBytes, fileName: up.fileName });
+                    }} />
+                  </label>
+                </div>
+              )}
               {lightboxItem.kind === 'link' && (
                 safeHttpUrl(lightboxItem.linkUrl) ? (
                   <a className="btn btn--secondary" href={safeHttpUrl(lightboxItem.linkUrl)} target="_blank" rel="noopener noreferrer">
@@ -548,6 +931,19 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                   <X size={18} />
                 </button>
               </div>
+              <label className="field-label">
+                Collection (project)
+                <input
+                  type="text"
+                  className="field-input"
+                  placeholder="e.g. Portfolio, BOJAWI"
+                  maxLength={60}
+                  value={lightboxItem.collection ?? ''}
+                  onChange={(e) =>
+                    updateCanvasItem({ ...lightboxItem, collection: e.target.value || undefined })
+                  }
+                />
+              </label>
               <label className="vault-field">
                 <span>Title</span>
                 <input

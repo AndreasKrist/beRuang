@@ -40,7 +40,13 @@ export type CanvasItemKind =
   | 'swatch'
   | 'note_ref'
   | 'todo_list'
-  | 'link';
+  | 'link'
+  | 'font_pair'
+  | 'ui_snippet'
+  | 'before_after'
+  | 'gradient'
+  | 'icon'
+  | 'motion';
 
 export interface CanvasItem {
   id: string;
@@ -63,6 +69,8 @@ export interface CanvasItem {
   linkUrl?: string;
   tags?: string[];
   sourceLabel?: string;
+  collection?: string;
+  metaJson?: string;
   updatedAt: number;
 }
 

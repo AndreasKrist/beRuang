@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Link2, Send, WifiOff, X } from 'lucide-react';
+import { Check, ImagePlus, Link2, Send, WifiOff, X } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
 import { useT } from '../i18n/translations';
 import {
@@ -32,7 +32,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
   onClose,
   onSaved,
 }) => {
-  const { state, addThought, addThoughtFollowUp, fetchLinkTitle } = useWorkspace();
+  const { state, addThought, addThoughtFollowUp, fetchLinkTitle, addCanvasItem, uploadMoodboardImage } = useWorkspace();
   const tr = useT();
 
   const savedDraft = useMemo(() => (initialShare ? null : readCaptureDraft()), [initialShare]);
@@ -48,8 +48,10 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
   );
   const [selectedTags, setSelectedTags] = useState<string[]>(savedDraft?.tags ?? []);
   const [fetchedTitle, setFetchedTitle] = useState<string>(initialShare?.title ?? '');
+  const [boardBusy, setBoardBusy] = useState(false);
   const [doneState, setDoneState] = useState<'idle' | 'saved' | 'offline'>('idle');
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const boardPhotoRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!spaceId && state.spaces[0]?.id) setSpaceId(state.spaces[0].id);
@@ -257,11 +259,62 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
               }}
             />
 
-            <VoiceCaptureButton
-              onTranscript={(spoken) =>
-                setBody((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken))
-              }
-            />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <VoiceCaptureButton
+                onTranscript={(spoken) =>
+                  setBody((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken))
+                }
+              />
+              {!isOffline && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    disabled={boardBusy}
+                    onClick={() => boardPhotoRef.current?.click()}
+                  >
+                    <ImagePlus size={14} />
+                    <span>{boardBusy ? 'Saving…' : 'Photo to Board'}</span>
+                  </button>
+                  <input
+                    ref={boardPhotoRef}
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      const targetSpace = spaceId || state.spaces[0]?.id;
+                      if (!targetSpace) return;
+                      setBoardBusy(true);
+                      try {
+                        const up = await uploadMoodboardImage(file);
+                        addCanvasItem({
+                          spaceId: targetSpace,
+                          kind: 'image',
+                          x: 60,
+                          y: 60,
+                          width: 280,
+                          height: Math.min(420, Math.max(210, Math.round((280 * up.height) / Math.max(1, up.width)) + 64)),
+                          tone: 'paper',
+                          title: '',
+                          content: body.trim(),
+                          imageUrl: up.imageUrl,
+                          storageId: up.storageId,
+                          originalSizeBytes: up.originalSizeBytes,
+                          fileName: up.fileName,
+                          tags: selectedTags,
+                        });
+                        finishAndExit('saved');
+                      } finally {
+                        setBoardBusy(false);
+                      }
+                    }}
+                  />
+                </>
+              )}
+            </div>
 
             {/* Optional 1-tap recent tags & space picker */}
             {recentTags.length > 0 && (

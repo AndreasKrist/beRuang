@@ -71,7 +71,13 @@ const vCanvasKind = v.union(
   v.literal('swatch'),
   v.literal('note_ref'),
   v.literal('todo_list'),
-  v.literal('link')
+  v.literal('link'),
+  v.literal('font_pair'),
+  v.literal('ui_snippet'),
+  v.literal('before_after'),
+  v.literal('gradient'),
+  v.literal('icon'),
+  v.literal('motion')
 );
 const vDrawingTool = v.union(v.literal('pen'), v.literal('highlighter'));
 const vCommonplaceKind = v.union(
@@ -191,6 +197,8 @@ export const getWorkspace = query({
       linkUrl?: string;
       tags: string[];
       sourceLabel?: string;
+      collection?: string;
+      metaJson?: string;
       updatedAt: number;
     }> = [];
 
@@ -228,6 +236,8 @@ export const getWorkspace = query({
           linkUrl: item.linkUrl,
           tags: Array.isArray(item.tags) ? item.tags : [],
           sourceLabel: item.sourceLabel,
+          collection: item.collection,
+          metaJson: item.metaJson,
           updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : 0,
         });
       } catch {
@@ -722,6 +732,8 @@ export const upsertCanvasItem = mutation({
     linkUrl: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
     sourceLabel: v.optional(v.string()),
+    collection: v.optional(v.string()),
+    metaJson: v.optional(v.string()),
     updatedAt: v.number(),
   },
   handler: async (ctx, args) => {
@@ -838,6 +850,8 @@ export const upsertCanvasItem = mutation({
       linkUrl: safeLinkUrl,
       tags: args.tags ? sanitizeTags(args.tags) : undefined,
       sourceLabel: args.sourceLabel ? clampStr(args.sourceLabel, 140) : undefined,
+      collection: args.collection ? clampStr(args.collection.trim(), 60) : undefined,
+      metaJson: args.metaJson ? clampStr(args.metaJson, 8000) : undefined,
       updatedAt: Date.now(),
     };
 
