@@ -13,7 +13,7 @@ function extractLocaleKeys(source, locale) {
   const startIdx = source.indexOf(startMarker);
   assert.ok(startIdx >= 0, `Missing locale block ${locale}`);
   const after = source.slice(startIdx + startMarker.length);
-  const endMatch = after.match(/\n  \},?\n/);
+  const endMatch = after.match(/\r?\n  \},?\r?\n/);
   assert.ok(endMatch, `Missing closing brace for ${locale}`);
   const block = after.slice(0, endMatch.index);
   const entries = new Map();
