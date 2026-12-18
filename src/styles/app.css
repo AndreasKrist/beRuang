@@ -3069,11 +3069,12 @@
   height: 4000px;
   overflow: visible;
   pointer-events: none;
-  z-index: 820;
+  z-index: 1;
 }
 
 .canvas-draw-layer.is-erasing {
   pointer-events: auto;
+  z-index: 820;
 }
 
 .draw-stroke-erasable {

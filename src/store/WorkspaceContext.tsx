@@ -801,11 +801,60 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     }
   });
 
+  const [httpAuthFallback, setHttpAuthFallback] = useState<{ authenticated: boolean; user: AuthUser | null } | null>(null);
+
   const authStatus = useQuery(qGetAuthStatus, {
     sessionToken: sessionToken || undefined,
   }) as { authenticated: boolean; user: AuthUser | null } | undefined;
 
-  const isAuthenticated = Boolean(authStatus?.authenticated);
+  // If the Convex WebSocket stalls during auth check (>5s), verify via plain HTTPS so expired sessions never hang.
+  useEffect(() => {
+    setHttpAuthFallback(null);
+    if (!sessionToken || authStatus !== undefined) return;
+    const convexUrl = (import.meta.env.VITE_CONVEX_URL as string | undefined)?.trim();
+    if (!convexUrl) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`${convexUrl.replace(/\/$/, '')}/api/query`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            path: 'auth:getAuthStatus',
+            args: { sessionToken },
+            format: 'json',
+          }),
+        });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as {
+          status?: string;
+          value?: { authenticated: boolean; user: AuthUser | null };
+        };
+        if (json.status === 'success' && json.value && !cancelled) {
+          if (!json.value.authenticated) {
+            try {
+              localStorage.removeItem(SESSION_STORAGE_KEY);
+              localStorage.removeItem(CACHED_SNAPSHOT_KEY);
+            } catch {
+              // ignore
+            }
+            setSessionToken('');
+          } else {
+            setHttpAuthFallback(json.value);
+          }
+        }
+      } catch {
+        // Ignore network errors; 10s recovery screen handles offline state.
+      }
+    }, 5000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [sessionToken, authStatus]);
+
+  const effectiveAuthStatus = authStatus ?? httpAuthFallback ?? undefined;
+  const isAuthenticated = Boolean(effectiveAuthStatus?.authenticated);
 
   const remote = useQuery(
     qGetWorkspace,
@@ -900,20 +949,25 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   );
 
   const logout = useCallback(async () => {
-    if (sessionToken) {
-      try {
-        edits.flush();
-        await logoutMut({ sessionToken });
-      } catch {
-        // ignore
-      }
-    }
+    const tokenToRevoke = sessionToken;
+    // Clear local session synchronously FIRST so Sign out works instantly even if Convex WebSocket is stalled/offline.
     try {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
       localStorage.removeItem(CACHED_SNAPSHOT_KEY);
     } catch {
       // ignore
     }
+    setHttpAuthFallback(null);
     saveToken('');
+    if (tokenToRevoke) {
+      try {
+        edits.flush();
+      } catch {
+        // ignore
+      }
+      // Best-effort server revocation in background; never block UI sign-out.
+      void logoutMut({ sessionToken: tokenToRevoke }).catch(() => {});
+    }
   }, [edits, logoutMut, sessionToken, saveToken]);
 
   const completeOnboarding = useCallback(async () => {
@@ -1523,10 +1577,10 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const auth = useMemo<AuthState>(
     () => ({
       // Nobody is signed in without a token, so don't show a loading screen first.
-      checking: Boolean(sessionToken) && authStatus === undefined,
+      checking: Boolean(sessionToken) && effectiveAuthStatus === undefined,
       authenticated: isAuthenticated,
       sessionToken,
-      user: authStatus?.user ?? null,
+      user: effectiveAuthStatus?.user ?? null,
       registerWithEmail,
       loginWithEmail,
       loginWithGoogle,
@@ -1534,7 +1588,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       completeOnboarding,
       updateProfile,
     }),
-    [sessionToken, authStatus, isAuthenticated, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeOnboarding, updateProfile]
+    [sessionToken, effectiveAuthStatus, isAuthenticated, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeOnboarding, updateProfile]
   );
 
   const unsavedCount = useMemo(() => {

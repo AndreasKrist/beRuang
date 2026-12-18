@@ -907,7 +907,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   transform: `translate3d(${item.x}px, ${item.y}px, 0)`,
                   width: `${item.width}px`,
                   minHeight: `${item.height}px`,
-                  zIndex: isDraggingThis || (isSelected && !isDrawingMode) ? 780 : Math.min(760, item.zIndex),
+                  zIndex: isDraggingThis || (isSelected && !isDrawingMode) ? 780 : Math.max(2, Math.min(760, item.zIndex)),
                 }}
                 onPointerDown={(e) => {
                   if (e.button !== 0 || isDrawingMode || pointersRef.current.size >= 2) return;
