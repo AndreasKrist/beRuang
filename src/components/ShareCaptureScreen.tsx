@@ -36,7 +36,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
   onClose,
   onSaved,
 }) => {
-  const { state, addThought, addThoughtFollowUp, fetchLinkPreview, addCanvasItem, uploadMoodboardImage } = useWorkspace();
+  const { state, addThought, updateThought, addThoughtFollowUp, fetchLinkPreview, addCanvasItem, uploadMoodboardImage } = useWorkspace();
   const tr = useT();
 
   const savedDraft = useMemo(() => (initialShare ? null : readCaptureDraft()), [initialShare]);
@@ -55,6 +55,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
   const [fetchedTitle, setFetchedTitle] = useState<string>(initialShare?.title ?? '');
   const [fetchedAuthor, setFetchedAuthor] = useState<string>('');
   const [fetchedThumb, setFetchedThumb] = useState<string>('');
+  const [fetchedDesc, setFetchedDesc] = useState<string>('');
   const [boardBusy, setBoardBusy] = useState(false);
   const [doneState, setDoneState] = useState<'idle' | 'saved' | 'offline'>('idle');
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -84,6 +85,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
       if (meta.title) setFetchedTitle(meta.title);
       if (meta.author) setFetchedAuthor(meta.author);
       if (meta.thumbnailUrl) setFetchedThumb(meta.thumbnailUrl);
+      if (meta.description) setFetchedDesc(meta.description);
     });
     return () => {
       active = false;
@@ -170,8 +172,10 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
       return;
     }
 
+    const isXLink = Boolean(cleanUrl && /https?:\/\/(?:www\.|m\.)?(?:x|twitter)\.com\//i.test(cleanUrl));
     const created = addThought(targetSpace, {
       body: cleanBody,
+      passage: isXLink && fetchedDesc ? fetchedDesc : undefined,
       sourceUrl: cleanUrl || undefined,
       sourceTitle,
       sourceAuthor: fetchedAuthor || undefined,
@@ -179,6 +183,19 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
       tags: selectedTags,
       needsThought,
     });
+    // If saved before background preview finished, backfill real title/author/thumbnail automatically.
+    if (cleanUrl && !isOffline && (!fetchedTitle || (!fetchedThumb && !fetchedAuthor))) {
+      void fetchLinkPreview(cleanUrl).then((meta) => {
+        if (!meta.title && !meta.thumbnailUrl && !meta.author && !meta.description) return;
+        updateThought({
+          ...created,
+          sourceTitle: meta.title || created.sourceTitle,
+          sourceAuthor: meta.author || created.sourceAuthor,
+          sourceThumbnailUrl: meta.thumbnailUrl || created.sourceThumbnailUrl,
+          passage: isXLink && meta.description && !created.passage ? meta.description : created.passage,
+        });
+      });
+    }
     finishAndExit('saved', created.id);
   };
 
@@ -243,6 +260,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
             {/* Link field (always accessible for iPad/iPhone paste or editing) */}
             <input
               type="url"
+              autoComplete="off"
               aria-invalid={invalidUrl}
               aria-describedby={invalidUrl ? 'capture-url-error' : undefined}
               inputMode="url"
@@ -256,6 +274,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
                 setFetchedTitle('');
                 setFetchedAuthor('');
                 setFetchedThumb('');
+                setFetchedDesc('');
               }}
             />
 

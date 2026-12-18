@@ -6,8 +6,10 @@ import { useAction, useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { createStarterWorkspace } from '../data/starterWorkspace';
 import { compressImageToWebP } from '../utils/imageCompress';
+import { queryConvexOverHttp } from '../utils/convexHttpFallback';
 import { friendlyError } from '../utils/friendlyError';
-import { mergeLegacyToThoughts } from '../utils/thoughtsMigration';
+import { mergeLegacyToThoughts, thoughtHeadline } from '../utils/thoughtsMigration';
+import { extractInlineTags, extractWikiLinkTitles } from '../utils/wikiLinks';
 import { parseSocialEmbed, type LinkPreviewMetadata } from '../utils/linkPreview';
 import { parseBackup } from '../utils/workspaceText';
 import type { UserPlanSummary, UserRole, UserUsageSummary } from '../utils/planLimits';
@@ -34,16 +36,58 @@ const LOCAL_KEY = 'state';
 const SESSION_STORAGE_KEY = 'beruang_session_token_v1';
 const CACHED_SNAPSHOT_KEY = 'beruang_cached_snapshot_v1';
 
-export function readCachedSnapshot(): WorkspaceState | null {
+interface CachedSnapshotEnvelope {
+  userId?: string;
+  savedAt?: number;
+  state: WorkspaceState;
+}
+
+export function readCachedSnapshot(expectedUserId?: string): WorkspaceState | null {
   try {
     const raw = localStorage.getItem(CACHED_SNAPSHOT_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as WorkspaceState;
-    if (parsed && Array.isArray(parsed.spaces)) return parsed;
+    const parsed = JSON.parse(raw) as WorkspaceState | CachedSnapshotEnvelope;
+    if (parsed && 'state' in parsed && parsed.state && Array.isArray(parsed.state.spaces)) {
+      if (expectedUserId && parsed.userId && parsed.userId !== expectedUserId) {
+        return null;
+      }
+      return parsed.state;
+    }
+    if (parsed && 'spaces' in parsed && Array.isArray(parsed.spaces)) {
+      return parsed;
+    }
   } catch {
     // Ignore corrupt or unavailable cache.
   }
   return null;
+}
+
+function writeCachedSnapshot(userId: string | undefined, state: WorkspaceState): void {
+  try {
+    const envelope: CachedSnapshotEnvelope = {
+      userId,
+      savedAt: Date.now(),
+      state,
+    };
+    localStorage.setItem(CACHED_SNAPSHOT_KEY, JSON.stringify(envelope));
+  } catch {
+    // Ignore quota errors on very large workspaces.
+  }
+}
+
+function mergeTagsWithInline(existing: string[], text: string): string[] {
+  const inline = extractInlineTags(text);
+  if (!inline.length) return existing;
+  const set = new Set(existing.map((t) => t.toLowerCase()));
+  const next = [...existing];
+  for (const tag of inline) {
+    if (next.length >= 20) break;
+    if (!set.has(tag)) {
+      set.add(tag);
+      next.push(tag);
+    }
+  }
+  return next;
 }
 
 export function downloadWorkspaceJson(snapshot: WorkspaceState): void {
@@ -186,6 +230,8 @@ export interface WorkspaceActions {
   state: WorkspaceState;
   isLoading: boolean;
   syncMode: 'convex' | 'local';
+  connectionHealth: 'live' | 'http' | 'cached';
+  refreshWorkspace: () => void;
   lastError: string | null;
   clearError: () => void;
   unsavedCount: number;
@@ -425,18 +471,21 @@ export const LocalWorkspaceProvider: React.FC<{
   const addThought = useCallback(
     (spaceId: string, initial: Partial<Omit<Thought, 'id' | 'spaceId' | 'createdAt' | 'updatedAt'>> = {}): Thought => {
       const now = Date.now();
+      const body = initial.body ?? '';
+      const mergedTags = mergeTagsWithInline(initial.tags ?? [], `${initial.title ?? ''} ${body}`);
       const thought: Thought = {
         id: makeId('th'),
         spaceId,
         title: initial.title ?? '',
-        body: initial.body ?? '',
+        body,
         passage: initial.passage,
         sourceTitle: initial.sourceTitle,
         sourceAuthor: initial.sourceAuthor,
         sourceUrl: initial.sourceUrl,
+        sourceThumbnailUrl: initial.sourceThumbnailUrl,
         sourceMeta: initial.sourceMeta,
         attachments: initial.attachments,
-        tags: initial.tags ?? [],
+        tags: mergedTags,
         pinned: initial.pinned ?? false,
         followUps: initial.followUps,
         needsThought: initial.needsThought,
@@ -444,7 +493,51 @@ export const LocalWorkspaceProvider: React.FC<{
         createdAt: now,
         updatedAt: now,
       };
-      setState((prev) => ({ ...prev, thoughts: [thought, ...(prev.thoughts ?? [])] }));
+      const mentioned = extractWikiLinkTitles(body);
+      setState((prev) => {
+        const nextThoughts = [thought, ...(prev.thoughts ?? [])];
+        const nextConns = [...prev.connections];
+        for (const targetTitle of mentioned) {
+          const needle = targetTitle.toLowerCase();
+          let target = nextThoughts.find(
+            (t) =>
+              t.id !== thought.id &&
+              ((t.title?.trim().toLowerCase() === needle) ||
+                thoughtHeadline(t).toLowerCase() === needle)
+          );
+          if (!target) {
+            target = {
+              id: makeId('th'),
+              spaceId,
+              title: targetTitle,
+              body: '',
+              tags: [],
+              pinned: false,
+              createdAt: now,
+              updatedAt: now,
+            };
+            nextThoughts.push(target);
+          }
+          const exists = nextConns.some(
+            (c) =>
+              (c.fromId === thought.id && c.toId === target!.id) ||
+              (c.fromId === target!.id && c.toId === thought.id)
+          );
+          if (!exists) {
+            nextConns.push({
+              id: makeId('conn'),
+              spaceId,
+              fromId: thought.id,
+              fromType: 'thought',
+              toId: target.id,
+              toType: 'thought',
+              label: 'linked',
+              createdAt: now,
+            });
+          }
+        }
+        return { ...prev, thoughts: nextThoughts, connections: nextConns };
+      });
       return thought;
     },
     []
@@ -456,7 +549,7 @@ export const LocalWorkspaceProvider: React.FC<{
       ...prev,
       thoughts: (prev.thoughts ?? []).map((t) => (t.id === thought.id ? updated : t)),
       canvasItems: prev.canvasItems.map((ci) =>
-        ci.refNoteId === thought.id ? { ...ci, title: thought.title ?? ci.title } : ci
+        ci.refNoteId === thought.id ? { ...ci, title: thought.title?.trim() || thoughtHeadline(updated) } : ci
       ),
     }));
   }, []);
@@ -472,14 +565,59 @@ export const LocalWorkspaceProvider: React.FC<{
   const addThoughtFollowUp = useCallback((thoughtId: string, text: string) => {
     const clean = text.trim();
     if (!clean) return;
-    setState((prev) => ({
-      ...prev,
-      thoughts: (prev.thoughts ?? []).map((t) => {
+    const now = Date.now();
+    const mentioned = extractWikiLinkTitles(clean);
+    setState((prev) => {
+      const current = (prev.thoughts ?? []).find((t) => t.id === thoughtId);
+      if (!current) return prev;
+      const nextTags = mergeTagsWithInline(current.tags, clean);
+      const nextThoughts = (prev.thoughts ?? []).map((t) => {
         if (t.id !== thoughtId) return t;
-        const followUps = [...(t.followUps ?? []), { id: makeId('fu'), text: clean, createdAt: Date.now() }];
-        return { ...t, followUps, needsThought: false, updatedAt: Date.now() };
-      }),
-    }));
+        const followUps = [...(t.followUps ?? []), { id: makeId('fu'), text: clean, createdAt: now }];
+        return { ...t, tags: nextTags, followUps, needsThought: false, updatedAt: now };
+      });
+      const nextConns = [...prev.connections];
+      for (const targetTitle of mentioned) {
+        const needle = targetTitle.toLowerCase();
+        let target = nextThoughts.find(
+          (t) =>
+            t.id !== thoughtId &&
+            ((t.title?.trim().toLowerCase() === needle) ||
+              thoughtHeadline(t).toLowerCase() === needle)
+        );
+        if (!target) {
+          target = {
+            id: makeId('th'),
+            spaceId: current.spaceId,
+            title: targetTitle,
+            body: '',
+            tags: [],
+            pinned: false,
+            createdAt: now,
+            updatedAt: now,
+          };
+          nextThoughts.unshift(target);
+        }
+        const exists = nextConns.some(
+          (c) =>
+            (c.fromId === thoughtId && c.toId === target!.id) ||
+            (c.fromId === target!.id && c.toId === thoughtId)
+        );
+        if (!exists) {
+          nextConns.push({
+            id: makeId('conn'),
+            spaceId: current.spaceId,
+            fromId: thoughtId,
+            fromType: 'thought',
+            toId: target.id,
+            toType: 'thought',
+            label: 'linked',
+            createdAt: now,
+          });
+        }
+      }
+      return { ...prev, thoughts: nextThoughts, connections: nextConns };
+    });
   }, []);
 
   const fetchLinkTitle = useCallback(async () => null as string | null, []);
@@ -714,6 +852,8 @@ export const LocalWorkspaceProvider: React.FC<{
       state,
       isLoading,
       syncMode: 'local',
+      connectionHealth: 'live',
+      refreshWorkspace: () => {},
       lastError: null,
       clearError: () => {},
       unsavedCount: 0,
@@ -802,64 +942,96 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   });
 
   const [httpAuthFallback, setHttpAuthFallback] = useState<{ authenticated: boolean; user: AuthUser | null } | null>(null);
+  const [httpWorkspaceFallback, setHttpWorkspaceFallback] = useState<(WorkspaceState & { skippedCount?: number }) | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   const authStatus = useQuery(qGetAuthStatus, {
     sessionToken: sessionToken || undefined,
   }) as { authenticated: boolean; user: AuthUser | null } | undefined;
 
-  // If the Convex WebSocket stalls during auth check (>5s), verify via plain HTTPS so expired sessions never hang.
+  // If the Convex WebSocket stalls during auth check (>3s), verify via plain HTTPS so sessions never hang.
   useEffect(() => {
-    setHttpAuthFallback(null);
-    if (!sessionToken || authStatus !== undefined) return;
-    const convexUrl = (import.meta.env.VITE_CONVEX_URL as string | undefined)?.trim();
-    if (!convexUrl) return;
+    if (authStatus !== undefined) {
+      setHttpAuthFallback(null);
+      return;
+    }
+    if (!sessionToken) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
-      try {
-        const res = await fetch(`${convexUrl.replace(/\/$/, '')}/api/query`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            path: 'auth:getAuthStatus',
-            args: { sessionToken },
-            format: 'json',
-          }),
-        });
-        if (!res.ok || cancelled) return;
-        const json = (await res.json()) as {
-          status?: string;
-          value?: { authenticated: boolean; user: AuthUser | null };
-        };
-        if (json.status === 'success' && json.value && !cancelled) {
-          if (!json.value.authenticated) {
-            try {
-              localStorage.removeItem(SESSION_STORAGE_KEY);
-              localStorage.removeItem(CACHED_SNAPSHOT_KEY);
-            } catch {
-              // ignore
-            }
-            setSessionToken('');
-          } else {
-            setHttpAuthFallback(json.value);
+      console.warn('[beRuang] Auth WebSocket query stalled >3s; falling back to HTTPS /api/query.');
+      const res = await queryConvexOverHttp<{ authenticated: boolean; user: AuthUser | null }>(
+        'auth:getAuthStatus',
+        { sessionToken }
+      );
+      if (cancelled) return;
+      if (res.ok && res.value) {
+        if (!res.value.authenticated) {
+          try {
+            localStorage.removeItem(SESSION_STORAGE_KEY);
+            localStorage.removeItem(CACHED_SNAPSHOT_KEY);
+          } catch {
+            // ignore
           }
+          setSessionToken('');
+        } else {
+          setHttpAuthFallback(res.value);
         }
-      } catch {
-        // Ignore network errors; 10s recovery screen handles offline state.
+      } else {
+        console.warn('[beRuang] Auth HTTPS fallback failed:', res.error);
       }
-    }, 5000);
+    }, 3000);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [sessionToken, authStatus]);
+  }, [sessionToken, authStatus, refreshTick]);
 
   const effectiveAuthStatus = authStatus ?? httpAuthFallback ?? undefined;
   const isAuthenticated = Boolean(effectiveAuthStatus?.authenticated);
+  const authUserId = effectiveAuthStatus?.user?.id;
 
   const remote = useQuery(
     qGetWorkspace,
     isAuthenticated && sessionToken ? { sessionToken } : 'skip'
   ) as (WorkspaceState & { skippedCount?: number }) | null | undefined;
+
+  // If live WebSocket workspace query stalls, fetch over plain HTTPS immediately (if auth already fell back) or after 2.5s.
+  useEffect(() => {
+    if (remote !== undefined) {
+      setHttpWorkspaceFallback(null);
+      return;
+    }
+    if (!isAuthenticated || !sessionToken) {
+      setHttpWorkspaceFallback(null);
+      return;
+    }
+    let cancelled = false;
+    const delayMs = httpAuthFallback ? 50 : 2500;
+    const timer = window.setTimeout(async () => {
+      console.warn('[beRuang] Workspace WebSocket query stalled; fetching via HTTPS fallback.', {
+        online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        usedAuthHttpFallback: Boolean(httpAuthFallback),
+      });
+      const res = await queryConvexOverHttp<(WorkspaceState & { skippedCount?: number }) | null>(
+        'workspace:getWorkspace',
+        { sessionToken }
+      );
+      if (cancelled) return;
+      if (res.ok && res.value) {
+        setHttpWorkspaceFallback(res.value);
+      } else {
+        console.warn('[beRuang] Workspace HTTPS fallback did not return data:', res.error);
+      }
+    }, delayMs);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isAuthenticated, sessionToken, remote, httpAuthFallback, refreshTick]);
+
+  const refreshWorkspace = useCallback(() => {
+    setRefreshTick((n) => n + 1);
+  }, []);
 
   const registerWithEmailMut = useMutation(mRegisterWithEmail);
   const loginWithEmailMut = useMutation(mLoginWithEmail);
@@ -909,8 +1081,11 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   );
 
   const saveToken = useCallback((token: string) => {
+    setHttpAuthFallback(null);
+    setHttpWorkspaceFallback(null);
     setSessionToken(token);
     try {
+      localStorage.removeItem(CACHED_SNAPSHOT_KEY);
       if (token) localStorage.setItem(SESSION_STORAGE_KEY, token);
       else localStorage.removeItem(SESSION_STORAGE_KEY);
     } catch {
@@ -1012,17 +1187,32 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       .catch(reportError);
   }, [isAuthenticated, sessionToken, remote, migrateLegacyToThoughtsMut, reportError]);
 
+  const cachedSnapshot = useMemo(() => {
+    if (!isAuthenticated || remote !== undefined || httpWorkspaceFallback) return null;
+    const snap = readCachedSnapshot(authUserId);
+    return snap && snap.spaces.length > 0 ? snap : null;
+  }, [isAuthenticated, remote, httpWorkspaceFallback, authUserId]);
+
+  const effectiveRemote = remote ?? httpWorkspaceFallback ?? cachedSnapshot ?? null;
+  const connectionHealth: 'live' | 'http' | 'cached' = remote
+    ? 'live'
+    : httpWorkspaceFallback
+      ? 'http'
+      : cachedSnapshot
+        ? 'cached'
+        : 'live';
+
   const state: WorkspaceState = useMemo(
     () =>
-      remote
+      effectiveRemote
         ? {
-            ...remote,
-            thoughts: edits.overlay('thoughts', remote.thoughts ?? []),
-            notes: edits.overlay('notes', remote.notes),
-            canvasItems: edits.overlay('canvasItems', remote.canvasItems),
-            todos: edits.overlay('todos', remote.todos),
-            drawings: remote.drawings ?? [],
-            commonplace: remote.commonplace ?? [],
+            ...effectiveRemote,
+            thoughts: edits.overlay('thoughts', effectiveRemote.thoughts ?? []),
+            notes: edits.overlay('notes', effectiveRemote.notes),
+            canvasItems: edits.overlay('canvasItems', effectiveRemote.canvasItems),
+            todos: edits.overlay('todos', effectiveRemote.todos),
+            drawings: effectiveRemote.drawings ?? [],
+            commonplace: effectiveRemote.commonplace ?? [],
           }
         : {
             spaces: [],
@@ -1034,19 +1224,16 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
             commonplace: [],
             connections: [],
           },
-    [remote, edits, editVersion]
+    [effectiveRemote, edits, editVersion]
   );
 
-  // Keep a lightweight cached copy on this device so "Download my data" works even offline or stuck.
+  // Keep a lightweight per-user cached copy on this device so read-only view & "Download my data" work even offline or stalled.
   useEffect(() => {
-    if (!remote) return;
-    try {
-      const { skippedCount: _skip, ...clean } = remote;
-      localStorage.setItem(CACHED_SNAPSHOT_KEY, JSON.stringify(clean));
-    } catch {
-      // Ignore quota errors on very large workspaces.
-    }
-  }, [remote]);
+    const authoritative = remote ?? httpWorkspaceFallback;
+    if (!authoritative) return;
+    const { skippedCount: _skip, ...clean } = authoritative;
+    writeCachedSnapshot(authUserId, clean);
+  }, [remote, httpWorkspaceFallback, authUserId]);
 
   useEffect(() => {
     const onVisChange = () => {
@@ -1117,21 +1304,77 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     updatedAt: thought.updatedAt,
   });
 
+  const linkMentionedTitles = useCallback(
+    (sourceThoughtId: string, spaceId: string, text: string) => {
+      if (!sessionToken) return;
+      const mentioned = extractWikiLinkTitles(text);
+      if (!mentioned.length) return;
+      const now = Date.now();
+      const existingThoughts = state.thoughts ?? [];
+      const existingConns = state.connections;
+      for (const targetTitle of mentioned) {
+        const needle = targetTitle.toLowerCase();
+        let target = existingThoughts.find(
+          (t) =>
+            t.id !== sourceThoughtId &&
+            (t.title?.trim().toLowerCase() === needle || thoughtHeadline(t).toLowerCase() === needle)
+        );
+        if (!target) {
+          target = {
+            id: makeId('th'),
+            spaceId,
+            title: targetTitle,
+            body: '',
+            tags: [],
+            pinned: false,
+            createdAt: now,
+            updatedAt: now,
+          };
+          const createTarget = upsertThoughtMut.withOptimisticUpdate(putPending(sessionToken, 'thoughts', target));
+          runSafe(createTarget({ ...sanitizeThoughtForServer(target), sessionToken }));
+        }
+        const alreadyLinked = existingConns.some(
+          (c) =>
+            (c.fromId === sourceThoughtId && c.toId === target!.id) ||
+            (c.fromId === target!.id && c.toId === sourceThoughtId)
+        );
+        if (!alreadyLinked) {
+          const link: Connection = {
+            id: makeId('conn'),
+            spaceId,
+            fromId: sourceThoughtId,
+            fromType: 'thought',
+            toId: target.id,
+            toType: 'thought',
+            label: 'linked',
+            createdAt: now,
+          };
+          const createConn = createConnectionMut.withOptimisticUpdate(putPending(sessionToken, 'connections', link));
+          runSafe(createConn({ sessionToken, ...link }));
+        }
+      }
+    },
+    [sessionToken, state.thoughts, state.connections, upsertThoughtMut, createConnectionMut, runSafe]
+  );
+
   const addThought = useCallback(
     (spaceId: string, initial: Partial<Omit<Thought, 'id' | 'spaceId' | 'createdAt' | 'updatedAt'>> = {}): Thought => {
       const now = Date.now();
+      const body = initial.body ?? '';
+      const mergedTags = mergeTagsWithInline(initial.tags ?? [], `${initial.title ?? ''} ${body}`);
       const thought: Thought = {
         id: makeId('th'),
         spaceId,
         title: initial.title ?? '',
-        body: initial.body ?? '',
+        body,
         passage: initial.passage,
         sourceTitle: initial.sourceTitle,
         sourceAuthor: initial.sourceAuthor,
         sourceUrl: initial.sourceUrl,
+        sourceThumbnailUrl: initial.sourceThumbnailUrl,
         sourceMeta: initial.sourceMeta,
         attachments: initial.attachments,
-        tags: initial.tags ?? [],
+        tags: mergedTags,
         pinned: initial.pinned ?? false,
         followUps: initial.followUps,
         needsThought: initial.needsThought,
@@ -1142,10 +1385,11 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       if (sessionToken) {
         const create = upsertThoughtMut.withOptimisticUpdate(putPending(sessionToken, 'thoughts', thought));
         runSafe(create({ ...sanitizeThoughtForServer(thought), sessionToken }));
+        linkMentionedTitles(thought.id, spaceId, body);
       }
       return thought;
     },
-    [sessionToken, upsertThoughtMut, runSafe]
+    [sessionToken, upsertThoughtMut, runSafe, linkMentionedTitles]
   );
 
   const updateThought = useCallback(
@@ -1158,9 +1402,19 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
             throw err;
           })
         );
+        // Keep any linked Canvas note_ref card title in sync with the thought.
+        const desiredTitle = updated.title?.trim() || thoughtHeadline(updated);
+        for (const ci of state.canvasItems) {
+          if (ci.refNoteId === updated.id && ci.title !== desiredTitle) {
+            const nextCard: CanvasItem = { ...ci, title: desiredTitle, updatedAt: Date.now() };
+            edits.queue('canvasItems', nextCard, () =>
+              upsertCanvasItemMut({ ...nextCard, sessionToken }).catch(() => {})
+            );
+          }
+        }
       }
     },
-    [edits, sessionToken, upsertThoughtMut, reportError]
+    [edits, sessionToken, upsertThoughtMut, upsertCanvasItemMut, state.canvasItems, reportError]
   );
 
   const deleteThought = useCallback(
@@ -1177,16 +1431,19 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       if (!clean || !sessionToken) return;
       const existing = (state.thoughts ?? []).find((t) => t.id === thoughtId);
       if (!existing) return;
+      const nextTags = mergeTagsWithInline(existing.tags, clean);
       const updated: Thought = {
         ...existing,
+        tags: nextTags,
         followUps: [...(existing.followUps ?? []), { id: makeId('fu'), text: clean, createdAt: Date.now() }],
         needsThought: false,
         updatedAt: Date.now(),
       };
       const save = upsertThoughtMut.withOptimisticUpdate(putPending(sessionToken, 'thoughts', updated));
       runSafe(save({ ...sanitizeThoughtForServer(updated), sessionToken }));
+      linkMentionedTitles(thoughtId, existing.spaceId, clean);
     },
-    [sessionToken, state.thoughts, upsertThoughtMut, runSafe]
+    [sessionToken, state.thoughts, upsertThoughtMut, runSafe, linkMentionedTitles]
   );
 
   const fetchLinkPreview = useCallback(
@@ -1596,13 +1853,15 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     return edits.failedCount;
   }, [edits, editVersion]);
   const retryUnsaved = useCallback(() => edits.retryFailed(), [edits]);
-  const skippedCount = remote?.skippedCount ?? 0;
+  const skippedCount = remote?.skippedCount ?? httpWorkspaceFallback?.skippedCount ?? 0;
 
   const base = useMemo<WorkspaceBase>(
     () => ({
       state,
-      isLoading: isAuthenticated && remote === undefined,
+      isLoading: isAuthenticated && remote === undefined && !httpWorkspaceFallback && !cachedSnapshot,
       syncMode: 'convex',
+      connectionHealth,
+      refreshWorkspace,
       lastError,
       clearError,
       unsavedCount,
@@ -1645,6 +1904,10 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       state,
       isAuthenticated,
       remote,
+      httpWorkspaceFallback,
+      cachedSnapshot,
+      connectionHealth,
+      refreshWorkspace,
       lastError,
       clearError,
       unsavedCount,

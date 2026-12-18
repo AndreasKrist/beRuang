@@ -225,17 +225,29 @@ export async function compressImageToWebP(
   }
 
   // If the compressed file ended up larger than the original (and no EXIF-heavy JPEG stripping needed),
-  // keep the original file so we never bloat tiny PNGs/WebPs.
+  // keep the original file so we never bloat small PNGs/WebPs.
   let finalBlob: Blob = blob;
+  const lowerMime = (file.type || '').toLowerCase();
+  const isOriginalPngOrWebp =
+    lowerMime === 'image/webp' ||
+    lowerMime === 'image/png' ||
+    lowerMime === 'image/x-png' ||
+    /\.(?:png|webp)$/i.test(file.name);
   const originalIsSafeSmall =
-    (file.type === 'image/webp' || file.type === 'image/png') &&
+    isOriginalPngOrWebp &&
     policy.preserveOriginalIfSmaller &&
+    scale === 1 &&
     blob.size >= file.size;
 
   if (originalIsSafeSmall) {
     finalBlob = file;
   }
 
+  const fallbackMime = /\.png$/i.test(file.name)
+    ? 'image/png'
+    : /\.webp$/i.test(file.name)
+      ? 'image/webp'
+      : targetMime;
   const dataUrl = await blobToDataUrl(finalBlob);
   return {
     blob: finalBlob,
@@ -245,7 +257,7 @@ export async function compressImageToWebP(
     sizeKb: Math.max(1, Math.round(finalBlob.size / 1024)),
     sizeBytes: finalBlob.size,
     originalSizeBytes,
-    contentType: finalBlob.type || targetMime,
+    contentType: finalBlob.type || fallbackMime,
     fileName: file.name,
   };
 }

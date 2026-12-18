@@ -89,8 +89,10 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
           return;
         }
         await onRegister(nameInput.trim() || emailInput.split('@')[0], emailInput, password);
+        setPassword('');
       } else {
         await onLogin(emailInput, password);
+        setPassword('');
       }
     } catch (err) {
       setError(friendlyError(err, authTab === 'signup'

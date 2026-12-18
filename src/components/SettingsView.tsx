@@ -1,5 +1,5 @@
 import { ConfirmDialog } from './ConfirmDialog';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Download,
@@ -35,6 +35,7 @@ import {
 } from '../utils/imageCompress';
 import { formatBytes, formatStorageCap, usageRatio } from '../utils/planLimits';
 import { friendlyError } from '../utils/friendlyError';
+import { mutateConvexOverHttp, queryConvexOverHttp } from '../utils/convexHttpFallback';
 import type { ShowToast } from '../types/workspace';
 
 interface UserFileRow {
@@ -60,25 +61,85 @@ const AiRecapSettingsPanel: React.FC<{
   onToast: ShowToast;
 }> = ({ sessionToken, isAdmin, onToast }) => {
   const [lang] = useLanguage();
-  const data = useQuery(qGetAiRecapState, sessionToken ? { sessionToken } : 'skip') as
+  const { connectionHealth } = useWorkspace();
+  const liveData = useQuery(qGetAiRecapState, sessionToken ? { sessionToken } : 'skip') as
     | {
         globalEnabled: boolean;
         features?: { recap: boolean; find: boolean; chat: boolean };
         userEnabled: boolean;
       }
     | undefined;
+  const [httpData, setHttpData] = useState<typeof liveData>(undefined);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  useEffect(() => {
+    if (liveData !== undefined) {
+      setHttpData(undefined);
+      setLoadFailed(false);
+      return;
+    }
+    if (!sessionToken) return;
+    let cancelled = false;
+    const delay = connectionHealth !== 'live' ? 50 : 2500;
+    const timer = window.setTimeout(async () => {
+      const res = await queryConvexOverHttp<NonNullable<typeof liveData>>(
+        'aiRecap:getAiRecapState',
+        { sessionToken }
+      );
+      if (cancelled) return;
+      if (res.ok && res.value) {
+        setHttpData(res.value);
+        setLoadFailed(false);
+      } else {
+        setLoadFailed(true);
+      }
+    }, delay);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [liveData, sessionToken, connectionHealth]);
+
+  const data = liveData ?? httpData;
   const setUserMut = useMutation(mSetUserAiRecapEnabled);
   const setFeatureMut = useMutation(mSetFeatureAiEnabled);
   const [busy, setBusy] = useState(false);
 
-  if (!data) return null;
+  if (!data) {
+    return (
+      <div className="settings-card">
+        <h3 className="settings-card__title">
+          <Sparkles size={16} />
+          <span>{lang === 'id' ? 'AI Beruang (Opsional)' : 'Bear AI (Optional)'}</span>
+        </h3>
+        <p className="muted-hint" style={{ margin: 0 }}>
+          {loadFailed
+            ? lang === 'id'
+              ? 'Sedang menyambung ulang untuk memuat pengaturan AI…'
+              : 'Reconnecting to load Bear AI settings…'
+            : lang === 'id'
+              ? 'Memuat pengaturan AI…'
+              : 'Loading Bear AI settings…'}
+        </p>
+      </div>
+    );
+  }
   const features = data.features ?? { recap: true, find: true, chat: true };
 
   const toggleUser = async () => {
     setBusy(true);
     try {
       const next = !data.userEnabled;
-      await setUserMut({ sessionToken, enabled: next });
+      if (liveData === undefined) {
+        const res = await mutateConvexOverHttp('aiRecap:setUserAiRecapEnabled', {
+          sessionToken,
+          enabled: next,
+        });
+        if (!res.ok) throw new Error(res.error || 'Could not update setting');
+        setHttpData((prev) => (prev ? { ...prev, userEnabled: next } : prev));
+      } else {
+        await setUserMut({ sessionToken, enabled: next });
+      }
       onToast(
         next
           ? lang === 'id' ? 'Fitur AI beruang aktif' : 'Bear AI features turned on'
@@ -98,7 +159,24 @@ const AiRecapSettingsPanel: React.FC<{
   ) => {
     setBusy(true);
     try {
-      await setFeatureMut({ sessionToken, feature, enabled: next });
+      if (liveData === undefined) {
+        const res = await mutateConvexOverHttp('aiRecap:setFeatureAiEnabled', {
+          sessionToken,
+          feature,
+          enabled: next,
+        });
+        if (!res.ok) throw new Error(res.error || 'Could not update setting');
+        setHttpData((prev) => {
+          if (!prev) return prev;
+          if (feature === 'master') return { ...prev, globalEnabled: next };
+          return {
+            ...prev,
+            features: { ...(prev.features ?? { recap: true, find: true, chat: true }), [feature]: next },
+          };
+        });
+      } else {
+        await setFeatureMut({ sessionToken, feature, enabled: next });
+      }
       onToast(`${label}: ${next ? 'ON' : 'OFF'}`);
     } catch (err) {
       onToast(friendlyError(err));
@@ -209,15 +287,70 @@ interface SettingsViewProps {
   onToast: ShowToast;
 }
 
+function friendlyImageLabel(
+  row: UserFileRow,
+  titleByStorageId: Map<string, string>
+): string {
+  const linked = titleByStorageId.get(row.storageId);
+  if (linked) return linked;
+  const raw = (row.fileName || '').trim();
+  // Hide raw auto-generated upload hashes like "upload-444039645299bc2e.png"
+  if (!raw || /^(upload|img|image|photo|screenshot)[-_]?[0-9a-f]{8,}\.[a-z0-9]+$/i.test(raw)) {
+    return 'Photo';
+  }
+  return raw.replace(/\.[a-z0-9]{2,5}$/i, '') || 'Photo';
+}
+
 const ConvexImagesManager: React.FC<{
   sessionToken: string;
   onToast: ShowToast;
 }> = ({ sessionToken, onToast }) => {
   const tr = useT();
-  const files = useQuery(qListUserFiles, sessionToken ? { sessionToken } : 'skip') as UserFileRow[] | undefined;
+  const { state, connectionHealth } = useWorkspace();
+  const liveFiles = useQuery(qListUserFiles, sessionToken ? { sessionToken } : 'skip') as UserFileRow[] | undefined;
+  const [httpFiles, setHttpFiles] = useState<UserFileRow[] | undefined>(undefined);
   const deleteFileMut = useMutation(mDeleteUserFile);
   const [pendingImage, setPendingImage] = useState<UserFileRow | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (liveFiles !== undefined) {
+      setHttpFiles(undefined);
+      return;
+    }
+    if (!sessionToken) return;
+    let cancelled = false;
+    const delay = connectionHealth !== 'live' ? 50 : 2500;
+    const timer = window.setTimeout(async () => {
+      const res = await queryConvexOverHttp<UserFileRow[]>('workspace:listUserFiles', { sessionToken });
+      if (!cancelled && res.ok && Array.isArray(res.value)) {
+        setHttpFiles(res.value);
+      }
+    }, delay);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [liveFiles, sessionToken, connectionHealth]);
+
+  const files = liveFiles ?? httpFiles;
+
+  const titleByStorageId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ci of state.canvasItems) {
+      if (ci.storageId && ci.title?.trim()) {
+        map.set(ci.storageId, ci.title.trim());
+      }
+    }
+    for (const th of state.thoughts ?? []) {
+      for (const att of th.attachments ?? []) {
+        if (att.storageId && (att.caption?.trim() || th.title?.trim())) {
+          map.set(att.storageId, (att.caption || th.title || '').trim());
+        }
+      }
+    }
+    return map;
+  }, [state.canvasItems, state.thoughts]);
 
   const compressionStats = useMemo(() => {
     if (!files) return null;
@@ -238,7 +371,16 @@ const ConvexImagesManager: React.FC<{
   const handleDelete = async (row: UserFileRow) => {
     setDeletingId(row.storageId);
     try {
-      await deleteFileMut({ sessionToken, storageId: row.storageId });
+      if (liveFiles === undefined) {
+        const res = await mutateConvexOverHttp('workspace:deleteUserFile', {
+          sessionToken,
+          storageId: row.storageId,
+        });
+        if (!res.ok) throw new Error(res.error || 'Could not delete image.');
+        setHttpFiles((prev) => prev?.filter((f) => f.storageId !== row.storageId));
+      } else {
+        await deleteFileMut({ sessionToken, storageId: row.storageId });
+      }
       onToast('Image deleted');
     } catch (err) {
       onToast(friendlyError(err, 'Could not delete image.'));
@@ -247,7 +389,14 @@ const ConvexImagesManager: React.FC<{
     }
   };
 
-  if (!files) return null;
+  if (!files) {
+    return (
+      <div className="settings-images-wrap">
+        <h4 className="settings-subheading">{tr('settings.yourImages')}</h4>
+        <p className="muted-hint">Loading…</p>
+      </div>
+    );
+  }
 
   return (
     <div className="settings-images-wrap">
@@ -255,7 +404,7 @@ const ConvexImagesManager: React.FC<{
         <ConfirmDialog title="Delete this image?" action="Delete image"
           onClose={() => setPendingImage(null)}
           onConfirm={() => { setPendingImage(null); void handleDelete(pendingImage); }}>
-          {pendingImage.fileName || 'This photo'} will be removed from storage. This cannot be undone.
+          {friendlyImageLabel(pendingImage, titleByStorageId)} will be removed from storage. This cannot be undone.
         </ConfirmDialog>
       )}
       {compressionStats && (
@@ -279,7 +428,7 @@ const ConvexImagesManager: React.FC<{
                 <div className="settings-file-thumb settings-file-thumb--empty" />
               )}
               <div className="settings-file-meta">
-                <strong>{row.fileName || 'Photo'}</strong>
+                <strong>{friendlyImageLabel(row, titleByStorageId)}</strong>
                 <span>
                   {row.originalSizeBytes && row.originalSizeBytes > row.sizeBytes
                     ? `${formatBytes(row.originalSizeBytes)} → ${formatBytes(row.sizeBytes)}`
@@ -384,6 +533,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <form className="settings-profile-form" onSubmit={handleSaveName}>
                 <input
                   type="text"
+                  autoComplete="off"
                   className="field-input"
                   value={nameDraft}
                   maxLength={80}

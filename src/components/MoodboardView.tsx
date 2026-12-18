@@ -600,6 +600,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           <form className="link-composer" onSubmit={handleAddLink}>
             <input
               type="text"
+              autoComplete="off"
               inputMode="url"
               autoFocus
               className="field-input"
@@ -619,6 +620,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             <Search size={15} />
             <input
               type="search"
+              autoComplete="off"
               placeholder="Search the board"
               aria-label="Search the board"
               value={search}
@@ -653,6 +655,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           <div className="board-collections-row" role="group" aria-label="Collections">
             <button
               type="button"
+              aria-pressed={!activeCollection}
               className={`board-collection-chip ${!activeCollection ? 'is-active' : ''}`}
               onClick={() => setActiveCollection(null)}
             >
@@ -662,10 +665,12 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               <button
                 key={col}
                 type="button"
+                aria-pressed={activeCollection === col}
                 className={`board-collection-chip ${activeCollection === col ? 'is-active' : ''}`}
                 onClick={() => setActiveCollection((cur) => (cur === col ? null : col))}
               >
                 <FolderOpen size={12} /> {col}
+                {activeCollection === col && <X size={11} aria-hidden="true" />}
               </button>
             ))}
           </div>
@@ -947,8 +952,9 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 Collection (project)
                 <input
                   type="text"
+                  autoComplete="off"
                   className="field-input"
-                  placeholder="e.g. Portfolio, BOJAWI"
+                  placeholder="e.g. Portfolio, Interior"
                   maxLength={60}
                   value={lightboxItem.collection ?? ''}
                   onChange={(e) =>
@@ -960,6 +966,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 <span>Title</span>
                 <input
                   type="text"
+                  autoComplete="off"
                   className="field-input"
                   value={lightboxItem.title}
                   onChange={(e) => updateCanvasItem({ ...lightboxItem, title: e.target.value })}
@@ -979,6 +986,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 <span>Where it’s from</span>
                 <input
                   type="text"
+                  autoComplete="off"
                   className="field-input"
                   placeholder="A site, shop or person"
                   value={lightboxItem.sourceLabel ?? ''}
@@ -991,6 +999,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 <span>Tags</span>
                 <input
                   type="text"
+                  autoComplete="off"
                   className="field-input"
                   placeholder="summer, blue"
                   value={tagDraft}

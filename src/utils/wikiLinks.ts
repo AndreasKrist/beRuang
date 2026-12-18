@@ -27,6 +27,56 @@ export function detectWikiTrigger(text: string, caret: number): WikiTrigger | nu
 }
 
 /**
+ * Strips `[[...]]` wiki-link delimiters for clean display in lists, Map nodes, and backlink chips.
+ */
+export function stripWikiBrackets(text: string): string {
+  if (!text || !text.includes('[[')) return text;
+  return text.replace(/\[\[([^\[\]\r\n]+)\]\]/g, (_, inner: string) => inner.trim());
+}
+
+/**
+ * Extracts all `[[Title]]` targets mentioned in a block of text (deduplicated, preserving order).
+ */
+export function extractWikiLinkTitles(text: string): string[] {
+  if (!text || !text.includes('[[')) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const re = /\[\[([^\[\]\r\n]{1,120})\]\]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const clean = m[1].trim();
+    const key = clean.toLowerCase();
+    if (clean && !seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+/**
+ * Extracts inline `#tags` from free text (ignoring URL anchors and 6-digit hex colors with digits).
+ */
+export function extractInlineTags(text: string): string[] {
+  if (!text || !text.includes('#')) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const re = /(?:^|[\s(])#([a-zA-Z\u00C0-\u024F][a-zA-Z0-9\u00C0-\u024F_-]{0,38})/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const clean = m[1].toLowerCase().trim();
+    if (!clean) continue;
+    // Ignore 6-char hex color literals that contain digits (e.g. #ff5626, #faf7f0)
+    if (/^[0-9a-f]{6}$/.test(clean) && /\d/.test(clean)) continue;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+/**
  * Inserts a stable wiki-link token `[[Title]]` replacing the active trigger.
  */
 export function replaceWikiTrigger(
@@ -34,7 +84,7 @@ export function replaceWikiTrigger(
   trigger: WikiTrigger,
   label: string
 ): { nextText: string; nextCaret: number } {
-  const cleanLabel = label.replace(/[\[\]\r\n]+/g, ' ').trim() || 'Thought';
+  const cleanLabel = stripWikiBrackets(label).replace(/[\[\]\r\n]+/g, ' ').trim() || 'Thought';
   const inserted = `[[${cleanLabel}]]`;
   const nextText = text.slice(0, trigger.start) + inserted + text.slice(trigger.end);
   return {

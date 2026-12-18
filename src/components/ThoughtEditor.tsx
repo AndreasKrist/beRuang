@@ -36,7 +36,39 @@ import { editBlock, moveCheck, newBlock, noteBody, parseNote, toggleCheck } from
 import type { NoteBlock } from '../utils/noteBlocks';
 import { safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
 import { thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
-import { detectWikiTrigger, replaceWikiTrigger, type BacklinkItem, type WikiTrigger } from '../utils/wikiLinks';
+import {
+  detectWikiTrigger,
+  extractInlineTags,
+  extractWikiLinkTitles,
+  replaceWikiTrigger,
+  stripWikiBrackets,
+  type BacklinkItem,
+  type WikiTrigger,
+} from '../utils/wikiLinks';
+
+const GENERIC_SOURCE_TITLES = new Set([
+  'x post',
+  'youtube video',
+  'youtube short',
+  'tiktok',
+  'instagram reel',
+  'instagram post',
+]);
+
+function isGenericSourceTitle(title?: string, url?: string): boolean {
+  const clean = (title || '').trim().toLowerCase();
+  if (!clean) return true;
+  if (GENERIC_SOURCE_TITLES.has(clean)) return true;
+  if (url) {
+    try {
+      const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+      if (clean === host) return true;
+    } catch {
+      // ignore
+    }
+  }
+  return false;
+}
 
 type Snapshot = Pick<Thought, 'title' | 'body' | 'passage' | 'attachments'>;
 type Panel = 'options' | 'tags' | 'links';
@@ -347,6 +379,31 @@ export function ThoughtEditor({
     setWikiState({ rowIndex: idx, trigger: { start: caret, end: nextCaret, query: '' } });
   };
 
+  const syncInlineTagsAndWikiLinks = (fullText: string) => {
+    const cur = latestThoughtRef.current;
+    const inlineTags = extractInlineTags(fullText);
+    const missingTags = inlineTags.filter((tg) => !cur.tags.includes(tg));
+    if (missingTags.length > 0 && cur.tags.length < 20) {
+      const nextTags = Array.from(new Set([...cur.tags, ...missingTags])).slice(0, 20);
+      onChange({ ...cur, tags: nextTags });
+    }
+    const mentioned = extractWikiLinkTitles(fullText);
+    for (const targetTitle of mentioned) {
+      const needle = targetTitle.toLowerCase();
+      const match = allThoughts.find(
+        (t) =>
+          t.id !== cur.id &&
+          (t.title?.trim().toLowerCase() === needle || thoughtHeadline(t).toLowerCase() === needle)
+      );
+      if (match) {
+        onLinkThought(match.id, 'linked');
+      } else {
+        const created = onCreateAndLinkThought(targetTitle);
+        onLinkThought(created.id, 'linked');
+      }
+    }
+  };
+
   const edit = (index: number, field: HTMLTextAreaElement) => {
     const value = field.value;
     const row = rows[index];
@@ -491,6 +548,9 @@ export function ThoughtEditor({
           onChange={(e) => edit(index, e.currentTarget)}
           onKeyDown={(e) => onRowKey(index, e)}
           onBlur={(e) => {
+            if (row.text.includes('#') || row.text.includes('[[')) {
+              syncInlineTagsAndWikiLinks(row.text);
+            }
             if (row.kind !== 'check' || row.text.trim() || rows.length <= 1) return;
             const nextEl = e.relatedTarget as HTMLElement | null;
             if (nextEl && nextEl.closest('[data-row="' + index + '"]')) return;
@@ -518,25 +578,31 @@ export function ThoughtEditor({
   const safeUrl = safeHttpUrl(thought.sourceUrl);
   const fetchedForUrlRef = useRef<string>('');
 
-  // Auto-fetch thumbnail/title once when a Thought has a link URL without a saved thumbnail yet
+  // Auto-fetch thumbnail/title/author once when a Thought has a link URL without real metadata yet
   useEffect(() => {
-    if (!safeUrl || thought.sourceThumbnailUrl || fetchedForUrlRef.current === safeUrl) return;
+    const needsTitle = isGenericSourceTitle(thought.sourceTitle, safeUrl ?? undefined);
+    const needsMeta = !thought.sourceThumbnailUrl || needsTitle || !thought.sourceAuthor;
+    if (!safeUrl || !needsMeta || fetchedForUrlRef.current === safeUrl) return;
     fetchedForUrlRef.current = safeUrl;
     let active = true;
     void fetchLinkPreview(safeUrl).then((meta) => {
       if (!active) return;
+      const cur = latestThoughtRef.current;
       const patch: Partial<Thought> = {};
-      if (meta.thumbnailUrl && !thought.sourceThumbnailUrl) patch.sourceThumbnailUrl = meta.thumbnailUrl;
-      if (meta.title && !thought.sourceTitle) patch.sourceTitle = meta.title;
-      if (meta.author && !thought.sourceAuthor) patch.sourceAuthor = meta.author;
+      if (meta.thumbnailUrl && !cur.sourceThumbnailUrl) patch.sourceThumbnailUrl = meta.thumbnailUrl;
+      if (meta.title && isGenericSourceTitle(cur.sourceTitle, safeUrl)) patch.sourceTitle = meta.title;
+      if (meta.author && !cur.sourceAuthor) patch.sourceAuthor = meta.author;
+      if (meta.description && !cur.passage && /x\.com|twitter\.com/i.test(safeUrl)) {
+        patch.passage = meta.description;
+      }
       if (Object.keys(patch).length > 0) {
-        onChange({ ...thought, ...patch, updatedAt: Date.now() });
+        onChange({ ...cur, ...patch, updatedAt: Date.now() });
       }
     });
     return () => {
       active = false;
     };
-  }, [safeUrl, thought.sourceThumbnailUrl, thought.sourceTitle, thought.sourceAuthor, fetchLinkPreview, onChange, thought]);
+  }, [safeUrl, thought.sourceThumbnailUrl, thought.sourceTitle, thought.sourceAuthor, fetchLinkPreview, onChange]);
 
   return (
     <div
@@ -619,6 +685,7 @@ export function ThoughtEditor({
 
         <input
           type="text"
+          autoComplete="off"
           className="note-title-input"
           placeholder={tr('thoughts.titlePlaceholder')}
           aria-label="Thought title"
@@ -801,6 +868,7 @@ export function ThoughtEditor({
             <div className="thought-source-grid">
               <input
                 type="text"
+                autoComplete="off"
                 className="field-input"
                 placeholder={tr('thoughts.sourceWhere')}
                 aria-label={tr('thoughts.sourceWhere')}
@@ -809,6 +877,7 @@ export function ThoughtEditor({
               />
               <input
                 type="text"
+                autoComplete="off"
                 className="field-input"
                 placeholder={tr('thoughts.sourceWho')}
                 aria-label={tr('thoughts.sourceWho')}
@@ -817,6 +886,7 @@ export function ThoughtEditor({
               />
               <input
                 type="url"
+                autoComplete="off"
                 className="field-input thought-source-url"
                 placeholder={tr('thoughts.sourceUrl')}
                 aria-label={tr('thoughts.sourceUrl')}
@@ -866,7 +936,7 @@ export function ThoughtEditor({
                         year: 'numeric',
                       })}
                     </span>
-                    <p>{fu.text}</p>
+                    <p>{stripWikiBrackets(fu.text)}</p>
                   </li>
                 ))}
               </ul>
@@ -884,6 +954,7 @@ export function ThoughtEditor({
           >
             <input
               type="text"
+              autoComplete="off"
               className="field-input"
               placeholder={tr('thoughts.addLinePlaceholder')}
               value={followUpDraft}
@@ -1045,6 +1116,7 @@ export function ThoughtEditor({
                 >
                   <input
                     type="text"
+                    autoComplete="off"
                     className="field-input"
                     placeholder="Add a tag"
                     aria-label="Add tag"

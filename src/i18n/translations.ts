@@ -197,6 +197,24 @@ export const translations = {
     'common.offline': 'Offline',
     'common.synced': 'Saved to your account',
     'common.local': 'Saved on this device',
+
+    // Loading & recovery
+    'load.opening': 'Opening your space…',
+    'load.stillLoading': 'Still loading your space…',
+    'load.takingLonger': 'Taking longer than usual to open your space.',
+    'load.offlineTitle': 'You’re offline',
+    'load.offlineAuthTitle': 'You appear to be offline.',
+    'load.offlineHint': 'Reconnect to load your latest changes, or download your cached backup below.',
+    'load.offlineAuthHint': 'Reconnect to open your account, or download your last saved copy below.',
+    'load.recoveryHint': 'This is taking longer than expected. You can retry, download your cached copy, or sign out.',
+    'load.recoveryAuthHint': 'Your data is safe. You can retry, download your last copy from this device, or sign out.',
+    'load.tryAgain': 'Try again',
+    'load.downloadData': 'Download my data',
+    'load.signOut': 'Sign out',
+    'load.cachedBanner': 'Showing your saved copy while reconnecting to the server…',
+    'load.httpBanner': 'Live sync is reconnecting. Your space is loaded and safe.',
+    'load.retrying': 'Reconnecting…',
+    'load.retryNow': 'Retry now',
   },
   id: {
     // Navigation & views
@@ -345,6 +363,24 @@ export const translations = {
     'common.offline': 'Offline',
     'common.synced': 'Tersimpan di akunmu',
     'common.local': 'Tersimpan di perangkat ini',
+
+    // Loading & recovery
+    'load.opening': 'Membuka ruangmu…',
+    'load.stillLoading': 'Masih memuat ruangmu…',
+    'load.takingLonger': 'Membuka ruangmu agak lebih lama dari biasanya.',
+    'load.offlineTitle': 'Kamu sedang offline',
+    'load.offlineAuthTitle': 'Sepertinya kamu sedang offline.',
+    'load.offlineHint': 'Sambungkan kembali internet untuk memuat perubahan terbaru, atau unduh salinan cadangan di bawah.',
+    'load.offlineAuthHint': 'Sambungkan kembali internet untuk membuka akunmu, atau unduh salinan terakhir di bawah.',
+    'load.recoveryHint': 'Ini memakan waktu lebih lama dari biasanya. Kamu bisa coba lagi, unduh salinan tersimpan, atau keluar.',
+    'load.recoveryAuthHint': 'Datamu aman. Kamu bisa coba lagi, unduh salinan terakhir dari perangkat ini, atau keluar.',
+    'load.tryAgain': 'Coba lagi',
+    'load.downloadData': 'Unduh dataku',
+    'load.signOut': 'Keluar',
+    'load.cachedBanner': 'Menampilkan salinan tersimpan (hanya baca) selagi menyambung ulang ke server…',
+    'load.httpBanner': 'Sinkronisasi langsung sedang menyambung ulang. Ruangmu sudah dimuat dan aman.',
+    'load.retrying': 'Menyambung ulang…',
+    'load.retryNow': 'Coba lagi',
   },
 } as const;
 

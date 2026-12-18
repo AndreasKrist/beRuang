@@ -1,5 +1,5 @@
 import { StudioSelect } from './StudioSelect';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
   ExternalLink,
@@ -24,7 +24,7 @@ import { notePreview } from '../utils/noteBlocks';
 import { safeImageUrl } from '../utils/safeUrl';
 import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
 import { thoughtHasSource, thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
-import { resolveThoughtBacklinks } from '../utils/wikiLinks';
+import { resolveThoughtBacklinks, stripWikiBrackets } from '../utils/wikiLinks';
 import { useStoredFlag } from '../utils/useStoredFlag';
 import { cardLabel } from '../utils/workspaceText';
 import { AutoField } from './AutoField';
@@ -70,6 +70,8 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [linkTargetId, setLinkTargetId] = useState('');
   const [listHidden, setListHidden] = useStoredFlag('beruang:notes-list-hidden');
+  const [blankDraft, setBlankDraft] = useState<Thought | null>(null);
+  const promotedDraftKeyRef = useRef<{ realId: string; stableKey: string } | null>(null);
 
   const spaceThoughts = useMemo(() => {
     return (state.thoughts ?? [])
@@ -95,15 +97,21 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
     });
   }, [spaceThoughts, filter, activeTag, search]);
 
-  const activeThought = useMemo<Thought | null>(
-    () => spaceThoughts.find((t) => t.id === selectedThoughtId) ?? null,
-    [spaceThoughts, selectedThoughtId]
-  );
+  const activeThought = useMemo<Thought | null>(() => {
+    if (selectedThoughtId) {
+      const found = spaceThoughts.find((t) => t.id === selectedThoughtId);
+      if (found) return found;
+    }
+    return blankDraft && blankDraft.spaceId === spaceId ? blankDraft : null;
+  }, [spaceThoughts, selectedThoughtId, blankDraft, spaceId]);
+
+  const isBlankDraftActive = Boolean(blankDraft && activeThought?.id === blankDraft.id);
 
   const handleQuickAdd = (e: React.FormEvent) => {
     e.preventDefault();
     const text = quickDraft.trim();
     if (!text) return;
+    setBlankDraft(null);
     const created = addThought(spaceId, { body: text });
     setQuickDraft('');
     setFilter('all');
@@ -114,11 +122,58 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
   };
 
   const handleNewBlank = () => {
-    const created = addThought(spaceId, { body: '' });
+    const now = Date.now();
     setFilter('all');
     setActiveTag(null);
     setSearch('');
-    onSelectThought(created.id);
+    onSelectThought(null);
+    setBlankDraft({
+      id: `draft-${now.toString(36)}`,
+      spaceId,
+      title: '',
+      body: '',
+      tags: [],
+      pinned: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+  };
+
+  const handleEditorChange = (next: Thought) => {
+    if (blankDraft && next.id === blankDraft.id) {
+      const hasContent = Boolean(
+        next.title?.trim() ||
+        next.body.trim() ||
+        next.passage?.trim() ||
+        next.sourceTitle?.trim() ||
+        next.sourceAuthor?.trim() ||
+        next.sourceUrl?.trim() ||
+        next.tags.length > 0 ||
+        (next.attachments && next.attachments.length > 0)
+      );
+      if (!hasContent) {
+        setBlankDraft(next);
+        return;
+      }
+      const created = addThought(spaceId, {
+        title: next.title,
+        body: next.body,
+        passage: next.passage,
+        sourceTitle: next.sourceTitle,
+        sourceAuthor: next.sourceAuthor,
+        sourceUrl: next.sourceUrl,
+        sourceThumbnailUrl: next.sourceThumbnailUrl,
+        sourceMeta: next.sourceMeta,
+        attachments: next.attachments,
+        tags: next.tags,
+        pinned: next.pinned,
+      });
+      promotedDraftKeyRef.current = { realId: created.id, stableKey: blankDraft.id };
+      setBlankDraft(null);
+      onSelectThought(created.id);
+      return;
+    }
+    updateThought(next);
   };
 
   const handlePinOnCanvas = (thought: Thought) => {
@@ -148,6 +203,10 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
   };
 
   const handleDelete = (thought: Thought) => {
+    if (blankDraft && thought.id === blankDraft.id) {
+      setBlankDraft(null);
+      return;
+    }
     onSelectThought(null);
     onToast(`Deleted “${thoughtHeadline(thought)}”`, deleteThought(thought.id));
   };
@@ -305,6 +364,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
           <Search size={15} />
           <input
             type="search"
+            autoComplete="off"
             placeholder={tr('thoughts.searchPlaceholder')}
             aria-label={tr('thoughts.searchPlaceholder')}
             value={search}
@@ -342,7 +402,12 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
             filtered.map((th) => {
               const preview = notePreview(th.body || '');
               const headline = thoughtHeadline(th);
-              const sourceLine = [th.sourceAuthor, th.sourceTitle].filter(Boolean).join(' · ');
+              const showSrcTitle =
+                th.sourceTitle &&
+                th.sourceTitle.trim().toLowerCase() !== headline.trim().toLowerCase();
+              const sourceLine = [th.sourceAuthor, showSrcTitle ? th.sourceTitle : '']
+                .filter(Boolean)
+                .join(' · ');
               const thumb = th.attachments?.[0]?.imageUrl
                 ? safeImageUrl(th.attachments[0].imageUrl)
                 : safeExternalThumbUrl(th.sourceThumbnailUrl) ??
@@ -354,7 +419,10 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                   key={th.id}
                   type="button"
                   className={`note-list-item thought-card ${activeThought?.id === th.id ? 'is-current' : ''}`}
-                  onClick={() => onSelectThought(th.id)}
+                  onClick={() => {
+                    setBlankDraft(null);
+                    onSelectThought(th.id);
+                  }}
                 >
                   <div className="note-list-item__head">
                     <strong className="thought-card__main">{headline}</strong>
@@ -362,7 +430,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                   </div>
 
                   {th.title?.trim() && preview.text && (
-                    <p className="thought-card__body">{preview.text.slice(0, 120)}</p>
+                    <p className="thought-card__body">{stripWikiBrackets(preview.text).slice(0, 120)}</p>
                   )}
 
                   {th.passage && (
@@ -418,20 +486,45 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
       <div className="note-editor-pane">
         {activeThought ? (
           <ThoughtEditor
-            key={activeThought.id}
+            key={
+              promotedDraftKeyRef.current?.realId === activeThought.id
+                ? promotedDraftKeyRef.current.stableKey
+                : activeThought.id
+            }
             thought={activeThought}
             allThoughts={state.thoughts ?? []}
             backlinks={activeBacklinks}
-            onChange={updateThought}
-            onAddFollowUp={(text) => addThoughtFollowUp(activeThought.id, text)}
-            onLinkThought={(targetId, reason) =>
-              addConnection(spaceId, activeThought.id, 'thought', targetId, 'thought', reason || 'linked')
-            }
+            onChange={handleEditorChange}
+            onAddFollowUp={(text) => {
+              if (isBlankDraftActive) {
+                const created = addThought(spaceId, { body: text });
+                setBlankDraft(null);
+                onSelectThought(created.id);
+                return;
+              }
+              addThoughtFollowUp(activeThought.id, text);
+            }}
+            onLinkThought={(targetId, reason) => {
+              if (isBlankDraftActive) return;
+              addConnection(spaceId, activeThought.id, 'thought', targetId, 'thought', reason || 'linked');
+            }}
             onCreateAndLinkThought={(title) => addThought(spaceId, { title, body: '' })}
             onOpenThought={(id, spId) => onOpenItem('thought', id, spId)}
             onUploadImage={uploadMoodboardImage}
-            onBack={() => onSelectThought(null)}
-            onCanvas={() => handlePinOnCanvas(activeThought)}
+            onBack={() => {
+              setBlankDraft(null);
+              onSelectThought(null);
+            }}
+            onCanvas={() => {
+              if (isBlankDraftActive) {
+                const created = addThought(spaceId, { title: activeThought.title, body: activeThought.body });
+                setBlankDraft(null);
+                onSelectThought(created.id);
+                handlePinOnCanvas(created);
+                return;
+              }
+              handlePinOnCanvas(activeThought);
+            }}
             onDelete={() => handleDelete(activeThought)}
             onToast={onToast}
             onFilterByTag={(tagName) => {

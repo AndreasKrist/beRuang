@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { notePreview } from '../utils/noteBlocks';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
+import { extractInlineTags, extractWikiLinkTitles, stripWikiBrackets } from '../utils/wikiLinks';
 import { useWorkspace } from '../store/WorkspaceContext';
 import { clampZoom, compactStroke, dragBox, pinchView, spotNear, worldCoordinate } from '../utils/canvasGeometry';
 import { groupTodos } from '../utils/dueDates';
@@ -229,7 +230,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const left = preview && spaceItems.length > 1
       ? Math.max(22, (width - 2 * card.width * scale - 24) / 2)
       : (width - card.width * scale) / 2;
-    const top = target ? (height - card.height * scale) / 2 : 78;
+    const top = target ? Math.max(88, (height - card.height * scale) / 2) : 88;
     setZoom(scale);
     setPan({ x: left - card.x * scale, y: top - card.y * scale });
   }, [targetId, spaceItems, initialMobileZoom, subView]);
@@ -322,29 +323,71 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     [spaceItems, updateCanvasItem]
   );
 
+  const liveCardLabel = useCallback(
+    (item: CanvasItem) => {
+      if (item.refNoteId) {
+        const linked = (state.thoughts ?? []).find((t) => t.id === item.refNoteId);
+        if (linked) return thoughtHeadline(linked);
+      }
+      return stripWikiBrackets(cardLabel(item));
+    },
+    [state.thoughts]
+  );
+
   const getViewportCenter = useCallback((width: number, height: number, extraBoxes: Array<{ x: number; y: number; width: number; height: number }> = []) => {
     const rect = stageRef.current?.getBoundingClientRect();
-    const cx = (rect?.width ?? 840) / 2;
-    const cy = (rect?.height ?? 600) / 2;
+    const stageW = rect?.width ?? 840;
+    const stageH = rect?.height ?? 600;
+    const TOP_HUD_CLEARANCE = 88;
+    const BOTTOM_HUD_CLEARANCE = 84;
+    const cx = stageW / 2;
+    const cy = TOP_HUD_CLEARANCE + Math.max(120, stageH - TOP_HUD_CLEARANCE - BOTTOM_HUD_CLEARANCE) / 2;
+    const zoomNow = zoomRef.current;
+
+    // Virtual blocker covering the top HUD strip (Canvas|Map switch, draw tools, zoom controls)
+    // so new and converted cards never land behind floating controls.
+    const minWorldY = (TOP_HUD_CLEARANCE - panRef.current.y) / zoomNow;
+    const hudBlocker = {
+      x: -20000,
+      y: minWorldY - 4000,
+      width: 40000,
+      height: 4000,
+    };
+
     // Use real rendered card heights so tall cards (e.g. Tasks/Photos) are never covered.
     const existingBoxes = spaceItems.map((item) => {
       const domH = document.getElementById('item-' + item.id)?.offsetHeight;
       return { x: item.x, y: item.y, width: item.width, height: Math.max(item.height, domH ?? item.height) };
     });
-    const { x, y } = spotNear([...existingBoxes, ...extraBoxes], {
-      x: (cx - panRef.current.x) / zoomRef.current - width / 2,
-      y: (cy - panRef.current.y) / zoomRef.current - height / 2,
-      width, height,
+
+    const targetX = (cx - panRef.current.x) / zoomNow - width / 2;
+    const targetY = Math.max(minWorldY + 12, (cy - panRef.current.y) / zoomNow - height / 2);
+
+    const { x, y } = spotNear([...existingBoxes, ...extraBoxes, hudBlocker], {
+      x: targetX,
+      y: targetY,
+      width,
+      height,
     });
-    // Leave the view alone when the new card is already visible and readable.
-    const zoomNow = zoomRef.current;
+    // Leave the view alone when the new card is already visible, readable, and clear of HUD controls.
     const left = x * zoomNow + panRef.current.x;
     const top = y * zoomNow + panRef.current.y;
-    if (zoomNow >= 0.6 && left >= 0 && top >= 0 &&
-        left + width * zoomNow <= 2 * cx && top + height * zoomNow <= 2 * cy - 60) return { x, y };
-    const scale = clampZoom(Math.min(1, (2 * cx - 36) / width, Math.max(130, 2 * cy - 150) / height));
+    if (
+      zoomNow >= 0.6 &&
+      left >= 16 &&
+      top >= TOP_HUD_CLEARANCE &&
+      left + width * zoomNow <= stageW - 16 &&
+      top + height * zoomNow <= stageH - BOTTOM_HUD_CLEARANCE
+    ) {
+      return { x, y };
+    }
+    const scale = clampZoom(Math.min(1, (stageW - 36) / width, Math.max(130, stageH - TOP_HUD_CLEARANCE - BOTTOM_HUD_CLEARANCE) / height));
     zoomRef.current = scale;
-    panRef.current = { x: cx - (x + width / 2) * scale, y: cy - (y + height / 2) * scale };
+    const nextPanY = Math.min(
+      cy - (y + height / 2) * scale,
+      TOP_HUD_CLEARANCE - y * scale
+    );
+    panRef.current = { x: cx - (x + width / 2) * scale, y: Math.max(TOP_HUD_CLEARANCE - y * scale, nextPanY) };
     setZoom(scale);
     setPan(panRef.current);
     return { x, y };
@@ -636,7 +679,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const handleDeleteCard = (item: CanvasItem) => {
     setConnectingFromId(null);
     setSelectedId(null);
-    onToast(`Deleted “${cardLabel(item)}”`, deleteCanvasItem(item.id));
+    onToast(`Deleted “${liveCardLabel(item)}”`, deleteCanvasItem(item.id));
   };
 
   const deleteSelected = useRef(() => {});
@@ -729,10 +772,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const body = item.content.trim();
     const title = item.title.trim();
     const created = addThought(spaceId, { title, body: body || title });
+    const topScreen = item.y * zoomRef.current + panRef.current.y;
+    const safeY = topScreen < 88 ? worldCoordinate((92 - panRef.current.y) / zoomRef.current) : item.y;
     updateCanvasItem({
       ...item,
+      y: safeY,
       kind: 'note_ref',
       refNoteId: created.id,
+      title: created.title || thoughtHeadline(created),
+      content: '',
       tone: item.tone === 'marigold' ? 'cobalt' : item.tone,
     });
     onToast('Turned sticky into a Thought', () => onOpenNote(created.id), 'Open');
@@ -884,6 +932,52 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             })}
           </svg>
 
+          {/* Freehand Drawing Layer (rendered BEFORE cards so strokes stay cleanly behind cards even after reload) */}
+          <svg
+            className={`canvas-draw-layer ${mode === 'eraser' ? 'is-erasing' : ''}`}
+            aria-label="Freehand drawing layer"
+          >
+            {spaceDrawings.map((stroke) => {
+              const d = pointsToSmoothPath(stroke.points);
+              return (
+                <g key={stroke.id}>
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={stroke.color.toLowerCase() === '#16161a' ? 'var(--color-ink)' : stroke.color}
+                    strokeWidth={stroke.size}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeOpacity={stroke.tool === 'highlighter' ? 0.34 : 1}
+                  />
+                  {mode === 'eraser' && (
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={Math.max(20, stroke.size + 14)}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="draw-stroke-erasable"
+                      data-stroke-id={stroke.id}
+                    />
+                  )}
+                </g>
+              );
+            })}
+            {activeStroke && activeStroke.length > 0 && (
+              <path
+                d={pointsToSmoothPath(activeStroke)}
+                fill="none"
+                stroke={inkColor === '#16161A' ? 'var(--color-ink)' : inkColor}
+                strokeWidth={mode === 'highlighter' ? strokeSize * 3.2 : strokeSize}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeOpacity={mode === 'highlighter' ? 0.34 : 1}
+              />
+            )}
+          </svg>
+
           {/* Canvas Cards */}
           {spaceItems.map((item) => {
             const isSelected = selectedId === item.id;
@@ -928,7 +1022,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   <button
                     type="button"
                     className="card-connect-target"
-                    aria-label={`Link to ${cardLabel(item)}`}
+                    aria-label={`Link to ${liveCardLabel(item)}`}
                     onClick={() => handleCardConnectClick(item)}
                   />
                 )}
@@ -939,8 +1033,6 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   <input
                     type="text"
                     autoComplete="off"
-                    data-1p-ignore="true"
-                    data-lpignore="true"
                     className="canvas-card__title"
                     maxLength={200}
                     value={linkedThought ? linkedThought.title ?? '' : item.title}
@@ -1085,6 +1177,30 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                             placeholder="Write your thought…"
                             value={linkedThought.body}
                             onChange={(e) => updateThought({ ...linkedThought, body: e.target.value, needsThought: false })}
+                            onBlur={(e) => {
+                              const val = e.currentTarget.value;
+                              const inlineTags = extractInlineTags(val);
+                              const missingTags = inlineTags.filter((tg) => !linkedThought.tags.includes(tg));
+                              if (missingTags.length > 0 && linkedThought.tags.length < 20) {
+                                updateThought({
+                                  ...linkedThought,
+                                  tags: Array.from(new Set([...linkedThought.tags, ...missingTags])).slice(0, 20),
+                                });
+                              }
+                              for (const targetTitle of extractWikiLinkTitles(val)) {
+                                const needle = targetTitle.toLowerCase();
+                                let target = (state.thoughts ?? []).find(
+                                  (t) =>
+                                    t.id !== linkedThought.id &&
+                                    (t.title?.trim().toLowerCase() === needle ||
+                                      thoughtHeadline(t).toLowerCase() === needle)
+                                );
+                                if (!target) {
+                                  target = addThought(spaceId, { title: targetTitle, body: '' });
+                                }
+                                addConnection(spaceId, linkedThought.id, 'thought', target.id, 'thought', 'linked');
+                              }
+                            }}
                           />
                           {linkedThought.passage && (
                             <p className="canvas-thought-passage">“{linkedThought.passage.slice(0, 90)}”</p>
@@ -1140,8 +1256,6 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         <input
                           type="text"
                           autoComplete="off"
-                          data-1p-ignore="true"
-                          data-lpignore="true"
                           className="canvas-caption-input"
                           placeholder="Add a task, then Enter"
                           aria-label="Add a task"
@@ -1210,52 +1324,6 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               </article>
             );
           })}
-
-          {/* Freehand Drawing Layer with wide touch-friendly swipe-to-erase hit target */}
-          <svg
-            className={`canvas-draw-layer ${mode === 'eraser' ? 'is-erasing' : ''}`}
-            aria-label="Freehand drawing layer"
-          >
-            {spaceDrawings.map((stroke) => {
-              const d = pointsToSmoothPath(stroke.points);
-              return (
-                <g key={stroke.id}>
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke={stroke.color.toLowerCase() === '#16161a' ? 'var(--color-ink)' : stroke.color}
-                    strokeWidth={stroke.size}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeOpacity={stroke.tool === 'highlighter' ? 0.34 : 1}
-                  />
-                  {mode === 'eraser' && (
-                    <path
-                      d={d}
-                      fill="none"
-                      stroke="transparent"
-                      strokeWidth={Math.max(20, stroke.size + 14)}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="draw-stroke-erasable"
-                      data-stroke-id={stroke.id}
-                    />
-                  )}
-                </g>
-              );
-            })}
-            {activeStroke && activeStroke.length > 0 && (
-              <path
-                d={pointsToSmoothPath(activeStroke)}
-                fill="none"
-                stroke={inkColor === '#16161A' ? 'var(--color-ink)' : inkColor}
-                strokeWidth={mode === 'highlighter' ? strokeSize * 3.2 : strokeSize}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeOpacity={mode === 'highlighter' ? 0.34 : 1}
-              />
-            )}
-          </svg>
 
           {/* Connection Labels Layer */}
           <svg className="canvas-wires canvas-wires--labels">
@@ -1441,7 +1509,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 { value: '', label: 'Choose card…' },
                 ...spaceItems
                   .filter(c => c.id !== connectingFromId)
-                  .map(c => ({ value: c.id, label: cardLabel(c) })),
+                  .map(c => ({ value: c.id, label: liveCardLabel(c) })),
               ]}
             />
             <button
@@ -1532,6 +1600,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             <form className="dock-form" onSubmit={handleAddLinkCard}>
               <input
                 type="text"
+                autoComplete="off"
                 className="field-input"
                 inputMode="url"
                 autoFocus

@@ -1,6 +1,7 @@
 import type { CanvasItem, CommonplaceEntry, EntityKind, WorkspaceState } from '../types/workspace';
 import { notePreview } from './noteBlocks.ts';
 import { mergeLegacyToThoughts, normalizeSearchTokens, thoughtHeadline } from './thoughtsMigration.ts';
+import { stripWikiBrackets } from './wikiLinks.ts';
 
 const shorten = (text: string, max: number) => {
   const line = text.replace(/\s+/g, ' ').trim();
@@ -20,6 +21,7 @@ export const captionOf = (card: CanvasItem) => (AUTO_CAPTION.test(card.content) 
 export interface Found {
   id: string;
   kind: EntityKind;
+  cardKind?: CanvasItem['kind'];
   spaceId: string;
   title: string;
   detail: string;
@@ -31,7 +33,7 @@ function everything(state: WorkspaceState): (Found & { text: string })[] {
   const hasThoughts = Array.isArray(state.thoughts) && state.thoughts.length > 0;
   const thoughtEntries: (Found & { text: string })[] = hasThoughts
     ? state.thoughts!.map((th) => {
-        const body = notePreview(th.body || '').text;
+        const body = stripWikiBrackets(notePreview(th.body || '').text);
         const source = [th.sourceTitle, th.sourceAuthor].filter(Boolean).join(', ');
         const detail = th.title?.trim()
           ? body || th.passage || source
@@ -70,8 +72,8 @@ function everything(state: WorkspaceState): (Found & { text: string })[] {
     })),
     // Note and task cards only mirror items that are already listed.
     ...state.canvasItems.filter((c) => c.kind !== 'note_ref' && c.kind !== 'todo_list').map((c) => ({
-      id: c.id, kind: 'canvas_item' as const, spaceId: c.spaceId, time: c.updatedAt,
-      title: cardLabel(c), detail: c.title ? captionOf(c) : '',
+      id: c.id, kind: 'canvas_item' as const, cardKind: c.kind, spaceId: c.spaceId, time: c.updatedAt,
+      title: stripWikiBrackets(cardLabel(c)), detail: c.title ? stripWikiBrackets(captionOf(c)) : '',
       text: `${captionOf(c)} ${c.linkUrl ?? ''} ${c.sourceLabel ?? ''} ${(c.tags ?? []).join(' ')}`,
     })),
   ];

@@ -234,6 +234,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
           <div className="todo-composer__top">
             <input
               type="text"
+              autoComplete="off"
               className="field-input todo-composer__input"
               placeholder="What needs doing?"
               maxLength={240}

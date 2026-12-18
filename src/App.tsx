@@ -104,6 +104,8 @@ export const App: React.FC = () => {
     state,
     isLoading,
     syncMode,
+    connectionHealth,
+    refreshWorkspace,
     lastError,
     clearError,
     unsavedCount,
@@ -515,20 +517,18 @@ export const App: React.FC = () => {
         <div className="vault-checking">
           <BrandMark />
           {!loadTimedOut ? (
-            <p className="muted-hint">Opening your space…</p>
+            <p className="muted-hint">{tr('load.opening')}</p>
           ) : (
             <div className="load-recovery">
               <p className="load-recovery__title">
-                {isOffline ? 'You appear to be offline.' : 'Taking longer than usual to open your space.'}
+                {isOffline ? tr('load.offlineAuthTitle') : tr('load.takingLonger')}
               </p>
               <p className="muted-hint">
-                {isOffline
-                  ? 'Reconnect to open your account, or download your last saved copy below.'
-                  : 'Your data is safe. You can retry, download your last copy from this device, or sign out.'}
+                {isOffline ? tr('load.offlineAuthHint') : tr('load.recoveryAuthHint')}
               </p>
               <div className="load-recovery__actions">
                 <button type="button" className="btn btn--primary" onClick={() => window.location.reload()}>
-                  Try again
+                  {tr('load.tryAgain')}
                 </button>
                 {cached && (
                   <button
@@ -537,7 +537,7 @@ export const App: React.FC = () => {
                     onClick={() => downloadWorkspaceJson(cached)}
                   >
                     <Download size={14} />
-                    <span>Download my data</span>
+                    <span>{tr('load.downloadData')}</span>
                   </button>
                 )}
                 <button
@@ -548,7 +548,7 @@ export const App: React.FC = () => {
                   }}
                 >
                   <LogOut size={14} />
-                  <span>Sign out</span>
+                  <span>{tr('load.signOut')}</span>
                 </button>
               </div>
             </div>
@@ -810,10 +810,10 @@ export const App: React.FC = () => {
           }}
         />
       )}
-      {findOpen && activeSpace && (
+      {findOpen && (
         <FindDialog
           state={state}
-          spaceName={activeSpace.name}
+          spaceName={activeSpace?.name ?? 'My space'}
           sessionToken={syncMode === 'convex' ? auth.sessionToken : null}
           onOpen={(item) => openItem(item.kind, item.id, item.spaceId)}
           onSave={handleQuickSave}
@@ -959,9 +959,16 @@ export const App: React.FC = () => {
           <nav className="space-list">
             {state.spaces.map((space) => {
               const isCurrent = !homeOpen && !adminOpen && activeSpace?.id === space.id;
+              const spaceThoughtIds = new Set(
+                (state.thoughts ?? []).filter((t) => t.spaceId === space.id).map((t) => t.id)
+              );
               const itemCount =
-                (state.thoughts ?? []).filter((t) => t.spaceId === space.id).length +
-                state.canvasItems.filter((c) => c.spaceId === space.id).length +
+                spaceThoughtIds.size +
+                state.canvasItems.filter(
+                  (c) =>
+                    c.spaceId === space.id &&
+                    !(c.kind === 'note_ref' && c.refNoteId && spaceThoughtIds.has(c.refNoteId))
+                ).length +
                 state.todos.filter((t) => t.spaceId === space.id && !t.done).length;
 
               if (editingSpaceId === space.id) {
@@ -1068,9 +1075,12 @@ export const App: React.FC = () => {
               </div>
               <div className="plan-usage-card__rows">
                 <div className="plan-usage-row">
-                  <span>Spaces</span>
+                  <span>{tr('nav.spaces')}</span>
                   <strong>
-                    {state.spaces.length} / {formatCountCap(auth.user.plan.limits.maxSpaces)}
+                    {(isLoading && state.spaces.length === 0
+                      ? auth.user.usage?.spacesCount ?? 0
+                      : Math.max(state.spaces.length, isLoading ? auth.user.usage?.spacesCount ?? 0 : 0))}{' '}
+                    / {formatCountCap(auth.user.plan.limits.maxSpaces)}
                   </strong>
                 </div>
                 <div className="plan-usage-row">
@@ -1262,17 +1272,26 @@ export const App: React.FC = () => {
           })}
         </nav>
 
-        {(isOffline || unsavedCount > 0) && (
+        {(isOffline || unsavedCount > 0 || (syncMode === 'convex' && connectionHealth !== 'live')) && (
           <div className="offline-banner" role="status">
             <WifiOff size={14} />
             <span>
               {isOffline
                 ? 'You’re offline. Your changes are kept on this device until you’re back.'
-                : `${unsavedCount} ${unsavedCount === 1 ? 'change hasn’t' : 'changes haven’t'} saved yet. Kept on this device.`}
+                : unsavedCount > 0
+                  ? `${unsavedCount} ${unsavedCount === 1 ? 'change hasn’t' : 'changes haven’t'} saved yet. Kept on this device.`
+                  : connectionHealth === 'cached'
+                    ? tr('load.cachedBanner')
+                    : tr('load.httpBanner')}
             </span>
             {!isOffline && unsavedCount > 0 && (
               <button type="button" className="btn btn--secondary btn--sm" onClick={retryUnsaved}>
                 Try saving again
+              </button>
+            )}
+            {!isOffline && unsavedCount === 0 && connectionHealth !== 'live' && (
+              <button type="button" className="btn btn--secondary btn--sm" onClick={refreshWorkspace}>
+                {tr('load.retryNow')}
               </button>
             )}
           </div>
@@ -1282,32 +1301,37 @@ export const App: React.FC = () => {
           {isLoading ? (
             loadTimedOut ? (
               <div className="empty-panel empty-panel--center load-recovery">
-                <h2>{isOffline ? 'You’re offline' : 'Still loading your space…'}</h2>
+                <h2>{isOffline ? tr('load.offlineTitle') : tr('load.stillLoading')}</h2>
                 <p>
-                  {isOffline
-                    ? 'Reconnect to load your latest changes, or download your cached backup below.'
-                    : 'This is taking longer than expected. You can retry, download your cached copy, or sign out.'}
+                  {isOffline ? tr('load.offlineHint') : tr('load.recoveryHint')}
                 </p>
                 <div className="load-recovery__actions">
-                  <button type="button" className="btn btn--primary" onClick={() => window.location.reload()}>
-                    Try again
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    onClick={() => {
+                      refreshWorkspace();
+                      window.location.reload();
+                    }}
+                  >
+                    {tr('load.tryAgain')}
                   </button>
-                  {readCachedSnapshot() && (
+                  {readCachedSnapshot(auth.user?.id) && (
                     <button
                       type="button"
                       className="btn btn--secondary"
                       onClick={() => {
-                        const snap = readCachedSnapshot();
+                        const snap = readCachedSnapshot(auth.user?.id);
                         if (snap) downloadWorkspaceJson(snap);
                       }}
                     >
                       <Download size={14} />
-                      <span>Download my data</span>
+                      <span>{tr('load.downloadData')}</span>
                     </button>
                   )}
                   <button type="button" className="btn btn--ghost" onClick={() => void auth.logout()}>
                     <LogOut size={14} />
-                    <span>Sign out</span>
+                    <span>{tr('load.signOut')}</span>
                   </button>
                 </div>
               </div>

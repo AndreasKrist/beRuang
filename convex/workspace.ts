@@ -1865,23 +1865,69 @@ export const fetchLinkTitle = action({
       return empty;
     }
 
-    // 3. X / Twitter official public oEmbed (author + clean tweet snippet)
+    // 3. X / Twitter rich preview (public FxTwitter metadata + official publish.twitter.com oEmbed fallback)
     if (host === 'x.com' || host === 'twitter.com' || host.endsWith('.x.com') || host.endsWith('.twitter.com')) {
-      const data = await fetchJsonWithTimeout(
-        `https://publish.twitter.com/oembed?url=${encoded}&omit_script=true`
-      );
-      if (data) {
-        const author = typeof data.author_name === 'string' ? data.author_name.trim().slice(0, 80) : null;
-        let snippet: string | null = null;
-        if (typeof data.html === 'string') {
-          const pMatch = /<p[^>]*>([\s\S]*?)<\/p>/i.exec(data.html);
-          if (pMatch?.[1]) {
-            snippet = decodeHtmlEntities(pMatch[1].replace(/<[^>]+>/g, ' ')).slice(0, 220) || null;
+      const statusMatch = /^\/([^/]+)\/status(?:es)?\/(\d{1,25})/i.exec(parsed.pathname);
+      const twitterCanonical = statusMatch
+        ? `https://twitter.com/${statusMatch[1]}/status/${statusMatch[2]}`
+        : `https://twitter.com${parsed.pathname}`;
+
+      const [fxData, oembedData] = await Promise.all([
+        statusMatch
+          ? fetchJsonWithTimeout(
+              `https://api.fxtwitter.com/${encodeURIComponent(statusMatch[1])}/status/${statusMatch[2]}`
+            )
+          : Promise.resolve(null),
+        fetchJsonWithTimeout(
+          `https://publish.twitter.com/oembed?url=${encodeURIComponent(twitterCanonical)}&omit_script=true&dnt=true`
+        ),
+      ]);
+
+      let author: string | null = null;
+      let snippet: string | null = null;
+      let thumbnailUrl: string | null = null;
+
+      if (fxData && typeof fxData.tweet === 'object' && fxData.tweet !== null) {
+        const tweet = fxData.tweet as Record<string, unknown>;
+        if (typeof tweet.text === 'string' && tweet.text.trim()) {
+          snippet = tweet.text.replace(/\s+/g, ' ').trim().slice(0, 260);
+        }
+        if (typeof tweet.author === 'object' && tweet.author !== null) {
+          const a = tweet.author as Record<string, unknown>;
+          const name = typeof a.name === 'string' ? a.name.trim() : '';
+          const handle = typeof a.screen_name === 'string' ? a.screen_name.trim() : '';
+          author = (name && handle ? `${name} (@${handle})` : name || (handle ? `@${handle}` : '')).slice(0, 80) || null;
+          if (typeof a.avatar_url === 'string') {
+            thumbnailUrl = safeHttpsThumb(a.avatar_url);
           }
         }
+        if (typeof tweet.media === 'object' && tweet.media !== null) {
+          const media = tweet.media as Record<string, unknown>;
+          const photos = Array.isArray(media.photos) ? (media.photos as Array<Record<string, unknown>>) : [];
+          const videos = Array.isArray(media.videos) ? (media.videos as Array<Record<string, unknown>>) : [];
+          const mediaThumb =
+            (typeof photos[0]?.url === 'string' ? safeHttpsThumb(photos[0].url) : null) ??
+            (typeof videos[0]?.thumbnail_url === 'string' ? safeHttpsThumb(videos[0].thumbnail_url) : null);
+          if (mediaThumb) thumbnailUrl = mediaThumb;
+        }
+      }
+
+      if (oembedData) {
+        if (!author && typeof oembedData.author_name === 'string') {
+          author = oembedData.author_name.trim().slice(0, 80) || null;
+        }
+        if (!snippet && typeof oembedData.html === 'string') {
+          const pMatch = /<p[^>]*>([\s\S]*?)<\/p>/i.exec(oembedData.html);
+          if (pMatch?.[1]) {
+            snippet = decodeHtmlEntities(pMatch[1].replace(/<[^>]+>/g, ' ')).slice(0, 260) || null;
+          }
+        }
+      }
+
+      if (snippet || author || thumbnailUrl) {
         return {
           title: snippet ? snippet.slice(0, 120) : author ? `Post by ${author}` : null,
-          thumbnailUrl: null,
+          thumbnailUrl,
           author,
           description: snippet,
         };

@@ -51,15 +51,15 @@ const isClear = (cards: Box[], { x, y, width, height }: Box, gap: number) => car
   x + width + gap <= c.x || c.x + c.width + gap <= x ||
   y + height + gap <= c.y || c.y + c.height + gap <= y);
 
-/** The first empty place on the board, so a new card never covers another. */
+/** The first empty place on the board, clear of the top Canvas/Map controls. */
 export function freeSpot(cards: Box[], width: number, height: number): Point {
   for (let row = 0; row < 60; row++) {
     for (let column = 0; column < 4; column++) {
-      const spot = { x: 40 + column * 340, y: 52 + row * 110 };
+      const spot = { x: 40 + column * 340, y: 92 + row * 110 };
       if (isClear(cards, { ...spot, width, height }, 28)) return spot;
     }
   }
-  return { x: 40, y: 52 };
+  return { x: 40, y: 92 };
 }
 
 /** The empty place closest to where someone is looking. */

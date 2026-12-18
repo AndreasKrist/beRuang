@@ -1,6 +1,6 @@
 import { StudioDialog } from './StudioDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckSquare, FileText, Link2, MessageSquareText, Quote, Search, StickyNote, X } from 'lucide-react';
+import { CheckSquare, FileText, Image as ImageIcon, Link2, MessageSquareText, Palette, Quote, Search, StickyNote, X } from 'lucide-react';
 import type { EntityKind, WorkspaceState } from '../types/workspace';
 import { readUrl } from '../utils/safeUrl';
 import { searchWorkspace } from '../utils/workspaceText';
@@ -16,6 +16,22 @@ const ICONS: Record<EntityKind, typeof FileText> = {
   commonplace: Quote,
   canvas_item: StickyNote,
 };
+
+function iconForFound(item: Found): typeof FileText {
+  if (item.kind === 'canvas_item') {
+    if (item.cardKind === 'swatch' || item.cardKind === 'gradient') return Palette;
+    if (item.cardKind === 'link') return Link2;
+    if (
+      item.cardKind === 'image' ||
+      item.cardKind === 'ui_snippet' ||
+      item.cardKind === 'before_after' ||
+      item.cardKind === 'motion'
+    ) {
+      return ImageIcon;
+    }
+  }
+  return ICONS[item.kind];
+}
 
 const SAVES: { kind: SaveKind; label: string; Icon: typeof FileText }[] = [
   { kind: 'thought', label: 'Thought', Icon: MessageSquareText },
@@ -73,6 +89,7 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
           <Search size={20} aria-hidden="true" />
           <input
             type="text"
+            autoComplete="off"
             autoFocus
             enterKeyHint="go"
             maxLength={2000}
@@ -105,7 +122,7 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
               : results.length ? 'Found in your spaces' : 'Nothing found. Save it as something new?'}
           </p>
           {results.map((item, i) => {
-            const Icon = ICONS[item.kind];
+            const Icon = iconForFound(item);
             return (
               <button key={item.kind + item.id} className="find-item" {...optionProps(i)}>
                 <Icon size={18} aria-hidden="true" />

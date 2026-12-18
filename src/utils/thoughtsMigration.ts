@@ -1,5 +1,6 @@
 import type { CommonplaceEntry, Connection, Note, Thought } from '../types/workspace';
 import { notePreview } from './noteBlocks.ts';
+import { stripWikiBrackets } from './wikiLinks.ts';
 
 export interface MigrationResult {
   thoughts: Thought[];
@@ -108,17 +109,17 @@ export function mergeLegacyToThoughts(
 
 /** First visible line of a thought (title if given, otherwise first line of thought or passage). */
 export function thoughtHeadline(thought: Pick<Thought, 'title' | 'body' | 'passage' | 'sourceTitle'>): string {
-  if (thought.title?.trim()) return thought.title.trim();
-  const bodyPreview = notePreview(thought.body || '').text;
+  if (thought.title?.trim()) return stripWikiBrackets(thought.title.trim());
+  const bodyPreview = stripWikiBrackets(notePreview(thought.body || '').text);
   if (bodyPreview) {
     const first = bodyPreview.split(/\r?\n/)[0].trim();
     return first.length > 90 ? first.slice(0, 89).trimEnd() + '…' : first;
   }
   if (thought.passage?.trim()) {
-    const first = thought.passage.replace(/\s+/g, ' ').trim();
+    const first = stripWikiBrackets(thought.passage.replace(/\s+/g, ' ').trim());
     return first.length > 90 ? first.slice(0, 89).trimEnd() + '…' : first;
   }
-  if (thought.sourceTitle?.trim()) return thought.sourceTitle.trim();
+  if (thought.sourceTitle?.trim()) return stripWikiBrackets(thought.sourceTitle.trim());
   return 'Untitled thought';
 }
 
@@ -159,15 +160,46 @@ export function thoughtMatchesQuery(thought: Thought, query: string): boolean {
   return tokens.every((tok) => hay.includes(tok));
 }
 
-/** Normalize a URL for duplicate share detection (ignores tracking query params like igsh, utm_*). */
+/** Normalize a URL for duplicate share detection (canonicalizes YouTube/X/Instagram & strips tracking params). */
 export function normalizeUrlForMatch(raw?: string): string {
   if (!raw?.trim()) return '';
   try {
     const url = new URL(raw.trim());
-    const stripParams = ['igsh', 'igshid', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'si', 'fbclid', 'ref', 's', 't'];
+    const stripParams = ['igsh', 'igshid', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'si', 'fbclid', 'ref', 's', 't', 'feature', 'pp'];
     stripParams.forEach((p) => url.searchParams.delete(p));
-    const host = url.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
-    const path = url.pathname.replace(/\/+$/, '');
+    let host = url.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+    let path = url.pathname.replace(/\/+$/, '');
+
+    // Canonicalize all YouTube variants (youtu.be, watch, shorts, embed, live, music.youtube.com) to one ID
+    if (host === 'youtu.be') {
+      const id = path.split('/').filter(Boolean)[0];
+      if (id && /^[a-zA-Z0-9_-]{6,20}$/.test(id)) {
+        return `youtube.com/watch?v=${id}`;
+      }
+    } else if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
+      const v = url.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{6,20}$/.test(v)) {
+        return `youtube.com/watch?v=${v}`;
+      }
+      const parts = path.split('/').filter(Boolean);
+      if ((parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live') && parts[1]) {
+        if (/^[a-zA-Z0-9_-]{6,20}$/.test(parts[1])) {
+          return `youtube.com/watch?v=${parts[1]}`;
+        }
+      }
+    }
+
+    // Canonicalize twitter.com -> x.com
+    if (host === 'twitter.com' || host === 'mobile.twitter.com') {
+      host = 'x.com';
+    }
+
+    // Canonicalize Instagram /reels/CODE -> /reel/CODE
+    if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
+      host = 'instagram.com';
+      path = path.replace(/^\/reels\//i, '/reel/');
+    }
+
     const qs = url.searchParams.toString();
     return `${host}${path}${qs ? '?' + qs : ''}`;
   } catch {

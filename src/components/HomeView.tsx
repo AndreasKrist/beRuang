@@ -22,6 +22,7 @@ import {
 } from '../utils/homeResurface';
 import { notePreview } from '../utils/noteBlocks';
 import { thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
+import { extractInlineTags, extractWikiLinkTitles, stripWikiBrackets } from '../utils/wikiLinks';
 import { BearPrompt } from './BearMascot';
 import { AiRecapCard } from './AiRecapCard';
 
@@ -61,6 +62,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     state,
     syncMode,
     auth,
+    addThought,
     updateThought,
     addThoughtFollowUp,
     addConnection,
@@ -176,11 +178,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const handleAnswerWaiting = (e: React.FormEvent) => {
     e.preventDefault();
     if (!waitingThought || !waitingDraft.trim()) return;
+    const clean = waitingDraft.trim();
+    const inlineTags = extractInlineTags(clean);
+    const mergedTags = Array.from(new Set([...waitingThought.tags, ...inlineTags])).slice(0, 20);
     updateThought({
       ...waitingThought,
-      body: waitingDraft.trim(),
+      body: clean,
+      tags: mergedTags,
       needsThought: false,
     });
+    for (const title of extractWikiLinkTitles(clean)) {
+      const needle = title.toLowerCase();
+      let target = allThoughts.find(
+        (t) =>
+          t.id !== waitingThought.id &&
+          (t.title?.trim().toLowerCase() === needle || thoughtHeadline(t).toLowerCase() === needle)
+      );
+      if (!target) {
+        target = addThought(waitingThought.spaceId, { title, body: '' });
+      }
+      addConnection(waitingThought.spaceId, waitingThought.id, 'thought', target.id, 'thought', 'linked');
+    }
     setWaitingDraft('');
     onToast(tr('bear.saved'));
   };
@@ -199,7 +217,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <h2 className="home-hero-thought__title">{heroThought.title}</h2>
                 )}
                 <p className="home-hero-thought__words">
-                  {notePreview(heroThought.body).text || heroThought.body}
+                  {stripWikiBrackets(notePreview(heroThought.body).text || heroThought.body)}
                 </p>
 
                 {heroThought.passage && (
@@ -218,18 +236,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             day: 'numeric',
                           })}
                         </span>
-                        {fu.text}
+                        {stripWikiBrackets(fu.text)}
                       </li>
                     ))}
                   </ul>
                 )}
 
                 <div className="home-hero-meta">
-                  {(heroThought.sourceAuthor || heroThought.sourceTitle) && (
-                    <span className="home-hero-source">
-                      {[heroThought.sourceAuthor, heroThought.sourceTitle].filter(Boolean).join(' · ')}
-                    </span>
-                  )}
+                  {(() => {
+                    const heroTitle = (heroThought.title?.trim() || '').toLowerCase();
+                    const showSrcTitle =
+                      heroThought.sourceTitle &&
+                      heroThought.sourceTitle.trim().toLowerCase() !== heroTitle;
+                    const srcLine = [heroThought.sourceAuthor, showSrcTitle ? heroThought.sourceTitle : '']
+                      .filter(Boolean)
+                      .join(' · ');
+                    return srcLine ? <span className="home-hero-source">{srcLine}</span> : null;
+                  })()}
                   <button
                     type="button"
                     className="home-space-chip"
@@ -281,6 +304,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <form className="home-inline-form" onSubmit={handleSaveLine}>
                   <input
                     type="text"
+                    autoComplete="off"
                     className="field-input"
                     autoFocus
                     placeholder={tr('thoughts.addLinePlaceholder')}
@@ -306,6 +330,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <Search size={14} />
                     <input
                       type="search"
+                      autoComplete="off"
                       autoFocus
                       placeholder={tr('home.connectSearch')}
                       value={connectQuery}
@@ -329,6 +354,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <div className="home-inline-form">
                       <input
                         type="text"
+                        autoComplete="off"
                         className="field-input"
                         placeholder={tr('home.connectWhy')}
                         value={connectReason}
@@ -363,6 +389,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <form className="home-inline-form" onSubmit={handleAnswerWaiting}>
               <input
                 type="text"
+                autoComplete="off"
                 className="field-input"
                 placeholder={tr('thoughts.bodyPlaceholder')}
                 value={waitingDraft}
@@ -427,19 +454,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <section className="home-section" aria-label={tr('home.latestThoughts')}>
             <h3 className="home-section__title">{tr('home.latestThoughts')}</h3>
             <div className="home-latest-list">
-              {latestThoughts.map((th) => (
+              {latestThoughts.map((th) => {
+                const head = thoughtHeadline(th);
+                const srcPart =
+                  th.sourceTitle && th.sourceTitle.trim().toLowerCase() !== head.trim().toLowerCase()
+                    ? th.sourceTitle
+                    : th.sourceAuthor || '';
+                return (
                 <button
                   key={th.id}
                   type="button"
                   className="home-latest-card"
                   onClick={() => onOpenItem('thought', th.id, th.spaceId)}
                 >
-                  <strong className="home-latest-card__words">{thoughtHeadline(th)}</strong>
+                  <strong className="home-latest-card__words">{head}</strong>
                   <span className="home-latest-card__meta">
-                    {[th.sourceTitle || th.sourceAuthor, spaceName(th.spaceId)].filter(Boolean).join(' · ')}
+                    {[srcPart, spaceName(th.spaceId)].filter(Boolean).join(' · ')}
                   </span>
                 </button>
-              ))}
+                );
+              })}
             </div>
           </section>
         )}

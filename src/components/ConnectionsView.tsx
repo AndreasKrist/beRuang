@@ -5,6 +5,7 @@ import { useWorkspace } from '../store/WorkspaceContext';
 import type { EntityKind, ShowToast } from '../types/workspace';
 import { cardLabel } from '../utils/workspaceText';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
+import { stripWikiBrackets } from '../utils/wikiLinks';
 import { BearPrompt } from './BearMascot';
 import { useT } from '../i18n/translations';
 
@@ -42,24 +43,37 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     [state.todos, spaceId]
   );
 
-  const nodes = useMemo<GraphNode[]>(() => {
+  const { nodes, cardAliasToThoughtId } = useMemo(() => {
     const thoughts = (state.thoughts ?? []).filter((t) => t.spaceId === spaceId);
-    const cards = state.canvasItems.filter((c) => c.spaceId === spaceId);
+    const thoughtIdSet = new Set(thoughts.map((t) => t.id));
+    const aliasMap = new Map<string, string>();
+    const cards = state.canvasItems.filter((c) => {
+      if (c.spaceId !== spaceId) return false;
+      // One object, one identity: a note_ref card mirroring a Thought shares that Thought's single node.
+      if (c.kind === 'note_ref' && c.refNoteId && thoughtIdSet.has(c.refNoteId)) {
+        aliasMap.set(c.id, c.refNoteId);
+        return false;
+      }
+      return true;
+    });
     const todos = state.todos.filter((t) => t.spaceId === spaceId && (showDoneTasks || !t.done));
 
     const list: Omit<GraphNode, 'x' | 'y'>[] = [
       ...thoughts.map((t) => ({ id: t.id, type: 'thought' as const, title: thoughtHeadline(t), tone: 'cobalt' })),
-      ...cards.map((c) => ({ id: c.id, type: 'canvas_item' as const, title: cardLabel(c), tone: c.tone })),
-      ...todos.map((t) => ({ id: t.id, type: 'todo' as const, title: t.title, tone: 'mint' })),
+      ...cards.map((c) => ({ id: c.id, type: 'canvas_item' as const, title: stripWikiBrackets(cardLabel(c)), tone: c.tone })),
+      ...todos.map((t) => ({ id: t.id, type: 'todo' as const, title: stripWikiBrackets(t.title), tone: 'mint' })),
     ];
 
     // Preserve readable targets on narrow screens and avoid crowding a single ring.
     if (compact || list.length > 10) {
-      return list.map((item, i) => ({
-        ...item,
-        x: i % 2 === 0 ? 165 : 695,
-        y: 32 + Math.floor(i / 2) * 64,
-      }));
+      return {
+        cardAliasToThoughtId: aliasMap,
+        nodes: list.map((item, i) => ({
+          ...item,
+          x: i % 2 === 0 ? 165 : 695,
+          y: 32 + Math.floor(i / 2) * 64,
+        })),
+      };
     }
 
     const centerX = 430;
@@ -67,14 +81,17 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     const rx = 315;
     const ry = 170;
 
-    return list.map((item, idx) => {
-      const angle = (idx / Math.max(1, list.length)) * Math.PI * 2 - Math.PI / 2;
-      return {
-        ...item,
-        x: Math.round(centerX + Math.cos(angle) * rx),
-        y: Math.round(centerY + Math.sin(angle) * ry),
-      };
-    });
+    return {
+      cardAliasToThoughtId: aliasMap,
+      nodes: list.map((item, idx) => {
+        const angle = (idx / Math.max(1, list.length)) * Math.PI * 2 - Math.PI / 2;
+        return {
+          ...item,
+          x: Math.round(centerX + Math.cos(angle) * rx),
+          y: Math.round(centerY + Math.sin(angle) * ry),
+        };
+      }),
+    };
   }, [state.thoughts, state.canvasItems, state.todos, spaceId, compact, showDoneTasks]);
 
   const columns = compact || nodes.length > 10;
@@ -83,25 +100,26 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   const edges = useMemo(() => {
     const nodeIds = new Set(nodes.map((n) => n.id));
     const list: { id: string; fromId: string; toId: string; label?: string; removable: boolean }[] = [];
+    const seenPairs = new Set<string>();
+    const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+    const resolveId = (id: string) => cardAliasToThoughtId.get(id) ?? id;
 
     for (const c of state.connections) {
-      if (nodeIds.has(c.fromId) && nodeIds.has(c.toId)) {
-        list.push({ id: c.id, fromId: c.fromId, toId: c.toId, label: c.label, removable: true });
-      }
-    }
-    for (const ci of state.canvasItems) {
-      if (ci.spaceId === spaceId && ci.refNoteId && nodeIds.has(ci.id) && nodeIds.has(ci.refNoteId)) {
-        list.push({
-          id: `implicit-ref-${ci.id}`,
-          fromId: ci.id,
-          toId: ci.refNoteId,
-          label: 'pinned note',
-          removable: false,
-        });
+      const fromId = resolveId(c.fromId);
+      const toId = resolveId(c.toId);
+      if (fromId === toId) continue;
+      if (nodeIds.has(fromId) && nodeIds.has(toId)) {
+        const key = pairKey(fromId, toId);
+        if (seenPairs.has(key)) continue;
+        seenPairs.add(key);
+        list.push({ id: c.id, fromId, toId, label: c.label, removable: true });
       }
     }
     for (const t of state.todos) {
       if (t.spaceId === spaceId && t.linkedNoteId && nodeIds.has(t.id) && nodeIds.has(t.linkedNoteId)) {
+        const key = pairKey(t.id, t.linkedNoteId);
+        if (seenPairs.has(key)) continue;
+        seenPairs.add(key);
         list.push({
           id: `implicit-todo-${t.id}`,
           fromId: t.id,
@@ -113,6 +131,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     }
     for (const cp of state.commonplace) {
       if (cp.spaceId === spaceId && cp.linkedNoteId && nodeIds.has(cp.id) && nodeIds.has(cp.linkedNoteId)) {
+        const key = pairKey(cp.id, cp.linkedNoteId);
+        if (seenPairs.has(key)) continue;
+        seenPairs.add(key);
         list.push({
           id: `implicit-cp-${cp.id}`,
           fromId: cp.id,
@@ -123,7 +144,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       }
     }
     return list;
-  }, [nodes, state.connections, state.canvasItems, state.todos, state.commonplace, spaceId]);
+  }, [nodes, cardAliasToThoughtId, state.connections, state.todos, state.commonplace, spaceId]);
 
   const handleConnect = (e: React.FormEvent) => {
     e.preventDefault();
@@ -197,6 +218,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             />
             <input
               type="text"
+              autoComplete="off"
               className="field-input"
               placeholder="Why? (optional)"
               aria-label="Connection label"
