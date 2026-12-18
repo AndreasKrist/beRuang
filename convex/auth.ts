@@ -5,6 +5,7 @@ import { ConvexError, v } from 'convex/values';
 import { enforceRateLimit, waitText } from './rateLimit';
 import {
   DUMMY_TEST_EMAIL,
+  FALLBACK_PLAN,
   getDefaultPlanDoc,
   isBootstrapAdminEmail,
   isPrimaryOwnerEmail,
@@ -191,14 +192,22 @@ export const getAuthStatus = query({
     }
     try {
       const user = await requireSessionUser(ctx, sessionToken);
-      const [plan, usage] = await Promise.all([
-        resolveEffectivePlanForUser(ctx, {
+      let plan = FALLBACK_PLAN;
+      let usage = { spacesCount: 0, filesCount: 0, storageBytes: 0 };
+      try {
+        plan = await resolveEffectivePlanForUser(ctx, {
           planId: user.planId,
           email: user.email,
           isTestAccount: user.isTestAccount,
-        }),
-        resolveUserUsage(ctx, user.userId),
-      ]);
+        });
+      } catch {
+        plan = FALLBACK_PLAN;
+      }
+      try {
+        usage = await resolveUserUsage(ctx, user.userId);
+      } catch {
+        usage = { spacesCount: 0, filesCount: 0, storageBytes: 0 };
+      }
       return {
         authenticated: true,
         user: {

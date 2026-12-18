@@ -1,23 +1,190 @@
+export type ImageQualityPreset = 'balanced' | 'smaller' | 'original';
+
 export interface CompressedImageResult {
   blob: Blob;
   dataUrl: string;
   width: number;
   height: number;
   sizeKb: number;
+  sizeBytes: number;
+  originalSizeBytes: number;
+  contentType: string;
+  fileName: string;
+}
+
+export interface CompressionPolicy {
+  skipCanvas: boolean;
+  maxDimension: number;
+  initialQuality: number;
+  minQuality: number;
+  targetBytes: number;
+  preserveOriginalIfSmaller: boolean;
+}
+
+const IMAGE_QUALITY_STORAGE_KEY = 'beruang:image-quality';
+
+export function getSavedImageQuality(): ImageQualityPreset {
+  try {
+    const raw = localStorage.getItem(IMAGE_QUALITY_STORAGE_KEY);
+    if (raw === 'balanced' || raw === 'smaller' || raw === 'original') return raw;
+  } catch {
+    // Ignore storage access failures in private browsing.
+  }
+  return 'balanced';
+}
+
+export function setSavedImageQuality(preset: ImageQualityPreset): void {
+  try {
+    localStorage.setItem(IMAGE_QUALITY_STORAGE_KEY, preset);
+  } catch {
+    // Ignore storage access failures in private browsing.
+  }
 }
 
 /**
- * Compresses any uploaded image in the browser to crisp WebP (~80–160 KB)
- * so 1 GB of free Convex storage can hold thousands of moodboard photos.
+ * Pure helper deciding how an image should be compressed based on preset, MIME type,
+ * and whether it looks like a screenshot with crisp text.
+ */
+export function chooseCompressionPolicy(
+  mimeType: string,
+  fileName: string,
+  preset: ImageQualityPreset = 'balanced',
+  isAnimatedGif = false
+): CompressionPolicy {
+  const mime = (mimeType || '').toLowerCase();
+  // Never flatten moving GIFs into a still frame.
+  if (mime === 'image/gif' || isAnimatedGif) {
+    return {
+      skipCanvas: true,
+      maxDimension: 2000,
+      initialQuality: 1,
+      minQuality: 1,
+      targetBytes: Infinity,
+      preserveOriginalIfSmaller: true,
+    };
+  }
+
+  if (preset === 'original') {
+    return {
+      skipCanvas: true,
+      maxDimension: 4096,
+      initialQuality: 1,
+      minQuality: 1,
+      targetBytes: Infinity,
+      preserveOriginalIfSmaller: true,
+    };
+  }
+
+  const looksLikeScreenshot =
+    mime === 'image/png' || /screenshot|screen.?shot|capture|snip/i.test(fileName);
+
+  if (preset === 'smaller') {
+    return {
+      skipCanvas: false,
+      maxDimension: 1400,
+      initialQuality: looksLikeScreenshot ? 0.82 : 0.76,
+      minQuality: looksLikeScreenshot ? 0.72 : 0.6,
+      targetBytes: 220 * 1024,
+      preserveOriginalIfSmaller: true,
+    };
+  }
+
+  // Balanced (default): up to 2000px longest side, usually under ~300 KB,
+  // keeping higher quality floor on screenshots so small text stays crisp.
+  return {
+    skipCanvas: false,
+    maxDimension: 2000,
+    initialQuality: looksLikeScreenshot ? 0.9 : 0.85,
+    minQuality: looksLikeScreenshot ? 0.82 : 0.66,
+    targetBytes: looksLikeScreenshot ? 520 * 1024 : 300 * 1024,
+    preserveOriginalIfSmaller: true,
+  };
+}
+
+/** Lightweight check for GIF87a/GIF89a multi-frame (animated) binaries. */
+async function detectAnimatedGif(file: File): Promise<boolean> {
+  if (file.type.toLowerCase() !== 'image/gif') return false;
+  try {
+    const buf = new Uint8Array(await file.slice(0, 262_144).arrayBuffer());
+    // Count Graphic Control Extension blocks (0x21 0xF9 0x04) — >1 means animated
+    let frames = 0;
+    for (let i = 0; i < buf.length - 3; i++) {
+      if (buf[i] === 0x21 && buf[i + 1] === 0xf9 && buf[i + 2] === 0x04) {
+        frames++;
+        if (frames > 1) return true;
+      }
+    }
+    return true; // Preserve GIFs safely rather than risking flattening
+  } catch {
+    return true;
+  }
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Failed to read image.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function encodeCanvas(canvas: HTMLCanvasElement, mime: string, quality: number): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((b) => resolve(b), mime, quality);
+  });
+}
+
+async function readDimensions(file: File): Promise<{ width: number; height: number }> {
+  try {
+    const bmp = await createImageBitmap(file);
+    const dims = { width: bmp.width, height: bmp.height };
+    bmp.close();
+    return dims;
+  } catch {
+    return { width: 800, height: 600 };
+  }
+}
+
+/**
+ * Compresses an uploaded/pasted image on the device before saving.
+ * - Balanced default: longest side 2000px, targeting ~300 KB (screenshots kept sharp).
+ * - Uses WebP where supported, falls back to JPEG (e.g. older iPad Safari).
+ * - Strips EXIF/GPS metadata by redrawing onto canvas.
+ * - Preserves animated GIFs and keeps original if compressed comes out bigger.
  */
 export async function compressImageToWebP(
   file: File,
-  maxDimension = 1280,
-  quality = 0.82
+  maxDimensionOverride?: number,
+  qualityOverride?: number,
+  presetOverride?: ImageQualityPreset
 ): Promise<CompressedImageResult> {
+  const originalSizeBytes = file.size;
+  const preset = presetOverride ?? getSavedImageQuality();
+  const isAnimatedGif = await detectAnimatedGif(file);
+  const policy = chooseCompressionPolicy(file.type, file.name, preset, isAnimatedGif);
+
+  if (policy.skipCanvas) {
+    const dims = await readDimensions(file);
+    const dataUrl = await blobToDataUrl(file);
+    return {
+      blob: file,
+      dataUrl,
+      width: dims.width,
+      height: dims.height,
+      sizeKb: Math.max(1, Math.round(file.size / 1024)),
+      sizeBytes: file.size,
+      originalSizeBytes,
+      contentType: file.type || 'image/jpeg',
+      fileName: file.name,
+    };
+  }
+
+  const maxDimension = maxDimensionOverride ?? policy.maxDimension;
   const bitmap = await createImageBitmap(file).catch(() => {
-    throw new Error(`“${file.name}” can’t be opened here. Try a JPG or PNG.`);
+    throw new Error(`“${file.name}” can’t be opened here. Try a JPG, PNG, or WebP.`);
   });
+
   const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
   const width = Math.max(1, Math.round(bitmap.width * scale));
   const height = Math.max(1, Math.round(bitmap.height * scale));
@@ -31,29 +198,54 @@ export async function compressImageToWebP(
     throw new Error('Could not initialize image compressor.');
   }
 
+  // Redrawing on canvas strips hidden EXIF / GPS location metadata.
   ctx.drawImage(bitmap, 0, 0, width, height);
   bitmap.close();
 
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error('Image compression failed.'))),
-      'image/webp',
-      quality
-    );
-  });
+  // Detect WebP support; fall back to JPEG when browser silently returns PNG instead of WebP.
+  let targetMime = 'image/webp';
+  let quality = qualityOverride ?? policy.initialQuality;
+  let blob = await encodeCanvas(canvas, targetMime, quality);
+  if (!blob || blob.type !== 'image/webp') {
+    targetMime = 'image/jpeg';
+    blob = await encodeCanvas(canvas, targetMime, quality);
+  }
+  if (!blob) {
+    throw new Error('Image compression failed.');
+  }
 
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('Failed to read compressed image.'));
-    reader.readAsDataURL(blob);
-  });
+  // Adaptive step-down toward targetBytes without dropping below minQuality (keeps screenshot text crisp).
+  if (qualityOverride === undefined) {
+    while (blob.size > policy.targetBytes && quality > policy.minQuality + 0.01) {
+      quality = Math.max(policy.minQuality, Number((quality - 0.06).toFixed(2)));
+      const next = await encodeCanvas(canvas, targetMime, quality);
+      if (!next || next.size >= blob.size) break;
+      blob = next;
+    }
+  }
 
+  // If the compressed file ended up larger than the original (and no EXIF-heavy JPEG stripping needed),
+  // keep the original file so we never bloat tiny PNGs/WebPs.
+  let finalBlob: Blob = blob;
+  const originalIsSafeSmall =
+    (file.type === 'image/webp' || file.type === 'image/png') &&
+    policy.preserveOriginalIfSmaller &&
+    blob.size >= file.size;
+
+  if (originalIsSafeSmall) {
+    finalBlob = file;
+  }
+
+  const dataUrl = await blobToDataUrl(finalBlob);
   return {
-    blob,
+    blob: finalBlob,
     dataUrl,
     width,
     height,
-    sizeKb: Math.max(1, Math.round(blob.size / 1024)),
+    sizeKb: Math.max(1, Math.round(finalBlob.size / 1024)),
+    sizeBytes: finalBlob.size,
+    originalSizeBytes,
+    contentType: finalBlob.type || targetMime,
+    fileName: file.name,
   };
 }

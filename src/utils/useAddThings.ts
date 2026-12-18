@@ -46,8 +46,9 @@ export function useAddThings(spaceId: string, place: Place, onToast: ShowToast) 
         const height = Math.min(420, Math.max(210, Math.round(width * photo.height / Math.max(1, photo.width)) + 64));
         added.push(addCanvasItem({
           spaceId, kind: 'image', ...place(width, height, added), width, height, tone: 'paper',
-          title: file.name.replace(/\.[^.]+$/, ''), content: '',
-          imageUrl: photo.imageUrl, storageId: photo.storageId, tags: [],
+          title: '', content: '',
+          imageUrl: photo.imageUrl, storageId: photo.storageId,
+          originalSizeBytes: photo.originalSizeBytes, fileName: photo.fileName, tags: [],
         }));
       } catch (err) {
         problem = friendlyError(err, `“${file.name}” couldn’t be added. Please try again.`);

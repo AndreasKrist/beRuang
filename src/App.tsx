@@ -34,7 +34,7 @@ import { CommonplaceView } from './components/CommonplaceView';
 import { ConnectionsView } from './components/ConnectionsView';
 import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
-import { useWorkspace } from './store/WorkspaceContext';
+import { downloadWorkspaceJson, readCachedSnapshot, useWorkspace } from './store/WorkspaceContext';
 import type { EntityKind, Space, ShowToast, ViewMode } from './types/workspace';
 import { freeSpot } from './utils/canvasGeometry';
 import { friendlyError } from './utils/friendlyError';
@@ -78,6 +78,9 @@ export const App: React.FC = () => {
     syncMode,
     lastError,
     clearError,
+    unsavedCount,
+    retryUnsaved,
+    skippedCount,
     auth,
     addSpace,
     updateSpace,
@@ -103,6 +106,34 @@ export const App: React.FC = () => {
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
+  const skippedNotifiedRef = useRef(0);
+
+  // Never trap someone on an endless loading screen (10s timeout or offline).
+  const isWaitingForLoad = auth.checking || (auth.authenticated && isLoading);
+  useEffect(() => {
+    if (!isWaitingForLoad) {
+      setLoadTimedOut(false);
+      return;
+    }
+    if (isOffline) {
+      setLoadTimedOut(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setLoadTimedOut(true), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [isWaitingForLoad, isOffline]);
+
+  useEffect(() => {
+    if (skippedCount > 0 && skippedCount !== skippedNotifiedRef.current) {
+      skippedNotifiedRef.current = skippedCount;
+      showToast(
+        skippedCount === 1
+          ? '1 item couldn’t be opened, so it was skipped. Everything else is safe.'
+          : `${skippedCount} items couldn’t be opened, so they were skipped. Everything else is safe.`
+      );
+    }
+  }, [skippedCount]);
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null);
   const [creatingSpace, setCreatingSpace] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<'signin' | 'signup' | null>(() => {
@@ -306,11 +337,50 @@ export const App: React.FC = () => {
   }
 
   if (auth.checking) {
+    const cached = readCachedSnapshot();
     return (
       <div className="vault-screen">
         <div className="vault-checking">
           <BrandMark />
-          <p className="muted-hint">Opening your space…</p>
+          {!loadTimedOut ? (
+            <p className="muted-hint">Opening your space…</p>
+          ) : (
+            <div className="load-recovery">
+              <p className="load-recovery__title">
+                {isOffline ? 'You appear to be offline.' : 'Taking longer than usual to open your space.'}
+              </p>
+              <p className="muted-hint">
+                {isOffline
+                  ? 'Reconnect to open your account, or download your last saved copy below.'
+                  : 'Your data is safe. You can retry, download your last copy from this device, or sign out.'}
+              </p>
+              <div className="load-recovery__actions">
+                <button type="button" className="btn btn--primary" onClick={() => window.location.reload()}>
+                  Try again
+                </button>
+                {cached && (
+                  <button
+                    type="button"
+                    className="btn btn--secondary"
+                    onClick={() => downloadWorkspaceJson(cached)}
+                  >
+                    <Download size={14} />
+                    <span>Download my data</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => {
+                    void auth.logout();
+                  }}
+                >
+                  <LogOut size={14} />
+                  <span>Sign out</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -823,10 +893,19 @@ export const App: React.FC = () => {
           ))}
         </nav>
 
-        {isOffline && (
+        {(isOffline || unsavedCount > 0) && (
           <div className="offline-banner" role="status">
             <WifiOff size={14} />
-            <span>You’re offline. Keep this page open and your changes will save when you’re back.</span>
+            <span>
+              {isOffline
+                ? 'You’re offline. Your changes are kept on this device until you’re back.'
+                : `${unsavedCount} ${unsavedCount === 1 ? 'change hasn’t' : 'changes haven’t'} saved yet. Kept on this device.`}
+            </span>
+            {!isOffline && unsavedCount > 0 && (
+              <button type="button" className="btn btn--secondary btn--sm" onClick={retryUnsaved}>
+                Try saving again
+              </button>
+            )}
           </div>
         )}
 
@@ -835,11 +914,44 @@ export const App: React.FC = () => {
             <StudioTip view={viewMode} onGuide={() => setGuideOpen(true)} />
           )}
           {isLoading ? (
-            <div className="loading-skeleton" aria-busy="true">
-              <div className="skeleton-card" />
-              <div className="skeleton-card" />
-              <div className="skeleton-card" />
-            </div>
+            loadTimedOut ? (
+              <div className="empty-panel empty-panel--center load-recovery">
+                <h2>{isOffline ? 'You’re offline' : 'Still loading your space…'}</h2>
+                <p>
+                  {isOffline
+                    ? 'Reconnect to load your latest changes, or download your cached backup below.'
+                    : 'This is taking longer than expected. You can retry, download your cached copy, or sign out.'}
+                </p>
+                <div className="load-recovery__actions">
+                  <button type="button" className="btn btn--primary" onClick={() => window.location.reload()}>
+                    Try again
+                  </button>
+                  {readCachedSnapshot() && (
+                    <button
+                      type="button"
+                      className="btn btn--secondary"
+                      onClick={() => {
+                        const snap = readCachedSnapshot();
+                        if (snap) downloadWorkspaceJson(snap);
+                      }}
+                    >
+                      <Download size={14} />
+                      <span>Download my data</span>
+                    </button>
+                  )}
+                  <button type="button" className="btn btn--ghost" onClick={() => void auth.logout()}>
+                    <LogOut size={14} />
+                    <span>Sign out</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="loading-skeleton" aria-busy="true">
+                <div className="skeleton-card" />
+                <div className="skeleton-card" />
+                <div className="skeleton-card" />
+              </div>
+            )
           ) : !activeSpace ? (
             <div className="empty-panel empty-panel--center">
               <h2>Create your first space</h2>

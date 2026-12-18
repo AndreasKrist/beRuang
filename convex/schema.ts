@@ -91,6 +91,8 @@ export default defineSchema({
     ownerId: v.string(),
     storageId: v.id('_storage'),
     sizeBytes: v.number(),
+    originalSizeBytes: v.optional(v.number()),
+    fileName: v.optional(v.string()),
     contentType: v.string(),
     createdAt: v.number(),
   })

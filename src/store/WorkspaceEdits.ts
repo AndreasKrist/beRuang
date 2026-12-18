@@ -3,13 +3,18 @@ import type { WorkspaceState } from '../types/workspace';
 type Collection = 'notes' | 'todos' | 'canvasItems';
 type Item<K extends Collection> = WorkspaceState[K][number];
 type Edit = {
+  collection: Collection;
   value: Item<Collection>;
   timer?: ReturnType<typeof setTimeout>;
   send: () => Promise<unknown>;
+  failed?: boolean;
 };
 
+const UNSAVED_STORAGE_KEY = 'beruang_unsaved_edits_v1';
+
 // A draft stays visible until its own write settles. A late response cannot
-// discard a newer edit, and deleting an item cancels its unsent write.
+// discard a newer edit, deleting an item cancels its unsent write, and if a
+// write fails (e.g. offline), the draft stays on this device until retried.
 export class WorkspaceEdits {
   private pending = new Map<string, Edit>();
   private listeners = new Set<() => void>();
@@ -24,7 +29,33 @@ export class WorkspaceEdits {
 
   private notify() {
     this.version++;
+    this.persistFailed();
     this.listeners.forEach((listener) => listener());
+  }
+
+  private persistFailed() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const failed: Array<{ key: string; collection: Collection; value: Item<Collection> }> = [];
+      this.pending.forEach((edit, key) => {
+        if (edit.failed) failed.push({ key, collection: edit.collection, value: edit.value });
+      });
+      if (failed.length) {
+        localStorage.setItem(UNSAVED_STORAGE_KEY, JSON.stringify(failed));
+      } else {
+        localStorage.removeItem(UNSAVED_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage failures in private browsing or tests without localStorage.
+    }
+  }
+
+  get failedCount(): number {
+    let count = 0;
+    this.pending.forEach((edit) => {
+      if (edit.failed) count++;
+    });
+    return count;
   }
 
   overlay<K extends Collection>(collection: K, items: Item<K>[]): Item<K>[] {
@@ -37,27 +68,41 @@ export class WorkspaceEdits {
   queue<K extends Collection>(collection: K, value: Item<K>, send: () => Promise<unknown>) {
     const key = `${collection}:${value.id}`;
     clearTimeout(this.pending.get(key)?.timer);
-    const edit: Edit = { value, send };
+    const edit: Edit = { collection, value, send, failed: false };
     edit.timer = setTimeout(() => this.save(key, edit), 400);
     this.pending.set(key, edit);
     this.notify();
   }
 
   private save(key: string, edit: Edit) {
-    if (edit.timer === undefined) return;
+    if (edit.timer === undefined && !edit.failed) return;
     clearTimeout(edit.timer);
     edit.timer = undefined;
-    const finish = () => {
+    edit.failed = false;
+    const succeed = () => {
       if (this.pending.get(key) !== edit) return;
       this.pending.delete(key);
       this.notify();
     };
-    // The provider reports server errors and rolls the view back on failure.
-    void edit.send().then(finish, finish);
+    const fail = () => {
+      if (this.pending.get(key) !== edit) return;
+      // Keep the user's unsaved work visible on the device until retry succeeds.
+      edit.failed = true;
+      this.notify();
+    };
+    void edit.send().then(succeed, fail);
   }
 
+  retryFailed = () => {
+    this.pending.forEach((edit, key) => {
+      if (edit.failed) this.save(key, edit);
+    });
+  };
+
   flush = () => {
-    this.pending.forEach((edit, key) => this.save(key, edit));
+    this.pending.forEach((edit, key) => {
+      if (edit.timer !== undefined) this.save(key, edit);
+    });
   };
 
   cancel(collection: Collection, id: string) {

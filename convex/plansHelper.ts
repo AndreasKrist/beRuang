@@ -11,21 +11,21 @@ export type UserRole = 'user' | 'admin';
  */
 export const TEST_ACCOUNT_HARD_CAPS: EffectivePlanLimits = {
   maxSpaces: 3,
-  maxStorageMb: 2,
-  maxFiles: 5,
-  maxFileSizeKb: 300,
-  maxNotes: 15,
-  maxTodos: 20,
-  maxCanvasItems: 20,
-  maxDrawings: 30,
-  maxCommonplace: 15,
-  maxConnections: 25,
+  maxStorageMb: 16,
+  maxFiles: 40,
+  maxFileSizeKb: 2048,
+  maxNotes: 40,
+  maxTodos: 40,
+  maxCanvasItems: 40,
+  maxDrawings: 50,
+  maxCommonplace: 40,
+  maxConnections: 50,
 };
 
 export const TEST_ACCOUNT_RATE_LIMITS = {
-  writesPerMinute: 15,
-  writesPerHour: 60,
-  uploadsPerHour: 2,
+  writesPerMinute: 30,
+  writesPerHour: 120,
+  uploadsPerHour: 10,
 } as const;
 
 export interface EffectivePlanLimits {
@@ -60,9 +60,9 @@ export interface UserUsage {
 
 export const FALLBACK_LIMITS: EffectivePlanLimits = {
   maxSpaces: 20,
-  maxStorageMb: 15,
-  maxFiles: 40,
-  maxFileSizeKb: 600,
+  maxStorageMb: 16,
+  maxFiles: 200,
+  maxFileSizeKb: 2048,
   maxNotes: 300,
   maxTodos: 400,
   maxCanvasItems: 300,
@@ -80,7 +80,7 @@ export const FALLBACK_PLAN: EffectivePlan = {
   limits: FALLBACK_LIMITS,
   features: [
     'Up to 20 spaces',
-    '15 MB photo storage (40 photos)',
+    '16 MB photo storage (up to 200 photos)',
     'Canvas, moodboard, notes, tasks & map',
     'JSON backup & restore',
   ],
@@ -98,9 +98,9 @@ export function starterPlansSeed(now: number) {
       currency: 'USD',
       billingPeriod: 'free',
       maxSpaces: 5,
-      maxStorageMb: 15,
-      maxFiles: 40,
-      maxFileSizeKb: 600,
+      maxStorageMb: 16,
+      maxFiles: 200,
+      maxFileSizeKb: 2048,
       maxNotes: 300,
       maxTodos: 400,
       maxCanvasItems: 300,
@@ -109,8 +109,8 @@ export function starterPlansSeed(now: number) {
       maxConnections: 600,
       features: [
         'Up to 5 studio spaces',
-        '15 MB storage (up to 40 photos)',
-        'Infinite canvas, moodboard, notes, tasks & map',
+        '16 MB storage (up to 200 photos)',
+        'Infinite canvas, moodboard, thoughts, tasks & map',
         'JSON backup & restore',
       ],
       addons: ['json_backup'],

@@ -151,108 +151,146 @@ export const getWorkspace = query({
       ctx.db.query('connections').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
     ]);
 
-    const resolvedCanvasItems = await Promise.all(
-      canvasItems.map(async (item) => {
+    let skippedCount = 0;
+
+    const resolvedCanvasItems: Array<{
+      id: string;
+      spaceId: string;
+      kind: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      zIndex: number;
+      tone: string;
+      title: string;
+      content: string;
+      imageUrl?: string;
+      storageId?: typeof canvasItems[number]['storageId'];
+      swatches?: string[];
+      refNoteId?: string;
+      linkUrl?: string;
+      tags: string[];
+      sourceLabel?: string;
+      updatedAt: number;
+    }> = [];
+
+    for (const item of canvasItems) {
+      try {
+        if (!item || typeof item.clientId !== 'string' || typeof item.spaceId !== 'string') {
+          skippedCount++;
+          continue;
+        }
         let imageUrl = item.imageUrl;
         if (item.storageId) {
-          const url = await ctx.storage.getUrl(item.storageId);
-          if (url) imageUrl = url;
+          try {
+            const url = await ctx.storage.getUrl(item.storageId);
+            if (url) imageUrl = url;
+          } catch {
+            // Keep the card readable even if a single storage blob lookup fails.
+          }
         }
-        return {
+        resolvedCanvasItems.push({
           id: item.clientId,
           spaceId: item.spaceId,
           kind: item.kind,
-          x: item.x,
-          y: item.y,
-          width: item.width,
-          height: item.height,
-          zIndex: item.zIndex,
-          tone: item.tone,
-          title: item.title,
-          content: item.content,
+          x: Number.isFinite(item.x) ? item.x : 0,
+          y: Number.isFinite(item.y) ? item.y : 0,
+          width: Number.isFinite(item.width) ? item.width : 260,
+          height: Number.isFinite(item.height) ? item.height : 180,
+          zIndex: Number.isFinite(item.zIndex) ? item.zIndex : 1,
+          tone: item.tone || 'paper',
+          title: typeof item.title === 'string' ? item.title : '',
+          content: typeof item.content === 'string' ? item.content : '',
           imageUrl,
           storageId: item.storageId,
           swatches: item.swatches,
           refNoteId: item.refNoteId,
           linkUrl: item.linkUrl,
-          tags: item.tags ?? [],
+          tags: Array.isArray(item.tags) ? item.tags : [],
           sourceLabel: item.sourceLabel,
-          updatedAt: item.updatedAt,
-        };
-      })
-    );
+          updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : 0,
+        });
+      } catch {
+        skippedCount++;
+      }
+    }
+
+    const safeMap = <T, R>(rows: T[], fn: (row: T) => R): R[] => {
+      const out: R[] = [];
+      for (const row of rows) {
+        try {
+          out.push(fn(row));
+        } catch {
+          skippedCount++;
+        }
+      }
+      return out;
+    };
 
     return {
-      spaces: spaces
-        .map((s) => ({
-          id: s.clientId,
-          name: s.name,
-          accent: s.accent,
-          motif: s.motif,
-          createdAt: s.createdAt,
-        }))
-        .sort((a, b) => a.createdAt - b.createdAt),
-      notes: notes
-        .map((n) => ({
-          id: n.clientId,
-          spaceId: n.spaceId,
-          title: n.title,
-          body: n.body,
-          tags: n.tags,
-          pinned: n.pinned,
-          updatedAt: n.updatedAt,
-        }))
-        .sort((a, b) => b.updatedAt - a.updatedAt),
-      todos: todos
-        .map((t) => ({
-          id: t.clientId,
-          spaceId: t.spaceId,
-          title: t.title,
-          done: t.done,
-          priority: t.priority,
-          dueDate: t.dueDate,
-          linkedNoteId: t.linkedNoteId,
-          createdAt: t.createdAt,
-        }))
-        .sort((a, b) => b.createdAt - a.createdAt),
+      skippedCount,
+      spaces: safeMap(spaces, (s) => ({
+        id: s.clientId,
+        name: s.name || 'Untitled space',
+        accent: s.accent || 'cobalt',
+        motif: s.motif || 'arch',
+        createdAt: s.createdAt || 0,
+      })).sort((a, b) => a.createdAt - b.createdAt),
+      notes: safeMap(notes, (n) => ({
+        id: n.clientId,
+        spaceId: n.spaceId,
+        title: typeof n.title === 'string' ? n.title : '',
+        body: typeof n.body === 'string' ? n.body : '',
+        tags: Array.isArray(n.tags) ? n.tags : [],
+        pinned: Boolean(n.pinned),
+        updatedAt: n.updatedAt || 0,
+      })).sort((a, b) => b.updatedAt - a.updatedAt),
+      todos: safeMap(todos, (t) => ({
+        id: t.clientId,
+        spaceId: t.spaceId,
+        title: typeof t.title === 'string' ? t.title : '',
+        done: Boolean(t.done),
+        priority: t.priority || 'medium',
+        dueDate: t.dueDate,
+        linkedNoteId: t.linkedNoteId,
+        createdAt: t.createdAt || 0,
+      })).sort((a, b) => b.createdAt - a.createdAt),
       canvasItems: resolvedCanvasItems,
-      drawings: drawings
-        .map((d) => {
-          let points: [number, number][] = [];
-          try {
-            points = JSON.parse(d.pointsJson) as [number, number][];
-          } catch {
-            points = [];
-          }
-          return {
-            id: d.clientId,
-            spaceId: d.spaceId,
-            tool: d.tool,
-            color: d.color,
-            size: d.size,
-            points,
-            createdAt: d.createdAt,
-          };
-        })
-        .sort((a, b) => a.createdAt - b.createdAt),
-      commonplace: commonplace
-        .map((c) => ({
-          id: c.clientId,
-          spaceId: c.spaceId,
-          kind: c.kind,
-          content: c.content,
-          reflection: c.reflection,
-          sourceTitle: c.sourceTitle,
-          sourceAuthor: c.sourceAuthor,
-          sourceUrl: c.sourceUrl,
-          sourceMeta: c.sourceMeta,
-          tags: c.tags,
-          tone: c.tone,
-          linkedNoteId: c.linkedNoteId,
-          createdAt: c.createdAt,
-        }))
-        .sort((a, b) => b.createdAt - a.createdAt),
-      connections: connections.map((c) => ({
+      drawings: safeMap(drawings, (d) => {
+        let points: [number, number][] = [];
+        try {
+          const parsed = JSON.parse(d.pointsJson);
+          if (Array.isArray(parsed)) points = parsed as [number, number][];
+        } catch {
+          points = [];
+        }
+        return {
+          id: d.clientId,
+          spaceId: d.spaceId,
+          tool: d.tool || 'pen',
+          color: d.color || '#16161A',
+          size: Number.isFinite(d.size) ? d.size : 4,
+          points,
+          createdAt: d.createdAt || 0,
+        };
+      }).sort((a, b) => a.createdAt - b.createdAt),
+      commonplace: safeMap(commonplace, (c) => ({
+        id: c.clientId,
+        spaceId: c.spaceId,
+        kind: c.kind || 'quote',
+        content: typeof c.content === 'string' ? c.content : '',
+        reflection: c.reflection,
+        sourceTitle: typeof c.sourceTitle === 'string' ? c.sourceTitle : '',
+        sourceAuthor: c.sourceAuthor,
+        sourceUrl: c.sourceUrl,
+        sourceMeta: c.sourceMeta,
+        tags: Array.isArray(c.tags) ? c.tags : [],
+        tone: c.tone || 'paper',
+        linkedNoteId: c.linkedNoteId,
+        createdAt: c.createdAt || 0,
+      })).sort((a, b) => b.createdAt - a.createdAt),
+      connections: safeMap(connections, (c) => ({
         id: c.clientId,
         spaceId: c.spaceId,
         fromId: c.fromId,
@@ -260,7 +298,7 @@ export const getWorkspace = query({
         toId: c.toId,
         toType: c.toType,
         label: c.label,
-        createdAt: c.createdAt,
+        createdAt: c.createdAt || 0,
       })),
     };
   },
@@ -585,6 +623,8 @@ export const upsertCanvasItem = mutation({
     content: v.string(),
     imageUrl: v.optional(v.string()),
     storageId: v.optional(v.id('_storage')),
+    originalSizeBytes: v.optional(v.number()),
+    fileName: v.optional(v.string()),
     swatches: v.optional(v.array(v.string())),
     refNoteId: v.optional(v.string()),
     linkUrl: v.optional(v.string()),
@@ -663,6 +703,11 @@ export const upsertCanvasItem = mutation({
           ownerId: userId,
           storageId: validatedStorageId,
           sizeBytes: meta.size,
+          originalSizeBytes:
+            args.originalSizeBytes && Number.isFinite(args.originalSizeBytes) && args.originalSizeBytes > 0
+              ? Math.round(args.originalSizeBytes)
+              : undefined,
+          fileName: args.fileName ? clampStr(args.fileName, 140) : undefined,
           contentType: mime,
           createdAt: Date.now(),
         });
@@ -987,6 +1032,12 @@ export const createConnection = mutation({
     assertId(args.spaceId, 'space id');
     if (args.fromId === args.toId) return;
 
+    const ownedSpace = await ctx.db
+      .query('spaces')
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
+      .first();
+    if (!ownedSpace) throw new ConvexError('Space not found.');
+
     const dup = await ctx.db
       .query('connections')
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.id))
@@ -1077,5 +1128,78 @@ export const generateUploadUrl = mutation({
     }
 
     return await ctx.storage.generateUploadUrl();
+  },
+});
+
+export const listUserFiles = query({
+  args: { sessionToken: v.optional(v.string()) },
+  handler: async (ctx, { sessionToken }) => {
+    let user;
+    try {
+      user = await requireSessionUser(ctx, sessionToken);
+    } catch {
+      return [];
+    }
+    const { userId } = user;
+    const files = await ctx.db
+      .query('userFiles')
+      .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+      .collect();
+
+    const items = await Promise.all(
+      files.map(async (f) => {
+        let url: string | null = null;
+        try {
+          url = await ctx.storage.getUrl(f.storageId);
+        } catch {
+          url = null;
+        }
+        return {
+          id: String(f._id),
+          storageId: String(f.storageId),
+          sizeBytes: f.sizeBytes,
+          originalSizeBytes: f.originalSizeBytes ?? null,
+          fileName: f.fileName ?? '',
+          contentType: f.contentType,
+          createdAt: f.createdAt,
+          url,
+        };
+      })
+    );
+    return items.sort((a, b) => b.sizeBytes - a.sizeBytes);
+  },
+});
+
+export const deleteUserFile = mutation({
+  args: { sessionToken: v.string(), storageId: v.id('_storage') },
+  handler: async (ctx, { sessionToken, storageId }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    const { userId } = user;
+    await enforceWorkspaceWriteLimit(ctx, user);
+
+    const fileRec = await ctx.db
+      .query('userFiles')
+      .withIndex('by_storageId', (q) => q.eq('storageId', storageId))
+      .first();
+    if (!fileRec || fileRec.ownerId !== userId) {
+      throw new ConvexError('File not found.');
+    }
+
+    const cards = await ctx.db
+      .query('canvasItems')
+      .withIndex('by_storageId', (q) => q.eq('storageId', storageId))
+      .collect();
+    for (const card of cards) {
+      if (card.ownerId === userId) {
+        await ctx.db.patch(card._id, { storageId: undefined, imageUrl: undefined, updatedAt: Date.now() });
+      }
+    }
+
+    try {
+      await ctx.storage.delete(storageId);
+    } catch {
+      // Storage blob may already be missing; still remove tracking record.
+    }
+    await ctx.db.delete(fileRec._id);
   },
 });

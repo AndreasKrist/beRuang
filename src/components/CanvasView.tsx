@@ -915,6 +915,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                           src={safeImageUrl(item.imageUrl)}
                           alt={item.title}
                           className="canvas-image-block__img"
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           draggable={false}
                         />

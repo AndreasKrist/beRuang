@@ -56,6 +56,8 @@ export interface CanvasItem {
   content: string;
   imageUrl?: string;
   storageId?: string;
+  originalSizeBytes?: number;
+  fileName?: string;
   swatches?: string[];
   refNoteId?: string;
   linkUrl?: string;

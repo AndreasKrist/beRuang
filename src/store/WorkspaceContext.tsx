@@ -28,6 +28,29 @@ const LOCAL_DB_NAME = 'beruang_workspace_v3';
 const LOCAL_STORE_NAME = 'snapshot';
 const LOCAL_KEY = 'state';
 const SESSION_STORAGE_KEY = 'beruang_session_token_v1';
+const CACHED_SNAPSHOT_KEY = 'beruang_cached_snapshot_v1';
+
+export function readCachedSnapshot(): WorkspaceState | null {
+  try {
+    const raw = localStorage.getItem(CACHED_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WorkspaceState;
+    if (parsed && Array.isArray(parsed.spaces)) return parsed;
+  } catch {
+    // Ignore corrupt or unavailable cache.
+  }
+  return null;
+}
+
+export function downloadWorkspaceJson(snapshot: WorkspaceState): void {
+  const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `beruang-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -152,6 +175,9 @@ export interface WorkspaceActions {
   syncMode: 'convex' | 'local';
   lastError: string | null;
   clearError: () => void;
+  unsavedCount: number;
+  retryUnsaved: () => void;
+  skippedCount: number;
   auth: AuthState;
   addSpace: (name: string, accent: AccentColor, motif: SpaceMotif) => Space;
   updateSpace: (space: Space) => void;
@@ -179,7 +205,16 @@ export interface WorkspaceActions {
   deleteCommonplace: (id: string) => Undo;
   uploadMoodboardImage: (
     file: File
-  ) => Promise<{ imageUrl: string; storageId?: string; width: number; height: number; sizeKb: number }>;
+  ) => Promise<{
+    imageUrl: string;
+    storageId?: string;
+    width: number;
+    height: number;
+    sizeKb: number;
+    sizeBytes?: number;
+    originalSizeBytes?: number;
+    fileName?: string;
+  }>;
   addConnection: (
     spaceId: string,
     fromId: string,
@@ -507,6 +542,9 @@ export const LocalWorkspaceProvider: React.FC<{
       width: compressed.width,
       height: compressed.height,
       sizeKb: compressed.sizeKb,
+      sizeBytes: compressed.sizeBytes,
+      originalSizeBytes: compressed.originalSizeBytes,
+      fileName: compressed.fileName,
     };
   }, []);
 
@@ -551,13 +589,7 @@ export const LocalWorkspaceProvider: React.FC<{
   }, []);
 
   const exportBackup = useCallback(() => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `beruang-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadWorkspaceJson(state);
   }, [state]);
 
   const importBackup = useCallback(async (file: File) => {
@@ -571,6 +603,9 @@ export const LocalWorkspaceProvider: React.FC<{
       syncMode: 'local',
       lastError: null,
       clearError: () => {},
+      unsavedCount: 0,
+      retryUnsaved: () => {},
+      skippedCount: 0,
       auth,
       addSpace,
       updateSpace,
@@ -648,7 +683,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const remote = useQuery(
     qGetWorkspace,
     isAuthenticated && sessionToken ? { sessionToken } : 'skip'
-  ) as WorkspaceState | null | undefined;
+  ) as (WorkspaceState & { skippedCount?: number }) | null | undefined;
 
   const registerWithEmailMut = useMutation(mRegisterWithEmail);
   const loginWithEmailMut = useMutation(mLoginWithEmail);
@@ -737,6 +772,11 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         // ignore
       }
     }
+    try {
+      localStorage.removeItem(CACHED_SNAPSHOT_KEY);
+    } catch {
+      // ignore
+    }
     saveToken('');
   }, [edits, logoutMut, sessionToken, saveToken]);
 
@@ -776,14 +816,28 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     [remote, edits, editVersion]
   );
 
+  // Keep a lightweight cached copy on this device so "Download my data" works even offline or stuck.
+  useEffect(() => {
+    if (!remote) return;
+    try {
+      const { skippedCount: _skip, ...clean } = remote;
+      localStorage.setItem(CACHED_SNAPSHOT_KEY, JSON.stringify(clean));
+    } catch {
+      // Ignore quota errors on very large workspaces.
+    }
+  }, [remote]);
+
   useEffect(() => {
     const onVisChange = () => {
       if (document.visibilityState === 'hidden') edits.flush();
     };
+    const onOnline = () => edits.retryFailed();
     window.addEventListener('pagehide', edits.flush);
+    window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
       window.removeEventListener('pagehide', edits.flush);
+      window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisChange);
       edits.flush();
     };
@@ -842,7 +896,10 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     (note: Note) => {
       const updated = { ...note, updatedAt: Date.now() };
       if (sessionToken) edits.queue('notes', updated, () =>
-        upsertNoteMut({ ...updated, sessionToken }).catch(reportError)
+        upsertNoteMut({ ...updated, sessionToken }).catch((err) => {
+          reportError(err);
+          throw err;
+        })
       );
     },
     [edits, sessionToken, upsertNoteMut, reportError]
@@ -886,7 +943,10 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const updateTodo = useCallback(
     (todo: TodoItem) => {
       if (sessionToken) edits.queue('todos', todo, () =>
-        upsertTodoMut({ ...todo, sessionToken }).catch(reportError)
+        upsertTodoMut({ ...todo, sessionToken }).catch((err) => {
+          reportError(err);
+          throw err;
+        })
       );
     },
     [edits, sessionToken, upsertTodoMut, reportError]
@@ -922,7 +982,10 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     (item: CanvasItem) => {
       const updated = { ...item, updatedAt: Date.now() };
       if (sessionToken) edits.queue('canvasItems', updated, () =>
-        upsertCanvasItemMut({ ...updated, sessionToken }).catch(reportError)
+        upsertCanvasItemMut({ ...updated, sessionToken }).catch((err) => {
+          reportError(err);
+          throw err;
+        })
       );
     },
     [edits, sessionToken, upsertCanvasItemMut, reportError]
@@ -1011,14 +1074,32 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const uploadMoodboardImage = useCallback(
     async (file: File) => {
       const compressed = await compressImageToWebP(file);
+      const plan = authStatus?.user?.plan;
+      const usage = authStatus?.user?.usage;
+      if (plan) {
+        const maxSingleBytes = plan.limits.maxFileSizeKb * 1024;
+        if (compressed.sizeBytes > maxSingleBytes) {
+          throw new Error(
+            `That image is ${compressed.sizeKb} KB after compression, which is larger than your ${plan.limits.maxFileSizeKb} KB per-image limit. Try "Smaller files" in Settings.`
+          );
+        }
+        if (plan.limits.maxStorageMb !== null && usage) {
+          const maxBytes = plan.limits.maxStorageMb * 1024 * 1024;
+          if (usage.storageBytes + compressed.sizeBytes > maxBytes) {
+            throw new Error(
+              `Not enough storage left (${plan.limits.maxStorageMb} MB limit). Delete a few photos first — nothing else was changed.`
+            );
+          }
+        }
+      }
       const postUrl = (await generateUploadUrlMut({ sessionToken })) as string;
       const response = await fetch(postUrl, {
         method: 'POST',
-        headers: { 'Content-Type': compressed.blob.type || 'image/webp' },
+        headers: { 'Content-Type': compressed.contentType || 'image/webp' },
         body: compressed.blob,
       });
       if (!response.ok) {
-        throw new Error('Image upload to Convex storage failed.');
+        throw new Error('Image upload to storage failed. Please try again.');
       }
       const { storageId } = (await response.json()) as { storageId: string };
       // Never write base64 data: URLs into Convex DB — Convex resolves storageId -> signed CDN URL
@@ -1028,9 +1109,12 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         width: compressed.width,
         height: compressed.height,
         sizeKb: compressed.sizeKb,
+        sizeBytes: compressed.sizeBytes,
+        originalSizeBytes: compressed.originalSizeBytes,
+        fileName: compressed.fileName,
       };
     },
-    [sessionToken, generateUploadUrlMut]
+    [sessionToken, generateUploadUrlMut, authStatus?.user?.plan, authStatus?.user?.usage]
   );
 
   const addConnection = useCallback(
@@ -1066,13 +1150,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   );
 
   const exportBackup = useCallback(() => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `beruang-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadWorkspaceJson(state);
   }, [state]);
 
   const importBackup = useCallback(
@@ -1144,6 +1222,13 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     [sessionToken, authStatus, isAuthenticated, registerWithEmail, loginWithEmail, loginWithGoogle, logout]
   );
 
+  const unsavedCount = useMemo(() => {
+    void editVersion;
+    return edits.failedCount;
+  }, [edits, editVersion]);
+  const retryUnsaved = useCallback(() => edits.retryFailed(), [edits]);
+  const skippedCount = remote?.skippedCount ?? 0;
+
   const base = useMemo<WorkspaceBase>(
     () => ({
       state,
@@ -1151,6 +1236,9 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       syncMode: 'convex',
       lastError,
       clearError,
+      unsavedCount,
+      retryUnsaved,
+      skippedCount,
       auth,
       addSpace,
       updateSpace,
@@ -1182,6 +1270,9 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       remote,
       lastError,
       clearError,
+      unsavedCount,
+      retryUnsaved,
+      skippedCount,
       auth,
       addSpace,
       updateSpace,

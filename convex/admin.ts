@@ -664,3 +664,25 @@ export const setUserRoleByEmail = internalMutation({
     return { email: clean, role };
   },
 });
+
+/** Upgrades the default/free plan row in existing deployments to 16 MB storage. */
+export const ensureFreePlan16Mb = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const freePlan = await ctx.db
+      .query('plans')
+      .withIndex('by_slug', (q) => q.eq('slug', 'free'))
+      .first();
+    if (!freePlan) return { updated: false };
+    const nextMb = freePlan.maxStorageMb !== null && freePlan.maxStorageMb < 16 ? 16 : freePlan.maxStorageMb;
+    const nextFiles = freePlan.maxFiles !== null && freePlan.maxFiles < 200 ? 200 : freePlan.maxFiles;
+    const nextFileKb = freePlan.maxFileSizeKb < 2048 ? 2048 : freePlan.maxFileSizeKb;
+    await ctx.db.patch(freePlan._id, {
+      maxStorageMb: nextMb,
+      maxFiles: nextFiles,
+      maxFileSizeKb: nextFileKb,
+      updatedAt: Date.now(),
+    });
+    return { updated: true, maxStorageMb: nextMb, maxFiles: nextFiles, maxFileSizeKb: nextFileKb };
+  },
+});

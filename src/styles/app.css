@@ -2559,6 +2559,32 @@
   flex-direction: column;
   align-items: center;
   gap: 14px;
+  max-width: 420px;
+  text-align: center;
+  padding: 20px;
+}
+
+.load-recovery {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  text-align: center;
+}
+
+.load-recovery__title {
+  margin: 0;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.load-recovery__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
 }
 
 .vault-card {
