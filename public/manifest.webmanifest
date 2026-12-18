@@ -1,8 +1,10 @@
 {
+  "id": "/",
   "name": "beRuang",
   "short_name": "beRuang",
-  "description": "Connected creative space for canvases, moodboards, drawings, notes, tasks, and commonplace quotes.",
+  "description": "Catch what clicked in your head, bring old thoughts back, and connect ideas across your creative studio.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#FAF7F0",
   "theme_color": "#FAF7F0",
@@ -23,5 +25,14 @@
       "sizes": "any",
       "type": "image/svg+xml"
     }
-  ]
+  ],
+  "share_target": {
+    "action": "/share",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  }
 }

@@ -1,0 +1,331 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Link2, Send, WifiOff, X } from 'lucide-react';
+import { useWorkspace } from '../store/WorkspaceContext';
+import { useT } from '../i18n/translations';
+import {
+  classifySourceUrl,
+  clearCaptureDraft,
+  clearPendingShare,
+  queueOfflineThought,
+  readCaptureDraft,
+  saveCaptureDraft,
+  type SharedPayload,
+} from '../utils/shareTarget';
+import { normalizeUrlForMatch, thoughtHeadline } from '../utils/thoughtsMigration';
+import { BearPrompt } from './BearMascot';
+
+interface ShareCaptureScreenProps {
+  initialShare: SharedPayload | null;
+  defaultSpaceId: string;
+  isOffline: boolean;
+  standalone?: boolean;
+  onClose: () => void;
+  onSaved?: (thoughtId?: string) => void;
+}
+
+export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
+  initialShare,
+  defaultSpaceId,
+  isOffline,
+  standalone = false,
+  onClose,
+  onSaved,
+}) => {
+  const { state, addThought, addThoughtFollowUp, fetchLinkTitle } = useWorkspace();
+  const tr = useT();
+
+  const savedDraft = useMemo(() => (initialShare ? null : readCaptureDraft()), [initialShare]);
+
+  const [url, setUrl] = useState(initialShare?.url ?? savedDraft?.url ?? '');
+  const [body, setBody] = useState(
+    initialShare?.extraText && !initialShare.url ? initialShare.extraText : savedDraft?.body ?? ''
+  );
+  const [spaceId, setSpaceId] = useState(
+    savedDraft?.spaceId && state.spaces.some((s) => s.id === savedDraft.spaceId)
+      ? savedDraft.spaceId
+      : defaultSpaceId || state.spaces[0]?.id || ''
+  );
+  const [selectedTags, setSelectedTags] = useState<string[]>(savedDraft?.tags ?? []);
+  const [fetchedTitle, setFetchedTitle] = useState<string>(initialShare?.title ?? '');
+  const [doneState, setDoneState] = useState<'idle' | 'saved' | 'offline'>('idle');
+  const textRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!spaceId && state.spaces[0]?.id) setSpaceId(state.spaces[0].id);
+  }, [spaceId, state.spaces]);
+
+  useEffect(() => {
+    textRef.current?.focus();
+  }, []);
+
+  // Keep draft if the user leaves halfway
+  useEffect(() => {
+    if (doneState !== 'idle') return;
+    saveCaptureDraft({ url, body, tags: selectedTags, spaceId });
+  }, [url, body, selectedTags, spaceId, doneState]);
+
+  // Background non-blocking page title lookup for regular websites
+  useEffect(() => {
+    const clean = url.trim();
+    if (!clean || !/^https?:\/\//i.test(clean) || isOffline) return;
+    let active = true;
+    const label = classifySourceUrl(clean);
+    // Only fetch title for general web articles, never Instagram/X/TikTok
+    if (/^(Instagram|X post|TikTok|Threads)/.test(label)) return;
+    void fetchLinkTitle(clean).then((title) => {
+      if (active && title) setFetchedTitle(title);
+    });
+    return () => {
+      active = false;
+    };
+  }, [url, isOffline, fetchLinkTitle]);
+
+  const sourceLabel = useMemo(() => {
+    const clean = url.trim();
+    if (!clean) return '';
+    return classifySourceUrl(clean);
+  }, [url]);
+
+  // Duplicate link check against existing thoughts
+  const duplicateThought = useMemo(() => {
+    const norm = normalizeUrlForMatch(url);
+    if (!norm) return null;
+    return (
+      (state.thoughts ?? []).find(
+        (t) => t.sourceUrl && normalizeUrlForMatch(t.sourceUrl) === norm
+      ) ?? null
+    );
+  }, [url, state.thoughts]);
+
+  // Recent tags across spaces for 1-tap selection
+  const recentTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const th of (state.thoughts ?? []).slice(0, 40)) {
+      for (const tg of th.tags) {
+        counts.set(tg, (counts.get(tg) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([tag]) => tag);
+  }, [state.thoughts]);
+
+  const toggleTag = (tag: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
+  const finishAndExit = (mode: 'saved' | 'offline', thoughtId?: string) => {
+    clearPendingShare();
+    clearCaptureDraft();
+    setDoneState(mode);
+    onSaved?.(thoughtId);
+    window.setTimeout(() => {
+      onClose();
+    }, mode === 'offline' ? 1400 : 750);
+  };
+
+  const handleSave = (e?: React.FormEvent, forceSeparate = false) => {
+    e?.preventDefault();
+    const targetSpace = spaceId || state.spaces[0]?.id;
+    const cleanBody = body.trim();
+    const cleanUrl = url.trim();
+    if (!cleanBody && !cleanUrl) return;
+
+    // Duplicate link -> add a line to existing thought unless user chose separate
+    if (duplicateThought && !forceSeparate && cleanBody && !isOffline) {
+      addThoughtFollowUp(duplicateThought.id, cleanBody);
+      finishAndExit('saved', duplicateThought.id);
+      return;
+    }
+
+    const sourceTitle = fetchedTitle || sourceLabel || undefined;
+    const needsThought = !cleanBody && Boolean(cleanUrl);
+
+    if (isOffline || !targetSpace) {
+      queueOfflineThought({
+        id: `offline-${Date.now().toString(36)}`,
+        spaceId: targetSpace || 'default',
+        body: cleanBody,
+        sourceUrl: cleanUrl || undefined,
+        sourceTitle,
+        tags: selectedTags,
+        needsThought,
+        createdAt: Date.now(),
+      });
+      finishAndExit('offline');
+      return;
+    }
+
+    const created = addThought(targetSpace, {
+      body: cleanBody,
+      sourceUrl: cleanUrl || undefined,
+      sourceTitle,
+      tags: selectedTags,
+      needsThought,
+    });
+    finishAndExit('saved', created.id);
+  };
+
+  return (
+    <div className={`capture-overlay ${standalone ? 'is-standalone' : ''}`} role="dialog" aria-modal="true" aria-label={tr('capture.title')}>
+      <div className="capture-card">
+        <header className="capture-card__head">
+          <span className="capture-card__eyebrow">{tr('capture.title')}</span>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={tr('common.close')}
+            onClick={() => {
+              clearPendingShare();
+              onClose();
+            }}
+          >
+            <X size={20} />
+          </button>
+        </header>
+
+        {doneState !== 'idle' ? (
+          <div className="capture-done">
+            <BearPrompt
+              mood="happy"
+              size={56}
+              line={doneState === 'offline' ? tr('capture.offlineSaved') : tr('bear.saved')}
+            />
+            <div className="capture-done__check">
+              <Check size={16} />
+              <span>{doneState === 'offline' ? tr('common.offline') : tr('thoughts.savedStatus')}</span>
+            </div>
+          </div>
+        ) : (
+          <form className="capture-form" onSubmit={(e) => handleSave(e)}>
+            <BearPrompt mood="curious" size={46} line={tr('bear.afterShare')} />
+
+            {/* Source chip when shared from another app or pasted */}
+            {sourceLabel && (
+              <div className="capture-source-pill">
+                <Link2 size={14} />
+                <strong>{sourceLabel}</strong>
+                {fetchedTitle && fetchedTitle !== sourceLabel && (
+                  <span className="capture-source-pill__title">· {fetchedTitle}</span>
+                )}
+              </div>
+            )}
+
+            {/* Link field (always accessible for iPad/iPhone paste or editing) */}
+            {(!initialShare?.url || !sourceLabel) && (
+              <input
+                type="url"
+                inputMode="url"
+                className="field-input capture-link-input"
+                placeholder={tr('capture.linkPlaceholder')}
+                aria-label={tr('capture.linkPlaceholder')}
+                value={url}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  setFetchedTitle('');
+                }}
+              />
+            )}
+
+            {/* Duplicate link notice */}
+            {duplicateThought && (
+              <div className="capture-duplicate-box">
+                <p className="capture-duplicate-box__hint">{tr('capture.duplicateNotice')}</p>
+                <p className="capture-duplicate-box__old">“{thoughtHeadline(duplicateThought)}”</p>
+              </div>
+            )}
+
+            {/* Main thought box — auto-focused */}
+            <textarea
+              ref={textRef}
+              className="capture-textarea"
+              rows={3}
+              maxLength={50000}
+              placeholder={tr('thoughts.bodyPlaceholder')}
+              aria-label={tr('thoughts.bodyPlaceholder')}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSave();
+                }
+              }}
+            />
+
+            {/* Optional 1-tap recent tags & space picker */}
+            {recentTags.length > 0 && (
+              <div className="capture-tags" aria-label={tr('capture.recentTags')}>
+                {recentTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    className={`tag-pill ${selectedTags.includes(tag) ? 'is-active' : ''}`}
+                    aria-pressed={selectedTags.includes(tag)}
+                    onClick={() => toggleTag(tag)}
+                  >
+                    #{tag}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="capture-footer">
+              {state.spaces.length > 1 && (
+                <select
+                  className="field-select capture-space-select"
+                  aria-label={tr('capture.spaceLabel')}
+                  value={spaceId}
+                  onChange={(e) => setSpaceId(e.target.value)}
+                >
+                  {state.spaces.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {isOffline && (
+                <span className="capture-offline-chip">
+                  <WifiOff size={13} />
+                  {tr('common.offline')}
+                </span>
+              )}
+
+              <div className="capture-footer__btns">
+                {duplicateThought && body.trim() ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm"
+                      onClick={() => handleSave(undefined, true)}
+                    >
+                      {tr('capture.saveAsNew')}
+                    </button>
+                    <button type="submit" className="btn btn--primary">
+                      <Send size={15} />
+                      <span>{tr('capture.addToExisting')}</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="submit"
+                    className="btn btn--primary"
+                    disabled={!body.trim() && !url.trim()}
+                  >
+                    <Send size={15} />
+                    <span>{body.trim() ? tr('capture.save') : tr('capture.saveWithout')}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -31,9 +31,19 @@ import { MoodboardView } from './components/MoodboardView';
 import { ThoughtsView } from './components/ThoughtsView';
 import { TodosView } from './components/TodosView';
 import { ConnectionsView } from './components/ConnectionsView';
+import { ShareCaptureScreen } from './components/ShareCaptureScreen';
 import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { useT } from './i18n/translations';
+import {
+  clearOfflineThoughts,
+  clearPendingShare,
+  extractSharedPayload,
+  readOfflineThoughts,
+  readPendingShare,
+  savePendingShare,
+  type SharedPayload,
+} from './utils/shareTarget';
 import { downloadWorkspaceJson, readCachedSnapshot, useWorkspace } from './store/WorkspaceContext';
 import type { EntityKind, Space, ShowToast, ViewMode } from './types/workspace';
 import { freeSpot } from './utils/canvasGeometry';
@@ -107,6 +117,34 @@ export const App: React.FC = () => {
   const [spotlight, setSpotlight] = useState<Spotlight | null>(null);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(initial.noteId);
   const [bearPromptThoughtId, setBearPromptThoughtId] = useState<string | null>(null);
+  const [captureOpen, setCaptureOpen] = useState<boolean>(() => {
+    if (resolvePathname(window.location.pathname) === 'share') {
+      const p = new URLSearchParams(window.location.search);
+      const extracted = extractSharedPayload({
+        title: p.get('title'),
+        text: p.get('text'),
+        url: p.get('url'),
+      });
+      if (extracted) savePendingShare(extracted);
+      return true;
+    }
+    return Boolean(readPendingShare());
+  });
+  const [sharedPayload, setSharedPayload] = useState<SharedPayload | null>(() => {
+    if (resolvePathname(window.location.pathname) === 'share') {
+      const p = new URLSearchParams(window.location.search);
+      const extracted = extractSharedPayload({
+        title: p.get('title'),
+        text: p.get('text'),
+        url: p.get('url'),
+      });
+      if (extracted) return extracted;
+    }
+    return readPendingShare();
+  });
+  const [isShareRoute, setIsShareRoute] = useState<boolean>(
+    () => resolvePathname(window.location.pathname) === 'share'
+  );
   const [findOpen, setFindOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -210,7 +248,7 @@ export const App: React.FC = () => {
   // view or note instead of leaving the app.
   const placed = useRef(false);
   useEffect(() => {
-    if (route === 'not_found' || isLoading || !auth.authenticated) return;
+    if (route === 'not_found' || route === 'share' || isLoading || !auth.authenticated) return;
     if (adminOpen || route === 'admin') {
       if (!isAdmin) return;
       const params = new URLSearchParams(window.location.search);
@@ -360,6 +398,31 @@ export const App: React.FC = () => {
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
   }, [auth.authenticated, activeSpace, viewMode, selectedNoteId, addThought, updateThought, uploadMoodboardImage]);
+  // Flush offline-captured thoughts as soon as the user is signed in and online.
+  useEffect(() => {
+    if (!auth.authenticated || isLoading || isOffline || !state.spaces.length) return;
+    const queued = readOfflineThoughts();
+    if (!queued.length) return;
+    clearOfflineThoughts();
+    for (const draft of queued) {
+      const targetSpace = state.spaces.some((s) => s.id === draft.spaceId)
+        ? draft.spaceId
+        : state.spaces[0].id;
+      addThought(targetSpace, {
+        body: draft.body,
+        sourceUrl: draft.sourceUrl,
+        sourceTitle: draft.sourceTitle,
+        tags: draft.tags,
+        needsThought: draft.needsThought,
+      });
+    }
+    showToast(
+      queued.length === 1
+        ? 'Synced 1 thought saved offline.'
+        : `Synced ${queued.length} thoughts saved offline.`
+    );
+  }, [auth.authenticated, isLoading, isOffline, state.spaces, addThought]);
+
   // Surface any Convex server errors (rate limit, photo quota, etc.) cleanly to user
   useEffect(() => {
     if (!lastError) return;
@@ -467,7 +530,24 @@ export const App: React.FC = () => {
   }
 
   if (!auth.authenticated) {
-    if (authModalTab || route === 'admin') {
+    // Offline on /share even while signed out: still allow saving a thought locally!
+    if (isShareRoute && isOffline) {
+      return (
+        <ShareCaptureScreen
+          standalone
+          initialShare={sharedPayload}
+          defaultSpaceId="default"
+          isOffline
+          onClose={() => {
+            setCaptureOpen(false);
+            setIsShareRoute(false);
+            window.history.replaceState(null, '', '/');
+            setPathname('/');
+          }}
+        />
+      );
+    }
+    if (authModalTab || route === 'admin' || route === 'share' || sharedPayload) {
       return (
         <VaultLockScreen
           initialTab={authModalTab ?? 'signin'}
@@ -624,8 +704,40 @@ export const App: React.FC = () => {
     </button>
   );
 
+  // If opened from Android Share Target (or pending share after sign-in), open straight into the fast capture screen.
+  if (isShareRoute && captureOpen && auth.authenticated) {
+    return (
+      <ShareCaptureScreen
+        standalone
+        initialShare={sharedPayload}
+        defaultSpaceId={activeSpace?.id ?? state.spaces[0]?.id ?? ''}
+        isOffline={isOffline}
+        onClose={() => {
+          setCaptureOpen(false);
+          setIsShareRoute(false);
+          setSharedPayload(null);
+          clearPendingShare();
+          window.history.replaceState(null, '', '/');
+          setPathname('/');
+        }}
+      />
+    );
+  }
+
   return (
     <div className={`app-shell ${rail ? 'is-rail' : ''}`}>
+      {captureOpen && !isShareRoute && activeSpace && (
+        <ShareCaptureScreen
+          initialShare={sharedPayload}
+          defaultSpaceId={activeSpace.id}
+          isOffline={isOffline}
+          onClose={() => {
+            setCaptureOpen(false);
+            setSharedPayload(null);
+            clearPendingShare();
+          }}
+        />
+      )}
       {findOpen && activeSpace && (
         <FindDialog
           state={state}
@@ -950,9 +1062,37 @@ export const App: React.FC = () => {
             )}
           </h1>
           {compact && (
+            <button
+              type="button"
+              className="icon-btn guide-trigger"
+              aria-label={tr('capture.title')}
+              title={tr('capture.title')}
+              onClick={() => {
+                setSharedPayload(null);
+                setCaptureOpen(true);
+              }}
+            >
+              <Plus size={20} />
+            </button>
+          )}
+          {compact && (
             <button type="button" className="icon-btn guide-trigger" aria-label="Find or add"
               onClick={() => setFindOpen(true)}>
               <Search size={20} />
+            </button>
+          )}
+          {!compact && (
+            <button
+              type="button"
+              className="btn btn--primary btn--sm topbar-capture-btn"
+              title={tr('capture.title')}
+              onClick={() => {
+                setSharedPayload(null);
+                setCaptureOpen(true);
+              }}
+            >
+              <Plus size={16} />
+              <span>{tr('capture.title')}</span>
             </button>
           )}
           {compact && guideButton}

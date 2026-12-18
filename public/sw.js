@@ -1,0 +1,43 @@
+// Minimal, update-safe Service Worker enabling Android PWA installability & Web Share Target.
+// Always network-first so users never see an old version of the app or stale data.
+const SHELL_CACHE = 'beruang-shell-v1';
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(SHELL_CACHE).then((cache) => cache.addAll(['/'])).catch(() => {})
+  );
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== SHELL_CACHE).map((k) => caches.delete(k)))
+    )
+  );
+  self.clients.claim();
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  // Never intercept or cache Convex backend calls, Google auth, or third-party hosts.
+  if (url.origin !== self.location.origin) return;
+
+  // For page navigations (including /share offline), prefer fresh network and fall back to cached shell only when offline.
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res.ok && url.pathname === '/') {
+            const copy = res.clone();
+            caches.open(SHELL_CACHE).then((c) => c.put('/', copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match('/'))
+    );
+  }
+});
