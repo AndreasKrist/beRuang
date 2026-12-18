@@ -36,11 +36,12 @@ import { HomeView } from './components/HomeView';
 import { FirstOpenFlow } from './components/FirstOpenFlow';
 import { SettingsView } from './components/SettingsView';
 import { InviteJoinBanner, ShareSpaceDialog } from './components/ShareSpaceDialog';
+import { UpgradeDialog } from './components/UpgradeDialog';
 import { BearChatLauncher } from './components/BearChatLauncher';
 import { ShareCaptureScreen } from './components/ShareCaptureScreen';
 import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
-import { useT } from './i18n/translations';
+import { getLanguage, useT } from './i18n/translations';
 import {
   clearOfflineThoughts,
   clearPendingShare,
@@ -59,6 +60,7 @@ import {
   formatCountCap,
   formatStorageCap,
   isAtOrOverLimit,
+  isPlanLimitMessage,
 } from './utils/planLimits';
 import { readUrl } from './utils/safeUrl';
 import { extractInviteToken, resolvePathname } from './utils/routes';
@@ -208,6 +210,7 @@ export const App: React.FC = () => {
   const [restoring, setRestoring] = useState(false);
   const [backupFile, setBackupFile] = useState<File | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [upgradeFor, setUpgradeFor] = useState<'spaces' | 'anything' | null>(null);
   const [sharingSpace, setSharingSpace] = useState<Space | null>(null);
   const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() =>
     extractInviteToken(window.location.pathname)
@@ -351,7 +354,19 @@ export const App: React.FC = () => {
     setToast(null);
   };
 
+  const openUpgrade = (need: 'spaces' | 'anything') => {
+    setSidebarOpen(false);
+    setUpgradeFor(need);
+  };
+
   const showToast: ShowToast = (message, action, label = 'Undo') => {
+    // Running out of room always comes with a way to ask for more.
+    if (!action && isPlanLimitMessage(message)) {
+      // The server only writes these in English.
+      if (getLanguage() !== 'en') message = tr('upgrade.limitToast');
+      action = () => openUpgrade('anything');
+      label = tr('upgrade.action');
+    }
     setToast({ message, action, label });
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => {
@@ -620,11 +635,8 @@ export const App: React.FC = () => {
   const atSpaceLimit = isAtOrOverLimit(state.spaces.length, spaceLimit);
 
   const handleCreateSpace = (look: Pick<Space, 'name' | 'accent' | 'motif'>) => {
-    if (atSpaceLimit && spaceLimit !== null) {
-      const planName = auth.user?.plan?.name ?? 'current';
-      showToast(
-        `You’ve reached your ${planName} plan limit of ${spaceLimit} ${spaceLimit === 1 ? 'space' : 'spaces'}. Delete one to make room, or upgrade your plan.`
-      );
+    if (atSpaceLimit) {
+      openUpgrade('spaces');
       setCreatingSpace(false);
       return;
     }
@@ -845,6 +857,15 @@ export const App: React.FC = () => {
             : 'Things you’ve changed since the backup go back to how they were. Newer things stay.'}
         </ConfirmDialog>
       )}
+      {upgradeFor && auth.user?.plan && (
+        <UpgradeDialog
+          plan={auth.user.plan}
+          accountEmail={auth.user.email}
+          spacesFull={upgradeFor === 'spaces'}
+          onClose={() => setUpgradeFor(null)}
+          onToast={showToast}
+        />
+      )}
       {sharingSpace && syncMode === 'convex' && auth.sessionToken && (
         <ShareSpaceDialog
           space={sharingSpace}
@@ -969,11 +990,8 @@ export const App: React.FC = () => {
               aria-expanded={creatingSpace}
               title={tr('nav.newSpace')}
               onClick={() => {
-                if (atSpaceLimit && spaceLimit !== null) {
-                  const planName = auth.user?.plan?.name ?? 'current';
-                  showToast(
-                    `You’ve reached your ${planName} plan limit of ${spaceLimit} ${spaceLimit === 1 ? 'space' : 'spaces'}. Delete one to make room, or upgrade your plan.`
-                  );
+                if (atSpaceLimit) {
+                  openUpgrade('spaces');
                   return;
                 }
                 if (rail) setCollapsed(false);
@@ -1099,6 +1117,11 @@ export const App: React.FC = () => {
                   </span>
                   {auth.user.role === 'admin' && <span className="admin-chip">Admin</span>}
                   {auth.user.isTestAccount && <span className="admin-chip admin-chip--test">Test cap</span>}
+                  {!isAdmin && (
+                    <button type="button" className="plan-upgrade-btn" aria-haspopup="dialog" onClick={() => openUpgrade('anything')}>
+                      {tr('upgrade.action')}
+                    </button>
+                  )}
                 </div>
                 <div className="plan-usage-card__rows">
                   <div className="plan-usage-row">

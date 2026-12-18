@@ -823,6 +823,166 @@
 .landing-demo > div > p { margin: 20px auto 46px; max-width: 34em; text-wrap: balance; }
 .landing-demo .live-demo-shell { text-align: left; isolation: isolate; font-family: var(--font-body); }
 .live-space-picker { display: none; }
+/* Plans are paper on the same dotted desk as the hero. */
+.landing-pricing {
+  position: relative;
+  isolation: isolate;
+  padding: clamp(92px, 9vw, 146px) 0 clamp(28px, 4vw, 64px);
+}
+.landing-pricing::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(circle, #8e7d5c40 1px, transparent 1.3px) center top / 25px 25px;
+  mask-image: linear-gradient(transparent, black 14%, black 82%, transparent);
+}
+.landing-pricing .landing-title { text-align: center; }
+.landing-pricing .landing-title span { position: relative; display: inline-block; color: var(--blue); }
+.landing-pricing .landing-title svg {
+  position: absolute;
+  left: 0;
+  top: 94%;
+  width: 104%;
+  overflow: visible;
+  rotate: -1.5deg;
+}
+.landing-plans { display: grid; gap: clamp(48px, 4.6vw, 68px); margin-top: clamp(64px, 6vw, 92px); }
+.landing-plans__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 40px clamp(16px, 1.6vw, 24px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.landing-plan {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: clamp(38px, 2.9vw, 44px) clamp(22px, 1.9vw, 30px) clamp(22px, 1.9vw, 30px);
+  background: #fff;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px #351d090d, 0 2px 4px #351d0914, 0 14px 30px -10px #351d092e;
+  transition: transform .3s var(--ease-spring), box-shadow .3s var(--ease-out);
+}
+.landing-plan::before {
+  content: '';
+  position: absolute;
+  top: -15px;
+  left: 50%;
+  width: 104px;
+  height: 30px;
+  translate: -50%;
+  rotate: -3deg;
+  background: repeating-linear-gradient(93deg, #fff3 0 2px, transparent 2px 7px), var(--tape, var(--color-marigold));
+  opacity: .86;
+  clip-path: polygon(0 2%, 100% 0, 98% 14%, 100% 25%, 98% 42%, 100% 50%, 98% 69%, 100% 86%, 99% 100%, 0 98%, 2% 77%, 0 69%, 2% 51%, 0 46%, 2% 35%, 0 24%, 1% 14%);
+}
+.landing-plan:nth-child(even)::before { rotate: 2.5deg; }
+.landing-plan h3 {
+  font: 750 clamp(22px, 1.7vw, 28px)/1.15 var(--display);
+  letter-spacing: -.03em;
+  overflow-wrap: anywhere;
+}
+.landing-plan__badge {
+  position: absolute;
+  top: 30px;
+  right: -8px;
+  padding: 5px 13px 6px;
+  border-radius: 99px;
+  rotate: 5deg;
+  background: var(--color-marigold);
+  color: var(--color-ink);
+  box-shadow: 0 2px 5px #16161a33;
+  font: 700 19px/1 var(--hand);
+}
+.landing-plan__price {
+  margin-top: 10px;
+  font: 800 clamp(30px, 2.4vw, 40px)/1.1 var(--display);
+  letter-spacing: -.05em;
+}
+.landing-plan__price small { font: 600 15px var(--sans); letter-spacing: -.01em; white-space: nowrap; }
+.landing-plan__desc { margin-top: 12px; color: #504f4a; font-size: 16px; line-height: 1.5; text-wrap: pretty; }
+.landing-plan__features {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  margin: 22px 0 28px;
+  padding: 22px 0 0;
+  border-top: 2px dashed #351d0924;
+  list-style: none;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.landing-plan__features li { display: flex; gap: 10px; overflow-wrap: anywhere; }
+.landing-plan__features svg { flex: none; margin-top: 2px; color: var(--tick, var(--blue)); stroke-width: 3; }
+.landing-plan .landing-button { width: 100%; height: 52px; padding: 0 1em; margin-top: auto; font-size: 16px; }
+.landing-plan.is-highlighted { background: var(--blue); color: white; }
+.landing-plan.is-highlighted::before { background-color: var(--color-marigold); opacity: 1; }
+.landing-plan.is-highlighted :is(h3, .landing-plan__desc, .landing-plan__features svg) { color: inherit; }
+.landing-plan.is-highlighted .landing-plan__features { border-color: #ffffff57; }
+.landing-plan.is-highlighted .landing-button:not(.landing-button--light) { background: var(--color-ink); }
+
+/* The same pinned note as the hero, big enough to write on. */
+.landing-note {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 22px 40px;
+  width: min(100%, 940px);
+  margin-inline: auto;
+  padding: clamp(40px, 3.4vw, 50px) clamp(24px, 3.4vw, 50px) clamp(28px, 2.8vw, 40px);
+  rotate: -.8deg;
+  background: linear-gradient(172deg, #ffdd59, #ffe883 46%, #ffed9a 95%, #ffdd64);
+  box-shadow: 0 2px 4px #3f290d1f, 0 18px 30px -14px #3f290d4d;
+  border-bottom-right-radius: 46px 14px;
+}
+.landing-note .thumbtack { font-size: 200px; }
+.landing-note > div:not(.landing-note__links) { flex: 1 1 340px; }
+.landing-note h3 { font: 700 clamp(34px, 3vw, 46px)/1 var(--hand); letter-spacing: -.02em; text-wrap: balance; }
+.landing-note p { max-width: 30em; margin-top: 12px; color: #3f3a2a; font-size: clamp(16px, 1.16vw, 18px); line-height: 1.5; text-wrap: pretty; }
+.landing-note__links { display: grid; justify-items: start; gap: 8px; min-width: 0; }
+.landing-note__links .landing-button { height: 52px; padding: 0 1.3em; font-size: clamp(14px, 3.9vw, 16px); font-variant-numeric: tabular-nums; }
+.landing-note__email {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  color: var(--color-ink);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.landing-note__email:hover { color: var(--color-cobalt-ink); }
+.landing-note__email svg { flex: none; }
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .landing-plan:hover {
+    transform: translateY(-5px) rotate(-.6deg);
+    box-shadow: 0 0 0 1px #351d090d, 0 3px 6px #351d0914, 0 24px 40px -12px #351d0938;
+  }
+  .landing-plan:nth-child(even):hover { transform: translateY(-5px) rotate(.6deg); }
+}
+@media (min-width: 741px) {
+  .landing-plans.is-single {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr);
+    align-items: center;
+    gap: clamp(36px, 6vw, 84px);
+    width: min(100%, 1020px);
+    margin-inline: auto;
+  }
+  .is-single .landing-note { rotate: 2.5deg; }
+}
+/* Four links no longer fit dead centre between the logo and the buttons. */
+@media (min-width: 741px) and (max-width: 880px) {
+  .landing-nav nav { left: 46.5%; }
+}
+
 .landing-faq {
   display: grid;
   grid-template-columns: .8fr 1.2fr;

@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
+  contactLinks,
   formatBytes,
   formatCountCap,
   formatPlanPrice,
   formatStorageCap,
   isAtOrOverLimit,
+  isPaidPlan,
+  isPlanLimitMessage,
   normalizeAddonKey,
+  planExtras,
+  planQuotas,
   slugifyPlanName,
   usageRatio,
 } from '../src/utils/planLimits.ts';
@@ -19,6 +25,8 @@ import {
   isRestrictedTestAccount,
   resolveUserRole,
   starterPlansSeed,
+  storageLimitError,
+  FALLBACK_PLAN,
 } from '../convex/plansHelper.ts';
 import { friendlyError } from '../src/utils/friendlyError.ts';
 import { resolvePathname } from '../src/utils/routes.ts';
@@ -141,4 +149,55 @@ test('dummy test account stays strictly hard-capped even on an Unlimited tier an
   });
   assert.equal(clampedTiny.maxSpaces, 1);
   assert.equal(clampedTiny.maxStorageMb, 1);
+});
+
+test('public plan copy comes from enforced limits, not from stale feature text', () => {
+  const free = { maxSpaces: 2, maxStorageMb: 16, maxFiles: 200, maxFileSizeKb: 2048 };
+  assert.deepEqual(planQuotas(free), ['2 spaces', '16 MB storage, up to 200 photos', 'Photos up to 2 MB']);
+  assert.deepEqual(planQuotas(free, 'id'), ['2 ruang', 'Penyimpanan 16 MB, hingga 200 foto', 'Foto hingga 2 MB']);
+  assert.deepEqual(
+    planQuotas({ maxSpaces: null, maxStorageMb: null, maxFiles: null, maxFileSizeKb: 600 }),
+    ['Unlimited spaces', 'Unlimited storage', 'Photos up to 600 KB']
+  );
+
+  // Every quota line in the starter plans is dropped; real features stay.
+  const extras = starterPlansSeed(0).map((p) => planExtras(p.features));
+  assert.deepEqual(extras, [
+    ['Infinite canvas, moodboard, thoughts, tasks & map', 'JSON backup & restore'],
+    ['JSON backup & restore'],
+    ['Priority support add-on'],
+    ['All future studio add-ons included'],
+  ]);
+
+  assert.equal(isPaidPlan({ priceMonthly: 0, billingPeriod: 'month' }), false);
+  assert.equal(isPaidPlan({ priceMonthly: 9, billingPeriod: 'free' }), false);
+  assert.equal(isPaidPlan({ priceMonthly: 49000, billingPeriod: 'month' }), true);
+  assert.equal(formatPlanPrice(49000, 'IDR', 'month', 'id'), 'Rp 49.000 / bln');
+  assert.equal(formatPlanPrice(0, 'IDR', 'free', 'id'), 'Gratis');
+});
+
+test('asking for an upgrade writes the same safe, complete message for WhatsApp and email', () => {
+  const links = contactLinks({ planName: 'Gold & Co?', accountEmail: 'a+b@example.com', currentPlan: 'Free' });
+  const wa = new URL(links.whatsapp);
+  assert.equal(wa.origin + wa.pathname, 'https://wa.me/6282111508130');
+  assert.deepEqual([...wa.searchParams.keys()], ['text']);
+  const url = new URL(links.email);
+  assert.equal(url.protocol, 'mailto:');
+  assert.equal(url.pathname, PRIMARY_OWNER_EMAIL);
+  assert.deepEqual([...new URLSearchParams(url.search.replaceAll('+', '%2B')).keys()], ['subject', 'body']);
+  const body = decodeURIComponent(url.search.split('&body=')[1]);
+  assert.equal(body.replaceAll('\r\n', '\n'), wa.searchParams.get('text'));
+  assert.match(body, /Gold & Co\?/);
+  assert.match(body, /a\+b@example\.com/);
+  assert.match(body, /Current plan: Free/);
+});
+
+test('plan limit errors from the server are recognised, other errors are not', () => {
+  assert.equal(isPlanLimitMessage(storageLimitError(FALLBACK_PLAN)), true);
+  const server = fs.readFileSync(new URL('../convex/workspace.ts', import.meta.url), 'utf8');
+  const limits = server.match(/`You’ve reached your[^`]+`/g);
+  assert.ok(limits.length >= 8);
+  for (const line of limits) assert.equal(isPlanLimitMessage(line.replace(/\$\{[^}]+\}/g, '2')), true, line);
+  assert.equal(isPlanLimitMessage('Too many changes at once. Try again in 5 seconds'), false);
+  assert.equal(isPlanLimitMessage('Back online'), false);
 });

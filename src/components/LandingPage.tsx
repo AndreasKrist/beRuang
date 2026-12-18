@@ -4,6 +4,8 @@ import { ArrowRight, ArrowUp, Menu, Plus, X } from 'lucide-react';
 import { LocalWorkspaceProvider } from '../store/WorkspaceContext';
 import { createLandingDemoWorkspace } from './landingProject';
 import { BrandMark } from './BrandMark';
+import { LandingPricing } from './LandingPricing';
+import { usePublicPlans } from '../utils/usePublicPlans';
 import { ScrollFeatureStory } from './ScrollFeatureStory';
 
 const LiveProductDemo = React.lazy(async () => ({
@@ -21,7 +23,7 @@ const questions = [
   ['Can I take my work with me?', 'You can export your workspace as a JSON backup and restore it in beRuang whenever you need it.'],
 ];
 
-function LandingNav({ onOpenAuth }: LandingPageProps) {
+function LandingNav({ onOpenAuth, hasPricing }: LandingPageProps & { hasPricing: boolean }) {
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [section, setSection] = React.useState('');
   const menuButton = React.useRef<HTMLButtonElement>(null);
@@ -35,6 +37,8 @@ function LandingNav({ onOpenAuth }: LandingPageProps) {
       if (y < 40) return setSection('');
       const bounds = faq.getBoundingClientRect();
       if (bounds.top <= line) return setSection(bounds.bottom > line ? 'faq' : 'end');
+      const pricing = document.getElementById('pricing');
+      if (pricing && pricing.getBoundingClientRect().top <= line) return setSection('pricing');
       // Resetting the sample project replaces the demo element.
       if (document.getElementById('workspace')!.getBoundingClientRect().top <= line) return setSection('workspace');
       setSection(y > window.innerHeight * .54 ? 'story' : 'intro');
@@ -73,6 +77,7 @@ function LandingNav({ onOpenAuth }: LandingPageProps) {
         <nav className={menuOpen ? 'is-open' : ''} id="landing-links" aria-label="Primary">
           <a href="#story" aria-current={section === 'story' ? 'location' : undefined}>How it works</a>
           <a href="#workspace" aria-current={section === 'workspace' ? 'location' : undefined}>Live demo</a>
+          {hasPricing && <a href="#pricing" aria-current={section === 'pricing' ? 'location' : undefined}>Pricing</a>}
           <a href="#faq" aria-current={section === 'faq' ? 'location' : undefined}>FAQ</a>
         </nav>
         <div className="landing-nav__actions">
@@ -93,12 +98,13 @@ function LandingNav({ onOpenAuth }: LandingPageProps) {
 export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
   usePaperTheme();
   const [project, setProject] = React.useState(0);
+  const plans = usePublicPlans();
   const start = () => onOpenAuth('signup');
 
   return (
     <div className="landing-page" id="top">
       <a href="#workspace" className="landing-skip-link">Skip to live demo</a>
-      <LandingNav onOpenAuth={onOpenAuth} />
+      <LandingNav onOpenAuth={onOpenAuth} hasPricing={plans.length > 0} />
       <main>
         <LocalWorkspaceProvider key={project} initialState={createLandingDemoWorkspace} persist={false}>
           <ScrollFeatureStory onStart={start} />
@@ -112,6 +118,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
             </div>
           </section>
         </LocalWorkspaceProvider>
+        {plans.length > 0 && <LandingPricing plans={plans} onStart={start} />}
         <section id="faq" className="landing-faq landing-container">
           <h2 className="landing-title">A few <br />questions<span>?</span></h2>
           <div>

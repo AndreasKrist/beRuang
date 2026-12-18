@@ -1,3 +1,4 @@
+import type { Language } from '../i18n/translations';
 import type { AccentColor } from '../types/workspace';
 
 export type UserRole = 'user' | 'admin';
@@ -61,6 +62,13 @@ export interface AdminPlanRow {
   createdAt: number;
   updatedAt: number;
 }
+
+/** A plan switched on with "Show on landing page" in the Admin Console. */
+export type PublicPlan = Pick<
+  AdminPlanRow,
+  | 'id' | 'slug' | 'name' | 'description' | 'accent' | 'priceMonthly' | 'currency' | 'billingPeriod'
+  | 'maxSpaces' | 'maxStorageMb' | 'maxFiles' | 'maxFileSizeKb' | 'features' | 'isHighlighted'
+>;
 
 export interface AdminUserRow {
   id: string;
@@ -136,20 +144,27 @@ export function formatCountCap(value: number | null): string {
   return value === null ? 'Unlimited' : String(value);
 }
 
-export function formatPlanPrice(price: number, currency: string, period: BillingPeriod): string {
-  if (period === 'free' || price === 0) return 'Free';
+export function formatAmount(price: number, currency: string): string {
   const code = (currency || 'USD').toUpperCase();
-  const formatted =
-    code === 'IDR'
-      ? `Rp ${Math.round(price).toLocaleString('id-ID')}`
-      : code === 'USD'
-        ? `$${price % 1 === 0 ? price : price.toFixed(2)}`
-        : code === 'EUR'
-          ? `€${price % 1 === 0 ? price : price.toFixed(2)}`
-          : `${code} ${price % 1 === 0 ? price : price.toFixed(2)}`;
-  if (period === 'month') return `${formatted} / mo`;
-  if (period === 'year') return `${formatted} / yr`;
-  return `${formatted} once`;
+  if (code === 'IDR') return `Rp ${Math.round(price).toLocaleString('id-ID')}`;
+  const value = price % 1 === 0 ? price : price.toFixed(2);
+  if (code === 'USD') return `$${value}`;
+  if (code === 'EUR') return `€${value}`;
+  return `${code} ${value}`;
+}
+
+export function formatPlanPrice(
+  price: number,
+  currency: string,
+  period: BillingPeriod,
+  lang: Language = 'en'
+): string {
+  const id = lang === 'id';
+  if (period === 'free' || price === 0) return id ? 'Gratis' : 'Free';
+  const formatted = formatAmount(price, currency);
+  if (period === 'month') return `${formatted} / ${id ? 'bln' : 'mo'}`;
+  if (period === 'year') return `${formatted} / ${id ? 'thn' : 'yr'}`;
+  return `${formatted} ${id ? 'sekali bayar' : 'once'}`;
 }
 
 export function usageRatio(used: number, max: number | null): number {
@@ -177,4 +192,78 @@ export function normalizeAddonKey(raw: string): string {
 
 export function isAtOrOverLimit(used: number, max: number | null): boolean {
   return max !== null && used >= max;
+}
+
+/** There is no payment gateway: every upgrade starts with a message to the developer. */
+export const DEVELOPER_EMAIL = 'andreaskrist2004@gmail.com';
+/** International format, as wa.me needs it: 0821-1150-8130 in Indonesia. */
+export const DEVELOPER_WHATSAPP = '6282111508130';
+export const DEVELOPER_WHATSAPP_LABEL = '+62 821-1150-8130';
+
+export function isPaidPlan(plan: Pick<PublicPlan, 'priceMonthly' | 'billingPeriod'>): boolean {
+  return plan.billingPeriod !== 'free' && plan.priceMonthly > 0;
+}
+
+/** What a plan includes, read from the limits the server enforces so it can't go stale. */
+export function planQuotas(
+  plan: Pick<PublicPlan, 'maxSpaces' | 'maxStorageMb' | 'maxFiles' | 'maxFileSizeKb'>,
+  lang: Language = 'en'
+): string[] {
+  const id = lang === 'id';
+  const storage =
+    plan.maxStorageMb === null
+      ? id ? 'Penyimpanan tanpa batas' : 'Unlimited storage'
+      : id ? `Penyimpanan ${formatStorageCap(plan.maxStorageMb)}` : `${formatStorageCap(plan.maxStorageMb)} storage`;
+  const photos =
+    plan.maxFiles === null ? '' : id ? `, hingga ${plan.maxFiles} foto` : `, up to ${plan.maxFiles} photos`;
+  const photoSize =
+    plan.maxFileSizeKb >= 1024
+      ? `${Number((plan.maxFileSizeKb / 1024).toFixed(1))} MB`
+      : `${plan.maxFileSizeKb} KB`;
+  return [
+    plan.maxSpaces === null
+      ? id ? 'Ruang tanpa batas' : 'Unlimited spaces'
+      : id ? `${plan.maxSpaces} ruang` : `${plan.maxSpaces} ${plan.maxSpaces === 1 ? 'space' : 'spaces'}`,
+    storage + photos,
+    id ? `Foto hingga ${photoSize}` : `Photos up to ${photoSize}`,
+  ];
+}
+
+/**
+ * The feature lines typed in the Admin Console, minus any that restate a quota
+ * ("Up to 5 studio spaces"). `planQuotas` already shows those from the real limits.
+ */
+export function planExtras(features: string[]): string[] {
+  return features.filter(
+    (line) => !(/\d|\bunlimited\b/i.test(line) && /\b(spaces?|storage|photos?)\b/i.test(line))
+  );
+}
+
+/** Links with the message already written, so the developer knows who is asking and for what. */
+export function contactLinks(
+  details: { planName?: string; accountEmail?: string; currentPlan?: string } = {},
+  lang: Language = 'en'
+): { whatsapp: string; email: string } {
+  const { planName, accountEmail, currentPlan } = details;
+  const id = lang === 'id';
+  const subject = planName
+    ? id ? `beRuang: paket ${planName}` : `beRuang: ${planName} plan`
+    : id ? 'beRuang: minta ruang tambahan' : 'beRuang: more room please';
+  const lines = [
+    planName
+      ? id ? `Halo! Aku tertarik dengan paket ${planName} di beRuang.` : `Hi! I’m interested in the ${planName} plan for beRuang.`
+      : id ? 'Halo! Aku butuh ruang lebih di beRuang.' : 'Hi! I need more room in beRuang.',
+  ];
+  if (accountEmail || currentPlan) lines.push('');
+  if (accountEmail) lines.push(`${id ? 'Akunku' : 'My account'}: ${accountEmail}`);
+  if (currentPlan) lines.push(`${id ? 'Paket sekarang' : 'Current plan'}: ${currentPlan}`);
+  return {
+    whatsapp: `https://wa.me/${DEVELOPER_WHATSAPP}?text=${encodeURIComponent(lines.join('\n'))}`,
+    email: `mailto:${DEVELOPER_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join('\r\n'))}`,
+  };
+}
+
+/** True for the server's "you've run out of room on this plan" errors. */
+export function isPlanLimitMessage(message: string): boolean {
+  return /plan limit of \d|plan photo space is full/.test(message);
 }
