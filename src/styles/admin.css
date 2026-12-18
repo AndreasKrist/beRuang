@@ -4,10 +4,9 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 9px 10px;
-  border-radius: var(--radius-md);
-  background-color: var(--color-surface);
-  border: 1.5px solid var(--color-line);
+  padding-inline: 10px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .plan-usage-card__head {
@@ -58,6 +57,7 @@
 .plan-usage-card__rows {
   display: flex;
   flex-direction: column;
+  padding-bottom: 6px;
   gap: 4px;
   font-size: var(--text-xs);
   color: var(--color-ink-muted);
@@ -84,23 +84,18 @@
   min-height: 36px;
   padding: 6px 10px;
   border-radius: var(--radius-md);
-  border: 1.5px solid var(--color-line-strong);
+  border: 1px solid transparent;
   background-color: var(--color-marigold-soft);
   color: var(--color-ink);
   font-size: var(--text-sm);
   font-weight: 700;
-  box-shadow: var(--shadow-studio-sm);
   white-space: nowrap;
-  transition: padding 260ms var(--ease-spring),
-    gap 260ms var(--ease-spring),
-    transform var(--dur-micro) var(--ease-out),
-    background-color var(--dur-micro) var(--ease-out);
+  transition: background-color var(--dur-micro) var(--ease-out);
 }
 
 .admin-nav-btn:hover {
   color: var(--color-on-bright);
   background-color: var(--color-marigold);
-  transform: translate(-1px, -1px);
 }
 
 .admin-nav-btn.is-active {
@@ -110,16 +105,6 @@
 
 .admin-nav-btn.is-active svg {
   color: var(--color-marigold);
-}
-
-.is-rail .plan-usage-card,
-.is-rail .admin-nav-btn span {
-  display: none;
-}
-
-.is-rail .admin-nav-btn {
-  justify-content: center;
-  padding: 6px;
 }
 
 /* Main Admin View Layout */

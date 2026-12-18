@@ -35,7 +35,7 @@ export const BrandMark: React.FC<BrandMarkProps> = ({ compact = false }) => {
       <circle cx="23.5" cy="29" r="2.6" fill="var(--color-paper)" />
       <circle cx="40.5" cy="29" r="2.6" fill="var(--color-paper)" />
       <ellipse cx="32" cy="40.2" rx="3.2" ry="2.2" fill="var(--color-ink)" />
-      {!compact && <path d={NAME_PATH} fill="var(--color-ink)" />}
+      {!compact && <path className="brand-mark__name" d={NAME_PATH} fill="var(--color-ink)" />}
     </svg>
   );
 };
