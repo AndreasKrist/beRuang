@@ -1,0 +1,437 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowUpRight,
+  Check,
+  Link2,
+  MessageSquarePlus,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  X,
+} from 'lucide-react';
+import { useWorkspace } from '../store/WorkspaceContext';
+import type { EntityKind, ShowToast, Thought } from '../types/workspace';
+import { useT } from '../i18n/translations';
+import { dueLabel } from '../utils/dueDates';
+import {
+  pickLatestThoughts,
+  pickResurfacedThought,
+  pickTodayTasks,
+  pickWaitingThought,
+} from '../utils/homeResurface';
+import { notePreview } from '../utils/noteBlocks';
+import { thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
+import { BearPrompt } from './BearMascot';
+
+interface HomeViewProps {
+  onOpenItem: (kind: EntityKind, id: string, spaceId?: string) => void;
+  onQuickCapture: () => void;
+  onToast: ShowToast;
+}
+
+const HOME_PICK_KEY = 'beruang:home-pick-v1';
+
+function readDailyPick(todayStr: string): string | null {
+  try {
+    const raw = localStorage.getItem(HOME_PICK_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { day?: string; id?: string };
+    return parsed.day === todayStr && parsed.id ? parsed.id : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveDailyPick(todayStr: string, id: string): void {
+  try {
+    localStorage.setItem(HOME_PICK_KEY, JSON.stringify({ day: todayStr, id }));
+  } catch {
+    // ignore
+  }
+}
+
+export const HomeView: React.FC<HomeViewProps> = ({
+  onOpenItem,
+  onQuickCapture,
+  onToast,
+}) => {
+  const {
+    state,
+    updateThought,
+    addThoughtFollowUp,
+    addConnection,
+    updateTodo,
+  } = useWorkspace();
+  const tr = useT();
+
+  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const [excludedIds, setExcludedIds] = useState<string[]>([]);
+  const [pinnedId, setPinnedId] = useState<string | null>(() => readDailyPick(todayStr));
+
+  // Inline "Add a line" state
+  const [addingLine, setAddingLine] = useState(false);
+  const [lineDraft, setLineDraft] = useState('');
+
+  // Inline "Connect" modal state
+  const [connecting, setConnecting] = useState(false);
+  const [connectQuery, setConnectQuery] = useState('');
+  const [connectReason, setConnectReason] = useState('');
+  const [connectTargetId, setConnectTargetId] = useState<string | null>(null);
+
+  // Waiting-for-thought inline answer
+  const [waitingDraft, setWaitingDraft] = useState('');
+
+  const allThoughts = state.thoughts ?? [];
+
+  const heroThought = useMemo<Thought | null>(() => {
+    if (pinnedId && !excludedIds.includes(pinnedId)) {
+      const match = allThoughts.find((t) => t.id === pinnedId && t.body.trim().length >= 3);
+      if (match) return match;
+    }
+    const picked = pickResurfacedThought(allThoughts, state.connections, {
+      dayKeyStr: todayStr,
+      excludeIds: excludedIds,
+    });
+    if (picked) {
+      saveDailyPick(todayStr, picked.id);
+    }
+    return picked;
+  }, [allThoughts, state.connections, pinnedId, excludedIds, todayStr]);
+
+  const waitingThought = useMemo(() => pickWaitingThought(allThoughts), [allThoughts]);
+  const todayTasks = useMemo(() => pickTodayTasks(state.todos), [state.todos]);
+  const latestThoughts = useMemo(
+    () => pickLatestThoughts(allThoughts, heroThought?.id, 3),
+    [allThoughts, heroThought?.id]
+  );
+
+  const spaceName = (spaceId: string) =>
+    state.spaces.find((s) => s.id === spaceId)?.name ?? '';
+
+  const handleAnotherOne = () => {
+    if (!heroThought) return;
+    const nextExcluded = [...excludedIds, heroThought.id];
+    const next = pickResurfacedThought(allThoughts, state.connections, {
+      dayKeyStr: todayStr,
+      excludeIds: nextExcluded,
+    });
+    if (!next) {
+      // Cycled through all thoughts; start fresh excluding only current
+      const fresh = pickResurfacedThought(allThoughts, state.connections, {
+        dayKeyStr: todayStr,
+        excludeIds: [heroThought.id],
+      });
+      setExcludedIds(fresh ? [heroThought.id] : []);
+      if (fresh) {
+        setPinnedId(fresh.id);
+        saveDailyPick(todayStr, fresh.id);
+      }
+    } else {
+      setExcludedIds(nextExcluded);
+      setPinnedId(next.id);
+      saveDailyPick(todayStr, next.id);
+    }
+    setAddingLine(false);
+    setConnecting(false);
+  };
+
+  const handleSaveLine = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!heroThought || !lineDraft.trim()) return;
+    addThoughtFollowUp(heroThought.id, lineDraft.trim());
+    setLineDraft('');
+    setAddingLine(false);
+    onToast(tr('bear.saved'));
+  };
+
+  const connectCandidates = useMemo(() => {
+    if (!heroThought) return [];
+    return allThoughts
+      .filter((t) => t.id !== heroThought.id && thoughtMatchesQuery(t, connectQuery))
+      .slice(0, 10);
+  }, [allThoughts, heroThought, connectQuery]);
+
+  const handleConnectConfirm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!heroThought || !connectTargetId) return;
+    addConnection(
+      heroThought.spaceId,
+      heroThought.id,
+      'thought',
+      connectTargetId,
+      'thought',
+      connectReason.trim() || 'linked'
+    );
+    setConnecting(false);
+    setConnectQuery('');
+    setConnectReason('');
+    setConnectTargetId(null);
+    onToast(tr('home.connectedToast'));
+  };
+
+  const handleAnswerWaiting = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!waitingThought || !waitingDraft.trim()) return;
+    updateThought({
+      ...waitingThought,
+      body: waitingDraft.trim(),
+      needsThought: false,
+    });
+    setWaitingDraft('');
+    onToast(tr('bear.saved'));
+  };
+
+  return (
+    <section className="home-layout" aria-label={tr('home.greeting')}>
+      <div className="home-container">
+        {/* 1. The Bear brings ONE old thought */}
+        <article className="home-hero-card">
+          {heroThought ? (
+            <>
+              <BearPrompt mood="digging" size={44} line={tr('bear.oldThought')} className="home-hero-bear" />
+
+              <div className="home-hero-thought">
+                {heroThought.title?.trim() && (
+                  <h2 className="home-hero-thought__title">{heroThought.title}</h2>
+                )}
+                <p className="home-hero-thought__words">
+                  {notePreview(heroThought.body).text || heroThought.body}
+                </p>
+
+                {heroThought.passage && (
+                  <blockquote className="home-hero-thought__passage">
+                    “{heroThought.passage}”
+                  </blockquote>
+                )}
+
+                {heroThought.followUps && heroThought.followUps.length > 0 && (
+                  <ul className="home-hero-followups">
+                    {heroThought.followUps.slice(-2).map((fu) => (
+                      <li key={fu.id}>
+                        <span>
+                          {new Date(fu.createdAt).toLocaleDateString(undefined, {
+                            month: 'short',
+                            day: 'numeric',
+                          })}
+                        </span>
+                        {fu.text}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="home-hero-meta">
+                  {(heroThought.sourceAuthor || heroThought.sourceTitle) && (
+                    <span className="home-hero-source">
+                      {[heroThought.sourceAuthor, heroThought.sourceTitle].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="home-space-chip"
+                    onClick={() => onOpenItem('thought', heroThought.id, heroThought.spaceId)}
+                  >
+                    <span>{spaceName(heroThought.spaceId)}</span>
+                    <ArrowUpRight size={13} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="home-hero-actions">
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm"
+                  aria-expanded={addingLine}
+                  onClick={() => {
+                    setAddingLine((v) => !v);
+                    setConnecting(false);
+                  }}
+                >
+                  <MessageSquarePlus size={15} />
+                  <span>{tr('home.addLine')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  aria-expanded={connecting}
+                  onClick={() => {
+                    setConnecting((v) => !v);
+                    setAddingLine(false);
+                  }}
+                >
+                  <Link2 size={15} />
+                  <span>{tr('home.connect')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={handleAnotherOne}
+                  disabled={allThoughts.filter((t) => t.body.trim().length >= 3).length < 2}
+                >
+                  <RefreshCw size={14} />
+                  <span>{tr('home.anotherOne')}</span>
+                </button>
+              </div>
+
+              {addingLine && (
+                <form className="home-inline-form" onSubmit={handleSaveLine}>
+                  <input
+                    type="text"
+                    className="field-input"
+                    autoFocus
+                    placeholder={tr('thoughts.addLinePlaceholder')}
+                    value={lineDraft}
+                    onChange={(e) => setLineDraft(e.target.value)}
+                  />
+                  <button type="submit" className="btn btn--primary btn--sm" disabled={!lineDraft.trim()}>
+                    <Send size={14} />
+                    <span>{tr('common.save')}</span>
+                  </button>
+                </form>
+              )}
+
+              {connecting && (
+                <form className="home-connect-panel" onSubmit={handleConnectConfirm}>
+                  <div className="home-connect-panel__head">
+                    <strong>{tr('home.connectTitle')}</strong>
+                    <button type="button" className="icon-btn" onClick={() => setConnecting(false)} aria-label={tr('common.close')}>
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <div className="search-input-wrap">
+                    <Search size={14} />
+                    <input
+                      type="search"
+                      className="field-input"
+                      autoFocus
+                      placeholder={tr('home.connectSearch')}
+                      value={connectQuery}
+                      onChange={(e) => setConnectQuery(e.target.value)}
+                    />
+                  </div>
+                  <div className="home-connect-list">
+                    {connectCandidates.map((cand) => (
+                      <button
+                        key={cand.id}
+                        type="button"
+                        className={`home-connect-option ${connectTargetId === cand.id ? 'is-selected' : ''}`}
+                        onClick={() => setConnectTargetId(cand.id)}
+                      >
+                        <span>{thoughtHeadline(cand)}</span>
+                        <small>{spaceName(cand.spaceId)}</small>
+                      </button>
+                    ))}
+                  </div>
+                  {connectTargetId && (
+                    <div className="home-inline-form">
+                      <input
+                        type="text"
+                        className="field-input"
+                        placeholder={tr('home.connectWhy')}
+                        value={connectReason}
+                        onChange={(e) => setConnectReason(e.target.value)}
+                      />
+                      <button type="submit" className="btn btn--primary btn--sm">
+                        <Link2 size={14} />
+                        <span>{tr('home.connectConfirm')}</span>
+                      </button>
+                    </div>
+                  )}
+                </form>
+              )}
+            </>
+          ) : (
+            <BearPrompt mood="curious" size={50} line={tr('bear.emptyHome')}>
+              <button type="button" className="btn btn--primary btn--sm" onClick={onQuickCapture} style={{ alignSelf: 'flex-start', marginTop: 6 }}>
+                <Plus size={15} />
+                <span>{tr('home.writeFirst')}</span>
+              </button>
+            </BearPrompt>
+          )}
+        </article>
+
+        {/* Optional: ONE gentle "waiting for your thought" prompt (never a counter or pile) */}
+        {waitingThought && (
+          <article className="home-waiting-card">
+            <BearPrompt mood="curious" size={36} line={tr('bear.waitingThought')} />
+            <div className="home-waiting-source">
+              <strong>{waitingThought.sourceTitle || waitingThought.sourceUrl}</strong>
+            </div>
+            <form className="home-inline-form" onSubmit={handleAnswerWaiting}>
+              <input
+                type="text"
+                className="field-input"
+                placeholder={tr('thoughts.bodyPlaceholder')}
+                value={waitingDraft}
+                onChange={(e) => setWaitingDraft(e.target.value)}
+              />
+              <button type="submit" className="btn btn--primary btn--sm" disabled={!waitingDraft.trim()}>
+                {tr('common.save')}
+              </button>
+            </form>
+          </article>
+        )}
+
+        {/* 2. Today's tasks (hidden completely when empty) */}
+        {todayTasks.length > 0 && (
+          <section className="home-section" aria-label={tr('home.todayTasks')}>
+            <h3 className="home-section__title">{tr('home.todayTasks')}</h3>
+            <ul className="home-task-list">
+              {todayTasks.map((todo) => (
+                <li key={todo.id} className="home-task-row">
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={todo.done}
+                    className="todo-check"
+                    aria-label={todo.title}
+                    onClick={() => {
+                      updateTodo({ ...todo, done: true });
+                      onToast('Done. Nice work!', () => updateTodo({ ...todo, done: false }));
+                    }}
+                  >
+                    {todo.done && <Check size={14} strokeWidth={3} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="home-task-row__text"
+                    onClick={() => onOpenItem('todo', todo.id, todo.spaceId)}
+                  >
+                    <span>{todo.title}</span>
+                    <small>
+                      {todo.dueDate ? dueLabel(todo.dueDate) : ''}
+                      {state.spaces.length > 1 ? ` · ${spaceName(todo.spaceId)}` : ''}
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* 3. Latest thoughts (last 3, user's words first, no wall of links) */}
+        {latestThoughts.length > 0 && (
+          <section className="home-section" aria-label={tr('home.latestThoughts')}>
+            <h3 className="home-section__title">{tr('home.latestThoughts')}</h3>
+            <div className="home-latest-list">
+              {latestThoughts.map((th) => (
+                <button
+                  key={th.id}
+                  type="button"
+                  className="home-latest-card"
+                  onClick={() => onOpenItem('thought', th.id, th.spaceId)}
+                >
+                  <strong className="home-latest-card__words">{thoughtHeadline(th)}</strong>
+                  <span className="home-latest-card__meta">
+                    {[th.sourceTitle || th.sourceAuthor, spaceName(th.spaceId)].filter(Boolean).join(' · ')}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    </section>
+  );
+};

@@ -5,6 +5,7 @@ import {
   Cloud,
   Download,
   HardDrive,
+  Home as HomeIcon,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
@@ -31,6 +32,7 @@ import { MoodboardView } from './components/MoodboardView';
 import { ThoughtsView } from './components/ThoughtsView';
 import { TodosView } from './components/TodosView';
 import { ConnectionsView } from './components/ConnectionsView';
+import { HomeView } from './components/HomeView';
 import { ShareCaptureScreen } from './components/ShareCaptureScreen';
 import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
@@ -64,12 +66,14 @@ const VALID_VIEWS: ViewMode[] = views.map((t) => t.id);
 
 const PLACE_KEY = 'beruang:last-place';
 
-interface Place { spaceId: string | null; view: ViewMode; noteId: string | null }
+interface Place { spaceId: string | null; view: ViewMode; noteId: string | null; home: boolean }
 
-/** Where to open: the address bar first, then wherever this person was last. */
+/** Where to open: Home opens first unless the address bar points directly into a space/view. */
 function readPlace(): Place {
-  let params = new URLSearchParams(window.location.search);
-  if (!params.has('space') && !params.has('view')) {
+  const urlParams = new URLSearchParams(window.location.search);
+  const hasExplicitSpaceOrView = urlParams.has('space') || urlParams.has('view');
+  let params = urlParams;
+  if (!hasExplicitSpaceOrView) {
     try { params = new URLSearchParams(localStorage.getItem(PLACE_KEY) ?? ''); }
     catch { /* Private browsing can disable storage. */ }
   }
@@ -80,6 +84,7 @@ function readPlace(): Place {
     spaceId: params.get('space'),
     view: normalizedView && VALID_VIEWS.includes(normalizedView) ? normalizedView : 'canvas',
     noteId: params.get('note'),
+    home: !hasExplicitSpaceOrView && urlParams.get('home') !== '0',
   };
 }
 
@@ -110,6 +115,7 @@ export const App: React.FC = () => {
   } = useWorkspace();
 
   const initial = useMemo(readPlace, []);
+  const [homeOpen, setHomeOpen] = useState<boolean>(initial.home);
   const [activeSpaceId, setActiveSpaceId] = useState<string>(initial.spaceId ?? '');
   const [viewMode, setViewMode] = useState<ViewMode>(initial.view);
   const [canvasTarget, setCanvasTarget] = useState<string | null>(null);
@@ -262,6 +268,15 @@ export const App: React.FC = () => {
       placed.current = true;
       return;
     }
+    if (homeOpen) {
+      if (window.location.search || window.location.pathname !== '/') {
+        if (placed.current) window.history.pushState(null, '', '/');
+        else window.history.replaceState(null, '', '/');
+        if (pathname !== '/') setPathname('/');
+      }
+      placed.current = true;
+      return;
+    }
     if (!activeSpace) return;
     const params = new URLSearchParams(window.location.search);
     params.delete('admin');
@@ -281,7 +296,7 @@ export const App: React.FC = () => {
       if (pathname !== '/') setPathname('/');
     }
     placed.current = true;
-  }, [activeSpace, state.spaces, viewMode, selectedNoteId, auth.authenticated, isLoading, adminOpen, isAdmin, route, pathname]);
+  }, [activeSpace, state.spaces, viewMode, selectedNoteId, auth.authenticated, isLoading, adminOpen, homeOpen, isAdmin, route, pathname]);
 
   useEffect(() => {
     const onBack = () => {
@@ -291,6 +306,7 @@ export const App: React.FC = () => {
       const wantsAdmin = resolvePathname(nextPath) === 'admin' || params.get('admin') === '1';
       setAdminOpen(wantsAdmin);
       const place = readPlace();
+      setHomeOpen(place.home && !wantsAdmin);
       if (place.spaceId) setActiveSpaceId(place.spaceId);
       setViewMode(place.view);
       setSelectedNoteId(place.noteId);
@@ -613,11 +629,20 @@ export const App: React.FC = () => {
 
   const chooseView = (id: ViewMode) => {
     setGuideOpen(false);
+    setHomeOpen(false);
     if (id !== viewMode) {
       setCanvasTarget(null);
       dismissToast();
     }
     setViewMode(id);
+  };
+
+  const openHome = () => {
+    setGuideOpen(false);
+    setAdminOpen(false);
+    setHomeOpen(true);
+    setSidebarOpen(false);
+    dismissToast();
   };
 
   const openItem = (kind: EntityKind, id: string, spaceId?: string) => {
@@ -630,6 +655,7 @@ export const App: React.FC = () => {
     };
     const home = spaceId ?? lists[kind].find((item) => item.id === id)?.spaceId;
     if (!home) return;
+    setHomeOpen(false);
     setActiveSpaceId(home);
     setAdminOpen(false);
     setFindOpen(false);
@@ -815,6 +841,17 @@ export const App: React.FC = () => {
           <kbd>{/Mac|iP/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
 
+        <button
+          type="button"
+          className={`home-nav-btn ${homeOpen && !adminOpen ? 'is-current' : ''}`}
+          aria-current={homeOpen && !adminOpen ? 'page' : undefined}
+          title={tr('nav.home')}
+          onClick={openHome}
+        >
+          <HomeIcon size={18} />
+          <span>{tr('nav.home')}</span>
+        </button>
+
         <div className="sidebar-section">
           <div className="sidebar-section__head">
             <span className="sidebar-heading">Spaces</span>
@@ -847,7 +884,7 @@ export const App: React.FC = () => {
 
           <nav className="space-list">
             {state.spaces.map((space) => {
-              const isCurrent = activeSpace?.id === space.id;
+              const isCurrent = !homeOpen && !adminOpen && activeSpace?.id === space.id;
               const itemCount =
                 (state.thoughts ?? []).filter((t) => t.spaceId === space.id).length +
                 state.canvasItems.filter((c) => c.spaceId === space.id).length +
@@ -884,6 +921,7 @@ export const App: React.FC = () => {
                         setSelectedNoteId(null);
                         dismissToast();
                       }
+                      setHomeOpen(false);
                       setAdminOpen(false);
                       setActiveSpaceId(space.id);
                       setSidebarOpen(false);
@@ -1054,6 +1092,11 @@ export const App: React.FC = () => {
                 <span className="active-space-title">{activeSpace?.name ?? 'Spaces'}</span>
                 <ChevronDown size={17} />
               </button>
+            ) : homeOpen ? (
+              <>
+                <HomeIcon size={22} />
+                <span className="active-space-title">{tr('nav.home')}</span>
+              </>
             ) : activeSpace && (
               <>
                 <SpaceMotifIcon motif={activeSpace.motif} accent={activeSpace.accent} size={26} />
@@ -1101,13 +1144,27 @@ export const App: React.FC = () => {
         <nav
           className="view-switcher"
           aria-label="Workspace view"
-          style={{ '--index': VALID_VIEWS.indexOf(viewMode), '--count': views.length } as React.CSSProperties}
+          style={{
+            '--index': homeOpen ? 0 : (compact ? VALID_VIEWS.indexOf(viewMode) + 1 : VALID_VIEWS.indexOf(viewMode)),
+            '--count': compact ? views.length + 1 : views.length,
+          } as React.CSSProperties}
         >
+          {compact && (
+            <button
+              type="button"
+              aria-current={homeOpen ? 'page' : undefined}
+              className="view-tab"
+              onClick={openHome}
+            >
+              <HomeIcon size={20} />
+              <span>{tr('nav.home')}</span>
+            </button>
+          )}
           {views.map(({ id, label }) => (
             <button
               key={id}
               type="button"
-              aria-current={viewMode === id ? 'page' : undefined}
+              aria-current={!homeOpen && viewMode === id ? 'page' : undefined}
               className="view-tab"
               onClick={() => chooseView(id)}
             >
@@ -1192,6 +1249,15 @@ export const App: React.FC = () => {
                 <span>Create space</span>
               </button>
             </div>
+          ) : homeOpen ? (
+            <HomeView
+              onOpenItem={openItem}
+              onQuickCapture={() => {
+                setSharedPayload(null);
+                setCaptureOpen(true);
+              }}
+              onToast={showToast}
+            />
           ) : (
             <div key={`${activeSpace.id}-${viewMode}-${viewMode === 'canvas' ? jump : 0}`} className="view-stage">
               {viewMode === 'canvas' && (
