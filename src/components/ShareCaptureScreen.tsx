@@ -13,6 +13,7 @@ import {
 } from '../utils/shareTarget';
 import { normalizeUrlForMatch, thoughtHeadline } from '../utils/thoughtsMigration';
 import { BearPrompt } from './BearMascot';
+import { VoiceCaptureButton } from './VoiceCaptureButton';
 
 interface ShareCaptureScreenProps {
   initialShare: SharedPayload | null;
@@ -254,6 +255,12 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
                   handleSave();
                 }
               }}
+            />
+
+            <VoiceCaptureButton
+              onTranscript={(spoken) =>
+                setBody((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken))
+              }
             />
 
             {/* Optional 1-tap recent tags & space picker */}

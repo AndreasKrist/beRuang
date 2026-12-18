@@ -28,6 +28,7 @@ import { cardLabel } from '../utils/workspaceText';
 import { AutoField } from './AutoField';
 import { BearPrompt } from './BearMascot';
 import { ThoughtEditor } from './ThoughtEditor';
+import { VoiceCaptureButton } from './VoiceCaptureButton';
 
 type ThoughtFilter = 'all' | 'source' | 'notes';
 
@@ -264,6 +265,12 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                 if (quickDraft.trim()) handleQuickAdd(e);
               }
             }}
+          />
+          <VoiceCaptureButton
+            compact
+            onTranscript={(spoken) =>
+              setQuickDraft((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken))
+            }
           />
           <button type="submit" className="btn btn--primary btn--sm" disabled={!quickDraft.trim()}>
             <Send size={14} />
