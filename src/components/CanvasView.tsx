@@ -32,6 +32,7 @@ import { useAddThings, usePaste } from '../utils/useAddThings';
 import { captionOf, cardLabel } from '../utils/workspaceText';
 import { useT } from '../i18n/translations';
 import { BearPrompt } from './BearMascot';
+import { LinkPreviewCard } from './LinkPreviewCard';
 import { ConnectionsView } from './ConnectionsView';
 import type { CanvasItem, CardTone, DrawingTool, EntityKind, ShowToast } from '../types/workspace';
 
@@ -1156,18 +1157,18 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   )}
 
                   {item.kind === 'link' && (
-                    <div className="canvas-link-block">
-                      <p className="canvas-link-url">{item.linkUrl || item.content}</p>
-                      {safeHttpUrl(item.linkUrl) && (
-                        <a
-                          href={safeHttpUrl(item.linkUrl)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-action-btn"
-                        >
-                          <ExternalLink size={14} />
-                          <span>Open link</span>
-                        </a>
+                    <div className="canvas-link-block" onPointerDown={(e) => e.stopPropagation()}>
+                      {safeHttpUrl(item.linkUrl || item.content) ? (
+                        <LinkPreviewCard
+                          url={item.linkUrl || item.content}
+                          title={item.title}
+                          author={item.sourceLabel}
+                          thumbnailUrl={item.imageUrl}
+                          compact
+                          allowEmbed
+                        />
+                      ) : (
+                        <p className="canvas-link-url">{item.linkUrl || item.content}</p>
                       )}
                     </div>
                   )}

@@ -8,6 +8,7 @@ import { createStarterWorkspace } from '../data/starterWorkspace';
 import { compressImageToWebP } from '../utils/imageCompress';
 import { friendlyError } from '../utils/friendlyError';
 import { mergeLegacyToThoughts } from '../utils/thoughtsMigration';
+import { parseSocialEmbed, type LinkPreviewMetadata } from '../utils/linkPreview';
 import { parseBackup } from '../utils/workspaceText';
 import type { UserPlanSummary, UserRole, UserUsageSummary } from '../utils/planLimits';
 import type {
@@ -204,6 +205,7 @@ export interface WorkspaceActions {
   deleteThought: (id: string) => Undo;
   addThoughtFollowUp: (thoughtId: string, text: string) => void;
   fetchLinkTitle: (url: string) => Promise<string | null>;
+  fetchLinkPreview: (url: string) => Promise<LinkPreviewMetadata>;
   addNote: (spaceId: string, title?: string, body?: string) => Note;
   updateNote: (note: Note) => void;
   deleteNote: (id: string) => Undo;
@@ -481,6 +483,15 @@ export const LocalWorkspaceProvider: React.FC<{
   }, []);
 
   const fetchLinkTitle = useCallback(async () => null as string | null, []);
+  const fetchLinkPreview = useCallback(async (url: string): Promise<LinkPreviewMetadata> => {
+    const parsed = parseSocialEmbed(url);
+    return {
+      title: null,
+      thumbnailUrl: parsed?.instantThumbnailUrl ?? null,
+      author: null,
+      description: null,
+    };
+  }, []);
 
   const addNote = useCallback((spaceId: string, title = 'Untitled note', body = ''): Note => {
     const note: Note = {
@@ -719,6 +730,7 @@ export const LocalWorkspaceProvider: React.FC<{
       deleteThought,
       addThoughtFollowUp,
       fetchLinkTitle,
+      fetchLinkPreview,
       addNote,
       updateNote,
       deleteNote,
@@ -752,6 +764,7 @@ export const LocalWorkspaceProvider: React.FC<{
       deleteThought,
       addThoughtFollowUp,
       fetchLinkTitle,
+      fetchLinkPreview,
       addNote,
       updateNote,
       deleteNote,
@@ -1035,6 +1048,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     sourceTitle: thought.sourceTitle,
     sourceAuthor: thought.sourceAuthor,
     sourceUrl: thought.sourceUrl,
+    sourceThumbnailUrl: thought.sourceThumbnailUrl,
     sourceMeta: thought.sourceMeta,
     attachments: thought.attachments
       ?.filter((a) => !a.uploading)
@@ -1121,16 +1135,35 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     [sessionToken, state.thoughts, upsertThoughtMut, runSafe]
   );
 
-  const fetchLinkTitle = useCallback(
-    async (url: string): Promise<string | null> => {
+  const fetchLinkPreview = useCallback(
+    async (url: string): Promise<LinkPreviewMetadata> => {
+      const parsed = parseSocialEmbed(url);
       try {
-        const res = (await fetchLinkTitleAct({ url })) as { title?: string | null };
-        return res?.title ?? null;
+        const res = (await fetchLinkTitleAct({ url })) as Partial<LinkPreviewMetadata> | null;
+        return {
+          title: res?.title ?? null,
+          thumbnailUrl: res?.thumbnailUrl ?? parsed?.instantThumbnailUrl ?? null,
+          author: res?.author ?? null,
+          description: res?.description ?? null,
+        };
       } catch {
-        return null;
+        return {
+          title: null,
+          thumbnailUrl: parsed?.instantThumbnailUrl ?? null,
+          author: null,
+          description: null,
+        };
       }
     },
     [fetchLinkTitleAct]
+  );
+
+  const fetchLinkTitle = useCallback(
+    async (url: string): Promise<string | null> => {
+      const meta = await fetchLinkPreview(url);
+      return meta.title;
+    },
+    [fetchLinkPreview]
   );
 
   const addNote = useCallback(
@@ -1532,6 +1565,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       deleteThought,
       addThoughtFollowUp,
       fetchLinkTitle,
+      fetchLinkPreview,
       addNote,
       updateNote,
       deleteNote,
@@ -1573,6 +1607,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       deleteThought,
       addThoughtFollowUp,
       fetchLinkTitle,
+      fetchLinkPreview,
       addNote,
       updateNote,
       deleteNote,

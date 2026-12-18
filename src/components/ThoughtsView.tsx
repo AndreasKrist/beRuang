@@ -22,6 +22,7 @@ import { useT } from '../i18n/translations';
 import { freeSpot } from '../utils/canvasGeometry';
 import { notePreview } from '../utils/noteBlocks';
 import { safeImageUrl } from '../utils/safeUrl';
+import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
 import { thoughtHasSource, thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
 import { resolveThoughtBacklinks } from '../utils/wikiLinks';
 import { useStoredFlag } from '../utils/useStoredFlag';
@@ -344,7 +345,9 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
               const sourceLine = [th.sourceAuthor, th.sourceTitle].filter(Boolean).join(' · ');
               const thumb = th.attachments?.[0]?.imageUrl
                 ? safeImageUrl(th.attachments[0].imageUrl)
-                : undefined;
+                : safeExternalThumbUrl(th.sourceThumbnailUrl) ??
+                  safeExternalThumbUrl(parseSocialEmbed(th.sourceUrl)?.instantThumbnailUrl) ??
+                  undefined;
 
               return (
                 <button

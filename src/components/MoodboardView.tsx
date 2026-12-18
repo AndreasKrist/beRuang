@@ -40,6 +40,8 @@ import { captionOf, cardLabel } from '../utils/workspaceText';
 import { extractPaletteFromUrl } from '../utils/colorPalette';
 import { useT } from '../i18n/translations';
 import { BearPrompt } from './BearMascot';
+import { LinkPreviewCard } from './LinkPreviewCard';
+import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
 
 interface MoodboardViewProps {
   spaceId: string;
@@ -317,12 +319,24 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
         </div>
       )}
 
-      {item.kind === 'link' && (
-        <div className="masonry-pin__link-banner">
-          <Link2 size={18} />
-          <span>{item.linkUrl || item.content}</span>
-        </div>
-      )}
+      {item.kind === 'link' && (() => {
+        const linkThumb =
+          safeExternalThumbUrl(item.imageUrl) ??
+          safeExternalThumbUrl(parseSocialEmbed(item.linkUrl || item.content)?.instantThumbnailUrl);
+        return (
+          <div className="masonry-pin__link-preview" onClick={() => setLightboxId(item.id)}>
+            {linkThumb && (
+              <div className="masonry-pin__link-thumb">
+                <img src={linkThumb} alt={item.title || ''} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
+              </div>
+            )}
+            <div className="masonry-pin__link-banner">
+              <Link2 size={16} />
+              <span>{item.title || item.linkUrl || item.content}</span>
+            </div>
+          </div>
+        );
+      })()}
 
       {item.kind === 'font_pair' && (() => {
         const meta = parseBoardMeta<FontPairMeta>(item.metaJson);
@@ -906,10 +920,14 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 </div>
               )}
               {lightboxItem.kind === 'link' && (
-                safeHttpUrl(lightboxItem.linkUrl) ? (
-                  <a className="btn btn--secondary" href={safeHttpUrl(lightboxItem.linkUrl)} target="_blank" rel="noopener noreferrer">
-                    <ExternalLink size={15} /> <span>Open link</span>
-                  </a>
+                safeHttpUrl(lightboxItem.linkUrl || lightboxItem.content) ? (
+                  <LinkPreviewCard
+                    url={lightboxItem.linkUrl || lightboxItem.content}
+                    title={lightboxItem.title}
+                    author={lightboxItem.sourceLabel}
+                    thumbnailUrl={lightboxItem.imageUrl}
+                    allowEmbed
+                  />
                 ) : <p className="muted-hint">{lightboxItem.linkUrl}</p>
               )}
             </div>

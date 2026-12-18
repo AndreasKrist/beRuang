@@ -99,6 +99,7 @@ export interface CommonplaceEntry {
   sourceTitle: string;
   sourceAuthor?: string;
   sourceUrl?: string;
+  sourceThumbnailUrl?: string;
   sourceMeta?: string;
   tags: string[];
   tone: CardTone;
@@ -135,6 +136,7 @@ export interface Thought {
   sourceTitle?: string;
   sourceAuthor?: string;
   sourceUrl?: string;
+  sourceThumbnailUrl?: string;
   sourceMeta?: string;
   attachments?: ThoughtAttachment[];
   tags: string[];

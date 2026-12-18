@@ -30,6 +30,8 @@ import type { ShowToast, Thought, ThoughtAttachment } from '../types/workspace';
 import { useT } from '../i18n/translations';
 import { AutoField } from './AutoField';
 import { BearPrompt } from './BearMascot';
+import { LinkPreviewCard } from './LinkPreviewCard';
+import { useWorkspace } from '../store/WorkspaceContext';
 import { editBlock, moveCheck, newBlock, noteBody, parseNote, toggleCheck } from '../utils/noteBlocks';
 import type { NoteBlock } from '../utils/noteBlocks';
 import { safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
@@ -91,6 +93,7 @@ export function ThoughtEditor({
   children,
 }: ThoughtEditorProps) {
   const tr = useT();
+  const { fetchLinkPreview } = useWorkspace();
   const rows = useMemo(() => parseNote(thought.body || ''), [thought.body]);
   const open = rows.flatMap((row, i) => (row.done ? [] : [i]));
   const checked = rows.flatMap((row, i) => (row.done ? [i] : []));
@@ -513,6 +516,27 @@ export function ThoughtEditor({
   const panelTitle =
     panel === 'tags' ? tr('thoughts.tags') : panel === 'links' ? tr('thoughts.links') : 'Options';
   const safeUrl = safeHttpUrl(thought.sourceUrl);
+  const fetchedForUrlRef = useRef<string>('');
+
+  // Auto-fetch thumbnail/title once when a Thought has a link URL without a saved thumbnail yet
+  useEffect(() => {
+    if (!safeUrl || thought.sourceThumbnailUrl || fetchedForUrlRef.current === safeUrl) return;
+    fetchedForUrlRef.current = safeUrl;
+    let active = true;
+    void fetchLinkPreview(safeUrl).then((meta) => {
+      if (!active) return;
+      const patch: Partial<Thought> = {};
+      if (meta.thumbnailUrl && !thought.sourceThumbnailUrl) patch.sourceThumbnailUrl = meta.thumbnailUrl;
+      if (meta.title && !thought.sourceTitle) patch.sourceTitle = meta.title;
+      if (meta.author && !thought.sourceAuthor) patch.sourceAuthor = meta.author;
+      if (Object.keys(patch).length > 0) {
+        onChange({ ...thought, ...patch, updatedAt: Date.now() });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [safeUrl, thought.sourceThumbnailUrl, thought.sourceTitle, thought.sourceAuthor, fetchLinkPreview, onChange, thought]);
 
   return (
     <div
@@ -737,6 +761,19 @@ export function ThoughtEditor({
               aria-label={tr('thoughts.passageLabel')}
               value={thought.passage ?? ''}
               onChange={(e) => change({ passage: e.target.value }, 'passage')}
+            />
+          </div>
+        )}
+
+        {/* Rich visual preview / embed for any linked social post or website */}
+        {safeUrl && (
+          <div className="thought-link-preview-wrap">
+            <LinkPreviewCard
+              url={safeUrl}
+              title={thought.sourceTitle}
+              author={thought.sourceAuthor}
+              thumbnailUrl={thought.sourceThumbnailUrl}
+              allowEmbed
             />
           </div>
         )}

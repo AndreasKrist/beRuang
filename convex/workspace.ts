@@ -358,6 +358,7 @@ export const getWorkspace = query({
           sourceTitle: th.sourceTitle,
           sourceAuthor: th.sourceAuthor,
           sourceUrl: th.sourceUrl,
+          sourceThumbnailUrl: th.sourceThumbnailUrl,
           sourceMeta: th.sourceMeta,
           attachments,
           tags: Array.isArray(th.tags) ? th.tags : [],
@@ -1387,6 +1388,7 @@ export const upsertThought = mutation({
     sourceTitle: v.optional(v.string()),
     sourceAuthor: v.optional(v.string()),
     sourceUrl: v.optional(v.string()),
+    sourceThumbnailUrl: v.optional(v.string()),
     sourceMeta: v.optional(v.string()),
     attachments: v.optional(v.array(vThoughtAttachment)),
     tags: v.array(v.string()),
@@ -1517,6 +1519,7 @@ export const upsertThought = mutation({
       sourceTitle: args.sourceTitle ? clampStr(args.sourceTitle, 200) : undefined,
       sourceAuthor: args.sourceAuthor ? clampStr(args.sourceAuthor, 120) : undefined,
       sourceUrl: sanitizeHttpUrl(args.sourceUrl),
+      sourceThumbnailUrl: sanitizeImageUrl(args.sourceThumbnailUrl),
       sourceMeta: args.sourceMeta ? clampStr(args.sourceMeta, 120) : undefined,
       attachments: cleanAttachments.length > 0 ? cleanAttachments : undefined,
       tags: sanitizeTags(args.tags),
@@ -1735,31 +1738,160 @@ function isPrivateOrBlockedHost(hostname: string): boolean {
   return false;
 }
 
+function decodeHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function safeHttpsThumb(raw: string | null | undefined, base?: URL): string | null {
+  if (!raw?.trim()) return null;
+  try {
+    const resolved = base ? new URL(raw.trim(), base) : new URL(raw.trim());
+    if (resolved.protocol !== 'https:') return null;
+    if (isPrivateOrBlockedHost(resolved.hostname)) return null;
+    return resolved.toString().slice(0, 1000);
+  } catch {
+    return null;
+  }
+}
+
+function extractMetaContent(html: string, names: string[]): string | null {
+  for (const name of names) {
+    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const r1 = new RegExp(
+      `<meta[^>]+(?:property|name)=["']${esc}["'][^>]+content=["']([^"']{1,600})["']`,
+      'i'
+    );
+    const r2 = new RegExp(
+      `<meta[^>]+content=["']([^"']{1,600})["'][^>]+(?:property|name)=["']${esc}["']`,
+      'i'
+    );
+    const m = r1.exec(html) ?? r2.exec(html);
+    if (m?.[1]?.trim()) return decodeHtmlEntities(m[1]);
+  }
+  return null;
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 4000): Promise<Record<string, unknown> | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'beRuang-LinkPreview/1.0',
+      },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as Record<string, unknown>;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Safely fetches the <title> of a public web page for shared links (Phase 4).
- * Blocks private/loopback/metadata addresses, enforces strict timeout & byte limit,
- * and never blocks saving if it fails.
+ * Safely fetches rich link preview metadata (title, thumbnailUrl, author, description).
+ * - Uses official public oEmbed for YouTube, TikTok, and X/Twitter (no API keys).
+ * - Uses SSRF-protected HTML head parsing for normal websites + best-effort public Instagram OG tags.
+ * - Never blocks saving if any upstream site declines or times out.
  */
 export const fetchLinkTitle = action({
   args: { url: v.string() },
-  handler: async (_ctx, { url }): Promise<{ title: string | null }> => {
+  handler: async (
+    _ctx,
+    { url }
+  ): Promise<{
+    title: string | null;
+    thumbnailUrl: string | null;
+    author: string | null;
+    description: string | null;
+  }> => {
+    const empty = { title: null, thumbnailUrl: null, author: null, description: null };
     let parsed: URL;
     try {
       parsed = new URL(url.trim());
     } catch {
-      return { title: null };
+      return empty;
     }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return { title: null };
-    if (isPrivateOrBlockedHost(parsed.hostname)) return { title: null };
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return empty;
+    if (isPrivateOrBlockedHost(parsed.hostname)) return empty;
 
-    // Skip social platforms that block server-side scraping; client classifies them by URL.
-    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
-    if (/(instagram\.com|x\.com|twitter\.com|tiktok\.com|threads\.net)$/.test(host)) {
-      return { title: null };
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+    const encoded = encodeURIComponent(parsed.toString());
+
+    // 1. YouTube official public oEmbed (title + author + hq thumbnail)
+    if (host === 'youtube.com' || host === 'youtu.be' || host.endsWith('.youtube.com')) {
+      const data = await fetchJsonWithTimeout(
+        `https://www.youtube.com/oembed?url=${encoded}&format=json`
+      );
+      if (data) {
+        return {
+          title: typeof data.title === 'string' ? data.title.trim().slice(0, 160) : null,
+          thumbnailUrl: safeHttpsThumb(
+            typeof data.thumbnail_url === 'string' ? data.thumbnail_url : null
+          ),
+          author: typeof data.author_name === 'string' ? data.author_name.trim().slice(0, 80) : null,
+          description: null,
+        };
+      }
+      return empty;
     }
 
+    // 2. TikTok official public oEmbed (title + creator + thumbnail!)
+    if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
+      const data = await fetchJsonWithTimeout(`https://www.tiktok.com/oembed?url=${encoded}`);
+      if (data) {
+        return {
+          title: typeof data.title === 'string' ? data.title.trim().slice(0, 160) : null,
+          thumbnailUrl: safeHttpsThumb(
+            typeof data.thumbnail_url === 'string' ? data.thumbnail_url : null
+          ),
+          author: typeof data.author_name === 'string' ? data.author_name.trim().slice(0, 80) : null,
+          description: null,
+        };
+      }
+      return empty;
+    }
+
+    // 3. X / Twitter official public oEmbed (author + clean tweet snippet)
+    if (host === 'x.com' || host === 'twitter.com' || host.endsWith('.x.com') || host.endsWith('.twitter.com')) {
+      const data = await fetchJsonWithTimeout(
+        `https://publish.twitter.com/oembed?url=${encoded}&omit_script=true`
+      );
+      if (data) {
+        const author = typeof data.author_name === 'string' ? data.author_name.trim().slice(0, 80) : null;
+        let snippet: string | null = null;
+        if (typeof data.html === 'string') {
+          const pMatch = /<p[^>]*>([\s\S]*?)<\/p>/i.exec(data.html);
+          if (pMatch?.[1]) {
+            snippet = decodeHtmlEntities(pMatch[1].replace(/<[^>]+>/g, ' ')).slice(0, 220) || null;
+          }
+        }
+        return {
+          title: snippet ? snippet.slice(0, 120) : author ? `Post by ${author}` : null,
+          thumbnailUrl: null,
+          author,
+          description: snippet,
+        };
+      }
+      return empty;
+    }
+
+    // 4. General websites + best-effort public Instagram OG tags (SSRF-protected)
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    const timer = setTimeout(() => controller.abort(), 4000);
     try {
       const res = await fetch(parsed.toString(), {
         method: 'GET',
@@ -1770,39 +1902,35 @@ export const fetchLinkTitle = action({
           'User-Agent': 'beRuang-LinkPreview/1.0',
         },
       });
-      if (!res.ok) return { title: null };
+      if (!res.ok) return empty;
       const ct = (res.headers.get('content-type') || '').toLowerCase();
-      if (!ct.includes('text/html') && !ct.includes('xhtml')) return { title: null };
+      if (!ct.includes('text/html') && !ct.includes('xhtml')) return empty;
 
       const reader = res.body?.getReader();
-      if (!reader) return { title: null };
+      if (!reader) return empty;
       const decoder = new TextDecoder();
       let html = '';
-      while (html.length < 32_768) {
+      while (html.length < 65_536) {
         const { value, done } = await reader.read();
         if (done) break;
         html += decoder.decode(value, { stream: true });
-        if (/<\/title>/i.test(html) || /<\/head>/i.test(html)) break;
+        if (/<\/head>/i.test(html)) break;
       }
       try { await reader.cancel(); } catch { /* ignore */ }
 
-      const og = /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']{1,240})["']/i.exec(html)
-        ?? /<meta[^>]+content=["']([^"']{1,240})["'][^>]+property=["']og:title["']/i.exec(html);
+      const ogTitle = extractMetaContent(html, ['og:title', 'twitter:title']);
       const titleTag = /<title[^>]*>([^<]{1,240})<\/title>/i.exec(html);
-      const raw = (og?.[1] ?? titleTag?.[1] ?? '').trim();
-      if (!raw) return { title: null };
-      const decoded = raw
-        .replace(/&amp;/g, '&')
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;|&apos;/g, "'")
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 160);
-      return { title: decoded || null };
+      const title = (ogTitle ?? (titleTag?.[1] ? decodeHtmlEntities(titleTag[1]) : ''))
+        .slice(0, 160) || null;
+
+      const rawImg = extractMetaContent(html, ['og:image', 'og:image:secure_url', 'twitter:image', 'twitter:image:src']);
+      const thumbnailUrl = safeHttpsThumb(rawImg, parsed);
+      const description = extractMetaContent(html, ['og:description', 'description', 'twitter:description'])?.slice(0, 220) ?? null;
+      const author = extractMetaContent(html, ['author', 'og:site_name'])?.slice(0, 80) ?? null;
+
+      return { title, thumbnailUrl, author, description };
     } catch {
-      return { title: null };
+      return empty;
     } finally {
       clearTimeout(timer);
     }

@@ -203,6 +203,7 @@ export default defineSchema({
     sourceTitle: v.string(),
     sourceAuthor: v.optional(v.string()),
     sourceUrl: v.optional(v.string()),
+    sourceThumbnailUrl: v.optional(v.string()),
     sourceMeta: v.optional(v.string()),
     tags: v.array(v.string()),
     tone: v.string(),
@@ -225,6 +226,7 @@ export default defineSchema({
     sourceTitle: v.optional(v.string()),
     sourceAuthor: v.optional(v.string()),
     sourceUrl: v.optional(v.string()),
+    sourceThumbnailUrl: v.optional(v.string()),
     sourceMeta: v.optional(v.string()),
     attachments: v.optional(
       v.array(

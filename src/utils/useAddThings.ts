@@ -3,6 +3,7 @@ import { useWorkspace } from '../store/WorkspaceContext';
 import type { CanvasItem, ShowToast } from '../types/workspace';
 import { friendlyError } from './friendlyError';
 import { extractPaletteFromFile } from './colorPalette';
+import { parseSocialEmbed } from './linkPreview';
 import { readUrl } from './safeUrl';
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -27,7 +28,7 @@ const looksLikePhoto = (file: File) => file.type.startsWith('image/') || /\.hei[
 
 /** Adds photos and links the same way on the canvas and the board. */
 export function useAddThings(spaceId: string, place: Place, onToast: ShowToast) {
-  const { addCanvasItem, uploadMoodboardImage } = useWorkspace();
+  const { addCanvasItem, updateCanvasItem, uploadMoodboardImage, fetchLinkPreview } = useWorkspace();
   const [busy, setBusy] = useState(false);
 
   const addPhotos = async (picked: Iterable<File>): Promise<CanvasItem[]> => {
@@ -76,14 +77,34 @@ export function useAddThings(spaceId: string, place: Place, onToast: ShowToast) 
     setBusy(true);
     const picture = await isPicture(url);
     setBusy(false);
-    const [width, height] = picture ? [280, 310] : [268, 156];
-    const site = new URL(url).hostname.replace(/^www\./, '');
+    const parsed = parseSocialEmbed(url);
+    const instantThumb = parsed?.instantThumbnailUrl;
+    const [width, height] = picture ? [280, 310] : [296, instantThumb ? 270 : 210];
+    const site = parsed?.label || new URL(url).hostname.replace(/^www\./, '');
     const card = addCanvasItem({
       spaceId, ...place(width, height, []), width, height, title: title.trim() || site, tags: [],
       ...(picture
         ? { kind: 'image' as const, tone: 'paper' as const, content: '', imageUrl: url }
-        : { kind: 'link' as const, tone: 'orchid' as const, content: url, linkUrl: url }),
+        : {
+            kind: 'link' as const,
+            tone: 'orchid' as const,
+            content: url,
+            linkUrl: url,
+            imageUrl: instantThumb,
+          }),
     });
+    if (!picture) {
+      void fetchLinkPreview(url).then((meta) => {
+        if (!meta.title && !meta.thumbnailUrl && !meta.author) return;
+        updateCanvasItem({
+          ...card,
+          title: title.trim() || meta.title || card.title,
+          imageUrl: meta.thumbnailUrl || card.imageUrl,
+          sourceLabel: meta.author || card.sourceLabel,
+          height: meta.thumbnailUrl && card.height < 260 ? 270 : card.height,
+        });
+      });
+    }
     onToast(picture ? 'Picture added' : 'Link added');
     return card;
   };

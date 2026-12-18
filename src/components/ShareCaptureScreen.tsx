@@ -16,6 +16,7 @@ import {
 } from '../utils/shareTarget';
 import { normalizeUrlForMatch, thoughtHeadline } from '../utils/thoughtsMigration';
 import { BearPrompt } from './BearMascot';
+import { LinkPreviewCard } from './LinkPreviewCard';
 import { VoiceCaptureButton } from './VoiceCaptureButton';
 
 interface ShareCaptureScreenProps {
@@ -35,7 +36,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
   onClose,
   onSaved,
 }) => {
-  const { state, addThought, addThoughtFollowUp, fetchLinkTitle, addCanvasItem, uploadMoodboardImage } = useWorkspace();
+  const { state, addThought, addThoughtFollowUp, fetchLinkPreview, addCanvasItem, uploadMoodboardImage } = useWorkspace();
   const tr = useT();
 
   const savedDraft = useMemo(() => (initialShare ? null : readCaptureDraft()), [initialShare]);
@@ -52,6 +53,8 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
   );
   const [selectedTags, setSelectedTags] = useState<string[]>(savedDraft?.tags ?? []);
   const [fetchedTitle, setFetchedTitle] = useState<string>(initialShare?.title ?? '');
+  const [fetchedAuthor, setFetchedAuthor] = useState<string>('');
+  const [fetchedThumb, setFetchedThumb] = useState<string>('');
   const [boardBusy, setBoardBusy] = useState(false);
   const [doneState, setDoneState] = useState<'idle' | 'saved' | 'offline'>('idle');
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -71,21 +74,21 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
     saveCaptureDraft({ url, body, tags: selectedTags, spaceId });
   }, [url, body, selectedTags, spaceId, doneState]);
 
-  // Background non-blocking page title lookup for regular websites
+  // Background non-blocking preview lookup (thumbnails + titles for YouTube, TikTok, X, websites)
   useEffect(() => {
     const clean = url.trim();
     if (!clean || !/^https?:\/\//i.test(clean) || isOffline) return;
     let active = true;
-    const label = classifySourceUrl(clean);
-    // Only fetch title for general web articles, never Instagram/X/TikTok
-    if (/^(Instagram|X post|TikTok|Threads)/.test(label)) return;
-    void fetchLinkTitle(clean).then((title) => {
-      if (active && title) setFetchedTitle(title);
+    void fetchLinkPreview(clean).then((meta) => {
+      if (!active) return;
+      if (meta.title) setFetchedTitle(meta.title);
+      if (meta.author) setFetchedAuthor(meta.author);
+      if (meta.thumbnailUrl) setFetchedThumb(meta.thumbnailUrl);
     });
     return () => {
       active = false;
     };
-  }, [url, isOffline, fetchLinkTitle]);
+  }, [url, isOffline, fetchLinkPreview]);
 
   const sourceLabel = useMemo(() => {
     const clean = url.trim();
@@ -171,6 +174,8 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
       body: cleanBody,
       sourceUrl: cleanUrl || undefined,
       sourceTitle,
+      sourceAuthor: fetchedAuthor || undefined,
+      sourceThumbnailUrl: fetchedThumb || undefined,
       tags: selectedTags,
       needsThought,
     });
@@ -215,8 +220,17 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
           <form noValidate className="capture-form" onSubmit={(e) => handleSave(e)}>
             <BearPrompt mood="curious" size={46} line={tr('bear.afterShare')} />
 
-            {/* Source chip when shared from another app or pasted */}
-            {sourceLabel && (
+            {/* Source chip & visual thumbnail preview when shared or pasted */}
+            {url.trim() && readUrl(url) ? (
+              <LinkPreviewCard
+                url={readUrl(url)!}
+                title={fetchedTitle || undefined}
+                author={fetchedAuthor || undefined}
+                thumbnailUrl={fetchedThumb || undefined}
+                compact
+                allowEmbed
+              />
+            ) : sourceLabel ? (
               <div className="capture-source-pill">
                 <Link2 size={14} />
                 <strong>{sourceLabel}</strong>
@@ -224,7 +238,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
                   <span className="capture-source-pill__title">· {fetchedTitle}</span>
                 )}
               </div>
-            )}
+            ) : null}
 
             {/* Link field (always accessible for iPad/iPhone paste or editing) */}
             <input
@@ -240,6 +254,8 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
                 setInvalidUrl(false);
                 setUrl(e.target.value);
                 setFetchedTitle('');
+                setFetchedAuthor('');
+                setFetchedThumb('');
               }}
             />
 
