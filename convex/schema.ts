@@ -295,6 +295,7 @@ export default defineSchema({
   aiRecaps: defineTable({
     ownerId: v.string(),
     weekKey: v.string(),
+    language: v.optional(v.union(v.literal('en'), v.literal('id'))),
     summary: v.string(),
     bullets: v.array(
       v.object({

@@ -22,43 +22,66 @@ export const InviteJoinBanner: React.FC<{
   onDismiss: () => void;
   onToast: ShowToast;
 }> = ({ token, sessionToken, onJoined, onDismiss, onToast }) => {
+  const tr = useT();
+  const [lang] = useLanguage();
   const acceptMut = useResilientMutation<{ spaceId: string }>(mAcceptSpaceInvite, 'sharing:acceptSpaceInvite');
   const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   const handleJoin = async () => {
     setJoining(true);
+    setJoinError(null);
     try {
       const res = await acceptMut({ sessionToken, token });
-      onToast('Joined shared space!');
+      onToast(lang === 'id' ? 'Berhasil bergabung ke ruang bersama!' : 'Joined shared space!');
       onJoined(res.spaceId);
     } catch (err) {
-      onToast(friendlyError(err, 'Could not join that space.'));
-      onDismiss();
+      const msg = friendlyError(err, lang === 'id' ? 'Tautan undangan ini sudah kedaluwarsa atau dimatikan.' : 'This invite link is expired or has been turned off.');
+      setJoinError(msg);
+      onToast(msg);
     } finally {
       setJoining(false);
     }
   };
 
   return (
-    <StudioDialog onCancel={onDismiss} className="capture-overlay" aria-label="Join shared space">
+    <StudioDialog onCancel={onDismiss} className="capture-overlay" aria-label={tr('aria.joinSharedSpace')}>
       <div className="capture-card">
         <header className="capture-card__head">
-          <span className="capture-card__eyebrow">You’ve been invited to a space</span>
-          <button type="button" className="icon-btn" aria-label="Close" onClick={onDismiss}>
+          <span className="capture-card__eyebrow">
+            {lang === 'id' ? 'Kamu diundang ke sebuah ruang' : 'You’ve been invited to a space'}
+          </span>
+          <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={onDismiss}>
             <X size={18} />
           </button>
         </header>
-        <p className="muted-hint" style={{ margin: 0 }}>
-          Joining lets you view and add thoughts, cards, and tasks inside this one shared space. Your own spaces and Home stay completely private.
-        </p>
+        {joinError ? (
+          <p className="field-error" role="alert" style={{ margin: 0 }}>
+            {joinError}
+          </p>
+        ) : (
+          <p className="muted-hint" style={{ margin: 0 }}>
+            {lang === 'id'
+              ? 'Bergabung memungkinkanmu melihat dan menambahkan pikiran, kartu, dan tugas di dalam satu ruang bersama ini. Ruang pribadimu dan Beranda tetap sepenuhnya pribadi.'
+              : 'Joining lets you view and add thoughts, cards, and tasks inside this one shared space. Your own spaces and Home stay completely private.'}
+          </p>
+        )}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
           <button type="button" className="btn btn--ghost btn--sm" onClick={onDismiss}>
-            Cancel
+            {joinError ? tr('common.close') : tr('common.cancel')}
           </button>
-          <button type="button" className="btn btn--primary" disabled={joining} onClick={() => void handleJoin()}>
-            <Users size={15} />
-            <span>{joining ? 'Joining…' : 'Join shared space'}</span>
-          </button>
+          {!joinError && (
+            <button type="button" className="btn btn--primary" disabled={joining} onClick={() => void handleJoin()}>
+              <Users size={15} />
+              <span>
+                {joining
+                  ? lang === 'id'
+                    ? 'Bergabung…'
+                    : 'Joining…'
+                  : tr('aria.joinSharedSpace')}
+              </span>
+            </button>
+          )}
         </div>
       </div>
     </StudioDialog>
@@ -121,16 +144,22 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
       } else if (!active) {
         setLocalToken(null);
       }
-      await refetch();
+      void refetch();
       onToast(
         active
           ? expiryDays === 0
-            ? 'Invite link is on (no expiry until you turn it off)'
-            : `Invite link is on (expires in ${expiryDays} days)`
-          : 'Invite link turned off'
+            ? lang === 'id'
+              ? 'Tautan undangan aktif (tanpa batas waktu)'
+              : 'Invite link is on (no expiry until you turn it off)'
+            : lang === 'id'
+              ? `Tautan undangan aktif (berlaku ${expiryDays} hari)`
+              : `Invite link is on (expires in ${expiryDays} days)`
+          : lang === 'id'
+            ? 'Tautan undangan dimatikan'
+            : 'Invite link turned off'
       );
     } catch (err) {
-      onToast(friendlyError(err, 'Could not update invite link right now.'));
+      onToast(friendlyError(err, lang === 'id' ? 'Tidak bisa memperbarui tautan undangan sekarang.' : 'Could not update invite link right now.'));
     } finally {
       setBusy(false);
     }
@@ -140,8 +169,8 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
     setBusy(true);
     try {
       await removeMemberMut({ sessionToken, spaceId: space.id, memberUserId });
-      await refetch();
-      onToast(`Removed ${name} from ${space.name}`);
+      void refetch();
+      onToast(lang === 'id' ? `${name} dihapus dari ${space.name}` : `Removed ${name} from ${space.name}`);
     } catch (err) {
       onToast(friendlyError(err));
     } finally {
@@ -154,8 +183,8 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
     try {
       await stopSharingMut({ sessionToken, spaceId: space.id });
       setLocalToken(null);
-      await refetch();
-      onToast(`Stopped sharing “${space.name}”`);
+      void refetch();
+      onToast(lang === 'id' ? `Berhenti membagikan “${space.name}”` : `Stopped sharing “${space.name}”`);
     } catch (err) {
       onToast(friendlyError(err));
     } finally {
@@ -177,9 +206,9 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
           <header>
             <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Users size={18} />
-              Share “{space.name}”
+              {lang === 'id' ? `Bagikan “${space.name}”` : `Share “${space.name}”`}
             </h3>
-            <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+            <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={onClose}>
               <X size={20} />
             </button>
           </header>
@@ -187,9 +216,19 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
           <div className="share-privacy-box">
             <ShieldCheck size={18} className="share-privacy-box__icon" aria-hidden="true" />
             <div>
-              <strong>What friends can see:</strong> everything inside <em>{space.name}</em> (its thoughts, canvas, board, and tasks), and they can add items to it.
-              <br />
-              <strong>What stays private:</strong> all your other spaces and your Home stay 100% private.
+              {lang === 'id' ? (
+                <>
+                  <strong>Yang bisa dilihat teman:</strong> semua isi <em>{space.name}</em> (pikiran, kanvas, papan, dan tugas), dan mereka bisa ikut menambah.
+                  <br />
+                  <strong>Yang tetap pribadi:</strong> semua ruang lain dan Berandamu tetap 100% pribadi.
+                </>
+              ) : (
+                <>
+                  <strong>What friends can see:</strong> everything inside <em>{space.name}</em> (its thoughts, canvas, board, and tasks), and they can add items to it.
+                  <br />
+                  <strong>What stays private:</strong> all your other spaces and your Home stay 100% private.
+                </>
+              )}
             </div>
           </div>
 
@@ -197,12 +236,12 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
             {activeInvite?.active ? (
               <>
                 <div className="share-link-row">
-                  <input type="text" autoComplete="off" className="field-input" readOnly value={inviteUrl} aria-label="Invite link" />
+                  <input type="text" autoComplete="off" className="field-input" readOnly value={inviteUrl} aria-label={tr('aria.inviteLink')} />
                   <button
                     type="button"
                     className="btn btn--primary btn--sm"
                     onClick={() => {
-                      void copyText(inviteUrl, 'Invite link copied', onToast);
+                      void copyText(inviteUrl, lang === 'id' ? 'Tautan undangan disalin' : 'Invite link copied', onToast);
                     }}
                   >
                     <Copy size={14} /> {tr('common.copy')}
@@ -210,8 +249,12 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
                 </div>
                 <p className="muted-hint" style={{ margin: 0 }}>
                   {activeInvite.expiresAt === 0
-                    ? 'No expiry — stays active until you turn it off.'
-                    : `Expires on ${new Date(activeInvite.expiresAt).toLocaleDateString(lang === 'id' ? 'id-ID' : undefined)}.`}
+                    ? lang === 'id'
+                      ? 'Tanpa batas waktu — tetap aktif sampai kamu mematikannya.'
+                      : 'No expiry — stays active until you turn it off.'
+                    : lang === 'id'
+                      ? `Berlaku hingga ${new Date(activeInvite.expiresAt).toLocaleDateString('id-ID')}.`
+                      : `Expires on ${new Date(activeInvite.expiresAt).toLocaleDateString(undefined)}.`}
                 </p>
                 <button
                   type="button"
@@ -219,12 +262,12 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
                   disabled={busy}
                   onClick={() => void handleToggle(false)}
                 >
-                  Turn off invite link
+                  {lang === 'id' ? 'Matikan tautan undangan' : 'Turn off invite link'}
                 </button>
               </>
             ) : (
               <>
-                <div className="choice-row" role="group" aria-label="Link expiry">
+                <div className="choice-row" role="group" aria-label={tr('aria.linkExpiry')}>
                   {[
                     [7, lang === 'id' ? '7 hari' : '7 days'],
                     [30, lang === 'id' ? '30 hari' : '30 days'],

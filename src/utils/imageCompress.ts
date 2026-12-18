@@ -239,13 +239,16 @@ export async function compressImageToWebP(
 
   if (
     policy.preserveOriginalIfSmaller &&
-    finalBlob.size > file.size &&
-    isOriginalJpeg &&
+    finalBlob.size >= file.size &&
+    (isOriginalJpeg || isOriginalPngOrWebp) &&
     qualityOverride === undefined
   ) {
+    // Try stepping quality down toward policy.minQuality (or 0.52 for JPEGs) so Balanced
+    // actually compresses PNGs/WebPs when a slightly lower quality is smaller & still crisp.
+    const floorQ = isOriginalJpeg ? 0.52 : Math.min(policy.minQuality, 0.78);
     let q = quality;
-    while (finalBlob.size > file.size && q > 0.52) {
-      q = Math.max(0.52, Number((q - 0.08).toFixed(2)));
+    while (finalBlob.size >= file.size && q > floorQ + 0.01) {
+      q = Math.max(floorQ, Number((q - 0.06).toFixed(2)));
       const smaller = await encodeCanvas(canvas, targetMime, q);
       if (!smaller || smaller.size >= finalBlob.size) break;
       finalBlob = smaller;

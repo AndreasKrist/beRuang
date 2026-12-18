@@ -60,7 +60,12 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
 
     const list: Omit<GraphNode, 'x' | 'y'>[] = [
       ...thoughts.map((t) => ({ id: t.id, type: 'thought' as const, title: thoughtHeadline(t), tone: 'cobalt' })),
-      ...cards.map((c) => ({ id: c.id, type: 'canvas_item' as const, title: stripWikiBrackets(cardLabel(c)), tone: c.tone })),
+      ...cards.map((c) => ({
+        id: c.id,
+        type: 'canvas_item' as const,
+        title: stripWikiBrackets(cardLabel(c, tr('board.photoTitle'), tr('board.untitledCard'))),
+        tone: c.tone,
+      })),
       ...todos.map((t) => ({ id: t.id, type: 'todo' as const, title: stripWikiBrackets(t.title), tone: 'mint' })),
     ];
 
@@ -70,8 +75,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         cardAliasToThoughtId: aliasMap,
         nodes: list.map((item, i) => ({
           ...item,
-          x: i % 2 === 0 ? 165 : 695,
-          y: 32 + Math.floor(i / 2) * 64,
+          x: i % 2 === 0 ? 172 : 688,
+          y: 36 + Math.floor(i / 2) * 64,
         })),
       };
     }
@@ -92,7 +97,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         };
       }),
     };
-  }, [state.thoughts, state.canvasItems, state.todos, spaceId, compact, showDoneTasks]);
+  }, [state.thoughts, state.canvasItems, state.todos, spaceId, compact, showDoneTasks, tr]);
 
   const columns = compact || nodes.length > 10;
   const graphHeight = columns ? Math.ceil(nodes.length / 2) * 64 : 470;
@@ -246,27 +251,30 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               className={`graph-diagram ${columns ? 'is-columnar' : ''}`}
               style={{ height: graphHeight }}
               role="group"
-              aria-label="Connected items diagram"
+              aria-label={tr('aria.connectedDiagram')}
             >
               <svg viewBox={`0 0 860 ${graphHeight}`} preserveAspectRatio="none" aria-hidden="true">
-                {edges.map((edge) => {
+                {edges.map((edge, edgeIdx) => {
                   const a = nodes.find((n) => n.id === edge.fromId);
                   const b = nodes.find((n) => n.id === edge.toId);
                   if (!a || !b) return null;
-                  // Route links cleanly through the gap between columns without drawing loops on same-column edges.
-                  const start = columns ? (a.x < 430 ? 320 : 540) : a.x;
-                  const end = columns ? (b.x < 430 ? 320 : 540) : b.x;
+                  // Nodes occupy left [16..328] and right [532..844]; route every edge strictly inside
+                  // the center gutter [334..526] with crisp stepped lanes for same-column links (no bulging loops).
+                  const start = columns ? (a.x < 430 ? 328 : 532) : a.x;
+                  const end = columns ? (b.x < 430 ? 328 : 532) : b.x;
                   const sameCol = columns && start === end;
-                  const ctrlX = start < 430 ? start + 52 : start - 52;
+                  const laneOffset = 22 + (edgeIdx % 4) * 16;
+                  const gutterX = start < 430 ? start + laneOffset : start - laneOffset;
                   const path = columns
                     ? sameCol
-                      ? `M${start} ${a.y} Q${ctrlX} ${(a.y + b.y) / 2} ${end} ${b.y}`
+                      ? `M${start} ${a.y} L${gutterX} ${a.y} L${gutterX} ${b.y} L${end} ${b.y}`
                       : `M${start} ${a.y} C430 ${a.y} 430 ${b.y} ${end} ${b.y}`
                     : `M${start} ${a.y} L${end} ${b.y}`;
                   return (
                     <path
                       key={edge.id}
                       d={path}
+                      strokeLinejoin="round"
                       vectorEffect="non-scaling-stroke"
                       className={edge.removable ? 'graph-edge' : 'graph-edge graph-edge--implicit'}
                     />
@@ -322,7 +330,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                       <IconA size={14} />
                       <span>{a.title}</span>
                     </button>
-                    <span className="connection-badge">{edge.label || 'linked'}</span>
+                    <span className="connection-badge">
+                      {!edge.label || edge.label === 'linked' ? tr('map.linkedChip') : edge.label}
+                    </span>
                     <button type="button" className="connection-entity" onClick={() => handleNodeClick(b)}>
                       <IconB size={14} />
                       <span>{b.title}</span>
@@ -331,7 +341,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                       <button
                         type="button"
                         className="icon-btn icon-btn--danger"
-                        aria-label="Remove link"
+                        aria-label={tr('aria.removeLink')}
                         onClick={() => onToast('Link removed', deleteConnection(edge.id))}
                       >
                         <Trash2 size={14} />

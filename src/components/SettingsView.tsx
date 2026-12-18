@@ -141,11 +141,7 @@ const AiRecapSettingsPanel: React.FC<{
       } else {
         await setUserMut({ sessionToken, enabled: next });
       }
-      onToast(
-        next
-          ? lang === 'id' ? 'Fitur AI beruang aktif' : 'Bear AI features turned on'
-          : lang === 'id' ? 'Fitur AI beruang dimatikan' : 'Bear AI features turned off'
-      );
+      onToast(next ? tr('settings.aiTurnedOn') : tr('settings.aiTurnedOff'));
     } catch (err) {
       onToast(friendlyError(err));
     } finally {
@@ -292,16 +288,17 @@ interface SettingsViewProps {
 
 function friendlyImageLabel(
   row: UserFileRow,
-  titleByStorageId: Map<string, string>
+  titleByStorageId: Map<string, string>,
+  photoFallback: string
 ): string {
   const linked = titleByStorageId.get(row.storageId);
   if (linked) return linked;
   const raw = (row.fileName || '').trim();
   // Hide raw auto-generated upload hashes like "upload-444039645299bc2e.png"
   if (!raw || /^(upload|img|image|photo|screenshot)[-_]?[0-9a-f]{8,}\.[a-z0-9]+$/i.test(raw)) {
-    return 'Photo';
+    return photoFallback;
   }
-  return raw.replace(/\.[a-z0-9]{2,5}$/i, '') || 'Photo';
+  return raw.replace(/\.[a-z0-9]{2,5}$/i, '') || photoFallback;
 }
 
 const ConvexImagesManager: React.FC<{
@@ -356,19 +353,19 @@ const ConvexImagesManager: React.FC<{
   }, [state.canvasItems, state.thoughts]);
 
   const compressionStats = useMemo(() => {
-    if (!files) return null;
+    if (!files || files.length === 0) return null;
     let totalBefore = 0;
     let totalAfter = 0;
-    let trackedCount = 0;
+    let anyCompressed = false;
     for (const f of files) {
+      const before = f.originalSizeBytes && f.originalSizeBytes > 0 ? f.originalSizeBytes : f.sizeBytes;
+      totalBefore += before;
+      totalAfter += f.sizeBytes;
       if (f.originalSizeBytes && f.originalSizeBytes > f.sizeBytes) {
-        totalBefore += f.originalSizeBytes;
-        totalAfter += f.sizeBytes;
-        trackedCount++;
+        anyCompressed = true;
       }
     }
-    if (trackedCount === 0) return null;
-    return { totalBefore, totalAfter };
+    return { count: files.length, totalBefore, totalAfter, anyCompressed };
   }, [files]);
 
   const handleDelete = async (row: UserFileRow) => {
@@ -407,15 +404,21 @@ const ConvexImagesManager: React.FC<{
         <ConfirmDialog title="Delete this image?" action="Delete image"
           onClose={() => setPendingImage(null)}
           onConfirm={() => { setPendingImage(null); void handleDelete(pendingImage); }}>
-          {friendlyImageLabel(pendingImage, titleByStorageId)} will be removed from storage. This cannot be undone.
+          {friendlyImageLabel(pendingImage, titleByStorageId, tr('board.photoTitle'))} will be removed from storage. This cannot be undone.
         </ConfirmDialog>
       )}
       {compressionStats && (
         <p className="settings-compression-banner">
-          {tr('settings.compressionSaved', {
-            before: formatBytes(compressionStats.totalBefore),
-            after: formatBytes(compressionStats.totalAfter),
-          })}
+          {compressionStats.anyCompressed && compressionStats.totalBefore > compressionStats.totalAfter
+            ? tr('settings.compressionAllSummary', {
+                count: compressionStats.count,
+                before: formatBytes(compressionStats.totalBefore),
+                after: formatBytes(compressionStats.totalAfter),
+              })
+            : tr('settings.compressionKeptAll', {
+                count: compressionStats.count,
+                size: formatBytes(compressionStats.totalAfter),
+              })}
         </p>
       )}
       <h4 className="settings-subheading">{tr('settings.yourImages')}</h4>
@@ -431,11 +434,13 @@ const ConvexImagesManager: React.FC<{
                 <div className="settings-file-thumb settings-file-thumb--empty" />
               )}
               <div className="settings-file-meta">
-                <strong>{friendlyImageLabel(row, titleByStorageId)}</strong>
+                <strong>{friendlyImageLabel(row, titleByStorageId, tr('board.photoTitle'))}</strong>
                 <span>
                   {row.originalSizeBytes && row.originalSizeBytes > row.sizeBytes
                     ? `${formatBytes(row.originalSizeBytes)} → ${formatBytes(row.sizeBytes)}`
-                    : formatBytes(row.sizeBytes)}
+                    : row.originalSizeBytes && row.originalSizeBytes <= row.sizeBytes
+                      ? `${formatBytes(row.sizeBytes)} · ${tr('settings.keptOriginalSmall')}`
+                      : formatBytes(row.sizeBytes)}
                 </span>
               </div>
               <div className="settings-file-actions">
@@ -484,6 +489,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [savingName, setSavingName] = useState(false);
   const [restoreWarnOpen, setRestoreWarnOpen] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
+  const furLabel = (furId: BearFurId) => {
+    const map: Record<BearFurId, Parameters<typeof tr>[0]> = {
+      honey: 'bear.furHoney',
+      cocoa: 'bear.furCocoa',
+      polar: 'bear.furPolar',
+      matcha: 'bear.furMatcha',
+      lavender: 'bear.furLavender',
+      charcoal: 'bear.furCharcoal',
+    };
+    return tr(map[furId]);
+  };
 
   const accessoryLabel = (accId: string, fallback: string) => {
     const map: Record<string, Parameters<typeof tr>[0]> = {
@@ -554,7 +571,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="field-input"
                   value={nameDraft}
                   maxLength={80}
-                  aria-label="Name"
+                  aria-label={tr('aria.name')}
                   onChange={(e) => setNameDraft(e.target.value)}
                 />
                 <span className="muted-hint">{auth.user.email}</span>
@@ -647,7 +664,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       className={`palette-chip-dot ${furId === 'polar' ? 'palette-chip-dot--polar' : ''}`}
                       style={{ backgroundColor: BEAR_FURS[furId].fur }}
                     />
-                    <span>{BEAR_FURS[furId].label}</span>
+                    <span>{furLabel(furId)}</span>
                   </button>
                 ))}
               </div>

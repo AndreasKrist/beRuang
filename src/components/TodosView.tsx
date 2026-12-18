@@ -123,7 +123,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
           <AutoField
             className="todo-row__title"
             maxLength={240}
-            aria-label="Task title"
+            aria-label={tr('aria.taskTitle')}
             value={todo.title}
             onFocus={() => { titleBefore.current = todo.title; }}
             onChange={(e) => updateTodo({ ...todo, title: e.target.value.replace(/\n/g, ' ') })}
@@ -161,8 +161,8 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
         <button
           type="button"
           className="icon-btn"
-          aria-label={`Options for ${todo.title || 'task'}`}
-          title="Date, importance and more"
+          aria-label={`${tr('aria.optionsFor')} ${todo.title || tr('tasks.title').toLowerCase()}`}
+          title={tr('aria.options')}
           aria-expanded={editing}
           onClick={() => setEditingId(editing ? null : todo.id)}
         >
@@ -187,7 +187,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
             <div className="todo-edit__last">
               <StudioSelect
                 className="field-select"
-                aria-label="Linked thought"
+                aria-label={tr('aria.linkedThought')}
                 value={linkedThought?.id ?? ''}
                 onChange={(next) => updateTodo({ ...todo, linkedNoteId: next || undefined })}
                 options={[
@@ -223,7 +223,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
             </p>
           </div>
           {state.spaces.length > 1 && (
-            <div className="filter-tabs" role="group" aria-label="Which tasks to show">
+            <div className="filter-tabs" role="group" aria-label={tr('aria.whichTasks')}>
               <button type="button" aria-pressed={!everywhere}
                 className={`filter-tab ${everywhere ? '' : 'is-active'}`} onClick={() => setEverywhere(false)}>
                 {tr('tasks.thisSpace')}

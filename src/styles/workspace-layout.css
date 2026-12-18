@@ -66,15 +66,17 @@
 .thoughts-layout .notes-list { flex: none; }
 .notes-list-heading { flex-wrap: wrap; }
 .thoughts-layout .note-tools {
-  width: min(calc(100% - 20px), 720px);
+  width: min(calc(100% - 20px), 780px);
+  max-width: calc(100% - 20px);
   flex-wrap: wrap;
   justify-content: center;
   overflow-x: visible;
+  box-sizing: border-box;
 }
 .thoughts-layout .note-tools button {
-  flex: 1 1 74px;
-  min-width: 68px;
-  padding-inline: 7px;
+  flex: 0 1 auto;
+  min-width: 62px;
+  padding-inline: 9px;
   font-size: var(--text-xs);
   white-space: nowrap;
 }

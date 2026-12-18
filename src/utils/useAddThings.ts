@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { CanvasItem, ShowToast } from '../types/workspace';
+import { useT } from '../i18n/translations';
 import { friendlyError } from './friendlyError';
 import { extractPaletteFromFile } from './colorPalette';
 import { parseSocialEmbed } from './linkPreview';
@@ -29,13 +30,14 @@ const looksLikePhoto = (file: File) => file.type.startsWith('image/') || /\.hei[
 /** Adds photos and links the same way on the canvas and the board. */
 export function useAddThings(spaceId: string, place: Place, onToast: ShowToast) {
   const { addCanvasItem, updateCanvasItem, uploadMoodboardImage, fetchLinkPreview } = useWorkspace();
+  const tr = useT();
   const [busy, setBusy] = useState(false);
 
   const addPhotos = async (picked: Iterable<File>): Promise<CanvasItem[]> => {
     const files = Array.from(picked);
     const photos = files.filter(looksLikePhoto);
     if (!photos.length) {
-      if (files.length) onToast('Only photos can be added here');
+      if (files.length) onToast(tr('board.onlyPhotos'));
       return [];
     }
     setBusy(true);
@@ -63,7 +65,7 @@ export function useAddThings(spaceId: string, place: Place, onToast: ShowToast) 
     }
     setBusy(false);
     if (problem) onToast(added.length ? `Added ${added.length} of ${photos.length}. ${problem}` : problem);
-    else onToast(added.length === 1 ? 'Photo added' : `${added.length} photos added`);
+    else onToast(added.length === 1 ? tr('board.photoAdded') : tr('board.photosAdded', { count: added.length }));
     return added;
   };
 
@@ -71,7 +73,7 @@ export function useAddThings(spaceId: string, place: Place, onToast: ShowToast) 
   const addLink = async (raw: string, title = ''): Promise<CanvasItem | null> => {
     const url = readUrl(raw);
     if (!url) {
-      onToast('That doesn’t look like a web address');
+      onToast(tr('board.invalidUrl'));
       return null;
     }
     setBusy(true);
@@ -105,7 +107,7 @@ export function useAddThings(spaceId: string, place: Place, onToast: ShowToast) 
         });
       });
     }
-    onToast(picture ? 'Picture added' : 'Link added');
+    onToast(picture ? tr('board.pictureAdded') : tr('board.linkAdded'));
     return card;
   };
 

@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import {
   parseBoardMeta,
+  resolvePreviewFontFamily,
   type BeforeAfterMeta,
   type FontPairMeta,
   type GradientMeta,
@@ -135,7 +136,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [pan, setPan] = useState({ x: 32, y: 24 });
+  const [pan, setPan] = useState({ x: 32, y: 76 });
   const [zoom, setZoom] = useState(1);
   const [smoothZooming, setSmoothZooming] = useState(false);
   const smoothTimerRef = useRef<number | null>(null);
@@ -232,18 +233,18 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     mapTarget.current = null;
     framed.current = true;
     const inView = spaceItems.some((c) =>
-      c.x + c.width + 32 > 0 && c.x + 32 < width && c.y + c.height + 24 > 0 && c.y + 24 < height);
+      c.x + c.width + 32 > 0 && c.x + 32 < width && c.y + c.height + 76 > 72 && c.y + 76 < height - 76);
     if (!spaceItems.length || (!target && width > 640 && inView)) return;
 
     const card = target ?? spaceItems.reduce((a, b) => a.x + a.y <= b.x + b.y ? a : b);
-    const availableHeight = Math.max(120, height - 156);
+    const availableHeight = Math.max(120, height - 180);
     const preview = !target && width <= 640 && initialMobileZoom !== undefined;
     const scale = clampZoom(Math.min(preview ? initialMobileZoom : 1, (width - 40) / card.width, availableHeight / card.height));
     // Leave room for the neighboring column in a compact preview.
     const left = preview && spaceItems.length > 1
       ? Math.max(22, (width - 2 * card.width * scale - 24) / 2)
       : (width - card.width * scale) / 2;
-    const top = target ? Math.max(88, (height - card.height * scale) / 2) : 88;
+    const top = target ? Math.max(92, (height - card.height * scale) / 2) : 92;
     setZoom(scale);
     setPan({ x: left - card.x * scale, y: top - card.y * scale });
   }, [targetId, spaceItems, initialMobileZoom, subView]);
@@ -358,9 +359,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         const linked = (state.thoughts ?? []).find((t) => t.id === item.refNoteId);
         if (linked) return thoughtHeadline(linked);
       }
-      return stripWikiBrackets(cardLabel(item));
+      return stripWikiBrackets(cardLabel(item, tr('board.photoTitle'), tr('board.untitledCard')));
     },
-    [state.thoughts]
+    [state.thoughts, tr]
   );
 
   const getViewportCenter = useCallback((width: number, height: number, extraBoxes: Array<{ x: number; y: number; width: number; height: number }> = []) => {
@@ -615,7 +616,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   const handleFitView = () => {
     if (!spaceItems.length && !spaceDrawings.length) {
-      setPan({ x: 32, y: 24 });
+      setPan({ x: 32, y: 76 });
       setZoom(1);
       return;
     }
@@ -637,15 +638,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     }
     if (!Number.isFinite(minX)) return;
     const rect = stageRef.current?.getBoundingClientRect();
-    const viewW = Math.max(1, (rect?.width ?? 900) - 40);
-    const viewH = Math.max(1, (rect?.height ?? 620) - 144);
+    const topPad = 86;
+    const bottomPad = 86;
+    const viewW = Math.max(1, (rect?.width ?? 900) - 44);
+    const viewH = Math.max(1, (rect?.height ?? 620) - topPad - bottomPad);
     const contentW = Math.max(1, maxX - minX);
     const contentH = Math.max(1, maxY - minY);
 
     const fitZoom = clampZoom(Math.min(1, viewW / contentW, viewH / contentH));
     const nextPan = {
       x: Math.round(((rect?.width ?? 900) - contentW * fitZoom) / 2 - minX * fitZoom),
-      y: Math.round(72 + (viewH - contentH * fitZoom) / 2 - minY * fitZoom),
+      y: Math.round(topPad + (viewH - contentH * fitZoom) / 2 - minY * fitZoom),
     };
     setSmoothZooming(true);
     if (smoothTimerRef.current) window.clearTimeout(smoothTimerRef.current);
@@ -877,13 +880,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   return (
     <section
       className="canvas-shell" data-subview={subView}
-      aria-label="Canvas"
+      aria-label={tr('nav.canvas')}
       onPointerDownCapture={(e) => {
         if (dock && !(e.target as Element).closest('.canvas-dock-wrap')) setDock(null);
       }}
     >
       {/* Canvas | Map switcher (never moves canvas cards) */}
-      <div className="canvas-view-toggle canvas-hud-stop" role="group" aria-label="Canvas or Map view">
+      <div className="canvas-view-toggle canvas-hud-stop" role="group" aria-label={tr('aria.canvasOrMap')}>
         <button
           type="button"
           className={`filter-tab ${subView === 'canvas' ? 'is-active' : ''}`}
@@ -964,7 +967,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           {/* Freehand Drawing Layer (rendered BEFORE cards so strokes stay cleanly behind cards even after reload) */}
           <svg
             className={`canvas-draw-layer ${mode === 'eraser' ? 'is-erasing' : ''}`}
-            aria-label="Freehand drawing layer"
+            aria-label={tr('aria.freehandLayer')}
           >
             {spaceDrawings.map((stroke) => {
               const d = pointsToSmoothPath(stroke.points);
@@ -1077,7 +1080,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         ? thoughtHeadline(linkedThought)
                         : item.title || (item.kind === 'image' ? tr('board.photoTitle') : '')
                     }
-                    aria-label="Card title"
+                    aria-label={tr('aria.cardTitle')}
                     onChange={(e) => {
                       if (linkedThought) {
                         updateThought({ ...linkedThought, title: e.target.value });
@@ -1091,8 +1094,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                       <button
                         type="button"
                         className="icon-btn"
-                        title="Turn into a Thought"
-                        aria-label="Turn sticky into a Thought"
+                        title={tr('aria.turnIntoThought')}
+                        aria-label={tr('aria.turnIntoThought')}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleStickyToThought(item);
@@ -1104,8 +1107,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     <button
                       type="button"
                       className={`icon-btn ${isConnectingSource ? 'is-active' : ''}`}
-                      title="Link to another card"
-                      aria-label="Link to another card"
+                      title={tr('aria.linkToCard')}
+                      aria-label={tr('aria.linkToCard')}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleCardConnectClick(item);
@@ -1116,8 +1119,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     <button
                       type="button"
                       className="icon-btn icon-btn--danger"
-                      title="Delete card"
-                      aria-label="Delete card"
+                      title={tr('aria.deleteCard')}
+                      aria-label={tr('aria.deleteCard')}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDeleteCard(item);
@@ -1133,9 +1136,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     <textarea
                       className="canvas-sticky-input"
                       value={item.content}
-                      aria-label="Sticky note text"
+                      aria-label={tr('aria.stickyText')}
                       maxLength={5000}
-                      placeholder="Write anything…"
+                      placeholder={tr('canvas.writeAnything')}
                       onChange={(e) => updateCanvasItem({ ...item, content: e.target.value })}
                     />
                   )}
@@ -1160,7 +1163,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         autoComplete="off"
                         className="canvas-caption-input"
                         value={captionOf(item)}
-                        aria-label="Note about this photo"
+                        aria-label={tr('aria.photoNote')}
                         placeholder={tr('canvas.addNotePlaceholder')}
                         onChange={(e) => updateCanvasItem({ ...item, content: e.target.value })}
                       />
@@ -1198,7 +1201,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         autoComplete="off"
                         className="canvas-caption-input"
                         value={item.content}
-                        aria-label="Note about these colors"
+                        aria-label={tr('aria.colorNote')}
                         placeholder={tr('canvas.addNotePlaceholder')}
                         onChange={(e) => updateCanvasItem({ ...item, content: e.target.value })}
                       />
@@ -1211,9 +1214,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         <>
                           <textarea
                             className="canvas-sticky-input canvas-thought-input"
-                            aria-label="Thought text"
+                            aria-label={tr('aria.thoughtText')}
                             maxLength={50000}
-                            placeholder="Write your thought…"
+                            placeholder={tr('canvas.writeThoughtPlaceholder')}
                             value={linkedThought.body}
                             onChange={(e) => updateThought({ ...linkedThought, body: e.target.value, needsThought: false })}
                             onBlur={(e) => {
@@ -1359,10 +1362,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         <span className="board-kind-pill">
                           <Type size={12} /> {meta?.headingFont || 'Heading'} + {meta?.bodyFont || 'Body'}
                         </span>
-                        <p className="board-font-card__heading" style={{ fontFamily: meta?.headingFont }}>
+                        <p
+                          className="board-font-card__heading"
+                          style={{ fontFamily: resolvePreviewFontFamily(meta?.headingFont, 'heading') }}
+                        >
                           {meta?.sampleHeading || 'Good design is quiet'}
                         </p>
-                        <p className="board-font-card__body" style={{ fontFamily: meta?.bodyFont }}>
+                        <p
+                          className="board-font-card__body"
+                          style={{ fontFamily: resolvePreviewFontFamily(meta?.bodyFont, 'body') }}
+                        >
                           {meta?.sampleBody || 'Clear hierarchy lets ideas breathe.'}
                         </p>
                       </div>
@@ -1427,7 +1436,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 </div>
 
                 {isSelected && !isDrawingMode && (
-                  <footer className="canvas-card__tones" aria-label="Card color">
+                  <footer className="canvas-card__tones" aria-label={tr('aria.cardColor')}>
                     {TONES.map((t) => (
                       <button
                         key={t.id}
@@ -1444,7 +1453,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 <button
                   type="button"
                   className="canvas-card__resize"
-                  aria-label="Resize card"
+                  aria-label={tr('aria.resizeCard')}
                   onPointerDown={(e) => {
                     if (e.button !== 0 || isDrawingMode || pointersRef.current.size >= 2) return;
                     e.stopPropagation();
@@ -1487,10 +1496,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   height="28"
                 >
                   <div className="canvas-wire-chip">
-                    <span>{conn.label || 'linked'}</span>
+                    <span>{!conn.label || conn.label === 'linked' ? tr('map.linkedChip') : conn.label}</span>
                     <button
                       type="button"
-                      aria-label="Remove link"
+                      aria-label={tr('aria.removeLink')}
                       onClick={(e) => {
                         e.stopPropagation();
                         onToast('Link removed', deleteConnection(conn.id));
@@ -1506,13 +1515,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         </div>
 
         {/* Top-left Freehand Draw Toolbar */}
-        <div className="canvas-draw-toolbar canvas-hud-stop" role="toolbar" aria-label="Canvas tools">
+        <div className="canvas-draw-toolbar canvas-hud-stop" role="toolbar" aria-label={tr('aria.canvasTools')}>
           <div className="draw-tool-group">
             <button
               type="button"
               className={`tool-pill-btn ${mode === 'select' ? 'is-active' : ''}`}
-              title="Move & edit cards"
-              aria-label="Move and select"
+              title={tr('canvas.move')}
+              aria-label={tr('canvas.move')}
               aria-pressed={mode === 'select'}
               onClick={() => {
                 setConnectingFromId(null);
@@ -1568,8 +1577,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               <button
                 type="button"
                 className="icon-btn"
-                title="Undo last stroke"
-                aria-label="Undo last stroke"
+                title={tr('aria.undoStroke')}
+                aria-label={tr('aria.undoStroke')}
                 onClick={handleUndoStroke}
               >
                 <Undo2 size={15} />
@@ -1579,7 +1588,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
           {(mode === 'pen' || mode === 'highlighter') && (
             <div className="draw-options-bar">
-              <div className="draw-ink-dots" aria-label="Ink colors">
+              <div className="draw-ink-dots" aria-label={tr('aria.inkColors')}>
                 {INK_COLORS.map((c) => (
                   <button
                     key={c.id}
@@ -1592,7 +1601,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   />
                 ))}
               </div>
-              <div className="draw-size-pills" aria-label="Stroke size">
+              <div className="draw-size-pills" aria-label={tr('aria.strokeSize')}>
                 {STROKE_SIZES.map((s) => (
                   <button
                     key={s.label}
@@ -1637,7 +1646,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             <span>Tap a card, pan to reach one, or pick:</span>
             <StudioSelect
               className="field-select canvas-connect-select"
-              aria-label="Pick a card to link"
+              aria-label={tr('aria.pickCardToLink')}
               value={connectSearch}
               onChange={(next) => {
                 const chosen = spaceItems.find((c) => c.id === next);
@@ -1661,11 +1670,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         )}
 
         {/* Top-right Smooth Zoom controls (10% spring-eased steps) */}
-        <div className="canvas-zoom-controls canvas-hud-stop" aria-label="Canvas zoom controls">
+        <div className="canvas-zoom-controls canvas-hud-stop" aria-label={tr('aria.zoomControls')}>
           <button
             type="button"
             className="icon-btn"
-            aria-label="Zoom out"
+            aria-label={tr('aria.zoomOut')}
             onClick={() => applyGentleZoom(zoom - 0.1, undefined, undefined, true)}
           >
             <Minus size={15} />
@@ -1673,8 +1682,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           <button
             type="button"
             className="zoom-readout"
-            title="Reset to 100%"
-            aria-label={`Zoom ${Math.round(zoom * 100)}%. Reset to 100%`}
+            title="100%"
+            aria-label={`Zoom ${Math.round(zoom * 100)}%`}
             onClick={() => applyGentleZoom(1, undefined, undefined, true)}
           >
             {Math.round(zoom * 100)}%
@@ -1682,7 +1691,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           <button
             type="button"
             className="icon-btn"
-            aria-label="Zoom in"
+            aria-label={tr('aria.zoomIn')}
             onClick={() => applyGentleZoom(zoom + 0.1, undefined, undefined, true)}
           >
             <Plus size={15} />
@@ -1690,8 +1699,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           <button
             type="button"
             className="icon-btn"
-            aria-label="Show every card"
-            title="Show every card"
+            aria-label={tr('aria.showEveryCard')}
+            title={tr('aria.showEveryCard')}
             onClick={handleFitView}
           >
             <Maximize2 size={14} />
@@ -1723,13 +1732,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           }}
         />
         {dock === 'link' && (
-          <div id="canvas-options" className="dock-popover" role="dialog" aria-label="Add a link">
+          <div id="canvas-options" className="dock-popover" role="dialog" aria-label={tr('aria.addLinkTitle')}>
             <div className="dock-popover__head">
-              <h4>Add a link</h4>
+              <h4>{tr('aria.addLinkTitle')}</h4>
               <button
                 type="button"
                 className="icon-btn"
-                aria-label="Close"
+                aria-label={tr('common.close')}
                 onClick={() => setDock(null)}
               >
                 <X size={15} />
@@ -1742,8 +1751,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 className="field-input"
                 inputMode="url"
                 autoFocus
-                aria-label="Web address"
-                placeholder="Paste a page or picture link"
+                aria-label={tr('aria.webAddress')}
+                placeholder={tr('aria.addLinkPlaceholder')}
                 value={linkUrlInput}
                 onChange={(e) => setLinkUrlInput(e.target.value)}
               />
@@ -1755,13 +1764,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         )}
 
         {dock === 'note' && (
-          <div id="canvas-options" className="dock-popover" role="dialog" aria-label="Show a thought here">
+          <div id="canvas-options" className="dock-popover" role="dialog" aria-label={tr('aria.showThoughtHere')}>
             <div className="dock-popover__head">
-              <h4>Show a thought here</h4>
+              <h4>{tr('aria.showThoughtHere')}</h4>
               <button
                 type="button"
                 className="icon-btn"
-                aria-label="Close"
+                aria-label={tr('common.close')}
                 onClick={() => setDock(null)}
               >
                 <X size={15} />
@@ -1795,7 +1804,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           id="canvas-add"
           className={`canvas-dock ${dock === 'menu' ? 'is-open' : ''}`}
           role="toolbar"
-          aria-label="Add to canvas"
+          aria-label={tr('aria.addToCanvas')}
         >
           <button type="button" className="dock-btn" onClick={() => handleAddSticky()}>
             <StickyNote size={16} />

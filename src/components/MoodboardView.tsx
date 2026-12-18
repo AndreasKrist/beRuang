@@ -27,6 +27,7 @@ import type { CanvasItem, ShowToast } from '../types/workspace';
 import {
   buildLinearGradientCss,
   parseBoardMeta,
+  resolvePreviewFontFamily,
   type BeforeAfterMeta,
   type FontPairMeta,
   type GradientMeta,
@@ -38,7 +39,7 @@ import { useAddThings, usePaste } from '../utils/useAddThings';
 import type { Place } from '../utils/useAddThings';
 import { captionOf, cardLabel } from '../utils/workspaceText';
 import { extractPaletteFromUrl } from '../utils/colorPalette';
-import { useT } from '../i18n/translations';
+import { useLanguage, useT } from '../i18n/translations';
 import { BearPrompt } from './BearMascot';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
@@ -68,6 +69,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   onJumpToCanvas,
   onToast,
 }) => {
+  const [lang] = useLanguage();
   const tr = useT();
   const { state, addCanvasItem, updateCanvasItem, deleteCanvasItem, uploadMoodboardImage } = useWorkspace();
 
@@ -106,9 +108,24 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   }, [lightboxId]);
 
   const visualItems = useMemo(() => {
+    const extractCreatedOrder = (id: string): number => {
+      // Client IDs have the form `ci-<base36_ms>-<rand>`; parse timestamp for stable creation order.
+      const part = id.split('-')[1];
+      if (!part) return 0;
+      const parsed = parseInt(part, 36);
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
     return state.canvasItems
       .filter((c) => c.spaceId === spaceId && BOARD_KINDS.has(c.kind))
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+      .sort((a, b) => {
+        // Stable deterministic order: created time (newest first), then canvas position, then ID.
+        const ca = extractCreatedOrder(a.id);
+        const cb = extractCreatedOrder(b.id);
+        if (cb !== ca) return cb - ca;
+        if (a.y !== b.y) return a.y - b.y;
+        if (a.x !== b.x) return a.x - b.x;
+        return a.id.localeCompare(b.id);
+      });
   }, [state.canvasItems, spaceId]);
 
   const allCollections = useMemo(() => {
@@ -249,7 +266,12 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
 
   const remove = (item: CanvasItem) => {
     setLightboxId(null);
-    onToast(`Deleted “${cardLabel(item)}”`, deleteCanvasItem(item.id));
+    onToast(
+      lang === 'id'
+        ? `“${cardLabel(item, tr('board.photoTitle'), tr('board.untitledCard'))}” dihapus`
+        : `Deleted “${cardLabel(item, tr('board.photoTitle'), tr('board.untitledCard'))}”`,
+      deleteCanvasItem(item.id)
+    );
   };
 
   const renderPinCard = (item: CanvasItem) => {
@@ -262,7 +284,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           type="button"
           className="masonry-pin__media"
           onClick={() => setLightboxId(item.id)}
-          aria-label={`Open ${cardLabel(item)}`}
+          aria-label={`${tr('aria.openCard')} ${cardLabel(item, tr('board.photoTitle'), tr('board.untitledCard'))}`}
         >
           <img src={imgSrc} alt={item.title} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
         </button>
@@ -345,10 +367,16 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             <span className="board-kind-pill">
               <Type size={12} /> {meta?.headingFont || 'Heading'} + {meta?.bodyFont || 'Body'}
             </span>
-            <p className="board-font-card__heading" style={{ fontFamily: meta?.headingFont }}>
+            <p
+              className="board-font-card__heading"
+              style={{ fontFamily: resolvePreviewFontFamily(meta?.headingFont, 'heading') }}
+            >
               {meta?.sampleHeading || 'Good design is quiet'}
             </p>
-            <p className="board-font-card__body" style={{ fontFamily: meta?.bodyFont }}>
+            <p
+              className="board-font-card__body"
+              style={{ fontFamily: resolvePreviewFontFamily(meta?.bodyFont, 'body') }}
+            >
               {meta?.sampleBody || 'Clear hierarchy lets ideas breathe.'}
             </p>
           </div>
@@ -440,7 +468,9 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
       <div className="masonry-pin__body">
         <div className="masonry-pin__head">
           <h3>
-            <button type="button" onClick={() => setLightboxId(item.id)}>{cardLabel(item)}</button>
+            <button type="button" onClick={() => setLightboxId(item.id)}>
+              {cardLabel(item, tr('board.photoTitle'), tr('board.untitledCard'))}
+            </button>
           </h3>
           <div className="masonry-pin__actions">
             {linkHref && (
@@ -449,8 +479,8 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 className="icon-btn"
-                title="Open link"
-                aria-label="Open link"
+                title={tr('common.open')}
+                aria-label={tr('common.open')}
               >
                 <ExternalLink size={14} />
               </a>
@@ -458,8 +488,8 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             <button
               type="button"
               className="icon-btn"
-              title="Edit"
-              aria-label={`Edit ${cardLabel(item)}`}
+              title={tr('aria.editSpace', { name: cardLabel(item, tr('board.photoTitle'), tr('board.untitledCard')) })}
+              aria-label={tr('aria.editSpace', { name: cardLabel(item, tr('board.photoTitle'), tr('board.untitledCard')) })}
               onClick={() => setLightboxId(item.id)}
             >
               <Pencil size={14} />
@@ -467,8 +497,8 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             <button
               type="button"
               className="icon-btn icon-btn--danger"
-              title="Delete"
-              aria-label={`Delete ${cardLabel(item)}`}
+              title={tr('aria.deleteCard')}
+              aria-label={tr('aria.deleteCard')}
               onClick={() => remove(item)}
             >
               <Trash2 size={14} />
@@ -631,7 +661,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             />
           </div>
 
-          <div className="filter-tabs" role="group" aria-label="Show only">
+          <div className="filter-tabs" role="group" aria-label={tr('aria.showOnly')}>
             {(['all', 'image', 'swatch', 'design', 'link'] as MoodFilter[]).map((tab) => (
               <button
                 key={tab}
@@ -727,7 +757,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
         <StudioDialog
           className="lightbox-backdrop"
           onCancel={() => setLightboxId(null)}
-          aria-label={cardLabel(lightboxItem)}
+          aria-label={cardLabel(lightboxItem, tr('board.photoTitle'), tr('board.untitledCard'))}
           onClick={() => setLightboxId(null)}
         >
           <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
@@ -822,10 +852,16 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 return (
                   <div className="board-meta-editor">
                     <div className="board-font-card">
-                      <p className="board-font-card__heading" style={{ fontFamily: meta.headingFont }}>
+                      <p
+                        className="board-font-card__heading"
+                        style={{ fontFamily: resolvePreviewFontFamily(meta.headingFont, 'heading') }}
+                      >
                         {meta.sampleHeading || 'Sample heading'}
                       </p>
-                      <p className="board-font-card__body" style={{ fontFamily: meta.bodyFont }}>
+                      <p
+                        className="board-font-card__body"
+                        style={{ fontFamily: resolvePreviewFontFamily(meta.bodyFont, 'body') }}
+                      >
                         {meta.sampleBody || 'Sample body text'}
                       </p>
                     </div>
@@ -951,13 +987,13 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               <div className="lightbox-card__top">
                 <h3>{tr('board.detailsTitle')}</h3>
               </div>
-              <label className="field-label">
-                {tr('board.collectionLabel')}
+              <label className="vault-field">
+                <span>{tr('board.collectionLabel')}</span>
                 <input
                   type="text"
                   autoComplete="off"
                   className="field-input"
-                  placeholder="e.g. Portfolio, Interior"
+                  placeholder={tr('board.collectionPlaceholder')}
                   maxLength={60}
                   value={lightboxItem.collection ?? ''}
                   onChange={(e) =>
@@ -971,6 +1007,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                   type="text"
                   autoComplete="off"
                   className="field-input"
+                  placeholder={lightboxItem.kind === 'image' ? tr('board.photoTitle') : tr('canvas.titlePlaceholder')}
                   value={lightboxItem.title}
                   onChange={(e) => updateCanvasItem({ ...lightboxItem, title: e.target.value })}
                 />

@@ -9,8 +9,6 @@ import {
   HardDrive,
   Home as HomeIcon,
   LogOut,
-  PanelLeftClose,
-  PanelLeftOpen,
   Pencil,
   Plus,
   Search,
@@ -105,6 +103,9 @@ export const App: React.FC = () => {
     isLoading,
     syncMode,
     connectionHealth,
+    showReconnectBanner,
+    isReconnecting,
+    reconnectFailed,
     savingCount,
     refreshWorkspace,
     lastError,
@@ -224,12 +225,18 @@ export const App: React.FC = () => {
 
   const menuRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const foldRef = useRef<HTMLButtonElement>(null);
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 960px)').matches);
   const drawerOpen = compact && sidebarOpen;
   // On wide screens the sidebar can shrink to a strip of icons.
   const [collapsed, setCollapsed] = useStoredFlag('beruang:sidebar-collapsed');
   const rail = collapsed && !compact;
+  const foldLabel = rail ? tr('aria.showSidebar') : tr('aria.hideSidebar');
+  const macShortcuts = /Mac|iP/.test(navigator.platform);
   const toggleSidebar = () => {
+    if (document.activeElement?.closest('.space-edit-btn, .new-space-card')) {
+      foldRef.current?.focus({ preventScroll: true });
+    }
     setCreatingSpace(false);
     setEditingSpaceId(null);
     setCollapsed(!collapsed);
@@ -474,7 +481,7 @@ export const App: React.FC = () => {
         if (!document.querySelector('dialog[open]')) setFindOpen(true);
       } else if ((e.ctrlKey || e.metaKey) && e.key === '\\' && window.matchMedia('(min-width: 961px)').matches) {
         e.preventDefault();
-        toggleSidebarRef.current();
+        if (!e.repeat && !document.querySelector('dialog[open]')) toggleSidebarRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -747,6 +754,7 @@ export const App: React.FC = () => {
       }}
     >
       <CircleHelp size={20} />
+      <span>{tr('guide.title')}</span>
     </button>
   );
 
@@ -776,6 +784,7 @@ export const App: React.FC = () => {
     !isLoading &&
     activeSpace &&
     !isShareRoute &&
+    !pendingInviteToken &&
     !captureOpen &&
     !localOnboardingDone &&
     !auth.user?.onboardingDone &&
@@ -870,12 +879,13 @@ export const App: React.FC = () => {
           onClose={() => setGuideOpen(false)}
         />
       )}
-      {drawerOpen && (
+      {compact && (
         <button
           type="button"
-          className="sidebar-backdrop"
+          className={drawerOpen ? 'sidebar-backdrop is-open' : 'sidebar-backdrop'}
+          inert={!drawerOpen}
           tabIndex={-1}
-          aria-label="Close navigation menu"
+          aria-label={tr('aria.closeMenu')}
           onClick={() => setSidebarOpen(false)}
         />
       )}
@@ -884,30 +894,44 @@ export const App: React.FC = () => {
       <aside
         id="spaces"
         className={`studio-sidebar ${drawerOpen ? 'is-open' : ''}`}
-        aria-label="Spaces"
+        aria-label={tr('aria.spaces')}
         role={drawerOpen ? 'dialog' : undefined}
         aria-modal={drawerOpen || undefined}
         inert={compact && !drawerOpen}
       >
         <div className="sidebar-brand">
-          <BrandMark compact={rail} />
+          <BrandMark />
           {!compact && (
             <button
+              ref={foldRef}
               type="button"
               className="icon-btn sidebar-fold"
-              title={rail ? 'Show sidebar (Ctrl+\\)' : 'Hide sidebar (Ctrl+\\)'}
-              aria-label={rail ? 'Show sidebar' : 'Hide sidebar'}
+              title={`${foldLabel} (${macShortcuts ? '⌘' : 'Ctrl+'}\\)`}
+              aria-label={foldLabel}
+              aria-controls="spaces"
               aria-expanded={!rail}
               onClick={toggleSidebar}
             >
-              {rail ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+              <svg
+                width="26" height="24" viewBox="0 0 26 24" fill="none"
+                stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"
+                strokeLinejoin="round" aria-hidden="true"
+              >
+                {/* The arch and folded corner echo the bear mark. */}
+                <path d="M2 21V7a4 4 0 0 1 8 0v10l-4 4Z" fill="var(--color-marigold)" />
+                <path d="M6 21v-3a1 1 0 0 1 1-1h3" />
+                <path
+                  className="sidebar-fold__arrow"
+                  d={rail ? 'M14 12h9m-4-4 4 4-4 4' : 'M23 12h-9m4-4-4 4 4 4'}
+                />
+              </svg>
             </button>
           )}
           <button
             type="button"
             ref={closeRef}
             className="icon-btn sidebar-close-btn"
-            aria-label="Close menu"
+            aria-label={tr('aria.closeMenu')}
             onClick={() => setSidebarOpen(false)}
           >
             <X size={18} />
@@ -920,7 +944,7 @@ export const App: React.FC = () => {
         }}>
           <Search size={17} />
           <span>{tr('nav.findOrAdd')}</span>
-          <kbd>{/Mac|iP/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
+          <kbd>{macShortcuts ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
 
         <button
@@ -928,6 +952,7 @@ export const App: React.FC = () => {
           className={`home-nav-btn ${homeOpen && !adminOpen && !settingsOpen ? 'is-current' : ''}`}
           aria-current={homeOpen && !adminOpen && !settingsOpen ? 'page' : undefined}
           title={tr('nav.home')}
+          aria-label={tr('nav.home')}
           onClick={openHome}
         >
           <HomeIcon size={18} />
@@ -940,9 +965,9 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="icon-btn"
-              aria-label="Create new space"
+              aria-label={tr('aria.createNewSpace')}
               aria-expanded={creatingSpace}
-              title="New space"
+              title={tr('nav.newSpace')}
               onClick={() => {
                 if (atSpaceLimit && spaceLimit !== null) {
                   const planName = auth.user?.plan?.name ?? 'current';
@@ -964,9 +989,9 @@ export const App: React.FC = () => {
             <SpaceForm onSave={handleCreateSpace} onCancel={() => setCreatingSpace(false)} />
           )}
 
-          <nav className="space-list">
+          <nav className="space-list" aria-label={tr('nav.spaces')}>
             {state.spaces.map((space) => {
-              const isCurrent = !homeOpen && !adminOpen && activeSpace?.id === space.id;
+              const isCurrent = !homeOpen && !adminOpen && !settingsOpen && activeSpace?.id === space.id;
               const spaceThoughtIds = new Set(
                 (state.thoughts ?? []).filter((t) => t.spaceId === space.id).map((t) => t.id)
               );
@@ -1023,14 +1048,21 @@ export const App: React.FC = () => {
                       {space.name}
                       {space.isShared && <span className="shared-space-badge">Shared</span>}
                     </span>
-                    <span className="space-nav-btn__count">{itemCount}</span>
+                    <span
+                      className="space-nav-btn__count"
+                      title={tr('sidebar.spaceCountTooltip', { count: itemCount })}
+                      aria-label={tr('sidebar.spaceCountTooltip', { count: itemCount })}
+                    >
+                      {itemCount}
+                    </span>
                   </button>
                   {syncMode === 'convex' && !space.isShared && (
                     <button
                       type="button"
                       className="space-edit-btn"
-                      title="Share space"
-                      aria-label={`Share ${space.name}`}
+                      inert={rail}
+                      title={tr('aria.shareSpace', { name: space.name })}
+                      aria-label={tr('aria.shareSpace', { name: space.name })}
                       onClick={() => setSharingSpace(space)}
                     >
                       <Users size={16} />
@@ -1040,8 +1072,9 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       className="space-edit-btn"
-                      title="Edit space"
-                      aria-label={`Edit ${space.name}`}
+                      inert={rail}
+                      title={tr('aria.editSpace', { name: space.name })}
+                      aria-label={tr('aria.editSpace', { name: space.name })}
                       onClick={() => {
                         setCreatingSpace(false);
                         setEditingSpaceId(space.id);
@@ -1057,49 +1090,52 @@ export const App: React.FC = () => {
         </div>
 
         <footer className="sidebar-footer">
+          {syncMode === 'convex' && auth.user?.plan && (
+            <div className="sidebar-plan" inert={rail}>
+              <div className="plan-usage-card">
+                <div className="plan-usage-card__head">
+                  <span className={`plan-usage-pill plan-usage-pill--${auth.user.plan.accent}`}>
+                    {auth.user.plan.slug === 'free' ? tr('sidebar.planFree') : auth.user.plan.name}
+                  </span>
+                  {auth.user.role === 'admin' && <span className="admin-chip">Admin</span>}
+                  {auth.user.isTestAccount && <span className="admin-chip admin-chip--test">Test cap</span>}
+                </div>
+                <div className="plan-usage-card__rows">
+                  <div className="plan-usage-row">
+                    <span>{tr('nav.spaces')}</span>
+                    <strong>
+                      {(isLoading && state.spaces.length === 0
+                        ? auth.user.usage?.spacesCount ?? 0
+                        : Math.max(state.spaces.length, isLoading ? auth.user.usage?.spacesCount ?? 0 : 0))}{' '}
+                      / {formatCountCap(auth.user.plan.limits.maxSpaces)}
+                    </strong>
+                  </div>
+                  <div className="plan-usage-row">
+                    <span>{tr('sidebar.storage')}</span>
+                    <strong>
+                      {formatBytes(auth.user.usage?.storageBytes ?? 0)} /{' '}
+                      {formatStorageCap(auth.user.plan.limits.maxStorageMb)}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
           {isAdmin && (
             <button
               type="button"
               className={`admin-nav-btn ${adminOpen ? 'is-active' : ''}`}
               title="Admin Console"
+              aria-label="Admin Console"
               aria-current={adminOpen ? 'page' : undefined}
               onClick={() => {
                 setAdminOpen((v) => !v);
                 setSidebarOpen(false);
               }}
             >
-              <Shield size={15} />
+              <Shield size={17} />
               <span>Admin Console</span>
             </button>
-          )}
-          {syncMode === 'convex' && auth.user?.plan && (
-            <div className="plan-usage-card">
-              <div className="plan-usage-card__head">
-                <span className={`plan-usage-pill plan-usage-pill--${auth.user.plan.accent}`}>
-                  {auth.user.plan.slug === 'free' ? tr('sidebar.planFree') : auth.user.plan.name}
-                </span>
-                {auth.user.role === 'admin' && <span className="admin-chip">Admin</span>}
-                {auth.user.isTestAccount && <span className="admin-chip admin-chip--test">Test cap</span>}
-              </div>
-              <div className="plan-usage-card__rows">
-                <div className="plan-usage-row">
-                  <span>{tr('nav.spaces')}</span>
-                  <strong>
-                    {(isLoading && state.spaces.length === 0
-                      ? auth.user.usage?.spacesCount ?? 0
-                      : Math.max(state.spaces.length, isLoading ? auth.user.usage?.spacesCount ?? 0 : 0))}{' '}
-                    / {formatCountCap(auth.user.plan.limits.maxSpaces)}
-                  </strong>
-                </div>
-                <div className="plan-usage-row">
-                  <span>{tr('sidebar.storage')}</span>
-                  <strong>
-                    {formatBytes(auth.user.usage?.storageBytes ?? 0)} /{' '}
-                    {formatStorageCap(auth.user.plan.limits.maxStorageMb)}
-                  </strong>
-                </div>
-              </div>
-            </div>
           )}
           {auth.user && (
             <div className="user-badge" title={rail ? auth.user.name : undefined}>
@@ -1163,13 +1199,14 @@ export const App: React.FC = () => {
             className={`btn btn--secondary btn--sm btn--full settings-nav-btn ${settingsOpen ? 'is-active' : ''}`}
             aria-current={settingsOpen ? 'page' : undefined}
             title={tr('nav.settings')}
+            aria-label={tr('nav.settings')}
             onClick={() => {
               setAdminOpen(false);
               setSettingsOpen((v) => !v);
               setSidebarOpen(false);
             }}
           >
-            <SettingsIcon size={15} />
+            <SettingsIcon size={17} />
             <span>{tr('nav.settings')}</span>
           </button>
         </footer>
@@ -1239,7 +1276,7 @@ export const App: React.FC = () => {
             </button>
           )}
           {compact && (
-            <button type="button" className="icon-btn guide-trigger" aria-label="Find or add"
+            <button type="button" className="icon-btn guide-trigger" aria-label={tr('nav.findOrAdd')}
               onClick={() => setFindOpen(true)}>
               <Search size={20} />
             </button>
@@ -1271,7 +1308,7 @@ export const App: React.FC = () => {
 
         <nav
           className="view-switcher" data-home={homeOpen || undefined}
-          aria-label="Workspace view"
+          aria-label={tr('aria.workspaceView')}
           style={{
             '--index': homeOpen ? 0 : (compact ? VALID_VIEWS.indexOf(viewMode) + 1 : VALID_VIEWS.indexOf(viewMode)),
             '--count': compact ? views.length + 1 : views.length,
@@ -1310,7 +1347,7 @@ export const App: React.FC = () => {
           })}
         </nav>
 
-        {(isOffline || unsavedCount > 0 || (syncMode === 'convex' && connectionHealth !== 'live')) && (
+        {(isOffline || unsavedCount > 0 || (syncMode === 'convex' && showReconnectBanner)) && (
           <div className="offline-banner" role="status">
             <WifiOff size={14} />
             <span className="offline-banner__text">
@@ -1318,18 +1355,25 @@ export const App: React.FC = () => {
                 ? tr('load.offlineBanner')
                 : unsavedCount > 0
                   ? tr('load.unsavedBanner', { count: unsavedCount })
-                  : connectionHealth === 'cached'
-                    ? tr('load.cachedBanner')
-                    : tr('load.httpBanner')}
+                  : reconnectFailed
+                    ? tr('load.reconnectFailedBanner')
+                    : connectionHealth === 'cached'
+                      ? tr('load.cachedBanner')
+                      : tr('load.httpBanner')}
             </span>
             {!isOffline && unsavedCount > 0 && (
               <button type="button" className="btn btn--secondary btn--sm offline-banner__btn" onClick={retryUnsaved}>
                 {tr('load.retrySave')}
               </button>
             )}
-            {!isOffline && unsavedCount === 0 && connectionHealth !== 'live' && (
-              <button type="button" className="btn btn--secondary btn--sm offline-banner__btn" onClick={refreshWorkspace}>
-                {tr('load.retryNow')}
+            {!isOffline && unsavedCount === 0 && showReconnectBanner && (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm offline-banner__btn"
+                disabled={isReconnecting}
+                onClick={refreshWorkspace}
+              >
+                {isReconnecting ? tr('load.reconnectingBtn') : tr('load.retryNow')}
               </button>
             )}
           </div>

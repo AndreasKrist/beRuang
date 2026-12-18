@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { ConvexProvider, ConvexReactClient } from 'convex/react';
 import { App } from './App';
@@ -41,6 +41,27 @@ const ConvexRoot: React.FC<{ url: string }> = ({ url }) => {
       void old.close().catch(() => {});
     }, 100);
   }, [url]);
+
+  // Cleanly close the WebSocket on page unload (avoids zombie sockets across reloads)
+  // and reconnect cleanly when restored from bfcache or when network returns online.
+  useEffect(() => {
+    const handlePageHide = (e: PageTransitionEvent) => {
+      if (!e.persisted) {
+        void clientRef.current.close().catch(() => {});
+      }
+    };
+    const handlePageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) {
+        reconnectClient();
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [reconnectClient]);
 
   return (
     <ConvexProvider client={client}>

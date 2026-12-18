@@ -2,10 +2,11 @@ import React, { useState } from 'react';
 import { ArrowUpRight, Link2, RefreshCw, Sparkles, X } from 'lucide-react';
 import { makeFunctionReference } from 'convex/server';
 import type { EntityKind, ShowToast, Thought } from '../types/workspace';
-import { useLanguage } from '../i18n/translations';
+import { useLanguage, useT } from '../i18n/translations';
 import { friendlyError } from '../utils/friendlyError';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
 import { useResilientAction, useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
+import { formatIsoWeekBadge, stripInternalIdsFromText } from '../../convex/aiRecapHelpers';
 
 const qGetAiRecapState = makeFunctionReference<'query'>('aiRecap:getAiRecapState');
 const aGenerateWeeklyRecap = makeFunctionReference<'action'>('aiRecap:generateWeeklyRecap');
@@ -45,10 +46,11 @@ export const AiRecapCard: React.FC<AiRecapCardProps> = ({
   onToast,
 }) => {
   const [lang] = useLanguage();
+  const tr = useT();
   const { data, refetch } = useResilientQuery<AiRecapStateData>(
     qGetAiRecapState,
     'aiRecap:getAiRecapState',
-    sessionToken ? { sessionToken } : 'skip'
+    sessionToken ? { sessionToken, language: lang } : 'skip'
   );
   const generateAct = useResilientAction<{ ok: boolean; message?: string }>(
     aGenerateWeeklyRecap,
@@ -68,7 +70,7 @@ export const AiRecapCard: React.FC<AiRecapCardProps> = ({
   const handleGenerate = async () => {
     setBusy(true);
     try {
-      const res = await generateAct({ sessionToken });
+      const res = await generateAct({ sessionToken, language: lang });
       if (!res.ok && res.message) {
         onToast(res.message);
       } else {
@@ -96,13 +98,13 @@ export const AiRecapCard: React.FC<AiRecapCardProps> = ({
   };
 
   return (
-    <section className="home-section" aria-label="Weekly AI recap">
+    <section className="home-section" aria-label={tr('aria.weeklyRecap')}>
       <div className="ai-recap-card">
         <header className="ai-recap-card__head">
           <div className="ai-recap-card__title">
             <Sparkles size={16} />
             <strong>{lang === 'id' ? 'Ringkasan minggu ini' : 'This week’s recap'}</strong>
-            {recap && <span className="ai-recap-week">{recap.weekKey}</span>}
+            {recap && <span className="ai-recap-week">{formatIsoWeekBadge(recap.weekKey, lang)}</span>}
           </div>
           <button
             type="button"
@@ -129,7 +131,7 @@ export const AiRecapCard: React.FC<AiRecapCardProps> = ({
           </p>
         ) : (
           <>
-            <p className="ai-recap-summary">{recap.summary}</p>
+            <p className="ai-recap-summary">{stripInternalIdsFromText(recap.summary)}</p>
 
             {recap.bullets.length > 0 && (
               <ul className="ai-recap-bullets">
@@ -143,7 +145,7 @@ export const AiRecapCard: React.FC<AiRecapCardProps> = ({
                         className="ai-recap-bullet-btn"
                         onClick={() => onOpenItem('thought', real.id, real.spaceId)}
                       >
-                        <span>{b.text}</span>
+                        <span>{stripInternalIdsFromText(b.text)}</span>
                         <ArrowUpRight size={13} />
                       </button>
                     </li>
@@ -180,7 +182,7 @@ export const AiRecapCard: React.FC<AiRecapCardProps> = ({
                           {thoughtHeadline(b)}
                         </button>
                       </div>
-                      <p className="ai-suggestion-reason">{s.reason}</p>
+                      <p className="ai-suggestion-reason">{stripInternalIdsFromText(s.reason)}</p>
                       <div className="ai-suggestion-actions">
                         <button
                           type="button"

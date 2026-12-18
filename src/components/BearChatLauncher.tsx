@@ -191,7 +191,7 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
               <button
                 type="button"
                 className="icon-btn"
-                aria-label="Close"
+                aria-label={lang === 'id' ? 'Tutup' : 'Close'}
                 onClick={() => setOpen(false)}
               >
                 <X size={18} />

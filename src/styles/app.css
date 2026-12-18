@@ -1,5 +1,6 @@
 /* Brand & Shell */
 .app-shell {
+  --sidebar-motion: var(--dur-short) cubic-bezier(0.2, 0, 0.38, 0.9);
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   height: 100vh;
@@ -1281,7 +1282,8 @@
   width: max-content;
   max-width: calc(100% - 24px);
   position: absolute;
-  top: 66px;
+  top: auto;
+  bottom: 72px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -2389,7 +2391,7 @@
 }
 
 .graph-diagram.is-columnar .graph-node {
-  width: 40%;
+  width: 36%;
 }
 
 .graph-node:hover, .graph-node:focus-visible {
@@ -3268,7 +3270,7 @@
 .masonry-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  align-items: stretch;
+  align-items: start;
   gap: 14px;
 }
 
@@ -3423,7 +3425,6 @@
 }
 
 .masonry-pin__footer {
-  margin-top: auto;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -3820,122 +3821,167 @@
   }
 }
 
-/* Folded sidebar: a strip of icons, so spaces stay one click away */
+/* Keep the bear and navigation icons on the same axis at either width. */
 @media (min-width: 961px) {
   .app-shell {
-    transition: grid-template-columns 300ms var(--ease-spring);
-  }
-
-  .studio-sidebar {
-    overflow-x: hidden;
-    transition: padding 280ms var(--ease-spring), gap 280ms var(--ease-spring);
-  }
-
-  .sidebar-brand,
-  .find-trigger,
-  .space-nav-btn,
-  .sidebar-footer,
-  .admin-nav-btn {
-    transition: padding 260ms var(--ease-spring),
-      gap 260ms var(--ease-spring),
-      background-color var(--dur-micro) var(--ease-out),
-      border-color var(--dur-micro) var(--ease-out),
-      transform var(--dur-micro) var(--ease-out);
-  }
-
-  .studio-sidebar :is(
-    .find-trigger > span,
-    .find-trigger kbd,
-    .sidebar-heading,
-    .space-nav-btn__name,
-    .space-nav-btn__count,
-    .user-badge__info,
-    .sync-pill span,
-    .plan-usage-card,
-    .backup-actions,
-    .sidebar-footer > .btn,
-    .admin-nav-btn span
-  ) {
-    opacity: 1;
-    transform: translateX(0);
-    transition: opacity 200ms var(--ease-out) 70ms, transform 260ms var(--ease-spring) 50ms;
-  }
-
-  @starting-style {
-    .studio-sidebar :is(
-      .find-trigger > span,
-      .find-trigger kbd,
-      .sidebar-heading,
-      .space-nav-btn__name,
-      .space-nav-btn__count,
-      .user-badge__info,
-      .sync-pill span,
-      .plan-usage-card,
-      .backup-actions,
-      .sidebar-footer > .btn,
-      .admin-nav-btn span
-    ) {
-      opacity: 0;
-      transform: translateX(-8px);
-    }
+    --rail-icon: 44px;
+    --rail-inset: 10px;
+    transition: grid-template-columns var(--sidebar-motion);
   }
 
   .app-shell.is-rail {
-    grid-template-columns: 61px minmax(0, 1fr);
+    grid-template-columns: calc(var(--rail-icon) + 2 * var(--rail-inset) + 1px) minmax(0, 1fr);
+  }
+
+  .studio-sidebar {
+    padding: 0 var(--rail-inset) 10px;
+    gap: 8px;
+    overflow-x: hidden;
+  }
+
+  .sidebar-brand {
+    --bear-size: 30px;
+    position: relative;
+    justify-content: flex-start;
+    padding: 0;
+    overflow: clip;
+  }
+
+  .sidebar-brand .brand-mark {
+    height: var(--bear-size);
+    margin-left: calc((var(--rail-icon) - var(--bear-size)) / 2);
+  }
+
+  /* The right edge meets the bear when folded. The same button then
+     covers the logo, keeping its hit area and keyboard focus intact. */
+  .sidebar-fold {
+    position: absolute;
+    right: 0;
+    width: var(--rail-icon);
+    height: 40px;
+    color: var(--color-ink);
+    outline-offset: -2px;
+  }
+
+  .sidebar-fold__arrow {
+    transition: transform var(--dur-micro) var(--ease-out);
+  }
+
+  .sidebar-fold:is(:hover, :focus-visible) .sidebar-fold__arrow {
+    transform: translateX(-1px);
+  }
+
+  .is-rail .sidebar-fold {
+    opacity: 0;
+    background: color-mix(in srgb, var(--color-panel) 80%, transparent);
+  }
+
+  .is-rail .sidebar-fold:is(:hover, :focus-visible) .sidebar-fold__arrow {
+    transform: translateX(1px);
+  }
+
+  .is-rail .sidebar-fold:is(:hover, :focus-visible, :active) {
+    opacity: 1;
+  }
+
+  .studio-sidebar :is(.find-trigger, .home-nav-btn, .space-nav-btn, .admin-nav-btn, .settings-nav-btn,
+    .guide-trigger, .sync-pill, .user-badge) {
+    display: grid;
+    grid-template-columns: calc(var(--rail-icon) - 2px) minmax(0, 1fr) auto;
+    gap: 0;
+    align-items: center;
+    padding: 0;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .studio-sidebar :is(button, .sync-pill, .user-badge) > :first-child {
+    justify-self: center;
+  }
+
+  .studio-sidebar :is(.find-trigger, .home-nav-btn) {
+    flex: none;
+    min-height: 40px;
+    margin: 0;
+    font-size: var(--text-sm);
+  }
+
+  .find-trigger kbd { margin-right: 12px; }
+  .sidebar-section { min-height: 100px; overflow-x: hidden; }
+  .sidebar-section__head { padding: 0 6px; }
+  .sidebar-heading { min-width: 0; text-indent: 6px; overflow: hidden; white-space: nowrap; }
+  .sidebar-section__head .icon-btn { flex: none; }
+  .space-nav-row { overflow: clip; padding: 0; gap: 0; }
+  .space-nav-row :focus-visible { outline-offset: -3px; border-radius: var(--radius-sm); }
+  .space-nav-btn { min-width: calc(var(--rail-icon) - 2px); }
+  .space-nav-btn__name { overflow: hidden; text-overflow: ellipsis; }
+  .space-nav-btn__count { margin-inline: 4px 10px; }
+
+  .sidebar-footer { gap: 4px; padding-top: 8px; }
+  .sidebar-status { flex-direction: column; align-items: stretch; }
+  .studio-sidebar :is(.guide-trigger, .settings-nav-btn, .admin-nav-btn) {
+    height: 36px;
+    width: 100%;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    border-radius: var(--radius-sm);
+  }
+
+  .studio-sidebar :is(.user-badge, .sync-pill, .guide-trigger) {
+    padding-inline: 1px;
+  }
+
+  .user-badge { min-height: 42px; }
+  .sync-pill { min-height: 28px; }
+  .sync-pill span { overflow: hidden; text-overflow: ellipsis; }
+
+  /* Keep the plan at reading width throughout the transition. Collapse its
+     height above the footer controls so those buttons stay anchored. */
+  .sidebar-plan {
+    display: grid;
+    grid-template-rows: 1fr;
+    width: calc(var(--sidebar-width) - 2 * var(--rail-inset) - 1px);
+    transition: grid-template-rows var(--sidebar-motion), opacity var(--dur-micro);
+  }
+
+  .is-rail .sidebar-plan { grid-template-rows: 0fr; opacity: 0; }
+  .new-space-card { min-width: calc(var(--sidebar-width) - 2 * var(--rail-inset) - 10px); }
+
+  /* Fade details without unmounting them or changing the height of rows. */
+  .studio-sidebar :is(.brand-mark__name, .find-trigger span, kbd, .home-nav-btn span, .sidebar-heading,
+    .space-nav-btn__name, .space-nav-btn__count, .user-badge__info, .sync-pill span,
+    .guide-trigger span, .admin-nav-btn span, .settings-nav-btn span) {
+    opacity: var(--sidebar-detail, 1);
+    transition: opacity var(--dur-micro) var(--ease-out) var(--sidebar-delay, 80ms);
   }
 
   .is-rail .studio-sidebar {
-    padding-inline: 8px;
-    gap: 8px;
+    --sidebar-detail: 0;
+    --sidebar-delay: 0ms;
   }
 
-  .is-rail .sidebar-brand {
-    height: auto;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 0 8px;
+  .is-rail .space-edit-btn { visibility: hidden; }
+}
+
+@media (min-width: 961px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .space-edit-btn {
+    transition: width var(--dur-micro), opacity var(--dur-micro),
+      color var(--dur-micro), background-color var(--dur-micro);
   }
 
-  .is-rail :is(.find-trigger > span, .find-trigger kbd, .sidebar-heading, .space-nav-btn__name,
-    .space-nav-btn__count, .space-edit-btn, .user-badge__info, .sync-pill span, .backup-actions,
-    .sidebar-footer > .btn) {
-    display: none;
-  }
-
-  .is-rail .find-trigger {
-    margin: 0;
-    padding: 0;
-  }
-
-  .is-rail :is(.find-trigger, .space-nav-btn, .sidebar-section__head, .sidebar-footer, .sync-pill, .user-badge) {
-    justify-content: center;
-    align-items: center;
-  }
-
-  .is-rail .space-nav-btn {
-    padding-inline: 0;
-  }
-
-  .is-rail .sidebar-footer > .btn.settings-nav-btn { display: inline-flex; padding-inline: 0; }
-  .is-rail .settings-nav-btn span { display: none; }
-
-  .is-rail .sidebar-status {
-    flex-direction: column-reverse;
-    gap: 4px;
-  }
-
-  .is-rail .sidebar-section__head {
-    order: 1;
-  }
-
-  .is-rail .sidebar-section {
-    justify-content: flex-start;
+  .space-nav-row:not(:hover, :focus-within) .space-edit-btn {
+    width: 0;
+    opacity: 0;
   }
 }
 
-.sidebar-fold, .list-fold {
+.list-fold {
   color: var(--color-ink-muted);
+}
+
+.sidebar-fold, .list-fold {
   transition: transform var(--dur-micro) var(--ease-spring),
+    opacity var(--dur-micro) var(--ease-out),
     color var(--dur-micro) var(--ease-out),
     background-color var(--dur-micro) var(--ease-out);
 }
@@ -3975,6 +4021,8 @@
   .app-shell {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .sidebar-status .guide-trigger span { display: none; }
 
   .studio-main {
     grid-template:
@@ -4065,7 +4113,7 @@
     z-index: 50;
     transform: translateX(-105%);
     box-shadow: 0 0 0 transparent;
-    transition: transform 300ms var(--ease-spring), box-shadow 300ms var(--ease-out);
+    transition: transform var(--sidebar-motion), box-shadow var(--sidebar-motion);
   }
 
   .studio-sidebar.is-open {
@@ -4080,12 +4128,14 @@
     background-color: var(--color-backdrop);
     backdrop-filter: blur(2px);
     z-index: 45;
-    animation: sidebarBackdropIn 220ms var(--ease-out) both;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--sidebar-motion);
   }
 
-  @keyframes sidebarBackdropIn {
-    from { opacity: 0; }
-    to { opacity: 1; }
+  .sidebar-backdrop.is-open {
+    opacity: 1;
+    pointer-events: auto;
   }
 
   .icon-btn.sidebar-close-btn, .sidebar-section__head .icon-btn, .space-edit-btn {
@@ -5259,15 +5309,6 @@
   color: var(--color-paper);
 }
 
-.app-shell.is-rail .home-nav-btn {
-  justify-content: center;
-  padding: 9px;
-}
-
-.app-shell.is-rail .home-nav-btn span {
-  display: none;
-}
-
 .home-layout {
   height: 100%;
   overflow-y: auto;
@@ -6044,6 +6085,13 @@
   height: 100%;
   padding-top: 52px;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.canvas-embedded-map .connections-layout {
+  width: 100%;
+  padding-inline: 22px;
 }
 
 .canvas-connect-select {

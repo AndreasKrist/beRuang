@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { StudioDialog } from './StudioDialog';
+import { useT } from '../i18n/translations';
 
 interface Props {
   value: string;
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export function ColorPicker({ value, 'aria-label': label, onChange }: Props) {
+  const tr = useT();
   const [draft, setDraft] = useState<string | null>(null);
   const close = () => setDraft(null);
   const hex = draft?.trim().replace(/^#/, '') ?? '';
@@ -28,7 +30,7 @@ export function ColorPicker({ value, 'aria-label': label, onChange }: Props) {
           <div className="note-sheet-content color-picker">
             <header>
               <h3>{label}</h3>
-              <button type="button" className="icon-btn" aria-label="Close" onClick={close}><X size={20} /></button>
+              <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={close}><X size={20} /></button>
             </header>
             <div className="color-preview" style={{ backgroundColor: color }} />
             {['Red', 'Green', 'Blue'].map((name, i) => {
@@ -45,13 +47,13 @@ export function ColorPicker({ value, 'aria-label': label, onChange }: Props) {
                 </label>
               );
             })}
-            <input type="text" className="field-input" aria-label="Hex color" value={draft}
+            <input type="text" className="field-input" aria-label={tr('aria.hexColor')} value={draft}
               autoComplete="off" spellCheck={false} aria-invalid={!valid} onChange={e => setDraft(e.target.value)} />
             {!valid && <p role="status">Enter six hex digits, like #2653F5.</p>}
             <div className="confirm-actions">
-              <button type="button" className="btn btn--secondary" onClick={close}>Cancel</button>
+              <button type="button" className="btn btn--secondary" onClick={close}>{tr('common.cancel')}</button>
               <button type="button" className="btn btn--primary" disabled={!valid}
-                onClick={() => { onChange(color.toLowerCase()); close(); }}>Apply color</button>
+                onClick={() => { onChange(color.toLowerCase()); close(); }}>{tr('aria.applyColor')}</button>
             </div>
           </div>
         </StudioDialog>

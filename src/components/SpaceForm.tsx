@@ -52,12 +52,12 @@ export function SpaceForm({ space, onSave, onCancel, onDelete }: SpaceFormProps)
         className="field-input"
         placeholder="Name, like Work or Holiday"
         maxLength={80}
-        aria-label="Space name"
+        aria-label={tr('aria.spaceName')}
         value={name}
         onChange={(e) => setName(e.target.value)}
         autoFocus
       />
-      <div className="picker-row" role="group" aria-label="Color">
+      <div className="picker-row" role="group" aria-label={tr('aria.color')}>
         {ACCENTS.map((c) => (
           <button
             key={c.id}
@@ -69,7 +69,7 @@ export function SpaceForm({ space, onSave, onCancel, onDelete }: SpaceFormProps)
           />
         ))}
       </div>
-      <div className="picker-row" role="group" aria-label="Icon">
+      <div className="picker-row" role="group" aria-label={tr('aria.icon')}>
         {MOTIFS.map((m) => (
           <button
             key={m.id}

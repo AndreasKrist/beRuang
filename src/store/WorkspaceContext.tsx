@@ -317,6 +317,10 @@ export interface WorkspaceActions {
   isLoading: boolean;
   syncMode: 'convex' | 'local';
   connectionHealth: 'live' | 'http' | 'cached';
+  /** True only after the initial startup grace window when live WS still hasn't connected. */
+  showReconnectBanner: boolean;
+  isReconnecting: boolean;
+  reconnectFailed: boolean;
   savingCount: number;
   refreshWorkspace: () => void;
   lastError: string | null;
@@ -940,6 +944,9 @@ export const LocalWorkspaceProvider: React.FC<{
       isLoading,
       syncMode: 'local',
       connectionHealth: 'live',
+      showReconnectBanner: false,
+      isReconnecting: false,
+      reconnectFailed: false,
       savingCount: 0,
       refreshWorkspace: () => {},
       lastError: null,
@@ -1042,6 +1049,10 @@ export const ConvexWorkspaceProvider: React.FC<{
   const [refreshTick, setRefreshTick] = useState(0);
   const [savingCount, setSavingCount] = useState(0);
   const [failedWrites, setFailedWrites] = useState<Array<{ id: string; run: () => Promise<void> }>>([]);
+  const [bannerGraceElapsed, setBannerGraceElapsed] = useState(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
+  const [reconnectFailed, setReconnectFailed] = useState(false);
+  const reconnectTimerRef = useRef<number | null>(null);
   const autoReconnectCountRef = useRef(0);
 
   const authStatus = useQuery(qGetAuthStatus, {
@@ -1054,6 +1065,26 @@ export const ConvexWorkspaceProvider: React.FC<{
       autoReconnectCountRef.current = 0;
     }
   }, [isWsConnected]);
+
+  // Give initial reload/connect a 6s grace window before surfacing the yellow reconnecting banner,
+  // so normal 1-4s WebSocket handshakes on reload never flash or stick the banner.
+  useEffect(() => {
+    setBannerGraceElapsed(false);
+    const timer = window.setTimeout(() => setBannerGraceElapsed(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [sessionToken]);
+
+  // Reconnect cleanly whenever the browser regains network connectivity.
+  useEffect(() => {
+    const onOnline = () => {
+      if (!wsConnectedRef.current && onReconnectClient) {
+        autoReconnectCountRef.current = 0;
+        onReconnectClient();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [onReconnectClient]);
 
   // If WebSocket fails to connect while online, reset the ConvexReactClient up to 3 times with backoff.
   useEffect(() => {
@@ -1096,7 +1127,7 @@ export const ConvexWorkspaceProvider: React.FC<{
     }
   }, []);
 
-  // If the Convex WebSocket stalls during auth check (>2.5s), verify via plain HTTPS so sessions never hang.
+  // If the Convex WebSocket stalls during auth check (>5s), verify via plain HTTPS so sessions never hang.
   useEffect(() => {
     if (authStatus !== undefined) {
       setHttpAuthFallback(null);
@@ -1108,7 +1139,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       if (cancelled) return;
       console.warn('[beRuang] Auth WebSocket query stalled; falling back to HTTPS /api/query.');
       await fetchAuthOverHttp(sessionToken);
-    }, isWsConnected ? 3000 : 2500);
+    }, isWsConnected ? 5500 : 5000);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -1139,10 +1170,16 @@ export const ConvexWorkspaceProvider: React.FC<{
     }
   }, []);
 
-  // If live WebSocket workspace query stalls, fetch over plain HTTPS immediately (if auth already fell back) or after 2.2s.
+  // If live WebSocket workspace query stalls, fetch over plain HTTPS immediately (if auth already fell back) or after 4.5s.
   useEffect(() => {
     if (remote !== undefined) {
       setHttpWorkspaceFallback(null);
+      setIsReconnecting(false);
+      setReconnectFailed(false);
+      if (reconnectTimerRef.current) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       return;
     }
     if (!isAuthenticated || !sessionToken) {
@@ -1150,7 +1187,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       return;
     }
     let cancelled = false;
-    const delayMs = httpAuthFallback ? 40 : 2200;
+    const delayMs = httpAuthFallback ? 40 : 4500;
     const timer = window.setTimeout(async () => {
       if (cancelled) return;
       console.warn('[beRuang] Workspace WebSocket query stalled; fetching via HTTPS fallback.', {
@@ -1166,9 +1203,23 @@ export const ConvexWorkspaceProvider: React.FC<{
     };
   }, [isAuthenticated, sessionToken, remote, httpAuthFallback, refreshTick, fetchWorkspaceOverHttp]);
 
+  useEffect(() => {
+    return () => {
+      if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+    };
+  }, []);
+
   const refreshWorkspace = useCallback(() => {
     autoReconnectCountRef.current = 0;
-    if (!wsConnectedRef.current && onReconnectClient) {
+    setIsReconnecting(true);
+    setReconnectFailed(false);
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    // Always construct a fresh ConvexReactClient when live data hasn't arrived — even if the old
+    // socket thought it was half-open — so Retry now genuinely establishes a new WebSocket.
+    if (remoteRef.current === undefined && onReconnectClient) {
       onReconnectClient();
     }
     setRefreshTick((n) => n + 1);
@@ -1176,6 +1227,12 @@ export const ConvexWorkspaceProvider: React.FC<{
       void fetchAuthOverHttp(sessionToken);
       void fetchWorkspaceOverHttp(sessionToken);
     }
+    reconnectTimerRef.current = window.setTimeout(() => {
+      setIsReconnecting(false);
+      if (remoteRef.current === undefined) {
+        setReconnectFailed(true);
+      }
+    }, 6500);
   }, [onReconnectClient, sessionToken, fetchAuthOverHttp, fetchWorkspaceOverHttp]);
 
   const registerWithEmailMut = useMutation(mRegisterWithEmail);
@@ -1498,6 +1555,11 @@ export const ConvexWorkspaceProvider: React.FC<{
       : cachedSnapshot
         ? 'cached'
         : 'live';
+  const showReconnectBanner = Boolean(
+    isAuthenticated &&
+      remote === undefined &&
+      (bannerGraceElapsed || httpWorkspaceFallback !== null)
+  );
 
   const state: WorkspaceState = useMemo(
     () =>
@@ -1977,14 +2039,20 @@ export const ConvexWorkspaceProvider: React.FC<{
 
   const updateTodo = useCallback(
     (todo: TodoItem) => {
-      if (sessionToken) edits.queue('todos', todo, () =>
-        callMutation('workspace:upsertTodo', (a) => upsertTodoMut(a), { ...sanitizeTodoForServer(todo), sessionToken }).catch((err) => {
-          reportError(err);
-          throw err;
-        })
-      );
+      if (sessionToken) {
+        upsertHttpCollection('todos', todo);
+        edits.queue('todos', todo, () =>
+          callMutation('workspace:upsertTodo', (a) => upsertTodoMut(a), { ...sanitizeTodoForServer(todo), sessionToken }, {
+            queueOnFailure: true,
+            retryKey: `todo:${todo.id}`,
+          }).catch((err) => {
+            reportError(err);
+            throw err;
+          })
+        );
+      }
     },
-    [edits, sessionToken, callMutation, upsertTodoMut, reportError]
+    [edits, sessionToken, upsertHttpCollection, callMutation, upsertTodoMut, reportError]
   );
 
   const deleteTodo = useCallback(
@@ -2414,6 +2482,9 @@ export const ConvexWorkspaceProvider: React.FC<{
       isLoading: isAuthenticated && remote === undefined && !httpWorkspaceFallback && !cachedSnapshot,
       syncMode: 'convex',
       connectionHealth,
+      showReconnectBanner,
+      isReconnecting,
+      reconnectFailed,
       savingCount,
       refreshWorkspace,
       lastError,
@@ -2461,6 +2532,9 @@ export const ConvexWorkspaceProvider: React.FC<{
       httpWorkspaceFallback,
       cachedSnapshot,
       connectionHealth,
+      showReconnectBanner,
+      isReconnecting,
+      reconnectFailed,
       savingCount,
       refreshWorkspace,
       lastError,

@@ -71,10 +71,13 @@ async function upsertBoolSetting(ctx: MutationCtx, key: string, enabled: boolean
   }
 }
 
-/** Returns the current user's AI toggle, global/per-feature switches, and latest weekly recap. */
+/** Returns the current user's AI toggle, global/per-feature switches, and latest weekly recap for the chosen UI language. */
 export const getAiRecapState = query({
-  args: { sessionToken: v.optional(v.string()) },
-  handler: async (ctx, { sessionToken }) => {
+  args: {
+    sessionToken: v.optional(v.string()),
+    language: v.optional(v.union(v.literal('en'), v.literal('id'))),
+  },
+  handler: async (ctx, { sessionToken, language }) => {
     const empty = {
       globalEnabled: false,
       features: { recap: false, find: false, chat: false },
@@ -99,7 +102,10 @@ export const getAiRecapState = query({
     ]);
 
     const userEnabled = Boolean(userDoc?.aiRecapEnabled);
-    const latestRecap = recaps.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
+    const matchingRecaps = language
+      ? recaps.filter((r) => r.language === language)
+      : recaps;
+    const latestRecap = matchingRecaps.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
 
     return {
       globalEnabled: flags.master,
@@ -113,6 +119,7 @@ export const getAiRecapState = query({
         ? {
             id: String(latestRecap._id),
             weekKey: latestRecap.weekKey,
+            language: latestRecap.language ?? 'en',
             summary: latestRecap.summary,
             bullets: latestRecap.bullets,
             suggestions: latestRecap.suggestions,
@@ -564,11 +571,12 @@ export const prepareInteractiveInput = internalMutation({
   },
 });
 
-/** Internal step 2: persists validated weekly recap for the user. */
+/** Internal step 2: persists validated weekly recap for the user, keyed per week + language. */
 export const saveRecapResult = internalMutation({
   args: {
     ownerId: v.string(),
     weekKey: v.string(),
+    language: v.union(v.literal('en'), v.literal('id')),
     summary: v.string(),
     bullets: v.array(v.object({ text: v.string(), thoughtId: v.string() })),
     suggestions: v.array(
@@ -582,14 +590,16 @@ export const saveRecapResult = internalMutation({
     ),
   },
   handler: async (ctx, args) => {
-    const existing = await ctx.db
+    const weekRows = await ctx.db
       .query('aiRecaps')
       .withIndex('by_owner_week', (q) => q.eq('ownerId', args.ownerId).eq('weekKey', args.weekKey))
-      .first();
+      .collect();
+    const existing = weekRows.find((r) => r.language === args.language) ?? null;
 
     const now = Date.now();
     if (existing) {
       await ctx.db.patch(existing._id, {
+        language: args.language,
         summary: args.summary,
         bullets: args.bullets,
         suggestions: args.suggestions,
@@ -599,6 +609,7 @@ export const saveRecapResult = internalMutation({
       await ctx.db.insert('aiRecaps', {
         ownerId: args.ownerId,
         weekKey: args.weekKey,
+        language: args.language,
         summary: args.summary,
         bullets: args.bullets,
         suggestions: args.suggestions,
@@ -693,10 +704,14 @@ async function callGemini(
   );
 }
 
-/** Generates this week's recap using the server-side GEMINI_API_KEY. */
+/** Generates this week's recap using the server-side GEMINI_API_KEY in the active UI language. */
 export const generateWeeklyRecap = action({
-  args: { sessionToken: v.string() },
-  handler: async (ctx, { sessionToken }): Promise<{ ok: boolean; message?: string }> => {
+  args: {
+    sessionToken: v.string(),
+    language: v.optional(v.union(v.literal('en'), v.literal('id'))),
+  },
+  handler: async (ctx, { sessionToken, language }): Promise<{ ok: boolean; message?: string }> => {
+    const lang = language ?? 'en';
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey) {
       return { ok: false, message: 'AI recap is not configured on the server right now.' };
@@ -707,19 +722,42 @@ export const generateWeeklyRecap = action({
       return { ok: false, message: prep.reason };
     }
 
-    const prompt = buildRecapPrompt(prep.thoughts);
-    const res = await callGemini(apiKey, {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      jsonMode: true,
-      maxOutputTokens: 1000,
-    });
-    const validIds = new Set(prep.thoughts.map((t) => t.id));
-    const validated = validateRecapOutput(res.text, validIds, new Set(prep.existingPairs));
+    const prompt = buildRecapPrompt(prep.thoughts, lang);
+    const orderedIds = prep.thoughts.map((t) => t.id);
+    const validIds = new Set(orderedIds);
+    const existingSet = new Set(prep.existingPairs);
+
+    let res: Awaited<ReturnType<typeof callGemini>> | null = null;
+    let validated: ReturnType<typeof validateRecapOutput> | null = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      res = await callGemini(apiKey, {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        jsonMode: true,
+        maxOutputTokens: 1000,
+      });
+      try {
+        validated = validateRecapOutput(res.text, validIds, existingSet, orderedIds);
+        break;
+      } catch {
+        // Retry once if the model returned malformed or truncated JSON.
+      }
+    }
+
+    if (!res || !validated) {
+      return {
+        ok: false,
+        message:
+          lang === 'id'
+            ? 'Beruang sedang kesulitan menyusun ringkasan sekarang. Coba lagi sebentar ya.'
+            : 'Bear had trouble shaping the recap just now. Please try again.',
+      };
+    }
 
     await Promise.all([
       ctx.runMutation(internal.aiRecap.saveRecapResult, {
         ownerId: prep.userId,
         weekKey: prep.weekKey,
+        language: lang,
         summary: validated.summary,
         bullets: validated.bullets,
         suggestions: validated.suggestions,

@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, X } from 'lucide-react';
 import { StudioDialog } from './StudioDialog';
+import { useT } from '../i18n/translations';
 
 type Option = { value: string; label: string; group?: string };
 interface Props {
@@ -14,6 +15,7 @@ interface Props {
 
 /** A searchable choice sheet so long titles stay readable on phones. */
 export function StudioSelect({ 'aria-label': label, className = 'field-select', disabled, value, options, onChange }: Props) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const list = useRef<HTMLDivElement>(null);
@@ -53,10 +55,10 @@ export function StudioSelect({ 'aria-label': label, className = 'field-select', 
           <div className="note-sheet-content">
             <header>
               <h3>{label}</h3>
-              <button type="button" className="icon-btn" aria-label="Close" onClick={close}><X size={20} /></button>
+              <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={close}><X size={20} /></button>
             </header>
             {options.length > 7 && (
-              <input className="field-input" type="search" aria-label="Search options" placeholder="Search"
+              <input className="field-input" type="search" aria-label={tr('aria.searchOptions')} placeholder={tr('aria.searchPlaceholder')}
                 value={query} onChange={event => setQuery(event.target.value)}
                 onKeyDown={event => {
                   if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -75,7 +77,7 @@ export function StudioSelect({ 'aria-label': label, className = 'field-select', 
                   </button>
                 </React.Fragment>
               ))}
-              {!shown.length && <p className="muted-hint" role="status">No matches</p>}
+              {!shown.length && <p className="muted-hint" role="status">{tr('aria.noMatches')}</p>}
             </div>
           </div>
         </StudioDialog>

@@ -38,10 +38,10 @@ export function DatePicker({ value, onChange, custom }: Props) {
               <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={close}><X size={20} /></button>
             </header>
             <header>
-              <button type="button" className="icon-btn" aria-label="Previous month"
+              <button type="button" className="icon-btn" aria-label={tr('aria.prevMonth')}
                 onClick={() => setMonth(new Date(year, index - 1, 1))}><ChevronLeft /></button>
               <strong aria-live="polite">{first.toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-GB', { month: 'long', year: 'numeric' })}</strong>
-              <button type="button" className="icon-btn" aria-label="Next month"
+              <button type="button" className="icon-btn" aria-label={tr('aria.nextMonth')}
                 onClick={() => setMonth(new Date(year, index + 1, 1))}><ChevronRight /></button>
             </header>
             <div className="date-grid">

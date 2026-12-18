@@ -11,8 +11,8 @@ const shorten = (text: string, max: number) => {
 export const quoteLabel = (entry: CommonplaceEntry) =>
   entry.sourceTitle || shorten(entry.content, 60) || 'Quote';
 
-export const cardLabel = (card: CanvasItem) =>
-  card.title || shorten(captionOf(card), 60) || (card.kind === 'image' ? 'Photo' : 'Untitled card');
+export const cardLabel = (card: CanvasItem, photoFallback = 'Photo', untitledFallback = 'Untitled card') =>
+  card.title || shorten(captionOf(card), 60) || (card.kind === 'image' ? photoFallback : untitledFallback);
 
 // Earlier versions wrote file details into the caption. Never show those.
 const AUTO_CAPTION = /^(Compressed WebP \(\d+ KB\)|External image link \(0 KB stored\)|Saved image URL)$/;

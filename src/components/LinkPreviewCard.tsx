@@ -43,11 +43,15 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({
       : null;
 
   const canEmbed = Boolean(allowEmbed && parsed.embedUrl);
-  const displayTitle = title?.trim() || parsed.label;
+  const localizedPlatformLabel =
+    parsed.label === 'X post' ? tr('preview.xPost') : parsed.label;
+  const rawTitle = title?.trim() || '';
+  const displayTitle =
+    !rawTitle || rawTitle.toLowerCase() === 'x post' ? localizedPlatformLabel : rawTitle;
   const subline = author?.trim()
-    ? `${parsed.label} · ${author.trim()}`
-    : displayTitle !== parsed.label
-      ? parsed.label
+    ? `${localizedPlatformLabel} · ${author.trim()}`
+    : displayTitle !== localizedPlatformLabel
+      ? localizedPlatformLabel
       : href.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60);
 
   return (
@@ -95,7 +99,7 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({
         <div className="link-preview-card__meta">
           <span className="link-preview-card__badge">
             <Link2 size={11} />
-            {parsed.label}
+            {localizedPlatformLabel}
           </span>
           <strong className="link-preview-card__title">{displayTitle}</strong>
           <span className="link-preview-card__sub">{subline}</span>

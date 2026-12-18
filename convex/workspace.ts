@@ -188,6 +188,31 @@ async function resolveWritableSpaceOwner(
   return { spaceOwnerId: match.spaceOwnerId, isSharedMember: true };
 }
 
+/**
+ * Finds an existing document by clientId that belongs to either the user directly
+ * or a space explicitly shared with them via `spaceMembers`.
+ */
+async function findWritableDoc<T extends { spaceId: string }>(
+  ctx: MutationCtx,
+  userId: string,
+  lookup: (ownerId: string) => Promise<T | null>
+): Promise<{ doc: T; targetOwnerId: string } | null> {
+  const own = await lookup(userId);
+  if (own) return { doc: own, targetOwnerId: userId };
+
+  const memberships = await ctx.db
+    .query('spaceMembers')
+    .withIndex('by_memberUserId', (q) => q.eq('memberUserId', userId))
+    .collect();
+  for (const m of memberships) {
+    const shared = await lookup(m.spaceOwnerId);
+    if (shared && shared.spaceId === m.spaceClientId) {
+      return { doc: shared, targetOwnerId: m.spaceOwnerId };
+    }
+  }
+  return null;
+}
+
 export const getWorkspace = query({
   args: { sessionToken: v.optional(v.string()) },
   handler: async (ctx, { sessionToken }) => {
@@ -709,15 +734,13 @@ export const upsertTodo = mutation({
     assertId(args.id, 'todo id');
     assertId(args.spaceId, 'space id');
 
-    const ownedSpace = await ctx.db
-      .query('spaces')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
-      .first();
-    if (!ownedSpace) throw new ConvexError('Space not found.');
+    const access = await resolveWritableSpaceOwner(ctx, userId, args.spaceId);
+    if (!access) throw new ConvexError('Space not found.');
+    const targetOwnerId = access.spaceOwnerId;
 
     const existing = await ctx.db
       .query('todos')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.id))
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
       .first();
 
     const payload = {
@@ -736,7 +759,7 @@ export const upsertTodo = mutation({
         resolveEffectivePlanForUser(ctx, userPlanInput(user)),
         ctx.db
           .query('todos')
-          .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+          .withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId))
           .collect(),
       ]);
       if (plan.limits.maxTodos !== null && current.length >= plan.limits.maxTodos) {
@@ -745,7 +768,7 @@ export const upsertTodo = mutation({
         );
       }
       await ctx.db.insert('todos', {
-        ownerId: userId,
+        ownerId: targetOwnerId,
         clientId: args.id,
         ...payload,
         createdAt: Date.now(),
@@ -761,15 +784,15 @@ export const deleteTodo = mutation({
     const { userId } = user;
     await enforceWorkspaceWriteLimit(ctx, user);
 
-    const existing = await ctx.db
-      .query('todos')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id))
-      .first();
-    if (existing) await ctx.db.delete(existing._id);
+    const found = await findWritableDoc(ctx, userId, (ownerId) =>
+      ctx.db.query('todos').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first()
+    );
+    if (!found) return;
+    await ctx.db.delete(found.doc._id);
 
     const [fromConns, toConns] = await Promise.all([
-      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', userId).eq('fromId', id)).collect(),
-      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', userId).eq('toId', id)).collect(),
+      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', found.targetOwnerId).eq('fromId', id)).collect(),
+      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', found.targetOwnerId).eq('toId', id)).collect(),
     ]);
     for (const c of [...fromConns, ...toConns]) await ctx.db.delete(c._id);
   },
@@ -809,14 +832,12 @@ export const upsertCanvasItem = mutation({
     assertId(args.id, 'card id');
     assertId(args.spaceId, 'space id');
 
-    const [ownedSpace, plan] = await Promise.all([
-      ctx.db
-        .query('spaces')
-        .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
-        .first(),
+    const [access, plan] = await Promise.all([
+      resolveWritableSpaceOwner(ctx, userId, args.spaceId),
       resolveEffectivePlanForUser(ctx, userPlanInput(user)),
     ]);
-    if (!ownedSpace) throw new ConvexError('Space not found.');
+    if (!access) throw new ConvexError('Space not found.');
+    const targetOwnerId = access.spaceOwnerId;
 
     // Strict storageId ownership + file size & MIME validation (blocks IDOR & storage DoS!)
     let validatedStorageId = args.storageId;
@@ -827,7 +848,7 @@ export const upsertCanvasItem = mutation({
         .first();
 
       if (existingFile) {
-        if (existingFile.ownerId !== userId) {
+        if (existingFile.ownerId !== userId && existingFile.ownerId !== targetOwnerId) {
           throw new ConvexError('That photo belongs to another account.');
         }
       } else {
@@ -836,7 +857,7 @@ export const upsertCanvasItem = mutation({
           .query('canvasItems')
           .withIndex('by_storageId', (q) => q.eq('storageId', validatedStorageId!))
           .first();
-        if (otherRef && otherRef.ownerId !== userId) {
+        if (otherRef && otherRef.ownerId !== userId && otherRef.ownerId !== targetOwnerId) {
           throw new ConvexError('That photo belongs to another account.');
         }
 
@@ -890,7 +911,7 @@ export const upsertCanvasItem = mutation({
 
     const existing = await ctx.db
       .query('canvasItems')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.id))
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
       .first();
 
     // Never store giant data: URIs in DB when storageId is set
@@ -898,7 +919,7 @@ export const upsertCanvasItem = mutation({
     const safeLinkUrl = sanitizeHttpUrl(args.linkUrl);
 
     const payload = {
-      ownerId: userId,
+      ownerId: targetOwnerId,
       spaceId: args.spaceId,
       kind: args.kind,
       x: assertFinite(args.x, -20_000, 20_000, 'x'),
@@ -926,7 +947,7 @@ export const upsertCanvasItem = mutation({
     } else {
       const current = await ctx.db
         .query('canvasItems')
-        .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+        .withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId))
         .collect();
       if (plan.limits.maxCanvasItems !== null && current.length >= plan.limits.maxCanvasItems) {
         throw new ConvexError(
@@ -948,28 +969,27 @@ export const deleteCanvasItem = mutation({
     const { userId } = user;
     await enforceWorkspaceWriteLimit(ctx, user);
 
-    const existing = await ctx.db
-      .query('canvasItems')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id))
-      .first();
+    const found = await findWritableDoc(ctx, userId, (ownerId) =>
+      ctx.db.query('canvasItems').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first()
+    );
+    if (!found) return;
+    const existing = found.doc;
 
-    if (existing) {
-      if (existing.storageId) {
-        const fileRec = await ctx.db
-          .query('userFiles')
-          .withIndex('by_storageId', (q) => q.eq('storageId', existing.storageId!))
-          .first();
-        if (fileRec && fileRec.ownerId === userId) {
-          await ctx.storage.delete(existing.storageId);
-          await ctx.db.delete(fileRec._id);
-        }
+    if (existing.storageId) {
+      const fileRec = await ctx.db
+        .query('userFiles')
+        .withIndex('by_storageId', (q) => q.eq('storageId', existing.storageId!))
+        .first();
+      if (fileRec && (fileRec.ownerId === userId || fileRec.ownerId === found.targetOwnerId)) {
+        await ctx.storage.delete(existing.storageId);
+        await ctx.db.delete(fileRec._id);
       }
-      await ctx.db.delete(existing._id);
     }
+    await ctx.db.delete(existing._id);
 
     const [fromConns, toConns] = await Promise.all([
-      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', userId).eq('fromId', id)).collect(),
-      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', userId).eq('toId', id)).collect(),
+      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', found.targetOwnerId).eq('fromId', id)).collect(),
+      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', found.targetOwnerId).eq('toId', id)).collect(),
     ]);
     for (const c of [...fromConns, ...toConns]) await ctx.db.delete(c._id);
   },
@@ -1021,15 +1041,13 @@ export const addDrawing = mutation({
       ]);
     }
 
-    const ownedSpace = await ctx.db
-      .query('spaces')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
-      .first();
-    if (!ownedSpace) throw new ConvexError('Space not found.');
+    const access = await resolveWritableSpaceOwner(ctx, userId, args.spaceId);
+    if (!access) throw new ConvexError('Space not found.');
+    const targetOwnerId = access.spaceOwnerId;
 
     const dup = await ctx.db
       .query('drawings')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.id))
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
       .first();
     if (dup) return;
 
@@ -1037,7 +1055,7 @@ export const addDrawing = mutation({
       resolveEffectivePlanForUser(ctx, userPlanInput(user)),
       ctx.db
         .query('drawings')
-        .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+        .withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId))
         .collect(),
     ]);
     if (plan.limits.maxDrawings !== null && current.length >= plan.limits.maxDrawings) {
@@ -1047,7 +1065,7 @@ export const addDrawing = mutation({
     }
 
     await ctx.db.insert('drawings', {
-      ownerId: userId,
+      ownerId: targetOwnerId,
       clientId: args.id,
       spaceId: args.spaceId,
       tool: args.tool,
@@ -1066,11 +1084,10 @@ export const deleteDrawing = mutation({
     const { userId } = user;
     await enforceWorkspaceWriteLimit(ctx, user);
 
-    const existing = await ctx.db
-      .query('drawings')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id))
-      .first();
-    if (existing) await ctx.db.delete(existing._id);
+    const found = await findWritableDoc(ctx, userId, (ownerId) =>
+      ctx.db.query('drawings').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first()
+    );
+    if (found) await ctx.db.delete(found.doc._id);
   },
 });
 
@@ -1081,9 +1098,12 @@ export const clearSpaceDrawings = mutation({
     const { userId } = user;
     await enforceWorkspaceWriteLimit(ctx, user);
 
+    const access = await resolveWritableSpaceOwner(ctx, userId, spaceId);
+    if (!access) return;
+
     const list = await ctx.db
       .query('drawings')
-      .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', userId).eq('spaceId', spaceId))
+      .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
       .collect();
     for (const d of list) await ctx.db.delete(d._id);
   },
@@ -1204,15 +1224,13 @@ export const createConnection = mutation({
     assertId(args.spaceId, 'space id');
     if (args.fromId === args.toId) return;
 
-    const ownedSpace = await ctx.db
-      .query('spaces')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
-      .first();
-    if (!ownedSpace) throw new ConvexError('Space not found.');
+    const access = await resolveWritableSpaceOwner(ctx, userId, args.spaceId);
+    if (!access) throw new ConvexError('Space not found.');
+    const targetOwnerId = access.spaceOwnerId;
 
     const dup = await ctx.db
       .query('connections')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.id))
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
       .first();
     if (dup) return;
 
@@ -1220,7 +1238,7 @@ export const createConnection = mutation({
       resolveEffectivePlanForUser(ctx, userPlanInput(user)),
       ctx.db
         .query('connections')
-        .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+        .withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId))
         .collect(),
     ]);
     if (plan.limits.maxConnections !== null && current.length >= plan.limits.maxConnections) {
@@ -1230,7 +1248,7 @@ export const createConnection = mutation({
     }
 
     await ctx.db.insert('connections', {
-      ownerId: userId,
+      ownerId: targetOwnerId,
       clientId: args.id,
       spaceId: args.spaceId,
       fromId: clampStr(args.fromId, 64),
@@ -1250,11 +1268,10 @@ export const deleteConnection = mutation({
     const { userId } = user;
     await enforceWorkspaceWriteLimit(ctx, user);
 
-    const existing = await ctx.db
-      .query('connections')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id))
-      .first();
-    if (existing) await ctx.db.delete(existing._id);
+    const found = await findWritableDoc(ctx, userId, (ownerId) =>
+      ctx.db.query('connections').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first()
+    );
+    if (found) await ctx.db.delete(found.doc._id);
   },
 });
 
@@ -1566,10 +1583,11 @@ export const deleteThought = mutation({
     const { userId } = user;
     await enforceWorkspaceWriteLimit(ctx, user);
 
-    const existing = await ctx.db
-      .query('thoughts')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id))
-      .first();
+    const found = await findWritableDoc(ctx, userId, (ownerId) =>
+      ctx.db.query('thoughts').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first()
+    );
+    const existing = found?.doc ?? null;
+    const ownerForDelete = found?.targetOwnerId ?? userId;
 
     if (existing) {
       for (const att of existing.attachments ?? []) {
@@ -1578,7 +1596,7 @@ export const deleteThought = mutation({
             .query('userFiles')
             .withIndex('by_storageId', (q) => q.eq('storageId', att.storageId!))
             .first();
-          if (fileRec && fileRec.ownerId === userId) {
+          if (fileRec && (fileRec.ownerId === userId || fileRec.ownerId === ownerForDelete)) {
             try { await ctx.storage.delete(att.storageId); } catch { /* ignore */ }
             await ctx.db.delete(fileRec._id);
           }
@@ -1588,8 +1606,8 @@ export const deleteThought = mutation({
     }
 
     const [fromConns, toConns] = await Promise.all([
-      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', userId).eq('fromId', id)).collect(),
-      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', userId).eq('toId', id)).collect(),
+      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', ownerForDelete).eq('fromId', id)).collect(),
+      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', ownerForDelete).eq('toId', id)).collect(),
     ]);
     for (const c of [...fromConns, ...toConns]) await ctx.db.delete(c._id);
   },

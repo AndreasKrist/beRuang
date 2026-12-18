@@ -6,6 +6,13 @@
 }
 
 @font-face {
+  font-family: 'Bricolage Grotesque';
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-standard-normal.woff2') format('woff2');
+}
+
+@font-face {
   font-family: 'Studio Sans';
   font-weight: 200 800;
   font-display: swap;
@@ -13,7 +20,21 @@
 }
 
 @font-face {
+  font-family: 'Plus Jakarta Sans';
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2') format('woff2');
+}
+
+@font-face {
   font-family: 'Studio Pen';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('@fontsource-variable/caveat/files/caveat-latin-wght-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Caveat';
   font-weight: 400 700;
   font-display: swap;
   src: url('@fontsource-variable/caveat/files/caveat-latin-wght-normal.woff2') format('woff2');

@@ -340,7 +340,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
         </form>
 
         {/* One-tap filters */}
-        <div className="filter-tabs thought-filters" role="group" aria-label="Filter thoughts">
+        <div className="filter-tabs thought-filters" role="group" aria-label={tr('aria.filterThoughts')}>
           {(
             [
               ['all', tr('thoughts.filterAll')],
@@ -468,15 +468,21 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                         {preview.done}/{preview.total}
                       </span>
                     )}
-                    {th.followUps && th.followUps.length > 0 && (
-                      <span
-                        className="thought-card__lines"
-                        title={tr('thoughts.laterLinesCount', { count: th.followUps.length })}
-                        aria-label={tr('thoughts.laterLinesCount', { count: th.followUps.length })}
-                      >
-                        +{th.followUps.length} {tr('thoughts.linesShort')}
-                      </span>
-                    )}
+                    {th.followUps && th.followUps.length > 0 && (() => {
+                      const n = th.followUps.length;
+                      const fullLabel =
+                        n === 1 ? tr('thoughts.laterLineOne') : tr('thoughts.laterLinesCount', { count: n });
+                      const shortUnit = n === 1 ? tr('thoughts.lineShort') : tr('thoughts.linesShort');
+                      return (
+                        <span
+                          className="thought-card__lines"
+                          title={fullLabel}
+                          aria-label={fullLabel}
+                        >
+                          +{n} {shortUnit}
+                        </span>
+                      );
+                    })()}
                   </div>
 
                   {th.tags.length > 0 && (
@@ -550,8 +556,8 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
               <button
                 type="button"
                 className="icon-btn list-fold"
-                aria-label={listHidden ? 'Show list' : 'Hide list'}
-                title={listHidden ? 'Show list' : 'Hide list'}
+                aria-label={listHidden ? tr('aria.showList') : tr('aria.hideList')}
+                title={listHidden ? tr('aria.showList') : tr('aria.hideList')}
                 onClick={() => setListHidden(!listHidden)}
               >
                 {listHidden ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
@@ -583,7 +589,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                         <button
                           type="button"
                           className="icon-btn icon-btn--danger"
-                          aria-label="Remove link"
+                          aria-label={tr('aria.removeLink')}
                           onClick={() => onToast('Link removed', deleteConnection(item.connectionId!))}
                         >
                           <X size={14} />
@@ -607,7 +613,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                 >
                   <StudioSelect
                     className="field-select"
-                    aria-label="Link another item"
+                    aria-label={tr('aria.linkAnotherItem')}
                     value={linkTargetId}
                     onChange={setLinkTargetId}
                     options={[

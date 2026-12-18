@@ -463,8 +463,8 @@ export function ThoughtEditor({
       row.kind === 'check'
         ? 'List item ' + (group.indexOf(index) + 1)
         : row.kind === 'quote'
-          ? 'Quote'
-          : 'My thought';
+          ? tr('thoughts.passageLabel')
+          : tr('aria.myThought');
     const name = row.text.trim() || label;
     const target = drag && drag.from !== index && drag.to === index;
     return (
@@ -626,7 +626,7 @@ export function ThoughtEditor({
       }}
     >
       <header className="note-editor__bar">
-        <button type="button" className="notes-back" onClick={onBack} aria-label="Back to thoughts">
+        <button type="button" className="notes-back" onClick={onBack} aria-label={tr('aria.backToThoughts')}>
           <ArrowLeft size={22} />
         </button>
         {leading}
@@ -645,8 +645,8 @@ export function ThoughtEditor({
         <div className="note-editor__actions">
           <button
             type="button"
-            aria-label="Undo"
-            title="Undo"
+            aria-label={tr('aria.undo')}
+            title={tr('aria.undo')}
             disabled={!history.current.past.length}
             onClick={() => restore()}
           >
@@ -654,8 +654,8 @@ export function ThoughtEditor({
           </button>
           <button
             type="button"
-            aria-label="Redo"
-            title="Redo"
+            aria-label={tr('aria.redo')}
+            title={tr('aria.redo')}
             disabled={!history.current.future.length}
             onClick={() => restore(true)}
           >
@@ -663,8 +663,8 @@ export function ThoughtEditor({
           </button>
           <button
             type="button"
-            aria-label={thought.pinned ? 'Unpin' : 'Pin to top'}
-            title={thought.pinned ? 'Unpin' : 'Pin to top'}
+            aria-label={thought.pinned ? tr('aria.unpin') : tr('aria.pinToTop')}
+            title={thought.pinned ? tr('aria.unpin') : tr('aria.pinToTop')}
             aria-pressed={thought.pinned}
             onClick={() => change({ pinned: !thought.pinned })}
           >
@@ -673,7 +673,7 @@ export function ThoughtEditor({
           <button type="button" aria-label={canvasLabel} title={canvasLabel} onClick={onCanvas}>
             <LayoutGrid size={19} />
           </button>
-          <button type="button" aria-label="Options" title="Options" onClick={() => setPanel('options')}>
+          <button type="button" aria-label={tr('aria.options')} title={tr('aria.options')} onClick={() => setPanel('options')}>
             <Ellipsis size={21} />
           </button>
         </div>
@@ -689,7 +689,7 @@ export function ThoughtEditor({
           autoComplete="off"
           className="note-title-input"
           placeholder={tr('thoughts.titlePlaceholder')}
-          aria-label="Thought title"
+          aria-label={tr('aria.thoughtTitle')}
           value={thought.title ?? ''}
           maxLength={200}
           onChange={(e) => change({ title: e.target.value }, 'title')}
@@ -721,7 +721,7 @@ export function ThoughtEditor({
         <div className="note-rows">
           {open.map(renderRow)}
           {wikiState && (
-            <div className="wiki-popover" role="listbox" aria-label="Link a thought">
+            <div className="wiki-popover" role="listbox" aria-label={tr('aria.linkThought')}>
               {wikiCandidates.map((cand) => (
                 <button
                   key={cand.id}
@@ -791,7 +791,7 @@ export function ThoughtEditor({
                     <button
                       type="button"
                       className="thought-attachment__remove"
-                      aria-label="Remove image"
+                      aria-label={tr('aria.removeImage')}
                       onClick={() => removeAttachment(att.id)}
                     >
                       <X size={14} />
@@ -814,7 +814,7 @@ export function ThoughtEditor({
               <button
                 type="button"
                 className="icon-btn"
-                aria-label="Remove quote"
+                aria-label={tr('aria.removeQuote')}
                 onClick={() => {
                   setShowPassage(false);
                   change({ passage: undefined });
@@ -987,7 +987,7 @@ export function ThoughtEditor({
         </div>
       )}
 
-      <div className="note-tools" role="group" aria-label="Thought tools">
+      <div className="note-tools" role="group" aria-label={tr('aria.thoughtTools')}>
         <button
           type="button"
           className={showFormat ? 'is-active' : undefined}
@@ -1044,7 +1044,7 @@ export function ThoughtEditor({
           <div className="note-sheet-content">
             <header>
               <h3>{panelTitle}</h3>
-              <button type="button" className="icon-btn" aria-label="Close" onClick={() => setPanel(null)}>
+              <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={() => setPanel(null)}>
                 <X size={20} />
               </button>
             </header>
