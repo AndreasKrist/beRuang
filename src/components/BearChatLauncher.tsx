@@ -3,6 +3,7 @@ import { MessageSquarePlus, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { useAction, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { BearAvatar } from './BearMascot';
+import { BearStreamText, BearTypingDots } from './BearTypingEffect';
 import { useLanguage } from '../i18n/translations';
 import { friendlyError } from '../utils/friendlyError';
 import type { ShowToast } from '../types/workspace';
@@ -17,6 +18,8 @@ interface ChatTurn {
   role: 'user' | 'model';
   text: string;
   blocked?: boolean;
+  /** True while the streaming reveal animation is still typing out. */
+  streaming?: boolean;
 }
 
 interface BearChatLauncherProps {
@@ -110,7 +113,7 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
       if (res.ok && res.reply) {
         setMessages((prev) => [
           ...prev,
-          { id: `m-${Date.now()}`, role: 'model', text: res.reply! },
+          { id: `m-${Date.now()}`, role: 'model', text: res.reply!, streaming: true },
         ]);
       } else {
         setMessages((prev) => [
@@ -124,6 +127,7 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
                 ? 'Maaf, aku lagi nggak bisa menjawab sekarang.'
                 : 'Sorry, I could not answer right now.'),
             blocked: Boolean(res.blocked),
+            streaming: true,
           },
         ]);
       }
@@ -228,8 +232,27 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
                 >
                   {m.role === 'model' && <BearAvatar mood={m.blocked ? 'curious' : 'happy'} size={24} />}
                   <div className="bear-chat-bubble">
-                    <p>{m.text}</p>
-                    {m.role === 'model' && !m.blocked && (
+                    {m.role === 'model' ? (
+                      <BearStreamText
+                        text={m.text}
+                        animate={Boolean(m.streaming)}
+                        onProgress={() => {
+                          if (scrollRef.current) {
+                            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+                          }
+                        }}
+                        onDone={() => {
+                          setMessages((prev) =>
+                            prev.map((item) =>
+                              item.id === m.id && item.streaming ? { ...item, streaming: false } : item
+                            )
+                          );
+                        }}
+                      />
+                    ) : (
+                      <p>{m.text}</p>
+                    )}
+                    {m.role === 'model' && !m.blocked && !m.streaming && (
                       <button
                         type="button"
                         className="bear-chat-save-btn"
@@ -249,8 +272,8 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
             {busy && (
               <div className="bear-chat-msg bear-chat-msg--model">
                 <BearAvatar mood="curious" size={24} />
-                <div className="bear-chat-bubble">
-                  <p className="muted-hint">{lang === 'id' ? 'Beruang lagi mikir…' : 'Bear is thinking…'}</p>
+                <div className="bear-chat-bubble bear-chat-bubble--typing">
+                  <BearTypingDots label={lang === 'id' ? 'Beruang sedang mengetik…' : 'Bear is typing…'} />
                 </div>
               </div>
             )}

@@ -6876,3 +6876,79 @@
   justify-content: space-between;
   gap: 10px;
 }
+
+
+/* ── Bear Typing Dots (•••) & Streaming Typewriter Cursor ─────────────── */
+.bear-chat-bubble--typing,
+.find-ai-reply--typing {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+}
+
+.bear-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 2px;
+}
+
+.bear-typing-dots__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-ink-muted);
+  opacity: 0.45;
+  animation: bearDotBounce 1.15s infinite ease-in-out;
+}
+
+.bear-typing-dots__dot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.bear-typing-dots__dot:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes bearDotBounce {
+  0%, 60%, 100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+.bear-stream-text.is-streaming {
+  cursor: pointer;
+}
+
+.bear-stream-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -2px;
+  border-radius: 2px;
+  background: var(--color-cobalt);
+  animation: bearCursorBlink 0.75s steps(2, start) infinite;
+}
+
+@keyframes bearCursorBlink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bear-typing-dots__dot,
+  .bear-stream-cursor {
+    animation: none;
+    opacity: 0.7;
+  }
+}

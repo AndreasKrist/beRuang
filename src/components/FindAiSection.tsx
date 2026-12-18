@@ -3,6 +3,7 @@ import { Copy, MessageSquarePlus, Sparkles } from 'lucide-react';
 import { useAction, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { BearAvatar } from './BearMascot';
+import { BearStreamText, BearTypingDots } from './BearTypingEffect';
 import { useLanguage } from '../i18n/translations';
 import { friendlyError } from '../utils/friendlyError';
 
@@ -32,12 +33,14 @@ export const FindAiSection: React.FC<FindAiSectionProps> = ({
 
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<string | null>(null);
+  const [streamDone, setStreamDone] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Clear previous answer whenever query changes noticeably
   useEffect(() => {
     setAnswer(null);
+    setStreamDone(false);
     setNotice(null);
     setCopied(false);
   }, [query]);
@@ -61,6 +64,7 @@ export const FindAiSection: React.FC<FindAiSectionProps> = ({
         message?: string;
       };
       if (res.ok && res.answer) {
+        setStreamDone(false);
         setAnswer(res.answer);
       } else {
         setNotice(res.message || (lang === 'id' ? 'Beruang belum bisa menjawab sekarang.' : 'Could not ask the bear right now.'));
@@ -107,10 +111,17 @@ export const FindAiSection: React.FC<FindAiSectionProps> = ({
         </button>
       </div>
 
+      {busy && (
+        <div className="find-ai-reply find-ai-reply--typing">
+          <BearAvatar mood="curious" size={26} />
+          <BearTypingDots label={lang === 'id' ? 'Beruang sedang mengetik…' : 'Bear is typing…'} />
+        </div>
+      )}
+
       {notice && (
         <div className="find-ai-reply find-ai-reply--notice" role="status">
           <BearAvatar mood="curious" size={26} />
-          <p>{notice}</p>
+          <BearStreamText text={notice} animate />
         </div>
       )}
 
@@ -118,25 +129,31 @@ export const FindAiSection: React.FC<FindAiSectionProps> = ({
         <div className="find-ai-reply">
           <BearAvatar mood="happy" size={26} />
           <div className="find-ai-reply__body">
-            <p>{answer}</p>
-            <div className="find-ai-reply__actions">
-              <button
-                type="button"
-                className="btn btn--primary btn--sm"
-                onClick={() => onSaveThought(answer)}
-              >
-                <MessageSquarePlus size={13} />
-                <span>{lang === 'id' ? 'Simpan jadi Pikiran' : 'Save as Thought'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn--ghost btn--sm"
-                onClick={() => void handleCopy()}
-              >
-                <Copy size={13} />
-                <span>{copied ? (lang === 'id' ? 'Tersalin' : 'Copied') : (lang === 'id' ? 'Salin' : 'Copy')}</span>
-              </button>
-            </div>
+            <BearStreamText
+              text={answer}
+              animate
+              onDone={() => setStreamDone(true)}
+            />
+            {streamDone && (
+              <div className="find-ai-reply__actions">
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm"
+                  onClick={() => onSaveThought(answer)}
+                >
+                  <MessageSquarePlus size={13} />
+                  <span>{lang === 'id' ? 'Simpan jadi Pikiran' : 'Save as Thought'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => void handleCopy()}
+                >
+                  <Copy size={13} />
+                  <span>{copied ? (lang === 'id' ? 'Tersalin' : 'Copied') : (lang === 'id' ? 'Salin' : 'Copy')}</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
