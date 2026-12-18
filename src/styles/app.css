@@ -6270,3 +6270,34 @@
   width: 100%;
   padding: 12px;
 }
+
+
+/* ==========================================================================
+   Phase 12: Dress Up the Bear
+   ========================================================================== */
+
+.bear-wardrobe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.bear-wardrobe__preview {
+  width: 96px;
+  height: 96px;
+  border-radius: 20px;
+  background: var(--color-paper);
+  border: 1.5px solid var(--color-line-strong);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.bear-wardrobe__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 220px;
+}

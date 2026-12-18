@@ -20,6 +20,13 @@ import { useWorkspace } from '../store/WorkspaceContext';
 import { useLanguage, useT, type Language } from '../i18n/translations';
 import { useTheme, type ThemeMode } from '../utils/theme';
 import {
+  BEAR_ACCESSORIES,
+  BEAR_FURS,
+  useBearStyle,
+  type BearFurId,
+} from '../utils/bearStyle';
+import { BearAvatar } from './BearMascot';
+import {
   getSavedImageQuality,
   setSavedImageQuality,
   type ImageQualityPreset,
@@ -158,6 +165,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const tr = useT();
   const [lang, setLang] = useLanguage();
   const [theme, setTheme] = useTheme();
+  const [bearStyle, setBearStyle] = useBearStyle();
   const [quality, setQuality] = useState<ImageQualityPreset>(() => getSavedImageQuality());
   const [nameDraft, setNameDraft] = useState(auth.user?.name ?? '');
   const [savingName, setSavingName] = useState(false);
@@ -283,6 +291,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span>{label}</span>
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* 3.5 Dress up the bear (Phase 12 — fun, nothing to unlock or buy) */}
+        <div className="settings-card">
+          <h3 className="settings-card__title">
+            <BearAvatar mood="happy" size={24} />
+            <span>{lang === 'id' ? 'Dandani beruangmu' : 'Dress up your bear'}</span>
+          </h3>
+          <div className="bear-wardrobe">
+            <div className="bear-wardrobe__preview">
+              <BearAvatar mood="happy" size={76} />
+            </div>
+            <div className="bear-wardrobe__controls">
+              <span className="settings-subheading">{lang === 'id' ? 'Warna' : 'Color'}</span>
+              <div className="choice-row">
+                {(Object.keys(BEAR_FURS) as BearFurId[]).map((furId) => (
+                  <button
+                    key={furId}
+                    type="button"
+                    className="choice"
+                    aria-pressed={bearStyle.fur === furId}
+                    onClick={() => setBearStyle({ ...bearStyle, fur: furId })}
+                  >
+                    <span className="palette-chip-dot" style={{ backgroundColor: BEAR_FURS[furId].fur }} />
+                    <span>{BEAR_FURS[furId].label}</span>
+                  </button>
+                ))}
+              </div>
+              <span className="settings-subheading">{lang === 'id' ? 'Aksesori' : 'Accessory'}</span>
+              <div className="choice-row">
+                {BEAR_ACCESSORIES.map((acc) => (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    className="choice"
+                    aria-pressed={bearStyle.accessory === acc.id}
+                    onClick={() => setBearStyle({ ...bearStyle, accessory: acc.id })}
+                  >
+                    {acc.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
 
