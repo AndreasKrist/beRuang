@@ -23,6 +23,7 @@ import {
 import { notePreview } from '../utils/noteBlocks';
 import { thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
 import { BearPrompt } from './BearMascot';
+import { AiRecapCard } from './AiRecapCard';
 
 interface HomeViewProps {
   onOpenItem: (kind: EntityKind, id: string, spaceId?: string) => void;
@@ -58,6 +59,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const {
     state,
+    syncMode,
+    auth,
     updateThought,
     addThoughtFollowUp,
     addConnection,
@@ -371,6 +374,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </button>
             </form>
           </article>
+        )}
+
+        {/* 1.5 Optional Weekly AI Recap (only visible when switched ON) */}
+        {syncMode === 'convex' && auth.sessionToken && (
+          <AiRecapCard
+            sessionToken={auth.sessionToken}
+            thoughts={allThoughts}
+            onOpenItem={onOpenItem}
+            onToast={onToast}
+          />
         )}
 
         {/* 2. Today's tasks (hidden completely when empty) */}

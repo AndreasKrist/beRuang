@@ -86,6 +86,7 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
   const removeMemberMut = useMutation(mRemoveSpaceMember);
   const stopSharingMut = useMutation(mStopSharingSpace);
   const [busy, setBusy] = useState(false);
+  const [expiryDays, setExpiryDays] = useState<number>(0);
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -101,8 +102,14 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
   const handleToggle = async (active: boolean) => {
     setBusy(true);
     try {
-      await toggleInviteMut({ sessionToken, spaceId: space.id, active });
-      onToast(active ? 'Invite link is on (expires in 7 days)' : 'Invite link turned off');
+      await toggleInviteMut({ sessionToken, spaceId: space.id, active, expiresInDays: expiryDays });
+      onToast(
+        active
+          ? expiryDays === 0
+            ? 'Invite link is on (no expiry until you turn it off)'
+            : `Invite link is on (expires in ${expiryDays} days)`
+          : 'Invite link turned off'
+      );
     } catch (err) {
       onToast(friendlyError(err));
     } finally {
@@ -181,7 +188,9 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
                 </button>
               </div>
               <p className="muted-hint" style={{ margin: 0 }}>
-                Expires on {new Date(info.invite.expiresAt).toLocaleDateString()}.
+                {info.invite.expiresAt === 0
+                  ? 'No expiry — stays active until you turn it off.'
+                  : `Expires on ${new Date(info.invite.expiresAt).toLocaleDateString()}.`}
               </p>
               <button
                 type="button"
@@ -193,15 +202,34 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              className="btn btn--primary"
-              disabled={busy}
-              onClick={() => void handleToggle(true)}
-            >
-              <Link2 size={15} />
-              <span>Create 7-day invite link</span>
-            </button>
+            <>
+              <div className="choice-row" role="group" aria-label="Link expiry">
+                {[
+                  [0, 'No expiry'],
+                  [7, '7 days'],
+                  [30, '30 days'],
+                ].map(([days, label]) => (
+                  <button
+                    key={days}
+                    type="button"
+                    className="choice"
+                    aria-pressed={expiryDays === days}
+                    onClick={() => setExpiryDays(days as number)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn btn--primary"
+                disabled={busy}
+                onClick={() => void handleToggle(true)}
+              >
+                <Link2 size={15} />
+                <span>Create invite link</span>
+              </button>
+            </>
           )}
         </div>
 

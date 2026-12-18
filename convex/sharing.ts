@@ -4,7 +4,7 @@ import { requireSessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
 import { isInviteUsable } from './sharingRules';
 
-const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function makeInviteToken(): string {
   const bytes = new Uint8Array(18);
@@ -39,7 +39,7 @@ export const getSpaceSharing = query({
       invite: invite
         ? {
             token: invite.token,
-            active: invite.active && invite.expiresAt > Date.now(),
+            active: invite.active && (invite.expiresAt === 0 || invite.expiresAt > Date.now()),
             expiresAt: invite.expiresAt,
           }
         : null,
@@ -54,14 +54,15 @@ export const getSpaceSharing = query({
   },
 });
 
-/** Owner creates or refreshes an expiring invite link for ONE space. */
+/** Owner creates or toggles an invite link for ONE space (expiresInDays: 0 = never expires). */
 export const createOrToggleInvite = mutation({
   args: {
     sessionToken: v.string(),
     spaceId: v.string(),
     active: v.boolean(),
+    expiresInDays: v.optional(v.number()),
   },
-  handler: async (ctx, { sessionToken, spaceId, active }) => {
+  handler: async (ctx, { sessionToken, spaceId, active, expiresInDays }) => {
     const user = await requireSessionUser(ctx, sessionToken);
     await enforceRateLimit(ctx, `share:${user.userId}`, 30, 60_000);
 
@@ -77,28 +78,30 @@ export const createOrToggleInvite = mutation({
       .first();
 
     const now = Date.now();
+    const days = expiresInDays === undefined ? 0 : Math.max(0, Math.min(365, Math.round(expiresInDays)));
+    const nextExpires = days === 0 ? 0 : now + days * DAY_MS;
+
     if (existing) {
-      const nextToken = active && existing.expiresAt <= now ? makeInviteToken() : existing.token;
-      const nextExpires = active ? now + INVITE_TTL_MS : existing.expiresAt;
+      const expired = existing.expiresAt > 0 && existing.expiresAt <= now;
+      const nextToken = active && expired ? makeInviteToken() : existing.token;
       await ctx.db.patch(existing._id, {
         token: nextToken,
         active,
-        expiresAt: nextExpires,
+        ...(active ? { expiresAt: nextExpires } : {}),
       });
-      return { token: nextToken, active, expiresAt: nextExpires };
+      return { token: nextToken, active, expiresAt: active ? nextExpires : existing.expiresAt };
     }
 
     const token = makeInviteToken();
-    const expiresAt = now + INVITE_TTL_MS;
     await ctx.db.insert('spaceInvites', {
       token,
       spaceOwnerId: user.userId,
       spaceClientId: spaceId,
       active,
-      expiresAt,
+      expiresAt: nextExpires,
       createdAt: now,
     });
-    return { token, active, expiresAt };
+    return { token, active, expiresAt: nextExpires };
   },
 });
 

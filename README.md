@@ -21,6 +21,7 @@ beRuang solves that in three calm loops:
 
 ### Home & The Bear Mascot
 - **Daily resurfacing (zero AI):** Picks one older, unconnected thought from across your spaces and keeps it steady for the day unless you tap **Another one**.
+- **Optional Weekly AI Recap (Gemini, OFF by default):** Summarizes your week's private thoughts and suggests up to 3 connections (`Connect` or `No` — never auto-links). Includes both a per-user ON/OFF switch in Settings and a global Admin kill-switch, plus hard server-side monthly caps and private-only filtering (never sends shared spaces, photos, or emails).
 - **Add a line & Connect:** Append dated reflections without overwriting the original thought, or link two thoughts directly from Home.
 - **Today’s tasks & Latest 3 thoughts:** Calm, one-screen layout — never a noisy wall of saved reels.
 - **Dress up the bear:** 6 fur colors and 6 accessories (beret, glasses, scarf, sprout, headphones) reflected everywhere the bear appears.
@@ -52,7 +53,7 @@ beRuang solves that in three calm loops:
 - **Light, Dark, and System** themes.
 - **16 MB Free storage** with on-device image compression (**Balanced**, **Smaller files**, **Original** — preserves animated GIFs, strips EXIF/location, keeps screenshot text sharp, tracks before/after sizes).
 - **Anti-lockout & offline resilience:** 10-second loading timeout with **Try again**, **Download my data** (cached backup), and **Sign out**; per-item fault isolation; failed edits kept on-device until retry succeeds.
-- **Shared spaces (per-space):** Expiring, toggleable 7-day invite links for a single space, author attribution, concurrent-edit conflict checks, and instant revocation when removing a member — keeping your other spaces and Home strictly private.
+- **Shared spaces (per-space):** Toggleable invite links (**No expiry**, 7 days, or 30 days) for a single space, author attribution, concurrent-edit conflict checks, and instant revocation when removing a member — keeping your other spaces, Home, and AI recap strictly private.
 
 ---
 
@@ -113,8 +114,10 @@ convex/
   schema.ts          # Database tables (spaces, thoughts, todos, canvasItems, drawings, connections, spaceMembers, spaceInvites, ...)
   auth.ts            # Email/password + Google Sign-In, session hashing, onboarding & profile mutations
   workspace.ts       # Auth-scoped workspace queries/mutations, migration, file management, safe link title action
-  sharing.ts         # Per-space invite links, member management, and revocation
+  sharing.ts         # Per-space invite links (no expiry / 7d / 30d), member management, and revocation
   sharingRules.ts    # Pure access-control & conflict-detection helpers
+  aiRecap.ts         # Optional Gemini Weekly AI Recap action, user & admin switches, monthly caps
+  aiRecapHelpers.ts  # Pure private-thought filtering, prompt fencing, and output validation
   plansHelper.ts     # Plan tiers, 16 MB default Free limits, test-account hard caps
   admin.ts           # Admin console queries/mutations & Free-plan 16 MB upgrade helper
   crons.ts           # 30-min cleanup for expired sessions, rate limits, and orphaned blobs

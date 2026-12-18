@@ -9,10 +9,14 @@
  */
 
 import type * as admin from "../admin.js";
+import type * as aiRecap from "../aiRecap.js";
+import type * as aiRecapHelpers from "../aiRecapHelpers.js";
 import type * as auth from "../auth.js";
 import type * as crons from "../crons.js";
 import type * as plansHelper from "../plansHelper.js";
 import type * as rateLimit from "../rateLimit.js";
+import type * as sharing from "../sharing.js";
+import type * as sharingRules from "../sharingRules.js";
 import type * as starterContent from "../starterContent.js";
 import type * as workspace from "../workspace.js";
 
@@ -24,10 +28,14 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
+  aiRecap: typeof aiRecap;
+  aiRecapHelpers: typeof aiRecapHelpers;
   auth: typeof auth;
   crons: typeof crons;
   plansHelper: typeof plansHelper;
   rateLimit: typeof rateLimit;
+  sharing: typeof sharing;
+  sharingRules: typeof sharingRules;
   starterContent: typeof starterContent;
   workspace: typeof workspace;
 }>;

@@ -35,6 +35,7 @@ export default defineSchema({
     isOriginalOwner: v.optional(v.boolean()),
     isTestAccount: v.optional(v.boolean()),
     onboardingDone: v.optional(v.boolean()),
+    aiRecapEnabled: v.optional(v.boolean()),
     role: v.optional(v.union(v.literal('user'), v.literal('admin'))),
     planId: v.optional(v.id('plans')),
     createdAt: v.number(),
@@ -282,6 +283,36 @@ export default defineSchema({
   })
     .index('by_token', ['token'])
     .index('by_owner_space', ['spaceOwnerId', 'spaceClientId']),
+
+  appSettings: defineTable({
+    key: v.string(),
+    boolValue: v.boolean(),
+    updatedAt: v.number(),
+  }).index('by_key', ['key']),
+
+  aiRecaps: defineTable({
+    ownerId: v.string(),
+    weekKey: v.string(),
+    summary: v.string(),
+    bullets: v.array(
+      v.object({
+        text: v.string(),
+        thoughtId: v.string(),
+      })
+    ),
+    suggestions: v.array(
+      v.object({
+        id: v.string(),
+        fromId: v.string(),
+        toId: v.string(),
+        reason: v.string(),
+        status: v.union(v.literal('pending'), v.literal('connected'), v.literal('dismissed')),
+      })
+    ),
+    createdAt: v.number(),
+  })
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_week', ['ownerId', 'weekKey']),
 
   connections: defineTable({
     ownerId: v.optional(v.string()),

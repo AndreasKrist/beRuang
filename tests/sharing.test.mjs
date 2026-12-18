@@ -41,6 +41,10 @@ test('invite links expire, respect active switch, and resolve /invite/<token> ro
     false
   );
   assert.equal(
+    isInviteUsable({ token: 'abc123456', spaceOwnerId: 'a', spaceClientId: 's', active: true, expiresAt: 0 }, now),
+    true
+  );
+  assert.equal(
     isInviteUsable({ token: 'abc123456', spaceOwnerId: 'a', spaceClientId: 's', active: true, expiresAt: now - 1 }, now),
     false
   );

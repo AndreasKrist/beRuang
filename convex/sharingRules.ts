@@ -39,7 +39,8 @@ export function canUserAccessSpace(
 export function isInviteUsable(invite: SpaceInviteRecord | null | undefined, now = Date.now()): boolean {
   if (!invite) return false;
   if (!invite.active) return false;
-  if (invite.expiresAt <= now) return false;
+  // expiresAt === 0 means no time limit (stays active until owner turns it off).
+  if (invite.expiresAt > 0 && invite.expiresAt <= now) return false;
   return true;
 }
 
