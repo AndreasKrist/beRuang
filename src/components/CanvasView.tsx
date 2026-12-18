@@ -29,13 +29,17 @@ import { useAddThings, usePaste } from '../utils/useAddThings';
 import { captionOf, cardLabel } from '../utils/workspaceText';
 import { useT } from '../i18n/translations';
 import { BearPrompt } from './BearMascot';
-import type { CanvasItem, CardTone, DrawingTool, ShowToast } from '../types/workspace';
+import { ConnectionsView } from './ConnectionsView';
+import type { CanvasItem, CardTone, DrawingTool, EntityKind, ShowToast } from '../types/workspace';
 
 interface CanvasViewProps {
   targetId: string | null;
   spaceId: string;
+  compact?: boolean;
+  initialSubView?: 'canvas' | 'map';
   initialMobileZoom?: number;
   onOpenNote: (noteId: string) => void;
+  onOpenItem?: (kind: EntityKind, id: string, spaceId?: string) => void;
   onTasks: () => void;
   onToast: ShowToast;
 }
@@ -89,9 +93,11 @@ function pointsToSmoothPath(pts: [number, number][]): string {
 }
 
 export const CanvasView: React.FC<CanvasViewProps> = ({
-  spaceId, targetId, initialMobileZoom, onOpenNote, onTasks, onToast,
+  spaceId, targetId, compact = false, initialSubView = 'canvas', initialMobileZoom, onOpenNote, onOpenItem, onTasks, onToast,
 }) => {
   const tr = useT();
+  const [subView, setSubView] = useState<'canvas' | 'map'>(initialSubView);
+  const [connectSearch, setConnectSearch] = useState('');
   const {
     state,
     addCanvasItem,
@@ -512,7 +518,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
     if (e.target !== e.currentTarget && !(e.target as HTMLElement).dataset.canvasBg) return;
     setSelectedId(null);
-    setConnectingFromId(null);
+    // Keep connectingFromId active while panning so phone users can pan to off-screen cards!
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -712,9 +718,23 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     setDock(null);
   };
 
+  const handleStickyToThought = (item: CanvasItem) => {
+    const body = item.content.trim();
+    const title = item.title.trim();
+    const created = addThought(spaceId, { title, body: body || title });
+    updateCanvasItem({
+      ...item,
+      kind: 'note_ref',
+      refNoteId: created.id,
+      tone: item.tone === 'marigold' ? 'cobalt' : item.tone,
+    });
+    onToast('Turned sticky into a Thought', () => onOpenNote(created.id), 'Open');
+  };
+
   const handleCardConnectClick = (item: CanvasItem) => {
     if (!connectingFromId) {
       setConnectingFromId(item.id);
+      setConnectSearch('');
       setSelectedId(item.id);
       return;
     }
@@ -732,6 +752,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     }
     addConnection(spaceId, connectingFromId, 'canvas_item', item.id, 'canvas_item', 'linked');
     setConnectingFromId(null);
+    setConnectSearch('');
     onToast('Cards linked');
   };
 
@@ -756,6 +777,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   const isDrawingMode = mode === 'pen' || mode === 'highlighter' || mode === 'eraser';
 
+  const handleMapOpenItem = (kind: EntityKind, id: string) => {
+    if (kind === 'canvas_item') {
+      setSubView('canvas');
+      setSelectedId(id);
+      return;
+    }
+    if (onOpenItem) onOpenItem(kind, id, spaceId);
+    else if (kind === 'thought' || kind === 'note' || kind === 'commonplace') onOpenNote(id);
+    else if (kind === 'todo') onTasks();
+  };
+
   return (
     <section
       className="canvas-shell"
@@ -764,6 +796,37 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         if (dock && !(e.target as Element).closest('.canvas-dock-wrap')) setDock(null);
       }}
     >
+      {/* Canvas | Map switcher (never moves canvas cards) */}
+      <div className="canvas-view-toggle canvas-hud-stop" role="group" aria-label="Canvas or Map view">
+        <button
+          type="button"
+          className={`filter-tab ${subView === 'canvas' ? 'is-active' : ''}`}
+          aria-pressed={subView === 'canvas'}
+          onClick={() => setSubView('canvas')}
+        >
+          {tr('nav.canvas')}
+        </button>
+        <button
+          type="button"
+          className={`filter-tab ${subView === 'map' ? 'is-active' : ''}`}
+          aria-pressed={subView === 'map'}
+          onClick={() => setSubView('map')}
+        >
+          {tr('nav.map')}
+        </button>
+      </div>
+
+      {subView === 'map' ? (
+        <div className="canvas-embedded-map">
+          <ConnectionsView
+            compact={compact}
+            spaceId={spaceId}
+            onOpenItem={handleMapOpenItem}
+            onToast={onToast}
+          />
+        </div>
+      ) : (
+      <>
       <div
         ref={stageRef}
         className={`canvas-stage canvas-stage--${mode}`}
@@ -884,6 +947,20 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     }}
                   />
                   <div className="canvas-card__actions">
+                    {item.kind === 'sticky' && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="Turn into a Thought"
+                        aria-label="Turn sticky into a Thought"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStickyToThought(item);
+                        }}
+                      >
+                        <FileText size={14} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`icon-btn ${isConnectingSource ? 'is-active' : ''}`}
@@ -1340,10 +1417,28 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           </div>
         )}
 
-        {/* Connect banner */}
+        {/* Connect banner with phone-friendly searchable card picker for off-screen cards */}
         {connectingFromId && (
           <div className="canvas-connect-banner canvas-hud-stop" role="status">
-            <span>Now choose the card to link to</span>
+            <span>Tap a card, pan to reach one, or pick:</span>
+            <select
+              className="field-select canvas-connect-select"
+              aria-label="Pick a card to link"
+              value={connectSearch}
+              onChange={(e) => {
+                const chosen = spaceItems.find((c) => c.id === e.target.value);
+                if (chosen) handleCardConnectClick(chosen);
+              }}
+            >
+              <option value="">Choose card…</option>
+              {spaceItems
+                .filter((c) => c.id !== connectingFromId)
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {cardLabel(c)}
+                  </option>
+                ))}
+            </select>
             <button
               type="button"
               className="btn btn--ghost btn--sm"
@@ -1531,6 +1626,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           </button>
         </div>
       </div>
+      </>
+      )}
     </section>
   );
 };

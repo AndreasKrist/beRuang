@@ -5852,3 +5852,129 @@
 :root[data-theme="dark"] .canvas-card--paper {
   background: var(--color-surface);
 }
+
+
+/* ==========================================================================
+   Phase 8: Better Connecting ([[ Wiki-links, Backlinks, Map in Canvas, Tone Colors)
+   ========================================================================== */
+
+.wiki-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  margin: 6px 0;
+  border-radius: 14px;
+  background: var(--color-surface);
+  border: 1.5px solid var(--color-ink);
+  box-shadow: var(--shadow-float);
+}
+
+.wiki-popover__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wiki-popover__item:hover {
+  background: var(--color-panel);
+}
+
+.wiki-popover__create {
+  color: var(--color-cobalt);
+  font-weight: 700;
+}
+
+.wiki-popover__empty {
+  padding: 6px 10px;
+  font-size: 0.82rem;
+  color: var(--color-ink-muted);
+}
+
+.thought-backlinks {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--color-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.thought-backlinks__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.canvas-view-toggle {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1200;
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--color-surface);
+  border: 1.5px solid var(--color-line-strong);
+  box-shadow: var(--shadow-studio-sm);
+}
+
+.canvas-embedded-map {
+  height: 100%;
+  padding-top: 52px;
+  overflow-y: auto;
+}
+
+.canvas-connect-select {
+  max-width: 170px;
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 0.82rem;
+}
+
+/* Map nodes match actual card tones (green shows green, not yellow!) */
+.graph-node--tone-paper {
+  background: var(--color-surface);
+  border-color: var(--color-line-strong);
+}
+
+.graph-node--tone-cobalt {
+  background: var(--color-cobalt-soft);
+  border-color: var(--color-cobalt);
+  color: var(--color-cobalt-ink);
+}
+
+.graph-node--tone-vermilion {
+  background: var(--color-vermilion-soft);
+  border-color: var(--color-vermilion);
+  color: var(--color-vermilion-ink);
+}
+
+.graph-node--tone-marigold {
+  background: var(--color-marigold-soft);
+  border-color: var(--color-marigold);
+  color: var(--color-marigold-ink);
+}
+
+.graph-node--tone-mint {
+  background: var(--color-mint-soft);
+  border-color: var(--color-mint);
+  color: var(--color-mint-ink);
+}
+
+.graph-node--tone-orchid {
+  background: var(--color-orchid-soft);
+  border-color: var(--color-orchid);
+  color: var(--color-orchid-ink);
+}

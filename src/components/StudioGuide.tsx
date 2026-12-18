@@ -5,11 +5,10 @@ import { BrandMark } from './BrandMark';
 import { ViewIcon } from './ViewIcon';
 
 export const views = [
-  { id: 'canvas', label: 'Canvas', hint: 'Put stickies, thoughts, photos and links anywhere. Drag a card to move it.' },
+  { id: 'canvas', label: 'Canvas', hint: 'Put stickies, thoughts, photos and links anywhere — or switch to Map to see all connections.' },
   { id: 'thoughts', label: 'Thoughts', hint: 'Catch what clicked in your head — one line, a quote with its source, or a full page.' },
-  { id: 'moodboard', label: 'Board', hint: 'Collect photos, colors and links in one place. Paste or drop them in.' },
+  { id: 'moodboard', label: 'Board', hint: 'Collect photos, colors, font pairs, gradients and UI references in one place.' },
   { id: 'todos', label: 'Tasks', hint: 'Type a task and press Add. Tap Today or Tomorrow to set when it’s due.' },
-  { id: 'connections', label: 'Map', hint: 'See how your thoughts, tasks and cards belong together. Tap one to open it.' },
 ] as const;
 
 const tipKey = 'beruang:studio-tips-dismissed';

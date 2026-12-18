@@ -31,7 +31,6 @@ import { CanvasView } from './components/CanvasView';
 import { MoodboardView } from './components/MoodboardView';
 import { ThoughtsView } from './components/ThoughtsView';
 import { TodosView } from './components/TodosView';
-import { ConnectionsView } from './components/ConnectionsView';
 import { HomeView } from './components/HomeView';
 import { FirstOpenFlow } from './components/FirstOpenFlow';
 import { SettingsView } from './components/SettingsView';
@@ -81,7 +80,11 @@ function readPlace(): Place {
   }
   const rawView = params.get('view') as ViewMode | null;
   const normalizedView: ViewMode | null =
-    rawView === 'notes' || rawView === 'commonplace' ? 'thoughts' : rawView;
+    rawView === 'notes' || rawView === 'commonplace'
+      ? 'thoughts'
+      : rawView === 'connections'
+        ? 'canvas'
+        : rawView;
   return {
     spaceId: params.get('space'),
     view: normalizedView && VALID_VIEWS.includes(normalizedView) ? normalizedView : 'canvas',
@@ -1182,7 +1185,6 @@ export const App: React.FC = () => {
               thoughts: tr('nav.thoughts'),
               moodboard: tr('nav.board'),
               todos: tr('nav.tasks'),
-              connections: tr('nav.map'),
             };
             return (
               <button
@@ -1282,12 +1284,15 @@ export const App: React.FC = () => {
             />
           ) : (
             <div key={`${activeSpace.id}-${viewMode}-${viewMode === 'canvas' ? jump : 0}`} className="view-stage">
-              {viewMode === 'canvas' && (
+              {(viewMode === 'canvas' || viewMode === 'connections') && (
                 <CanvasView
                   targetId={canvasTarget}
+                  compact={compact}
+                  initialSubView={viewMode === 'connections' ? 'map' : 'canvas'}
                   onTasks={() => chooseView('todos')}
                   spaceId={activeSpace.id}
                   onOpenNote={handleOpenNote}
+                  onOpenItem={openItem}
                   onToast={showToast}
                 />
               )}
@@ -1316,14 +1321,6 @@ export const App: React.FC = () => {
                   spaceId={activeSpace.id}
                   spotlight={spotlight}
                   onOpenNote={handleOpenNote}
-                  onToast={showToast}
-                />
-              )}
-              {viewMode === 'connections' && (
-                <ConnectionsView
-                  compact={compact}
-                  spaceId={activeSpace.id}
-                  onOpenItem={openItem}
                   onToast={showToast}
                 />
               )}

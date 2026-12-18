@@ -18,6 +18,7 @@ interface GraphNode {
   id: string;
   type: EntityKind;
   title: string;
+  tone?: string;
   x: number;
   y: number;
 }
@@ -46,9 +47,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     const todos = state.todos.filter((t) => t.spaceId === spaceId && (showDoneTasks || !t.done));
 
     const list: Omit<GraphNode, 'x' | 'y'>[] = [
-      ...thoughts.map((t) => ({ id: t.id, type: 'thought' as const, title: thoughtHeadline(t) })),
-      ...cards.map((c) => ({ id: c.id, type: 'canvas_item' as const, title: cardLabel(c) })),
-      ...todos.map((t) => ({ id: t.id, type: 'todo' as const, title: t.title })),
+      ...thoughts.map((t) => ({ id: t.id, type: 'thought' as const, title: thoughtHeadline(t), tone: 'cobalt' })),
+      ...cards.map((c) => ({ id: c.id, type: 'canvas_item' as const, title: cardLabel(c), tone: c.tone })),
+      ...todos.map((t) => ({ id: t.id, type: 'todo' as const, title: t.title, tone: 'mint' })),
     ];
 
     // Preserve readable targets on narrow screens and avoid crowding a single ring.
@@ -255,7 +256,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   key={node.id}
                   title={node.title}
                   style={{ left: `${node.x / 860 * 100}%`, top: node.y }}
-                  className={`graph-node graph-node--${node.type}`}
+                  className={`graph-node graph-node--${node.type} ${node.tone ? `graph-node--tone-${node.tone}` : ''}`}
                   onClick={() => handleNodeClick(node)}
                 >
                   <span>{node.title || 'Untitled'}</span>

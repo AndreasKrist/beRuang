@@ -22,6 +22,7 @@ import { freeSpot } from '../utils/canvasGeometry';
 import { notePreview } from '../utils/noteBlocks';
 import { safeImageUrl } from '../utils/safeUrl';
 import { thoughtHasSource, thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
+import { resolveThoughtBacklinks } from '../utils/wikiLinks';
 import { useStoredFlag } from '../utils/useStoredFlag';
 import { cardLabel } from '../utils/workspaceText';
 import { AutoField } from './AutoField';
@@ -226,6 +227,11 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
     return others;
   }, [activeThought, linkedItems, state.thoughts, state.todos, state.canvasItems]);
 
+  const activeBacklinks = useMemo(
+    () => (activeThought ? resolveThoughtBacklinks(activeThought.id, state.connections, state.thoughts ?? []) : []),
+    [activeThought, state.connections, state.thoughts]
+  );
+
   const pinnedOnCanvas = Boolean(
     activeThought && state.canvasItems.some((ci) => ci.spaceId === spaceId && ci.refNoteId === activeThought.id)
   );
@@ -400,8 +406,15 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
         {activeThought ? (
           <ThoughtEditor
             thought={activeThought}
+            allThoughts={state.thoughts ?? []}
+            backlinks={activeBacklinks}
             onChange={updateThought}
             onAddFollowUp={(text) => addThoughtFollowUp(activeThought.id, text)}
+            onLinkThought={(targetId, reason) =>
+              addConnection(spaceId, activeThought.id, 'thought', targetId, 'thought', reason || 'linked')
+            }
+            onCreateAndLinkThought={(title) => addThought(spaceId, { title, body: '' })}
+            onOpenThought={(id, spId) => onOpenItem('thought', id, spId)}
             onUploadImage={uploadMoodboardImage}
             onBack={() => onSelectThought(null)}
             onCanvas={() => handlePinOnCanvas(activeThought)}

@@ -32,6 +32,8 @@ import { BearPrompt } from './BearMascot';
 import { editBlock, moveCheck, newBlock, noteBody, parseNote, toggleCheck } from '../utils/noteBlocks';
 import type { NoteBlock } from '../utils/noteBlocks';
 import { safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
+import { thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
+import { detectWikiTrigger, replaceWikiTrigger, type BacklinkItem, type WikiTrigger } from '../utils/wikiLinks';
 
 type Snapshot = Pick<Thought, 'title' | 'body' | 'passage' | 'attachments'>;
 type Panel = 'options' | 'tags' | 'links';
@@ -39,8 +41,13 @@ type Focus = { index: number; caret?: number; grip?: boolean };
 
 interface ThoughtEditorProps {
   thought: Thought;
+  allThoughts: Thought[];
+  backlinks: BacklinkItem[];
   onChange: (thought: Thought) => void;
   onAddFollowUp: (text: string) => void;
+  onLinkThought: (targetId: string, reason?: string) => void;
+  onCreateAndLinkThought: (title: string) => Thought;
+  onOpenThought: (id: string, spaceId?: string) => void;
   onUploadImage: (file: File) => Promise<{
     imageUrl: string;
     storageId?: string;
@@ -63,8 +70,13 @@ interface ThoughtEditorProps {
 
 export function ThoughtEditor({
   thought,
+  allThoughts,
+  backlinks,
   onChange,
   onAddFollowUp,
+  onLinkThought,
+  onCreateAndLinkThought,
+  onOpenThought,
   onUploadImage,
   onBack,
   onCanvas,
@@ -93,6 +105,7 @@ export function ThoughtEditor({
   );
   const [tag, setTag] = useState('');
   const [followUpDraft, setFollowUpDraft] = useState('');
+  const [wikiState, setWikiState] = useState<{ rowIndex: number; trigger: WikiTrigger } | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const saveTimerRef = useRef<number | null>(null);
 
@@ -302,9 +315,48 @@ export function ThoughtEditor({
     commit(next, withFocus ? { index: previous } : undefined);
   };
 
+  const wikiCandidates = useMemo(() => {
+    if (!wikiState) return [];
+    const q = wikiState.trigger.query.trim();
+    return allThoughts
+      .filter((t) => t.id !== thought.id && (!q || thoughtMatchesQuery(t, q)))
+      .slice(0, 6);
+  }, [wikiState, allThoughts, thought.id]);
+
+  const applyWikiChoice = (target: Thought) => {
+    if (!wikiState) return;
+    const { rowIndex, trigger } = wikiState;
+    const row = rows[rowIndex];
+    if (!row) {
+      setWikiState(null);
+      return;
+    }
+    const label = thoughtHeadline(target);
+    const { nextText, nextCaret } = replaceWikiTrigger(row.text, trigger, label);
+    const nextRows = rows.map((r, i) => (i === rowIndex ? { ...r, text: nextText } : r));
+    setWikiState(null);
+    onLinkThought(target.id, 'linked');
+    commit(nextRows, { index: rowIndex, caret: nextCaret });
+  };
+
+  const triggerWikiFromButton = () => {
+    const active = page.current?.querySelector<HTMLTextAreaElement>('textarea:focus');
+    const rowIdx = active ? Number(active.closest<HTMLElement>('[data-row]')?.dataset.row ?? rows.length - 1) : rows.length - 1;
+    const idx = Number.isFinite(rowIdx) && rows[rowIdx] ? rowIdx : 0;
+    const row = rows[idx];
+    const caret = active ? active.selectionStart ?? row.text.length : row.text.length;
+    const nextText = row.text.slice(0, caret) + '[[' + row.text.slice(caret);
+    const nextCaret = caret + 2;
+    const nextRows = rows.map((r, i) => (i === idx ? { ...r, text: nextText } : r));
+    commit(nextRows, { index: idx, caret: nextCaret });
+    setWikiState({ rowIndex: idx, trigger: { start: caret, end: nextCaret, query: '' } });
+  };
+
   const edit = (index: number, field: HTMLTextAreaElement) => {
     const value = field.value;
     const row = rows[index];
+    const trig = detectWikiTrigger(value, field.selectionStart ?? value.length);
+    setWikiState(trig ? { rowIndex: index, trigger: trig } : null);
     const next = editBlock(rows, index, value);
     if (row.kind !== 'text' && next.length > rows.length) {
       const before = value.slice(0, field.selectionStart).split('\n');
@@ -584,6 +636,39 @@ export function ThoughtEditor({
         {/* My thought (always first & primary) */}
         <div className="note-rows">
           {open.map(renderRow)}
+          {wikiState && (
+            <div className="wiki-popover" role="listbox" aria-label="Link a thought">
+              {wikiCandidates.map((cand) => (
+                <button
+                  key={cand.id}
+                  type="button"
+                  className="wiki-popover__item"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyWikiChoice(cand)}
+                >
+                  <Link2 size={13} />
+                  <span>{thoughtHeadline(cand)}</span>
+                </button>
+              ))}
+              {wikiState.trigger.query.trim().length > 0 && (
+                <button
+                  type="button"
+                  className="wiki-popover__item wiki-popover__create"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    const created = onCreateAndLinkThought(wikiState.trigger.query.trim());
+                    applyWikiChoice(created);
+                  }}
+                >
+                  <Plus size={13} />
+                  <span>Create “{wikiState.trigger.query.trim()}”</span>
+                </button>
+              )}
+              {wikiCandidates.length === 0 && !wikiState.trigger.query.trim() && (
+                <span className="wiki-popover__empty">Type a thought name to link or create it…</span>
+              )}
+            </div>
+          )}
           {total > 0 && (
             <button type="button" className="add-list-item" onClick={() => insert('check')}>
               <Plus size={20} /> List item
@@ -713,6 +798,30 @@ export function ThoughtEditor({
           </div>
         )}
 
+        {/* Both sides show connections (Backlinks) */}
+        {backlinks.length > 0 && (
+          <div className="thought-backlinks">
+            <h4 className="thought-section-label">
+              <Link2 size={13} />
+              Connected thoughts ({backlinks.length})
+            </h4>
+            <div className="thought-backlinks__list">
+              {backlinks.map((b) => (
+                <button
+                  key={b.connectionId}
+                  type="button"
+                  className="connected-chip"
+                  onClick={() => onOpenThought(b.otherId, b.spaceId)}
+                >
+                  <Link2 size={12} />
+                  <span>{b.label}</span>
+                  {b.reason && b.reason !== 'linked' && <em className="linked-reason">{b.reason}</em>}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Later lines (dated reflections added afterwards, also used by Home) */}
         <div className="thought-followups">
           {thought.followUps && thought.followUps.length > 0 && (
@@ -799,6 +908,9 @@ export function ThoughtEditor({
         </button>
         <button type="button" onClick={() => setPanel('tags')}>
           <Tag size={17} /> {tr('thoughts.tags')}
+        </button>
+        <button type="button" onClick={triggerWikiFromButton} title="Link a thought while writing ([[)">
+          <Link2 size={17} /> [[ Link
         </button>
         <button type="button" onClick={() => setPanel('links')}>
           <Link2 size={18} /> {linkCount ? `${tr('thoughts.links')} (${linkCount})` : tr('thoughts.links')}
