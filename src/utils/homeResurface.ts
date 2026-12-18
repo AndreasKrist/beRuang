@@ -66,17 +66,14 @@ export function pickResurfacedThought(
   if (!pool.length) {
     pool = withWords.filter((t) => now - t.createdAt >= TWO_WEEKS_MS);
   }
-  // Tier 3: newer user — older than 1 day
+  // Tier 3: newer user — older than 1 day (never pretend a thought saved minutes ago was "dug up")
   if (!pool.length) {
     pool = withWords.filter((t) => now - t.createdAt >= DAY_MS && notRecentlySurfaced(t));
   }
   if (!pool.length) {
     pool = withWords.filter((t) => now - t.createdAt >= DAY_MS);
   }
-  // Tier 4: brand-new account — any written thought
-  if (!pool.length) {
-    pool = withWords;
-  }
+  if (!pool.length) return null;
 
   // Score by age + unconnected bonus + stable daily jitter so "Another one" cycles naturally
   const scored = pool.map((t) => {

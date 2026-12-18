@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Copy, MessageSquarePlus, Sparkles } from 'lucide-react';
-import { useAction, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { BearAvatar } from './BearMascot';
 import { BearStreamText, BearTypingDots } from './BearTypingEffect';
 import { useLanguage } from '../i18n/translations';
 import { friendlyError } from '../utils/friendlyError';
+import { useResilientAction, useResilientQuery } from '../utils/useResilientConvex';
 
 const qGetAiRecapState = makeFunctionReference<'query'>('aiRecap:getAiRecapState');
 const aAskFindAi = makeFunctionReference<'action'>('aiRecap:askFindAi');
@@ -22,14 +22,21 @@ export const FindAiSection: React.FC<FindAiSectionProps> = ({
   onSaveThought,
 }) => {
   const [lang] = useLanguage();
-  const state = useQuery(qGetAiRecapState, sessionToken ? { sessionToken } : 'skip') as
-    | {
-        globalEnabled: boolean;
-        features?: { recap: boolean; find: boolean; chat: boolean };
-        userEnabled: boolean;
-      }
-    | undefined;
-  const askFindAct = useAction(aAskFindAi);
+  const { data: state } = useResilientQuery<{
+    globalEnabled: boolean;
+    features?: { recap: boolean; find: boolean; chat: boolean };
+    userEnabled: boolean;
+  }>(
+    qGetAiRecapState,
+    'aiRecap:getAiRecapState',
+    sessionToken ? { sessionToken } : 'skip'
+  );
+  const askFindAct = useResilientAction<{
+    ok: boolean;
+    answer?: string;
+    blocked?: boolean;
+    message?: string;
+  }>(aAskFindAi, 'aiRecap:askFindAi');
 
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<string | null>(null);
@@ -57,12 +64,7 @@ export const FindAiSection: React.FC<FindAiSectionProps> = ({
     setNotice(null);
     setAnswer(null);
     try {
-      const res = (await askFindAct({ sessionToken, query: query.trim() })) as {
-        ok: boolean;
-        answer?: string;
-        blocked?: boolean;
-        message?: string;
-      };
+      const res = await askFindAct({ sessionToken, query: query.trim() });
       if (res.ok && res.answer) {
         setStreamDone(false);
         setAnswer(res.answer);

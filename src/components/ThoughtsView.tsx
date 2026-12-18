@@ -402,9 +402,15 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
             filtered.map((th) => {
               const preview = notePreview(th.body || '');
               const headline = thoughtHeadline(th);
+              const srcLow = (th.sourceTitle || '').trim().toLowerCase();
+              const headLow = headline.trim().toLowerCase();
+              const passLow = (th.passage || '').trim().toLowerCase();
               const showSrcTitle =
-                th.sourceTitle &&
-                th.sourceTitle.trim().toLowerCase() !== headline.trim().toLowerCase();
+                Boolean(srcLow) &&
+                srcLow !== headLow &&
+                !headLow.includes(srcLow) &&
+                !srcLow.includes(headLow) &&
+                (!passLow || (!passLow.includes(srcLow) && !srcLow.includes(passLow)));
               const sourceLine = [th.sourceAuthor, showSrcTitle ? th.sourceTitle : '']
                 .filter(Boolean)
                 .join(' · ');
@@ -463,7 +469,13 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                       </span>
                     )}
                     {th.followUps && th.followUps.length > 0 && (
-                      <span className="thought-card__lines">+{th.followUps.length}</span>
+                      <span
+                        className="thought-card__lines"
+                        title={tr('thoughts.laterLinesCount', { count: th.followUps.length })}
+                        aria-label={tr('thoughts.laterLinesCount', { count: th.followUps.length })}
+                      >
+                        +{th.followUps.length} {tr('thoughts.linesShort')}
+                      </span>
                     )}
                   </div>
 
@@ -612,19 +624,27 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
             </div>
           </ThoughtEditor>
         ) : (
-          <div className="empty-panel empty-panel--center">
-            <BearPrompt mood="curious" size={52} line={tr('bear.emptyThoughts')}>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-                <button type="button" className="btn btn--primary" onClick={handleNewBlank}>
-                  <Plus size={16} />
+          <div className="thoughts-empty-stage">
+            {spaceThoughts.length > 0 ? (
+              <div className="empty-panel empty-panel--center">
+                <p className="muted-hint" style={{ margin: 0 }}>
+                  <Quote size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />
+                  {tr('thoughts.selectPrompt')}
+                </p>
+                <button type="button" className="btn btn--primary btn--sm" onClick={handleNewBlank} style={{ marginTop: 12 }}>
+                  <Plus size={15} />
                   <span>{tr('thoughts.newThought')}</span>
                 </button>
               </div>
-            </BearPrompt>
-            {spaceThoughts.length > 0 && (
-              <p className="muted-hint" style={{ marginTop: 12 }}>
-                <Quote size={13} style={{ verticalAlign: '-2px' }} /> Select a thought on the left to read or edit it.
-              </p>
+            ) : (
+              <BearPrompt mood="curious" size={52} line={tr('bear.emptyThoughts')}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                  <button type="button" className="btn btn--primary" onClick={handleNewBlank}>
+                    <Plus size={16} />
+                    <span>{tr('thoughts.newThought')}</span>
+                  </button>
+                </div>
+              </BearPrompt>
             )}
           </div>
         )}

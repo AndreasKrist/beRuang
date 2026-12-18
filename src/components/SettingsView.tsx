@@ -61,6 +61,7 @@ const AiRecapSettingsPanel: React.FC<{
   onToast: ShowToast;
 }> = ({ sessionToken, isAdmin, onToast }) => {
   const [lang] = useLanguage();
+  const tr = useT();
   const { connectionHealth } = useWorkspace();
   const liveData = useQuery(qGetAiRecapState, sessionToken ? { sessionToken } : 'skip') as
     | {
@@ -177,7 +178,7 @@ const AiRecapSettingsPanel: React.FC<{
       } else {
         await setFeatureMut({ sessionToken, feature, enabled: next });
       }
-      onToast(`${label}: ${next ? 'ON' : 'OFF'}`);
+      onToast(`${label}: ${next ? tr('switch.on') : tr('switch.off')}`);
     } catch (err) {
       onToast(friendlyError(err));
     } finally {
@@ -216,11 +217,12 @@ const AiRecapSettingsPanel: React.FC<{
           type="button"
           role="switch"
           aria-checked={data.userEnabled}
+          aria-label={lang === 'id' ? 'Aktifkan AI Beruang' : 'Bear AI'}
           disabled={busy}
           className={`ai-switch-btn ${data.userEnabled ? 'is-on' : ''}`}
           onClick={() => void toggleUser()}
         >
-          <span>{data.userEnabled ? 'ON' : 'OFF'}</span>
+          <span>{data.userEnabled ? tr('switch.on') : tr('switch.off')}</span>
         </button>
       </div>
 
@@ -263,11 +265,12 @@ const AiRecapSettingsPanel: React.FC<{
                 type="button"
                 role="switch"
                 aria-checked={item.on}
+                aria-label={item.title}
                 disabled={busy}
                 className={`ai-switch-btn ${item.on ? 'is-on' : ''}`}
                 onClick={() => void toggleFeature(item.key, !item.on, item.title)}
               >
-                <span>{item.on ? 'ON' : 'OFF'}</span>
+                <span>{item.on ? tr('switch.on') : tr('switch.off')}</span>
               </button>
             </div>
           ))}
@@ -479,7 +482,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [quality, setQuality] = useState<ImageQualityPreset>(() => getSavedImageQuality());
   const [nameDraft, setNameDraft] = useState(auth.user?.name ?? '');
   const [savingName, setSavingName] = useState(false);
+  const [restoreWarnOpen, setRestoreWarnOpen] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
+  const accessoryLabel = (accId: string, fallback: string) => {
+    const map: Record<string, Parameters<typeof tr>[0]> = {
+      none: 'bear.accNone',
+      beret: 'bear.accBeret',
+      glasses: 'bear.accGlasses',
+      scarf: 'bear.accScarf',
+      sprout: 'bear.accSprout',
+      headphones: 'bear.accHeadphones',
+    };
+    const key = map[accId];
+    return key ? tr(key) : fallback;
+  };
 
   const usedBytes = auth.user?.usage?.storageBytes ?? 0;
   const maxMb = auth.user?.plan?.limits.maxStorageMb ?? 16;
@@ -626,7 +643,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     aria-pressed={bearStyle.fur === furId}
                     onClick={() => setBearStyle({ ...bearStyle, fur: furId })}
                   >
-                    <span className="palette-chip-dot" style={{ backgroundColor: BEAR_FURS[furId].fur }} />
+                    <span
+                      className={`palette-chip-dot ${furId === 'polar' ? 'palette-chip-dot--polar' : ''}`}
+                      style={{ backgroundColor: BEAR_FURS[furId].fur }}
+                    />
                     <span>{BEAR_FURS[furId].label}</span>
                   </button>
                 ))}
@@ -641,7 +661,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     aria-pressed={bearStyle.accessory === acc.id}
                     onClick={() => setBearStyle({ ...bearStyle, accessory: acc.id })}
                   >
-                    {acc.label}
+                    {accessoryLabel(acc.id, acc.label)}
                   </button>
                 ))}
               </div>
@@ -723,7 +743,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <span>{tr('settings.dataAccount')}</span>
           </h3>
           <div className="settings-account-actions">
-            <button type="button" className="btn btn--secondary" onClick={exportBackup}>
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={() => {
+                exportBackup();
+                onToast(tr('settings.backupDownloaded'));
+              }}
+            >
               <Download size={15} />
               <span>{tr('settings.backup')}</span>
             </button>
@@ -731,10 +758,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               className="btn btn--secondary"
               disabled={restoring}
-              onClick={() => restoreInputRef.current?.click()}
+              onClick={() => setRestoreWarnOpen(true)}
             >
               <Upload size={15} />
-              <span>{restoring ? 'Restoring…' : tr('settings.restore')}</span>
+              <span>{restoring ? tr('settings.restoring') : tr('settings.restore')}</span>
             </button>
             <input
               ref={restoreInputRef}
@@ -747,6 +774,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 if (file) onRequestRestore(file);
               }}
             />
+            {restoreWarnOpen && (
+              <ConfirmDialog
+                title={tr('settings.restoreWarnTitle')}
+                action={tr('settings.restoreWarnAction')}
+                onClose={() => setRestoreWarnOpen(false)}
+                onConfirm={() => {
+                  setRestoreWarnOpen(false);
+                  restoreInputRef.current?.click();
+                }}
+              >
+                {tr('settings.restoreWarnBody')}
+              </ConfirmDialog>
+            )}
             {syncMode === 'convex' && (
               <button
                 type="button"

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ExternalLink, Eye, EyeOff, Link2, Play } from 'lucide-react';
 import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
 import { safeHttpUrl } from '../utils/safeUrl';
+import { useT } from '../i18n/translations';
 
 interface LinkPreviewCardProps {
   url: string;
@@ -28,6 +29,7 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({
   compact = false,
   allowEmbed = true,
 }) => {
+  const tr = useT();
   const [imgBroken, setImgBroken] = useState(false);
   const [embedOpen, setEmbedOpen] = useState(false);
 
@@ -112,10 +114,10 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({
               {embedOpen ? <EyeOff size={13} /> : <Eye size={13} />}
               <span>
                 {embedOpen
-                  ? 'Hide preview'
+                  ? tr('preview.hide')
                   : parsed.platform === 'instagram'
-                    ? 'Preview post'
-                    : 'Play preview'}
+                    ? tr('preview.previewPost')
+                    : tr('preview.play')}
               </span>
             </button>
           )}
@@ -127,7 +129,7 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <ExternalLink size={13} />
-            <span>Open</span>
+            <span>{tr('preview.open')}</span>
           </a>
         </div>
       </div>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { AccentColor, Space, SpaceMotif } from '../types/workspace';
+import { useT } from '../i18n/translations';
 import { SpaceMotifIcon } from './SpaceMotifIcon';
 
 const ACCENTS: { id: AccentColor; label: string }[] = [
@@ -10,7 +11,12 @@ const ACCENTS: { id: AccentColor; label: string }[] = [
   { id: 'mint', label: 'Green' },
   { id: 'orchid', label: 'Pink' },
 ];
-const MOTIFS: SpaceMotif[] = ['arch', 'circle', 'blocks', 'wave'];
+const MOTIFS: { id: SpaceMotif; label: string }[] = [
+  { id: 'arch', label: 'Arch icon' },
+  { id: 'circle', label: 'Circle icon' },
+  { id: 'blocks', label: 'Blocks icon' },
+  { id: 'wave', label: 'Wave icon' },
+];
 
 type Look = Pick<Space, 'name' | 'accent' | 'motif'>;
 
@@ -23,6 +29,7 @@ interface SpaceFormProps {
 
 /** Creates a space, or changes an existing one when `space` is given. */
 export function SpaceForm({ space, onSave, onCancel, onDelete }: SpaceFormProps) {
+  const tr = useT();
   const [name, setName] = useState(space?.name ?? '');
   const [accent, setAccent] = useState<AccentColor>(space?.accent ?? 'cobalt');
   const [motif, setMotif] = useState<SpaceMotif>(space?.motif ?? 'arch');
@@ -63,29 +70,29 @@ export function SpaceForm({ space, onSave, onCancel, onDelete }: SpaceFormProps)
         ))}
       </div>
       <div className="picker-row" role="group" aria-label="Icon">
-        {MOTIFS.map((m, i) => (
+        {MOTIFS.map((m) => (
           <button
-            key={m}
+            key={m.id}
             type="button"
-            className={`motif-choice ${motif === m ? 'is-current' : ''}`}
-            aria-label={`Icon ${i + 1}`}
-            aria-pressed={motif === m}
-            onClick={() => setMotif(m)}
+            className={`motif-choice ${motif === m.id ? 'is-current' : ''}`}
+            aria-label={m.label}
+            aria-pressed={motif === m.id}
+            onClick={() => setMotif(m.id)}
           >
-            <SpaceMotifIcon motif={m} accent={accent} size={20} />
+            <SpaceMotifIcon motif={m.id} accent={accent} size={20} />
           </button>
         ))}
       </div>
       <div className="new-space-card__actions">
         <button type="submit" className="btn btn--primary btn--sm" disabled={!name.trim()}>
-          {space ? 'Save' : 'Create space'}
+          {space ? tr('common.save') : tr('nav.newSpace')}
         </button>
-        <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>{tr('common.cancel')}</button>
       </div>
       {onDelete && (
         <button type="button" className="btn btn--ghost btn--danger btn--sm space-form-delete" onClick={onDelete}>
           <Trash2 size={14} />
-          <span>Delete this space</span>
+          <span>{tr('common.delete')}</span>
         </button>
       )}
     </form>

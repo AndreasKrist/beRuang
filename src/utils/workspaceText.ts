@@ -29,6 +29,34 @@ export interface Found {
   done?: boolean;
 }
 
+const CARD_KIND_KEYWORDS: Record<CanvasItem['kind'], string> = {
+  sticky: 'sticky note card',
+  image: 'photo image picture board',
+  swatch: 'color palette swatch board',
+  note_ref: 'thought note',
+  todo_list: 'tasks checklist todo',
+  link: 'link url bookmark board',
+  font_pair: 'design font pair typography type library board',
+  ui_snippet: 'design ui snippet interface screenshot library board',
+  before_after: 'design before after compare redesign library board',
+  gradient: 'design gradient color css library board',
+  icon: 'design icon symbol library board',
+  motion: 'design motion gif animation library board',
+};
+
+function metaSearchText(metaJson?: string): string {
+  if (!metaJson) return '';
+  try {
+    const parsed = JSON.parse(metaJson) as Record<string, unknown>;
+    return Object.values(parsed)
+      .flatMap((v) => (Array.isArray(v) ? v : [v]))
+      .filter((v): v is string => typeof v === 'string')
+      .join(' ');
+  } catch {
+    return '';
+  }
+}
+
 function everything(state: WorkspaceState): (Found & { text: string })[] {
   const hasThoughts = Array.isArray(state.thoughts) && state.thoughts.length > 0;
   const thoughtEntries: (Found & { text: string })[] = hasThoughts
@@ -73,8 +101,11 @@ function everything(state: WorkspaceState): (Found & { text: string })[] {
     // Note and task cards only mirror items that are already listed.
     ...state.canvasItems.filter((c) => c.kind !== 'note_ref' && c.kind !== 'todo_list').map((c) => ({
       id: c.id, kind: 'canvas_item' as const, cardKind: c.kind, spaceId: c.spaceId, time: c.updatedAt,
-      title: stripWikiBrackets(cardLabel(c)), detail: c.title ? stripWikiBrackets(captionOf(c)) : '',
-      text: `${captionOf(c)} ${c.linkUrl ?? ''} ${c.sourceLabel ?? ''} ${(c.tags ?? []).join(' ')}`,
+      title: stripWikiBrackets(cardLabel(c)),
+      detail: stripWikiBrackets(
+        (c.title ? captionOf(c) : '') || c.collection || c.sourceLabel || ''
+      ),
+      text: `${captionOf(c)} ${c.collection ?? ''} ${c.linkUrl ?? ''} ${c.sourceLabel ?? ''} ${CARD_KIND_KEYWORDS[c.kind] ?? ''} ${metaSearchText(c.metaJson)} ${(c.tags ?? []).join(' ')}`,
     })),
   ];
 }

@@ -2,11 +2,16 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { WorkspaceEdits } from './WorkspaceEdits';
 import { PendingDeletes } from './PendingDeletes';
 import type { OptimisticLocalStore } from 'convex/browser';
-import { useAction, useMutation, useQuery } from 'convex/react';
+import { useAction, useConvexConnectionState, useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { createStarterWorkspace } from '../data/starterWorkspace';
 import { compressImageToWebP } from '../utils/imageCompress';
-import { queryConvexOverHttp } from '../utils/convexHttpFallback';
+import {
+  actionConvexOverHttp,
+  cleanConvexArgs,
+  mutateConvexOverHttp,
+  queryConvexOverHttp,
+} from '../utils/convexHttpFallback';
 import { friendlyError } from '../utils/friendlyError';
 import { mergeLegacyToThoughts, thoughtHeadline } from '../utils/thoughtsMigration';
 import { extractInlineTags, extractWikiLinkTitles } from '../utils/wikiLinks';
@@ -102,6 +107,87 @@ export function downloadWorkspaceJson(snapshot: WorkspaceState): void {
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function sanitizeSpaceForServer(space: Space) {
+  return {
+    id: space.id,
+    name: space.name,
+    accent: space.accent,
+    motif: space.motif,
+    createdAt: space.createdAt,
+  };
+}
+
+function sanitizeNoteForServer(note: Note) {
+  return {
+    id: note.id,
+    spaceId: note.spaceId,
+    title: note.title,
+    body: note.body,
+    tags: note.tags,
+    pinned: note.pinned,
+    updatedAt: note.updatedAt,
+  };
+}
+
+function sanitizeTodoForServer(todo: TodoItem) {
+  return {
+    id: todo.id,
+    spaceId: todo.spaceId,
+    title: todo.title,
+    done: todo.done,
+    priority: todo.priority,
+    dueDate: todo.dueDate,
+    linkedNoteId: todo.linkedNoteId,
+    createdAt: todo.createdAt,
+  };
+}
+
+function sanitizeCanvasItemForServer(item: CanvasItem) {
+  return {
+    id: item.id,
+    spaceId: item.spaceId,
+    kind: item.kind,
+    x: item.x,
+    y: item.y,
+    width: item.width,
+    height: item.height,
+    zIndex: item.zIndex,
+    tone: item.tone,
+    title: item.title,
+    content: item.content,
+    imageUrl: item.imageUrl,
+    storageId: item.storageId,
+    originalSizeBytes: item.originalSizeBytes,
+    fileName: item.fileName,
+    swatches: item.swatches,
+    refNoteId: item.refNoteId,
+    linkUrl: item.linkUrl,
+    tags: item.tags,
+    sourceLabel: item.sourceLabel,
+    collection: item.collection,
+    metaJson: item.metaJson,
+    updatedAt: item.updatedAt,
+  };
+}
+
+function sanitizeCommonplaceForServer(entry: CommonplaceEntry) {
+  return {
+    id: entry.id,
+    spaceId: entry.spaceId,
+    kind: entry.kind,
+    content: entry.content,
+    reflection: entry.reflection,
+    sourceTitle: entry.sourceTitle,
+    sourceAuthor: entry.sourceAuthor,
+    sourceUrl: entry.sourceUrl,
+    sourceMeta: entry.sourceMeta,
+    tags: entry.tags,
+    tone: entry.tone,
+    linkedNoteId: entry.linkedNoteId,
+    createdAt: entry.createdAt,
+  };
 }
 
 function openLocalDb(): Promise<IDBDatabase> {
@@ -231,6 +317,7 @@ export interface WorkspaceActions {
   isLoading: boolean;
   syncMode: 'convex' | 'local';
   connectionHealth: 'live' | 'http' | 'cached';
+  savingCount: number;
   refreshWorkspace: () => void;
   lastError: string | null;
   clearError: () => void;
@@ -853,6 +940,7 @@ export const LocalWorkspaceProvider: React.FC<{
       isLoading,
       syncMode: 'local',
       connectionHealth: 'live',
+      savingCount: 0,
       refreshWorkspace: () => {},
       lastError: null,
       clearError: () => {},
@@ -932,7 +1020,10 @@ export const LocalWorkspaceProvider: React.FC<{
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 };
 
-export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const ConvexWorkspaceProvider: React.FC<{
+  children: React.ReactNode;
+  onReconnectClient?: () => void;
+}> = ({ children, onReconnectClient }) => {
   const [sessionToken, setSessionToken] = useState<string>(() => {
     try {
       return localStorage.getItem(SESSION_STORAGE_KEY) || '';
@@ -941,15 +1032,71 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     }
   });
 
+  const connState = useConvexConnectionState();
+  const isWsConnected = Boolean(connState.isWebSocketConnected);
+  const wsConnectedRef = useRef(isWsConnected);
+  wsConnectedRef.current = isWsConnected;
+
   const [httpAuthFallback, setHttpAuthFallback] = useState<{ authenticated: boolean; user: AuthUser | null } | null>(null);
   const [httpWorkspaceFallback, setHttpWorkspaceFallback] = useState<(WorkspaceState & { skippedCount?: number }) | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [savingCount, setSavingCount] = useState(0);
+  const [failedWrites, setFailedWrites] = useState<Array<{ id: string; run: () => Promise<void> }>>([]);
+  const autoReconnectCountRef = useRef(0);
 
   const authStatus = useQuery(qGetAuthStatus, {
     sessionToken: sessionToken || undefined,
   }) as { authenticated: boolean; user: AuthUser | null } | undefined;
 
-  // If the Convex WebSocket stalls during auth check (>3s), verify via plain HTTPS so sessions never hang.
+  // Reset auto-reconnect backoff whenever WebSocket connects cleanly.
+  useEffect(() => {
+    if (isWsConnected) {
+      autoReconnectCountRef.current = 0;
+    }
+  }, [isWsConnected]);
+
+  // If WebSocket fails to connect while online, reset the ConvexReactClient up to 3 times with backoff.
+  useEffect(() => {
+    if (!sessionToken || isWsConnected || !onReconnectClient) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const attempt = autoReconnectCountRef.current;
+    if (attempt >= 3) return;
+    const delays = [10_000, 25_000, 45_000];
+    const timer = window.setTimeout(() => {
+      if (wsConnectedRef.current) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      autoReconnectCountRef.current += 1;
+      console.warn(`[beRuang] WebSocket still disconnected; auto-reconnecting client (attempt ${autoReconnectCountRef.current}/3).`);
+      onReconnectClient();
+    }, delays[attempt]);
+    return () => window.clearTimeout(timer);
+  }, [sessionToken, isWsConnected, onReconnectClient, refreshTick]);
+
+  // Fetch authoritative auth+plan over HTTPS whenever WS auth is unavailable.
+  const fetchAuthOverHttp = useCallback(async (token: string) => {
+    if (!token) return;
+    const res = await queryConvexOverHttp<{ authenticated: boolean; user: AuthUser | null }>(
+      'auth:getAuthStatus',
+      { sessionToken: token }
+    );
+    if (res.ok && res.value) {
+      if (!res.value.authenticated) {
+        try {
+          localStorage.removeItem(SESSION_STORAGE_KEY);
+          localStorage.removeItem(CACHED_SNAPSHOT_KEY);
+        } catch {
+          // ignore
+        }
+        setSessionToken('');
+      } else {
+        setHttpAuthFallback(res.value);
+      }
+    } else {
+      console.warn('[beRuang] Auth HTTPS fallback failed:', res.error);
+    }
+  }, []);
+
+  // If the Convex WebSocket stalls during auth check (>2.5s), verify via plain HTTPS so sessions never hang.
   useEffect(() => {
     if (authStatus !== undefined) {
       setHttpAuthFallback(null);
@@ -958,33 +1105,15 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     if (!sessionToken) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
-      console.warn('[beRuang] Auth WebSocket query stalled >3s; falling back to HTTPS /api/query.');
-      const res = await queryConvexOverHttp<{ authenticated: boolean; user: AuthUser | null }>(
-        'auth:getAuthStatus',
-        { sessionToken }
-      );
       if (cancelled) return;
-      if (res.ok && res.value) {
-        if (!res.value.authenticated) {
-          try {
-            localStorage.removeItem(SESSION_STORAGE_KEY);
-            localStorage.removeItem(CACHED_SNAPSHOT_KEY);
-          } catch {
-            // ignore
-          }
-          setSessionToken('');
-        } else {
-          setHttpAuthFallback(res.value);
-        }
-      } else {
-        console.warn('[beRuang] Auth HTTPS fallback failed:', res.error);
-      }
-    }, 3000);
+      console.warn('[beRuang] Auth WebSocket query stalled; falling back to HTTPS /api/query.');
+      await fetchAuthOverHttp(sessionToken);
+    }, isWsConnected ? 3000 : 2500);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [sessionToken, authStatus, refreshTick]);
+  }, [sessionToken, authStatus, isWsConnected, refreshTick, fetchAuthOverHttp]);
 
   const effectiveAuthStatus = authStatus ?? httpAuthFallback ?? undefined;
   const isAuthenticated = Boolean(effectiveAuthStatus?.authenticated);
@@ -994,8 +1123,23 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     qGetWorkspace,
     isAuthenticated && sessionToken ? { sessionToken } : 'skip'
   ) as (WorkspaceState & { skippedCount?: number }) | null | undefined;
+  const remoteRef = useRef(remote);
+  remoteRef.current = remote;
 
-  // If live WebSocket workspace query stalls, fetch over plain HTTPS immediately (if auth already fell back) or after 2.5s.
+  const fetchWorkspaceOverHttp = useCallback(async (token: string) => {
+    if (!token) return;
+    const res = await queryConvexOverHttp<(WorkspaceState & { skippedCount?: number }) | null>(
+      'workspace:getWorkspace',
+      { sessionToken: token }
+    );
+    if (res.ok && res.value) {
+      setHttpWorkspaceFallback(res.value);
+    } else {
+      console.warn('[beRuang] Workspace HTTPS fallback did not return data:', res.error);
+    }
+  }, []);
+
+  // If live WebSocket workspace query stalls, fetch over plain HTTPS immediately (if auth already fell back) or after 2.2s.
   useEffect(() => {
     if (remote !== undefined) {
       setHttpWorkspaceFallback(null);
@@ -1006,32 +1150,33 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       return;
     }
     let cancelled = false;
-    const delayMs = httpAuthFallback ? 50 : 2500;
+    const delayMs = httpAuthFallback ? 40 : 2200;
     const timer = window.setTimeout(async () => {
+      if (cancelled) return;
       console.warn('[beRuang] Workspace WebSocket query stalled; fetching via HTTPS fallback.', {
         online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        wsConnected: wsConnectedRef.current,
         usedAuthHttpFallback: Boolean(httpAuthFallback),
       });
-      const res = await queryConvexOverHttp<(WorkspaceState & { skippedCount?: number }) | null>(
-        'workspace:getWorkspace',
-        { sessionToken }
-      );
-      if (cancelled) return;
-      if (res.ok && res.value) {
-        setHttpWorkspaceFallback(res.value);
-      } else {
-        console.warn('[beRuang] Workspace HTTPS fallback did not return data:', res.error);
-      }
+      await fetchWorkspaceOverHttp(sessionToken);
     }, delayMs);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isAuthenticated, sessionToken, remote, httpAuthFallback, refreshTick]);
+  }, [isAuthenticated, sessionToken, remote, httpAuthFallback, refreshTick, fetchWorkspaceOverHttp]);
 
   const refreshWorkspace = useCallback(() => {
+    autoReconnectCountRef.current = 0;
+    if (!wsConnectedRef.current && onReconnectClient) {
+      onReconnectClient();
+    }
     setRefreshTick((n) => n + 1);
-  }, []);
+    if (sessionToken) {
+      void fetchAuthOverHttp(sessionToken);
+      void fetchWorkspaceOverHttp(sessionToken);
+    }
+  }, [onReconnectClient, sessionToken, fetchAuthOverHttp, fetchWorkspaceOverHttp]);
 
   const registerWithEmailMut = useMutation(mRegisterWithEmail);
   const loginWithEmailMut = useMutation(mLoginWithEmail);
@@ -1075,6 +1220,121 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     setLastError(friendlyError(err));
   }, []);
 
+  const patchHttpWorkspace = useCallback(
+    (updater: (prev: WorkspaceState & { skippedCount?: number }) => WorkspaceState & { skippedCount?: number }) => {
+      setHttpWorkspaceFallback((prev) => {
+        if (!prev) return prev;
+        return updater(prev);
+      });
+    },
+    []
+  );
+
+  const upsertHttpCollection = useCallback(
+    <K extends keyof WorkspaceState>(
+      collection: K,
+      item: NonNullable<WorkspaceState[K]>[number]
+    ) => {
+      patchHttpWorkspace((prev) => {
+        const items = (prev[collection] ?? []) as NonNullable<WorkspaceState[K]>;
+        const newestFirst =
+          collection === 'thoughts' ||
+          collection === 'todos' ||
+          collection === 'notes' ||
+          collection === 'commonplace';
+        const known = items.some((row) => row.id === item.id);
+        return {
+          ...prev,
+          [collection]: known
+            ? items.map((row) => (row.id === item.id ? item : row))
+            : newestFirst
+              ? [item, ...items]
+              : [...items, item],
+        };
+      });
+    },
+    [patchHttpWorkspace]
+  );
+
+  const callMutation = useCallback(
+    async <R = unknown>(
+      path: string,
+      wsRunner: (args: Record<string, unknown>) => Promise<unknown>,
+      args: Record<string, unknown>,
+      opts: {
+        refreshWorkspaceAfterHttp?: boolean;
+        refreshAuthAfterHttp?: boolean;
+        queueOnFailure?: boolean;
+        retryKey?: string;
+      } = {}
+    ): Promise<R> => {
+      const cleaned = cleanConvexArgs(args);
+      const execute = async (): Promise<R> => {
+        setSavingCount((n) => n + 1);
+        try {
+          if (wsConnectedRef.current && remoteRef.current !== undefined) {
+            try {
+              const res = await new Promise<unknown>((resolve, reject) => {
+                const timer = window.setTimeout(() => reject(new Error('__ws_timeout__')), 5000);
+                wsRunner(cleaned).then(
+                  (v) => {
+                    window.clearTimeout(timer);
+                    resolve(v);
+                  },
+                  (e) => {
+                    window.clearTimeout(timer);
+                    reject(e);
+                  }
+                );
+              });
+              return res as R;
+            } catch (err) {
+              if (!(err instanceof Error && err.message === '__ws_timeout__')) {
+                throw err;
+              }
+            }
+          }
+          // WebSocket disconnected or timed out -> persist immediately over plain HTTPS.
+          const res = await mutateConvexOverHttp<R>(path, cleaned, 12000);
+          if (!res.ok) {
+            throw new Error(res.error || 'Could not save right now.');
+          }
+          if (opts.refreshWorkspaceAfterHttp !== false && sessionToken) {
+            void fetchWorkspaceOverHttp(sessionToken);
+          }
+          if (opts.refreshAuthAfterHttp && sessionToken) {
+            void fetchAuthOverHttp(sessionToken);
+          }
+          return res.value as R;
+        } finally {
+          setSavingCount((n) => Math.max(0, n - 1));
+        }
+      };
+
+      const retryId = opts.retryKey ?? `${path}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
+      try {
+        const result = await execute();
+        setFailedWrites((prev) => prev.filter((w) => w.id !== retryId));
+        return result;
+      } catch (err) {
+        if (opts.queueOnFailure) {
+          setFailedWrites((prev) => [
+            ...prev.filter((w) => w.id !== retryId),
+            {
+              id: retryId,
+              run: async () => {
+                await execute();
+                setFailedWrites((cur) => cur.filter((w) => w.id !== retryId));
+              },
+            },
+          ]);
+        }
+        throw err;
+      }
+    },
+    [sessionToken, fetchWorkspaceOverHttp, fetchAuthOverHttp]
+  );
+
   const runSafe = useCallback(
     (promise: Promise<unknown>) => promise.catch(reportError),
     [reportError]
@@ -1083,6 +1343,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
   const saveToken = useCallback((token: string) => {
     setHttpAuthFallback(null);
     setHttpWorkspaceFallback(null);
+    setFailedWrites([]);
     setSessionToken(token);
     try {
       localStorage.removeItem(CACHED_SNAPSHOT_KEY);
@@ -1095,28 +1356,43 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
 
   const registerWithEmail = useCallback(
     async (name: string, email: string, password: string) => {
-      const res = (await registerWithEmailMut({ name, email, password })) as {
-        sessionToken: string;
-      };
+      const res = (await callMutation<{ sessionToken: string }>(
+        'auth:registerWithEmail',
+        (a) => registerWithEmailMut(a),
+        { name, email, password },
+        { refreshWorkspaceAfterHttp: false }
+      ));
       seededRef.current = false;
       saveToken(res.sessionToken);
     },
-    [registerWithEmailMut, saveToken]
+    [callMutation, registerWithEmailMut, saveToken]
   );
 
   const loginWithEmail = useCallback(
     async (email: string, password: string) => {
-      const res = (await loginWithEmailMut({ email, password })) as { sessionToken?: string; error?: string };
+      const res = (await callMutation<{ sessionToken?: string; error?: string }>(
+        'auth:loginWithEmail',
+        (a) => loginWithEmailMut(a),
+        { email, password },
+        { refreshWorkspaceAfterHttp: false }
+      ));
       if (!res.sessionToken) throw new Error(res.error ?? '');
       seededRef.current = false;
       saveToken(res.sessionToken);
     },
-    [loginWithEmailMut, saveToken]
+    [callMutation, loginWithEmailMut, saveToken]
   );
 
   const loginWithGoogle = useCallback(
     async (idToken: string) => {
-      const res = (await loginWithGoogleAct({ idToken })) as { sessionToken: string };
+      let res: { sessionToken: string };
+      if (wsConnectedRef.current) {
+        res = (await loginWithGoogleAct({ idToken })) as { sessionToken: string };
+      } else {
+        const httpRes = await actionConvexOverHttp<{ sessionToken: string }>('auth:loginWithGoogle', { idToken });
+        if (!httpRes.ok || !httpRes.value) throw new Error(httpRes.error || 'Google sign-in failed.');
+        res = httpRes.value;
+      }
       seededRef.current = false;
       saveToken(res.sessionToken);
     },
@@ -1133,6 +1409,8 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       // ignore
     }
     setHttpAuthFallback(null);
+    setHttpWorkspaceFallback(null);
+    setFailedWrites([]);
     saveToken('');
     if (tokenToRevoke) {
       try {
@@ -1141,19 +1419,38 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         // ignore
       }
       // Best-effort server revocation in background; never block UI sign-out.
-      void logoutMut({ sessionToken: tokenToRevoke }).catch(() => {});
+      if (wsConnectedRef.current) {
+        void logoutMut({ sessionToken: tokenToRevoke }).catch(() => {});
+      } else {
+        void mutateConvexOverHttp('auth:logout', { sessionToken: tokenToRevoke }).catch(() => {});
+      }
     }
   }, [edits, logoutMut, sessionToken, saveToken]);
 
   const completeOnboarding = useCallback(async () => {
     if (!sessionToken) return;
-    await completeOnboardingMut({ sessionToken });
-  }, [sessionToken, completeOnboardingMut]);
+    await callMutation(
+      'auth:completeOnboarding',
+      (a) => completeOnboardingMut(a),
+      { sessionToken },
+      { refreshWorkspaceAfterHttp: false, refreshAuthAfterHttp: true }
+    );
+  }, [sessionToken, callMutation, completeOnboardingMut]);
 
   const updateProfile = useCallback(async (name: string) => {
     if (!sessionToken) return;
-    await updateProfileMut({ sessionToken, name });
-  }, [sessionToken, updateProfileMut]);
+    const clean = name.trim();
+    if (!clean) return;
+    await callMutation(
+      'auth:updateProfile',
+      (a) => updateProfileMut(a),
+      { sessionToken, name: clean },
+      { refreshWorkspaceAfterHttp: false, refreshAuthAfterHttp: true }
+    );
+    setHttpAuthFallback((prev) =>
+      prev?.user ? { ...prev, user: { ...prev.user, name: clean } } : prev
+    );
+  }, [sessionToken, callMutation, updateProfileMut]);
 
   useEffect(() => {
     if (
@@ -1235,11 +1532,27 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
     writeCachedSnapshot(authUserId, clean);
   }, [remote, httpWorkspaceFallback, authUserId]);
 
+  const retryFailedWrites = useCallback(() => {
+    edits.retryFailed();
+    setFailedWrites((current) => {
+      current.forEach((item) => {
+        void item.run().catch(reportError);
+      });
+      return current;
+    });
+  }, [edits, reportError]);
+
   useEffect(() => {
     const onVisChange = () => {
       if (document.visibilityState === 'hidden') edits.flush();
     };
-    const onOnline = () => edits.retryFailed();
+    const onOnline = () => {
+      retryFailedWrites();
+      if (!wsConnectedRef.current && onReconnectClient) {
+        autoReconnectCountRef.current = 0;
+        onReconnectClient();
+      }
+    };
     window.addEventListener('pagehide', edits.flush);
     window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisChange);
@@ -1249,35 +1562,67 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       document.removeEventListener('visibilitychange', onVisChange);
       edits.flush();
     };
-  }, [edits]);
+  }, [edits, retryFailedWrites, onReconnectClient]);
 
   const addSpace = useCallback(
     (name: string, accent: AccentColor, motif: SpaceMotif): Space => {
       const space: Space = { id: makeId('space'), name, accent, motif, createdAt: Date.now() };
       if (sessionToken) {
+        upsertHttpCollection('spaces', space);
         const create = upsertSpaceMut.withOptimisticUpdate(putPending(sessionToken, 'spaces', space));
-        runSafe(create({ ...space, sessionToken }));
+        runSafe(
+          callMutation('workspace:upsertSpace', (a) => create(a), { ...sanitizeSpaceForServer(space), sessionToken }, {
+            refreshAuthAfterHttp: true,
+            queueOnFailure: true,
+            retryKey: `space:${space.id}`,
+          })
+        );
       }
       return space;
     },
-    [sessionToken, upsertSpaceMut, runSafe]
+    [sessionToken, upsertHttpCollection, upsertSpaceMut, callMutation, runSafe]
   );
 
   const updateSpace = useCallback(
     (space: Space) => {
       if (!sessionToken) return;
+      upsertHttpCollection('spaces', space);
       const save = upsertSpaceMut.withOptimisticUpdate(putPending(sessionToken, 'spaces', space));
-      runSafe(save({ ...space, sessionToken }));
+      runSafe(
+        callMutation('workspace:upsertSpace', (a) => save(a), { ...sanitizeSpaceForServer(space), sessionToken }, {
+          queueOnFailure: true,
+          retryKey: `space:${space.id}`,
+        })
+      );
     },
-    [sessionToken, upsertSpaceMut, runSafe]
+    [sessionToken, upsertHttpCollection, upsertSpaceMut, callMutation, runSafe]
   );
 
   const deleteSpace = useCallback(
     (id: string) => {
       edits.cancelSpace(id);
-      if (sessionToken) return runSafe(deleteSpaceMut({ sessionToken, id }));
+      if (sessionToken) {
+        patchHttpWorkspace((prev) => ({
+          ...prev,
+          spaces: prev.spaces.filter((s) => s.id !== id),
+          thoughts: (prev.thoughts ?? []).filter((t) => t.spaceId !== id),
+          notes: prev.notes.filter((n) => n.spaceId !== id),
+          todos: prev.todos.filter((t) => t.spaceId !== id),
+          canvasItems: prev.canvasItems.filter((c) => c.spaceId !== id),
+          drawings: prev.drawings.filter((d) => d.spaceId !== id),
+          commonplace: prev.commonplace.filter((cp) => cp.spaceId !== id),
+          connections: prev.connections.filter((c) => c.spaceId !== id),
+        }));
+        return runSafe(
+          callMutation('workspace:deleteSpace', (a) => deleteSpaceMut(a), { sessionToken, id }, {
+            refreshAuthAfterHttp: true,
+            queueOnFailure: true,
+            retryKey: `del-space:${id}`,
+          })
+        );
+      }
     },
-    [edits, sessionToken, deleteSpaceMut, runSafe]
+    [edits, sessionToken, patchHttpWorkspace, deleteSpaceMut, callMutation, runSafe]
   );
 
   const sanitizeThoughtForServer = (thought: Thought) => ({
@@ -1330,8 +1675,16 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
             createdAt: now,
             updatedAt: now,
           };
+          upsertHttpCollection('thoughts', target);
           const createTarget = upsertThoughtMut.withOptimisticUpdate(putPending(sessionToken, 'thoughts', target));
-          runSafe(createTarget({ ...sanitizeThoughtForServer(target), sessionToken }));
+          runSafe(
+            callMutation(
+              'workspace:upsertThought',
+              (a) => createTarget(a),
+              { ...sanitizeThoughtForServer(target), sessionToken },
+              { queueOnFailure: true, retryKey: `thought:${target.id}` }
+            )
+          );
         }
         const alreadyLinked = existingConns.some(
           (c) =>
@@ -1349,12 +1702,20 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
             label: 'linked',
             createdAt: now,
           };
+          upsertHttpCollection('connections', link);
           const createConn = createConnectionMut.withOptimisticUpdate(putPending(sessionToken, 'connections', link));
-          runSafe(createConn({ sessionToken, ...link }));
+          runSafe(
+            callMutation(
+              'workspace:createConnection',
+              (a) => createConn(a),
+              { sessionToken, ...link },
+              { queueOnFailure: true, retryKey: `conn:${link.id}` }
+            )
+          );
         }
       }
     },
-    [sessionToken, state.thoughts, state.connections, upsertThoughtMut, createConnectionMut, runSafe]
+    [sessionToken, state.thoughts, state.connections, upsertHttpCollection, upsertThoughtMut, createConnectionMut, callMutation, runSafe]
   );
 
   const addThought = useCallback(
@@ -1383,13 +1744,21 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         updatedAt: now,
       };
       if (sessionToken) {
+        upsertHttpCollection('thoughts', thought);
         const create = upsertThoughtMut.withOptimisticUpdate(putPending(sessionToken, 'thoughts', thought));
-        runSafe(create({ ...sanitizeThoughtForServer(thought), sessionToken }));
+        runSafe(
+          callMutation(
+            'workspace:upsertThought',
+            (a) => create(a),
+            { ...sanitizeThoughtForServer(thought), sessionToken },
+            { queueOnFailure: true, retryKey: `thought:${thought.id}` }
+          )
+        );
         linkMentionedTitles(thought.id, spaceId, body);
       }
       return thought;
     },
-    [sessionToken, upsertThoughtMut, runSafe, linkMentionedTitles]
+    [sessionToken, upsertHttpCollection, upsertThoughtMut, callMutation, runSafe, linkMentionedTitles]
   );
 
   const updateThought = useCallback(
@@ -1397,7 +1766,11 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       const updated = { ...thought, updatedAt: Date.now() };
       if (sessionToken) {
         edits.queue('thoughts', updated, () =>
-          upsertThoughtMut({ ...sanitizeThoughtForServer(updated), sessionToken }).catch((err) => {
+          callMutation(
+            'workspace:upsertThought',
+            (a) => upsertThoughtMut(a),
+            { ...sanitizeThoughtForServer(updated), sessionToken }
+          ).catch((err) => {
             reportError(err);
             throw err;
           })
@@ -1408,21 +1781,36 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
           if (ci.refNoteId === updated.id && ci.title !== desiredTitle) {
             const nextCard: CanvasItem = { ...ci, title: desiredTitle, updatedAt: Date.now() };
             edits.queue('canvasItems', nextCard, () =>
-              upsertCanvasItemMut({ ...nextCard, sessionToken }).catch(() => {})
+              callMutation('workspace:upsertCanvasItem', (a) => upsertCanvasItemMut(a), {
+                ...sanitizeCanvasItemForServer(nextCard),
+                sessionToken,
+              }).catch(() => {})
             );
           }
         }
       }
     },
-    [edits, sessionToken, upsertThoughtMut, upsertCanvasItemMut, state.canvasItems, reportError]
+    [edits, sessionToken, callMutation, upsertThoughtMut, upsertCanvasItemMut, state.canvasItems, reportError]
   );
 
   const deleteThought = useCallback(
     (id: string) => {
       edits.cancel('thoughts', id);
-      if (sessionToken) return runSafe(deleteThoughtMut({ sessionToken, id }));
+      if (sessionToken) {
+        patchHttpWorkspace((prev) => ({
+          ...prev,
+          thoughts: (prev.thoughts ?? []).filter((t) => t.id !== id),
+          connections: prev.connections.filter((c) => c.fromId !== id && c.toId !== id),
+        }));
+        return runSafe(
+          callMutation('workspace:deleteThought', (a) => deleteThoughtMut(a), { sessionToken, id }, {
+            queueOnFailure: true,
+            retryKey: `del-thought:${id}`,
+          })
+        );
+      }
     },
-    [edits, sessionToken, deleteThoughtMut, runSafe]
+    [edits, sessionToken, patchHttpWorkspace, deleteThoughtMut, callMutation, runSafe]
   );
 
   const addThoughtFollowUp = useCallback(
@@ -1439,18 +1827,36 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         needsThought: false,
         updatedAt: Date.now(),
       };
+      upsertHttpCollection('thoughts', updated);
       const save = upsertThoughtMut.withOptimisticUpdate(putPending(sessionToken, 'thoughts', updated));
-      runSafe(save({ ...sanitizeThoughtForServer(updated), sessionToken }));
+      runSafe(
+        callMutation(
+          'workspace:upsertThought',
+          (a) => save(a),
+          { ...sanitizeThoughtForServer(updated), sessionToken },
+          { queueOnFailure: true, retryKey: `thought:${updated.id}` }
+        )
+      );
       linkMentionedTitles(thoughtId, existing.spaceId, clean);
     },
-    [sessionToken, state.thoughts, upsertThoughtMut, runSafe, linkMentionedTitles]
+    [sessionToken, state.thoughts, upsertHttpCollection, upsertThoughtMut, callMutation, runSafe, linkMentionedTitles]
   );
 
   const fetchLinkPreview = useCallback(
     async (url: string): Promise<LinkPreviewMetadata> => {
       const parsed = parseSocialEmbed(url);
       try {
-        const res = (await fetchLinkTitleAct({ url })) as Partial<LinkPreviewMetadata> | null;
+        let res: Partial<LinkPreviewMetadata> | null = null;
+        if (wsConnectedRef.current) {
+          res = (await fetchLinkTitleAct({ url })) as Partial<LinkPreviewMetadata> | null;
+        } else {
+          const httpRes = await actionConvexOverHttp<Partial<LinkPreviewMetadata> | null>(
+            'workspace:fetchLinkTitle',
+            { url },
+            10000
+          );
+          if (httpRes.ok) res = httpRes.value ?? null;
+        }
         return {
           title: res?.title ?? null,
           thumbnailUrl: res?.thumbnailUrl ?? parsed?.instantThumbnailUrl ?? null,
@@ -1489,33 +1895,51 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         updatedAt: Date.now(),
       };
       if (sessionToken) {
+        upsertHttpCollection('notes', note);
         const create = upsertNoteMut.withOptimisticUpdate(putPending(sessionToken, 'notes', note));
-        runSafe(create({ ...note, sessionToken }));
+        runSafe(
+          callMutation('workspace:upsertNote', (a) => create(a), { ...sanitizeNoteForServer(note), sessionToken }, {
+            queueOnFailure: true,
+            retryKey: `note:${note.id}`,
+          })
+        );
       }
       return note;
     },
-    [sessionToken, upsertNoteMut, runSafe]
+    [sessionToken, upsertHttpCollection, upsertNoteMut, callMutation, runSafe]
   );
 
   const updateNote = useCallback(
     (note: Note) => {
       const updated = { ...note, updatedAt: Date.now() };
       if (sessionToken) edits.queue('notes', updated, () =>
-        upsertNoteMut({ ...updated, sessionToken }).catch((err) => {
+        callMutation('workspace:upsertNote', (a) => upsertNoteMut(a), { ...sanitizeNoteForServer(updated), sessionToken }).catch((err) => {
           reportError(err);
           throw err;
         })
       );
     },
-    [edits, sessionToken, upsertNoteMut, reportError]
+    [edits, sessionToken, callMutation, upsertNoteMut, reportError]
   );
 
   const deleteNote = useCallback(
     (id: string) => {
       edits.cancel('notes', id);
-      if (sessionToken) return runSafe(deleteNoteMut({ sessionToken, id }));
+      if (sessionToken) {
+        patchHttpWorkspace((prev) => ({
+          ...prev,
+          notes: prev.notes.filter((n) => n.id !== id),
+          connections: prev.connections.filter((c) => c.fromId !== id && c.toId !== id),
+        }));
+        return runSafe(
+          callMutation('workspace:deleteNote', (a) => deleteNoteMut(a), { sessionToken, id }, {
+            queueOnFailure: true,
+            retryKey: `del-note:${id}`,
+          })
+        );
+      }
     },
-    [edits, sessionToken, deleteNoteMut, runSafe]
+    [edits, sessionToken, patchHttpWorkspace, deleteNoteMut, callMutation, runSafe]
   );
 
   const addTodo = useCallback(
@@ -1537,32 +1961,50 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         createdAt: Date.now(),
       };
       if (sessionToken) {
+        upsertHttpCollection('todos', todo);
         const create = upsertTodoMut.withOptimisticUpdate(putPending(sessionToken, 'todos', todo));
-        runSafe(create({ ...todo, sessionToken }));
+        runSafe(
+          callMutation('workspace:upsertTodo', (a) => create(a), { ...sanitizeTodoForServer(todo), sessionToken }, {
+            queueOnFailure: true,
+            retryKey: `todo:${todo.id}`,
+          })
+        );
       }
       return todo;
     },
-    [sessionToken, upsertTodoMut, runSafe]
+    [sessionToken, upsertHttpCollection, upsertTodoMut, callMutation, runSafe]
   );
 
   const updateTodo = useCallback(
     (todo: TodoItem) => {
       if (sessionToken) edits.queue('todos', todo, () =>
-        upsertTodoMut({ ...todo, sessionToken }).catch((err) => {
+        callMutation('workspace:upsertTodo', (a) => upsertTodoMut(a), { ...sanitizeTodoForServer(todo), sessionToken }).catch((err) => {
           reportError(err);
           throw err;
         })
       );
     },
-    [edits, sessionToken, upsertTodoMut, reportError]
+    [edits, sessionToken, callMutation, upsertTodoMut, reportError]
   );
 
   const deleteTodo = useCallback(
     (id: string) => {
       edits.cancel('todos', id);
-      if (sessionToken) return runSafe(deleteTodoMut({ sessionToken, id }));
+      if (sessionToken) {
+        patchHttpWorkspace((prev) => ({
+          ...prev,
+          todos: prev.todos.filter((t) => t.id !== id),
+          connections: prev.connections.filter((c) => c.fromId !== id && c.toId !== id),
+        }));
+        return runSafe(
+          callMutation('workspace:deleteTodo', (a) => deleteTodoMut(a), { sessionToken, id }, {
+            queueOnFailure: true,
+            retryKey: `del-todo:${id}`,
+          })
+        );
+      }
     },
-    [edits, sessionToken, deleteTodoMut, runSafe]
+    [edits, sessionToken, patchHttpWorkspace, deleteTodoMut, callMutation, runSafe]
   );
 
   const addCanvasItem = useCallback(
@@ -1575,33 +2017,56 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         updatedAt: Date.now(),
       };
       if (sessionToken) {
+        upsertHttpCollection('canvasItems', item);
         const create = upsertCanvasItemMut.withOptimisticUpdate(putPending(sessionToken, 'canvasItems', item));
-        runSafe(create({ ...item, sessionToken }));
+        runSafe(
+          callMutation('workspace:upsertCanvasItem', (a) => create(a), { ...sanitizeCanvasItemForServer(item), sessionToken }, {
+            refreshAuthAfterHttp: Boolean(item.storageId),
+            queueOnFailure: true,
+            retryKey: `ci:${item.id}`,
+          })
+        );
       }
       return item;
     },
-    [sessionToken, state.canvasItems, upsertCanvasItemMut, runSafe]
+    [sessionToken, state.canvasItems, upsertHttpCollection, upsertCanvasItemMut, callMutation, runSafe]
   );
 
   const updateCanvasItem = useCallback(
     (item: CanvasItem) => {
       const updated = { ...item, updatedAt: Date.now() };
       if (sessionToken) edits.queue('canvasItems', updated, () =>
-        upsertCanvasItemMut({ ...updated, sessionToken }).catch((err) => {
+        callMutation('workspace:upsertCanvasItem', (a) => upsertCanvasItemMut(a), {
+          ...sanitizeCanvasItemForServer(updated),
+          sessionToken,
+        }).catch((err) => {
           reportError(err);
           throw err;
         })
       );
     },
-    [edits, sessionToken, upsertCanvasItemMut, reportError]
+    [edits, sessionToken, callMutation, upsertCanvasItemMut, reportError]
   );
 
   const deleteCanvasItem = useCallback(
     (id: string) => {
       edits.cancel('canvasItems', id);
-      if (sessionToken) return runSafe(deleteCanvasItemMut({ sessionToken, id }));
+      if (sessionToken) {
+        patchHttpWorkspace((prev) => ({
+          ...prev,
+          canvasItems: prev.canvasItems.filter((c) => c.id !== id),
+          connections: prev.connections.filter((c) => c.fromId !== id && c.toId !== id),
+        }));
+        return runSafe(
+          callMutation('workspace:deleteCanvasItem', (a) => deleteCanvasItemMut(a), { sessionToken, id }, {
+            refreshAuthAfterHttp: true,
+            queueOnFailure: true,
+            retryKey: `del-ci:${id}`,
+          })
+        );
+      }
     },
-    [edits, sessionToken, deleteCanvasItemMut, runSafe]
+    [edits, sessionToken, patchHttpWorkspace, deleteCanvasItemMut, callMutation, runSafe]
   );
 
   const addDrawing = useCallback(
@@ -1612,36 +2077,65 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         createdAt: Date.now(),
       };
       if (sessionToken) {
+        upsertHttpCollection('drawings', created);
+        const create = addDrawingMut.withOptimisticUpdate(putPending(sessionToken, 'drawings', created));
         runSafe(
-          addDrawingMut.withOptimisticUpdate(putPending(sessionToken, 'drawings', created))({
-            sessionToken,
-            id: created.id,
-            spaceId: created.spaceId,
-            tool: created.tool,
-            color: created.color,
-            size: created.size,
-            pointsJson: JSON.stringify(created.points),
-            createdAt: created.createdAt,
-          })
+          callMutation(
+            'workspace:addDrawing',
+            (a) => create(a),
+            {
+              sessionToken,
+              id: created.id,
+              spaceId: created.spaceId,
+              tool: created.tool,
+              color: created.color,
+              size: created.size,
+              pointsJson: JSON.stringify(created.points),
+              createdAt: created.createdAt,
+            },
+            { queueOnFailure: true, retryKey: `drw:${created.id}` }
+          )
         );
       }
       return created;
     },
-    [sessionToken, addDrawingMut, runSafe]
+    [sessionToken, upsertHttpCollection, addDrawingMut, callMutation, runSafe]
   );
 
   const deleteDrawing = useCallback(
     (id: string) => {
-      if (sessionToken) return runSafe(deleteDrawingMut({ sessionToken, id }));
+      if (sessionToken) {
+        patchHttpWorkspace((prev) => ({
+          ...prev,
+          drawings: prev.drawings.filter((d) => d.id !== id),
+        }));
+        return runSafe(
+          callMutation('workspace:deleteDrawing', (a) => deleteDrawingMut(a), { sessionToken, id }, {
+            queueOnFailure: true,
+            retryKey: `del-drw:${id}`,
+          })
+        );
+      }
     },
-    [sessionToken, deleteDrawingMut, runSafe]
+    [sessionToken, patchHttpWorkspace, deleteDrawingMut, callMutation, runSafe]
   );
 
   const clearSpaceDrawings = useCallback(
     (spaceId: string) => {
-      if (sessionToken) return runSafe(clearSpaceDrawingsMut({ sessionToken, spaceId }));
+      if (sessionToken) {
+        patchHttpWorkspace((prev) => ({
+          ...prev,
+          drawings: prev.drawings.filter((d) => d.spaceId !== spaceId),
+        }));
+        return runSafe(
+          callMutation('workspace:clearSpaceDrawings', (a) => clearSpaceDrawingsMut(a), { sessionToken, spaceId }, {
+            queueOnFailure: true,
+            retryKey: `clear-drw:${spaceId}`,
+          })
+        );
+      }
     },
-    [sessionToken, clearSpaceDrawingsMut, runSafe]
+    [sessionToken, patchHttpWorkspace, clearSpaceDrawingsMut, callMutation, runSafe]
   );
 
   const addCommonplace = useCallback(
@@ -1652,35 +2146,59 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         createdAt: Date.now(),
       };
       if (sessionToken) {
+        upsertHttpCollection('commonplace', created);
         const create = upsertCommonplaceMut.withOptimisticUpdate(putPending(sessionToken, 'commonplace', created));
-        runSafe(create({ sessionToken, ...created }));
+        runSafe(
+          callMutation('workspace:upsertCommonplace', (a) => create(a), { sessionToken, ...sanitizeCommonplaceForServer(created) }, {
+            queueOnFailure: true,
+            retryKey: `cp:${created.id}`,
+          })
+        );
       }
       return created;
     },
-    [sessionToken, upsertCommonplaceMut, runSafe]
+    [sessionToken, upsertHttpCollection, upsertCommonplaceMut, callMutation, runSafe]
   );
 
   const updateCommonplace = useCallback(
     (entry: CommonplaceEntry) => {
       if (!sessionToken) return;
+      upsertHttpCollection('commonplace', entry);
       const save = upsertCommonplaceMut.withOptimisticUpdate(putPending(sessionToken, 'commonplace', entry));
-      runSafe(save({ sessionToken, ...entry }));
+      runSafe(
+        callMutation('workspace:upsertCommonplace', (a) => save(a), { sessionToken, ...sanitizeCommonplaceForServer(entry) }, {
+          queueOnFailure: true,
+          retryKey: `cp:${entry.id}`,
+        })
+      );
     },
-    [sessionToken, upsertCommonplaceMut, runSafe]
+    [sessionToken, upsertHttpCollection, upsertCommonplaceMut, callMutation, runSafe]
   );
 
   const deleteCommonplace = useCallback(
     (id: string) => {
-      if (sessionToken) return runSafe(deleteCommonplaceMut({ sessionToken, id }));
+      if (sessionToken) {
+        patchHttpWorkspace((prev) => ({
+          ...prev,
+          commonplace: prev.commonplace.filter((c) => c.id !== id),
+          connections: prev.connections.filter((c) => c.fromId !== id && c.toId !== id),
+        }));
+        return runSafe(
+          callMutation('workspace:deleteCommonplace', (a) => deleteCommonplaceMut(a), { sessionToken, id }, {
+            queueOnFailure: true,
+            retryKey: `del-cp:${id}`,
+          })
+        );
+      }
     },
-    [sessionToken, deleteCommonplaceMut, runSafe]
+    [sessionToken, patchHttpWorkspace, deleteCommonplaceMut, callMutation, runSafe]
   );
 
   const uploadMoodboardImage = useCallback(
     async (file: File) => {
       const compressed = await compressImageToWebP(file);
-      const plan = authStatus?.user?.plan;
-      const usage = authStatus?.user?.usage;
+      const plan = effectiveAuthStatus?.user?.plan;
+      const usage = effectiveAuthStatus?.user?.usage;
       if (plan) {
         const maxSingleBytes = plan.limits.maxFileSizeKb * 1024;
         if (compressed.sizeBytes > maxSingleBytes) {
@@ -1697,7 +2215,12 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
           }
         }
       }
-      const postUrl = (await generateUploadUrlMut({ sessionToken })) as string;
+      const postUrl = await callMutation<string>(
+        'workspace:generateUploadUrl',
+        (a) => generateUploadUrlMut(a),
+        { sessionToken },
+        { refreshWorkspaceAfterHttp: false }
+      );
       const response = await fetch(postUrl, {
         method: 'POST',
         headers: { 'Content-Type': compressed.contentType || 'image/webp' },
@@ -1719,7 +2242,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
         fileName: compressed.fileName,
       };
     },
-    [sessionToken, generateUploadUrlMut, authStatus?.user?.plan, authStatus?.user?.usage]
+    [sessionToken, callMutation, generateUploadUrlMut, effectiveAuthStatus?.user?.plan, effectiveAuthStatus?.user?.usage]
   );
 
   const addConnection = useCallback(
@@ -1741,17 +2264,34 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       const link: Connection = {
         id: makeId('conn'), spaceId, fromId, fromType, toId, toType, label, createdAt: Date.now(),
       };
+      upsertHttpCollection('connections', link);
       const create = createConnectionMut.withOptimisticUpdate(putPending(sessionToken, 'connections', link));
-      runSafe(create({ sessionToken, ...link }));
+      runSafe(
+        callMutation('workspace:createConnection', (a) => create(a), { sessionToken, ...link }, {
+          queueOnFailure: true,
+          retryKey: `conn:${link.id}`,
+        })
+      );
     },
-    [sessionToken, state.connections, createConnectionMut, runSafe]
+    [sessionToken, state.connections, upsertHttpCollection, createConnectionMut, callMutation, runSafe]
   );
 
   const deleteConnection = useCallback(
     (id: string) => {
-      if (sessionToken) return runSafe(deleteConnectionMut({ sessionToken, id }));
+      if (sessionToken) {
+        patchHttpWorkspace((prev) => ({
+          ...prev,
+          connections: prev.connections.filter((c) => c.id !== id),
+        }));
+        return runSafe(
+          callMutation('workspace:deleteConnection', (a) => deleteConnectionMut(a), { sessionToken, id }, {
+            queueOnFailure: true,
+            retryKey: `del-conn:${id}`,
+          })
+        );
+      }
     },
-    [sessionToken, deleteConnectionMut, runSafe]
+    [sessionToken, patchHttpWorkspace, deleteConnectionMut, callMutation, runSafe]
   );
 
   const exportBackup = useCallback(() => {
@@ -1779,7 +2319,9 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
           }
         }
       };
-      for (const s of backup.spaces) await save(() => upsertSpaceMut({ sessionToken, ...s }));
+      for (const s of backup.spaces) {
+        await save(() => callMutation('workspace:upsertSpace', (a) => upsertSpaceMut(a), { sessionToken, ...sanitizeSpaceForServer(s) }, { refreshWorkspaceAfterHttp: false }));
+      }
       const restoredThoughts = mergeLegacyToThoughts(
         backup.notes,
         backup.commonplace,
@@ -1791,35 +2333,46 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
           ...rest,
           imageUrl: imageUrl?.startsWith('data:') ? undefined : imageUrl,
         }));
-        await save(() => upsertThoughtMut({
+        await save(() => callMutation('workspace:upsertThought', (a) => upsertThoughtMut(a), {
           sessionToken,
           ...sanitizeThoughtForServer({ ...th, attachments: cleanAtts }),
-        }));
+        }, { refreshWorkspaceAfterHttp: false }));
       }
-      for (const n of backup.notes) await save(() => upsertNoteMut({ sessionToken, ...n }));
-      for (const t of backup.todos) await save(() => upsertTodoMut({ sessionToken, ...t }));
+      for (const n of backup.notes) {
+        await save(() => callMutation('workspace:upsertNote', (a) => upsertNoteMut(a), { sessionToken, ...sanitizeNoteForServer(n) }, { refreshWorkspaceAfterHttp: false }));
+      }
+      for (const t of backup.todos) {
+        await save(() => callMutation('workspace:upsertTodo', (a) => upsertTodoMut(a), { sessionToken, ...sanitizeTodoForServer(t) }, { refreshWorkspaceAfterHttp: false }));
+      }
       for (const card of backup.canvasItems) {
         // Uploaded photos belong to one account. Keep the file only when this
         // account still has the same card, and never store base64 image data.
-        const { storageId, imageUrl, ...rest } = card;
+        const { storageId, imageUrl, ...rest } = sanitizeCanvasItemForServer(card);
         const mine = storageId && state.canvasItems.some((c) => c.id === card.id && c.storageId === storageId);
-        await save(() => upsertCanvasItemMut({
+        await save(() => callMutation('workspace:upsertCanvasItem', (a) => upsertCanvasItemMut(a), {
           sessionToken,
           ...rest,
           ...(mine ? { storageId } : { imageUrl: imageUrl?.startsWith('data:') ? undefined : imageUrl }),
-        }));
+        }, { refreshWorkspaceAfterHttp: false }));
       }
-      for (const cp of backup.commonplace) await save(() => upsertCommonplaceMut({ sessionToken, ...cp }));
+      for (const cp of backup.commonplace) {
+        await save(() => callMutation('workspace:upsertCommonplace', (a) => upsertCommonplaceMut(a), { sessionToken, ...sanitizeCommonplaceForServer(cp) }, { refreshWorkspaceAfterHttp: false }));
+      }
       for (const { points, ...d } of backup.drawings) {
-        await save(() => addDrawingMut({ sessionToken, ...d, pointsJson: JSON.stringify(points) }));
+        await save(() => callMutation('workspace:addDrawing', (a) => addDrawingMut(a), { sessionToken, ...d, pointsJson: JSON.stringify(points) }, { refreshWorkspaceAfterHttp: false }));
       }
       for (const c of [...backup.connections, ...restoredThoughts.newConnections]) {
-        await save(() => createConnectionMut({ sessionToken, ...c }));
+        await save(() => callMutation('workspace:createConnection', (a) => createConnectionMut(a), { sessionToken, ...c }, { refreshWorkspaceAfterHttp: false }));
+      }
+      if (!wsConnectedRef.current) {
+        void fetchWorkspaceOverHttp(sessionToken);
       }
     },
     [
       sessionToken,
       state.canvasItems,
+      callMutation,
+      fetchWorkspaceOverHttp,
       upsertSpaceMut,
       upsertThoughtMut,
       upsertNoteMut,
@@ -1850,9 +2403,9 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
 
   const unsavedCount = useMemo(() => {
     void editVersion;
-    return edits.failedCount;
-  }, [edits, editVersion]);
-  const retryUnsaved = useCallback(() => edits.retryFailed(), [edits]);
+    return edits.failedCount + failedWrites.length;
+  }, [edits, editVersion, failedWrites.length]);
+  const retryUnsaved = useCallback(() => retryFailedWrites(), [retryFailedWrites]);
   const skippedCount = remote?.skippedCount ?? httpWorkspaceFallback?.skippedCount ?? 0;
 
   const base = useMemo<WorkspaceBase>(
@@ -1861,6 +2414,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       isLoading: isAuthenticated && remote === undefined && !httpWorkspaceFallback && !cachedSnapshot,
       syncMode: 'convex',
       connectionHealth,
+      savingCount,
       refreshWorkspace,
       lastError,
       clearError,
@@ -1907,6 +2461,7 @@ export const ConvexWorkspaceProvider: React.FC<{ children: React.ReactNode }> = 
       httpWorkspaceFallback,
       cachedSnapshot,
       connectionHealth,
+      savingCount,
       refreshWorkspace,
       lastError,
       clearError,

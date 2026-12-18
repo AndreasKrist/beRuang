@@ -11,13 +11,13 @@ export function nextMonday(date = new Date()): string {
   return dayKey(date, ((8 - date.getDay()) % 7) || 7);
 }
 
-export function dueLabel(due: string, now = new Date()): string {
-  if (due === dayKey(now)) return 'Today';
-  if (due === dayKey(now, 1)) return 'Tomorrow';
-  if (due === dayKey(now, -1)) return 'Yesterday';
+export function dueLabel(due: string, now = new Date(), lang: 'en' | 'id' = 'en'): string {
+  if (due === dayKey(now)) return lang === 'id' ? 'Hari ini' : 'Today';
+  if (due === dayKey(now, 1)) return lang === 'id' ? 'Besok' : 'Tomorrow';
+  if (due === dayKey(now, -1)) return lang === 'id' ? 'Kemarin' : 'Yesterday';
   const [y, m, d] = due.split('-').map(Number);
   if (!y || !m || !d) return due;
-  return new Date(y, m - 1, d).toLocaleDateString('en-GB', {
+  return new Date(y, m - 1, d).toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-GB', {
     weekday: 'short', day: 'numeric', month: 'short',
     ...(y === now.getFullYear() ? {} : { year: 'numeric' }),
   });

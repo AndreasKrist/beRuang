@@ -10,7 +10,7 @@ import { useSpotlight } from '../utils/useSpotlight';
 import type { Spotlight } from '../utils/useSpotlight';
 import { AutoField } from './AutoField';
 import { BearPrompt } from './BearMascot';
-import { useT } from '../i18n/translations';
+import { useLanguage, useT } from '../i18n/translations';
 
 interface TodosViewProps {
   spaceId: string;
@@ -20,17 +20,18 @@ interface TodosViewProps {
 }
 
 function DuePicker({ value, onChange }: { value: string; onChange: (due: string) => void }) {
+  const tr = useT();
   const quick = [
-    { label: 'Today', day: dayKey() },
-    { label: 'Tomorrow', day: dayKey(new Date(), 1) },
-    { label: 'Next week', day: nextMonday() },
+    { label: tr('tasks.today'), day: dayKey() },
+    { label: tr('tasks.tomorrow'), day: dayKey(new Date(), 1) },
+    { label: tr('tasks.nextWeek'), day: nextMonday() },
   ].filter((q, i, all) => all.findIndex((other) => other.day === q.day) === i);
   const custom = value && !quick.some((q) => q.day === value);
   return (
-    <div className="choice-row" role="group" aria-label="Due date">
+    <div className="choice-row" role="group" aria-label={tr('tasks.dueDate')}>
       {quick.map((q) => (
         <button
-          key={q.label}
+          key={q.day}
           type="button"
           className="choice"
           aria-pressed={value === q.day}
@@ -46,6 +47,7 @@ function DuePicker({ value, onChange }: { value: string; onChange: (due: string)
 
 export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpenNote, onToast }) => {
   const tr = useT();
+  const [lang] = useLanguage();
   const { state, addTodo, updateTodo, deleteTodo } = useWorkspace();
   const [title, setTitle] = useState('');
   const [important, setImportant] = useState(false);
@@ -69,10 +71,10 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
   );
   const groups = groupTodos(todos);
   const sections = [
-    { id: 'late', label: 'Late', items: groups.late },
-    { id: 'today', label: 'Today', items: groups.today },
-    { id: 'soon', label: 'Coming up', items: groups.soon },
-    { id: 'anytime', label: 'Any time', items: groups.anytime },
+    { id: 'late', label: tr('tasks.late'), items: groups.late },
+    { id: 'today', label: tr('tasks.today'), items: groups.today },
+    { id: 'soon', label: tr('tasks.comingUp'), items: groups.soon },
+    { id: 'anytime', label: tr('tasks.anyTime'), items: groups.anytime },
   ].filter((s) => s.items.length);
   const openCount = todos.length - groups.done.length;
 
@@ -136,14 +138,14 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
           <div className="todo-row__meta">
             {todo.dueDate && (
               <button type="button" className={`due-pill ${late ? 'is-late' : ''}`}
-                aria-label={`Due ${dueLabel(todo.dueDate)}. Change`}
+                aria-label={`${tr('tasks.dueDate')} ${dueLabel(todo.dueDate, new Date(), lang)}`}
                 onClick={() => setEditingId(editing ? null : todo.id)}>
                 <Calendar size={12} />
-                <span>{dueLabel(todo.dueDate)}</span>
+                <span>{dueLabel(todo.dueDate, new Date(), lang)}</span>
               </button>
             )}
-            {todo.priority === 'high' && <span className="priority-pill priority-pill--high">Important</span>}
-            {todo.priority === 'low' && <span className="priority-pill priority-pill--low">Can wait</span>}
+            {todo.priority === 'high' && <span className="priority-pill priority-pill--high">{tr('tasks.important')}</span>}
+            {todo.priority === 'low' && <span className="priority-pill priority-pill--low">{tr('tasks.canWait')}</span>}
             {linkedThought && (
               <button type="button" className="linked-note-pill" onClick={() => onOpenNote(linkedThought.id)}>
                 <FileText size={12} />
@@ -173,8 +175,8 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
               value={todo.dueDate ?? ''}
               onChange={(day) => updateTodo({ ...todo, dueDate: day || undefined })}
             />
-            <div className="choice-row" role="group" aria-label="Importance">
-              {([['high', 'Important'], ['medium', 'Normal'], ['low', 'Can wait']] as [TodoPriority, string][])
+            <div className="choice-row" role="group" aria-label={tr('tasks.important')}>
+              {([['high', tr('tasks.important')], ['medium', tr('tasks.normal')], ['low', tr('tasks.canWait')]] as [TodoPriority, string][])
                 .map(([id, label]) => (
                   <button key={id} type="button" className="choice" aria-pressed={todo.priority === id}
                     onClick={() => updateTodo({ ...todo, priority: id })}>
@@ -189,7 +191,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
                 value={linkedThought?.id ?? ''}
                 onChange={(next) => updateTodo({ ...todo, linkedNoteId: next || undefined })}
                 options={[
-                  { value: '', label: 'No linked thought' },
+                  { value: '', label: tr('tasks.noLinkedThought') },
                   ...(state.thoughts ?? [])
                     .filter(t => t.spaceId === todo.spaceId || t.id === linkedThought?.id)
                     .map(t => ({ value: t.id, label: thoughtHeadline(t) })),
@@ -197,7 +199,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
               />
               <button type="button" className="btn btn--ghost btn--danger btn--sm" onClick={() => remove(todo)}>
                 <Trash2 size={15} />
-                <span>Delete</span>
+                <span>{tr('common.delete')}</span>
               </button>
             </div>
           </div>
@@ -207,24 +209,28 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
   };
 
   return (
-    <section className="todos-layout" aria-label="Tasks">
+    <section className="todos-layout" aria-label={tr('tasks.title')}>
       <div className="todos-container">
         <header className="todos-header">
           <div>
-            <h2>Tasks</h2>
+            <h2>{tr('tasks.title')}</h2>
             <p className="muted-hint">
-              {openCount ? `${openCount} to do${groups.late.length ? `, ${groups.late.length} late` : ''}` : 'Nothing left to do'}
+              {openCount
+                ? groups.late.length
+                  ? tr('tasks.leftToDoLate', { count: openCount, late: groups.late.length })
+                  : tr('tasks.leftToDo', { count: openCount })
+                : tr('tasks.nothingLeft')}
             </p>
           </div>
           {state.spaces.length > 1 && (
             <div className="filter-tabs" role="group" aria-label="Which tasks to show">
               <button type="button" aria-pressed={!everywhere}
                 className={`filter-tab ${everywhere ? '' : 'is-active'}`} onClick={() => setEverywhere(false)}>
-                This space
+                {tr('tasks.thisSpace')}
               </button>
               <button type="button" aria-pressed={everywhere}
                 className={`filter-tab ${everywhere ? 'is-active' : ''}`} onClick={() => setEverywhere(true)}>
-                All spaces
+                {tr('tasks.allSpaces')}
               </button>
             </div>
           )}
@@ -236,22 +242,22 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
               type="text"
               autoComplete="off"
               className="field-input todo-composer__input"
-              placeholder="What needs doing?"
+              placeholder={tr('tasks.placeholder')}
               maxLength={240}
-              aria-label="New task"
+              aria-label={tr('tasks.placeholder')}
               enterKeyHint="done"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
             <button type="submit" className="btn btn--primary" disabled={!title.trim()}>
               <Plus size={16} />
-              <span>Add</span>
+              <span>{tr('tasks.add')}</span>
             </button>
           </div>
           <div className="todo-composer__choices">
             <DuePicker value={due} onChange={setDue} />
             <button type="button" className="choice" aria-pressed={important} onClick={() => setImportant(!important)}>
-              <Flag size={15} aria-hidden="true" /> Important
+              <Flag size={15} aria-hidden="true" /> {tr('tasks.important')}
             </button>
           </div>
         </form>
@@ -261,7 +267,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
             <BearPrompt
               mood={groups.done.length ? 'happy' : 'calm'}
               size={42}
-              line={groups.done.length ? 'All done! Enjoy the quiet, or add what’s next above.' : tr('bear.emptyTasks')}
+              line={groups.done.length ? tr('tasks.allDonePrompt') : tr('bear.emptyTasks')}
             />
           </div>
         )}
@@ -280,10 +286,10 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
             <div className="todo-done-head">
               <button type="button" className="checked-heading" aria-expanded={showDone}
                 onClick={() => setShowDone(!showDone)}>
-                <ChevronDown size={18} /> Done <span className="filter-count">{groups.done.length}</span>
+                <ChevronDown size={18} /> {tr('tasks.done')} <span className="filter-count">{groups.done.length}</span>
               </button>
               {showDone && (
-                <button type="button" className="btn btn--ghost btn--sm" onClick={clearDone}>Delete all done</button>
+                <button type="button" className="btn btn--ghost btn--sm" onClick={clearDone}>{tr('tasks.deleteAllDone')}</button>
               )}
             </div>
             {showDone && <ul className="todo-list">{groups.done.map((t) => renderTask(t))}</ul>}

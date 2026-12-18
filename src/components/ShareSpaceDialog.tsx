@@ -3,10 +3,11 @@ import { copyText } from '../utils/clipboard';
 import { StudioDialog } from './StudioDialog';
 import React, { useState } from 'react';
 import { Copy, Link2, ShieldCheck, Trash2, Users, X } from 'lucide-react';
-import { useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import type { ShowToast, Space } from '../types/workspace';
 import { friendlyError } from '../utils/friendlyError';
+import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
+import { useLanguage, useT } from '../i18n/translations';
 
 const qGetSpaceSharing = makeFunctionReference<'query'>('sharing:getSpaceSharing');
 const mCreateOrToggleInvite = makeFunctionReference<'mutation'>('sharing:createOrToggleInvite');
@@ -21,13 +22,13 @@ export const InviteJoinBanner: React.FC<{
   onDismiss: () => void;
   onToast: ShowToast;
 }> = ({ token, sessionToken, onJoined, onDismiss, onToast }) => {
-  const acceptMut = useMutation(mAcceptSpaceInvite);
+  const acceptMut = useResilientMutation<{ spaceId: string }>(mAcceptSpaceInvite, 'sharing:acceptSpaceInvite');
   const [joining, setJoining] = useState(false);
 
   const handleJoin = async () => {
     setJoining(true);
     try {
-      const res = (await acceptMut({ sessionToken, token })) as { spaceId: string };
+      const res = await acceptMut({ sessionToken, token });
       onToast('Joined shared space!');
       onJoined(res.spaceId);
     } catch (err) {
@@ -83,15 +84,26 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
   onClose,
   onToast,
 }) => {
-  const info = useQuery(qGetSpaceSharing, { sessionToken, spaceId: space.id }) as SharingInfo | null | undefined;
-  const toggleInviteMut = useMutation(mCreateOrToggleInvite);
-  const removeMemberMut = useMutation(mRemoveSpaceMember);
-  const stopSharingMut = useMutation(mStopSharingSpace);
+  const [lang] = useLanguage();
+  const tr = useT();
+  const { data: info, refetch } = useResilientQuery<SharingInfo | null>(
+    qGetSpaceSharing,
+    'sharing:getSpaceSharing',
+    { sessionToken, spaceId: space.id }
+  );
+  const toggleInviteMut = useResilientMutation<{ token?: string; active?: boolean }>(
+    mCreateOrToggleInvite,
+    'sharing:createOrToggleInvite'
+  );
+  const removeMemberMut = useResilientMutation(mRemoveSpaceMember, 'sharing:removeSpaceMember');
+  const stopSharingMut = useResilientMutation(mStopSharingSpace, 'sharing:stopSharingSpace');
   const [busy, setBusy] = useState(false);
-  const [expiryDays, setExpiryDays] = useState<number>(0);
+  const [expiryDays, setExpiryDays] = useState<number>(7);
+  const [localToken, setLocalToken] = useState<{ token: string; active: boolean; expiresAt: number } | null>(null);
 
-  const inviteUrl = info?.invite?.token
-    ? `${window.location.origin}/invite/${info.invite.token}`
+  const activeInvite = info?.invite ?? localToken;
+  const inviteUrl = activeInvite?.token
+    ? `${window.location.origin}/invite/${activeInvite.token}`
     : '';
 
   const [pending, setPending] = useState<SharingInfo['members'][number] | 'all' | null>(null);
@@ -99,7 +111,17 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
   const handleToggle = async (active: boolean) => {
     setBusy(true);
     try {
-      await toggleInviteMut({ sessionToken, spaceId: space.id, active, expiresInDays: expiryDays });
+      const res = await toggleInviteMut({ sessionToken, spaceId: space.id, active, expiresInDays: expiryDays });
+      if (active && res?.token) {
+        setLocalToken({
+          token: res.token,
+          active: true,
+          expiresAt: expiryDays === 0 ? 0 : Date.now() + expiryDays * 86_400_000,
+        });
+      } else if (!active) {
+        setLocalToken(null);
+      }
+      await refetch();
       onToast(
         active
           ? expiryDays === 0
@@ -108,7 +130,7 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
           : 'Invite link turned off'
       );
     } catch (err) {
-      onToast(friendlyError(err));
+      onToast(friendlyError(err, 'Could not update invite link right now.'));
     } finally {
       setBusy(false);
     }
@@ -118,6 +140,7 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
     setBusy(true);
     try {
       await removeMemberMut({ sessionToken, spaceId: space.id, memberUserId });
+      await refetch();
       onToast(`Removed ${name} from ${space.name}`);
     } catch (err) {
       onToast(friendlyError(err));
@@ -130,6 +153,8 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
     setBusy(true);
     try {
       await stopSharingMut({ sessionToken, spaceId: space.id });
+      setLocalToken(null);
+      await refetch();
       onToast(`Stopped sharing “${space.name}”`);
     } catch (err) {
       onToast(friendlyError(err));
@@ -160,7 +185,7 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
           </header>
 
           <div className="share-privacy-box">
-            <ShieldCheck size={16} />
+            <ShieldCheck size={18} className="share-privacy-box__icon" aria-hidden="true" />
             <div>
               <strong>What friends can see:</strong> everything inside <em>{space.name}</em> (its thoughts, canvas, board, and tasks), and they can add items to it.
               <br />
@@ -169,10 +194,10 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
           </div>
 
           <div className="share-invite-controls">
-            {info?.invite?.active ? (
+            {activeInvite?.active ? (
               <>
                 <div className="share-link-row">
-                  <input type="text" className="field-input" readOnly value={inviteUrl} aria-label="Invite link" />
+                  <input type="text" autoComplete="off" className="field-input" readOnly value={inviteUrl} aria-label="Invite link" />
                   <button
                     type="button"
                     className="btn btn--primary btn--sm"
@@ -180,13 +205,13 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
                       void copyText(inviteUrl, 'Invite link copied', onToast);
                     }}
                   >
-                    <Copy size={14} /> Copy
+                    <Copy size={14} /> {tr('common.copy')}
                   </button>
                 </div>
                 <p className="muted-hint" style={{ margin: 0 }}>
-                  {info.invite.expiresAt === 0
+                  {activeInvite.expiresAt === 0
                     ? 'No expiry — stays active until you turn it off.'
-                    : `Expires on ${new Date(info.invite.expiresAt).toLocaleDateString()}.`}
+                    : `Expires on ${new Date(activeInvite.expiresAt).toLocaleDateString(lang === 'id' ? 'id-ID' : undefined)}.`}
                 </p>
                 <button
                   type="button"
@@ -201,9 +226,9 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
               <>
                 <div className="choice-row" role="group" aria-label="Link expiry">
                   {[
-                    [0, 'No expiry'],
-                    [7, '7 days'],
-                    [30, '30 days'],
+                    [7, lang === 'id' ? '7 hari' : '7 days'],
+                    [30, lang === 'id' ? '30 hari' : '30 days'],
+                    [0, lang === 'id' ? 'Tanpa batas waktu' : 'No expiry'],
                   ].map(([days, label]) => (
                     <button
                       key={days}
@@ -223,7 +248,7 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
                   onClick={() => void handleToggle(true)}
                 >
                   <Link2 size={15} />
-                  <span>Create invite link</span>
+                  <span>{busy ? (lang === 'id' ? 'Membuat tautan…' : 'Creating link…') : (lang === 'id' ? 'Buat tautan undangan' : 'Create invite link')}</span>
                 </button>
               </>
             )}

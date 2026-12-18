@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { ArrowUpRight, Link2, RefreshCw, Sparkles, X } from 'lucide-react';
-import { useAction, useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import type { EntityKind, ShowToast, Thought } from '../types/workspace';
 import { useLanguage } from '../i18n/translations';
 import { friendlyError } from '../utils/friendlyError';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
+import { useResilientAction, useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
 
 const qGetAiRecapState = makeFunctionReference<'query'>('aiRecap:getAiRecapState');
 const aGenerateWeeklyRecap = makeFunctionReference<'action'>('aiRecap:generateWeeklyRecap');
@@ -45,11 +45,16 @@ export const AiRecapCard: React.FC<AiRecapCardProps> = ({
   onToast,
 }) => {
   const [lang] = useLanguage();
-  const data = useQuery(qGetAiRecapState, sessionToken ? { sessionToken } : 'skip') as
-    | AiRecapStateData
-    | undefined;
-  const generateAct = useAction(aGenerateWeeklyRecap);
-  const respondMut = useMutation(mRespondToSuggestion);
+  const { data, refetch } = useResilientQuery<AiRecapStateData>(
+    qGetAiRecapState,
+    'aiRecap:getAiRecapState',
+    sessionToken ? { sessionToken } : 'skip'
+  );
+  const generateAct = useResilientAction<{ ok: boolean; message?: string }>(
+    aGenerateWeeklyRecap,
+    'aiRecap:generateWeeklyRecap'
+  );
+  const respondMut = useResilientMutation(mRespondToSuggestion, 'aiRecap:respondToSuggestion');
   const [busy, setBusy] = useState(false);
 
   // Stay completely invisible when AI or Weekly Recap is turned off.
@@ -63,10 +68,11 @@ export const AiRecapCard: React.FC<AiRecapCardProps> = ({
   const handleGenerate = async () => {
     setBusy(true);
     try {
-      const res = (await generateAct({ sessionToken })) as { ok: boolean; message?: string };
+      const res = await generateAct({ sessionToken });
       if (!res.ok && res.message) {
         onToast(res.message);
       } else {
+        await refetch();
         onToast(lang === 'id' ? 'Ringkasan mingguan siap!' : 'Weekly recap updated!');
       }
     } catch (err) {
@@ -80,6 +86,7 @@ export const AiRecapCard: React.FC<AiRecapCardProps> = ({
     if (!recap) return;
     try {
       await respondMut({ sessionToken, recapId: recap.id, suggestionId, decision });
+      await refetch();
       if (decision === 'connect') {
         onToast(lang === 'id' ? 'Tersambung! Bisa dilihat di Peta.' : 'Connected! You can see it on the Map.');
       }

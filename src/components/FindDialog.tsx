@@ -5,6 +5,7 @@ import type { EntityKind, WorkspaceState } from '../types/workspace';
 import { readUrl } from '../utils/safeUrl';
 import { searchWorkspace } from '../utils/workspaceText';
 import type { Found } from '../utils/workspaceText';
+import { useT } from '../i18n/translations';
 import { FindAiSection } from './FindAiSection';
 
 export type SaveKind = 'thought' | 'todo' | 'card' | 'link';
@@ -50,10 +51,18 @@ interface FindDialogProps {
 }
 
 export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onClose }: FindDialogProps) {
+  const tr = useT();
   const list = useRef<HTMLDivElement>(null);
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
   const query = text.trim();
+
+  const saveLabels: Record<SaveKind, string> = {
+    thought: tr('find.kindThought'),
+    todo: tr('find.kindTask'),
+    card: tr('find.kindSticky'),
+    link: tr('find.kindLink'),
+  };
 
   const results = useMemo(() => searchWorkspace(state, query, query ? 30 : 6), [state, query]);
   const saves = !query ? [] : SAVES.filter((s) => s.kind !== 'link' || readUrl(query));
@@ -80,7 +89,7 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
   return (
     <StudioDialog
       className="find-dialog"
-      aria-label="Find or add"
+      aria-label={tr('nav.findOrAdd')}
       onCancel={onClose}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
@@ -93,8 +102,8 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
             autoFocus
             enterKeyHint="go"
             maxLength={2000}
-            placeholder="Find anything, or type something to save"
-            aria-label="Find anything, or type something to save"
+            placeholder={tr('find.placeholder')}
+            aria-label={tr('find.placeholder')}
             value={text}
             onChange={(e) => {
               setText(e.target.value);
@@ -111,15 +120,15 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
               }
             }}
           />
-          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={onClose}>
             <X size={19} />
           </button>
         </div>
 
         <div className="find-results" ref={list}>
           <p className="find-heading" role="status">
-            {!query ? (results.length ? 'Recent' : 'Nothing here yet. Type something to save it.')
-              : results.length ? 'Found in your spaces' : 'Nothing found. Save it as something new?'}
+            {!query ? (results.length ? tr('find.recent') : tr('find.empty'))
+              : results.length ? tr('find.found') : tr('find.nothingFound')}
           </p>
           {results.map((item, i) => {
             const Icon = iconForFound(item);
@@ -147,12 +156,12 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
         )}
 
         {saves.length > 0 && (
-          <div className="find-save" role="group" aria-label={`Save in ${spaceName}`}>
-            <span className="find-heading">Save in {spaceName} as</span>
+          <div className="find-save" role="group" aria-label={tr('find.saveInAs', { space: spaceName })}>
+            <span className="find-heading">{tr('find.saveInAs', { space: spaceName })}</span>
             <div>
-              {saves.map(({ kind, label, Icon }, i) => (
+              {saves.map(({ kind, Icon }, i) => (
                 <button key={kind} className="find-chip" {...optionProps(results.length + i)}>
-                  <Icon size={17} aria-hidden="true" /> {label}
+                  <Icon size={17} aria-hidden="true" /> {saveLabels[kind]}
                 </button>
               ))}
             </div>

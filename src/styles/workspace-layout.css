@@ -28,16 +28,16 @@
 @media (min-width: 961px) {
   .view-switcher[data-home]::before { display: none; }
 }
-@media (min-width: 961px) and (max-width: 1180px) {
+@media (min-width: 1025px) and (max-width: 1180px) {
   .studio-topbar { padding-inline: 12px; }
   .topbar-capture-btn span { display: none; }
   .topbar-capture-btn { width: 36px; padding: 0; }
   .view-switcher { margin-right: 12px; }
-  .notes-layout { grid-template-columns: 278px minmax(0, 1fr); }
+  .notes-layout { grid-template-columns: clamp(300px, 34vw, 380px) minmax(0, 1fr); }
 }
-:root[data-theme="dark"] .view-switcher::before,
+:root[data-theme="dark"] .view-switcher::before { background: var(--color-marigold); }
 :root[data-theme="dark"] .admin-tab.is-active { background: var(--color-on-bright); }
-:root[data-theme="dark"] .view-tab[aria-current],
+:root[data-theme="dark"] .view-tab[aria-current] { color: var(--color-on-bright); }
 :root[data-theme="dark"] .admin-tab.is-active { color: var(--color-ink); }
 :root[data-theme="dark"] .thought-source-box,
 :root[data-theme="dark"] .home-connect-option:hover { background: var(--color-panel); }
@@ -67,25 +67,35 @@
 .notes-list-heading { flex-wrap: wrap; }
 .thoughts-layout .note-tools {
   width: min(calc(100% - 20px), 720px);
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
+  flex-wrap: wrap;
+  justify-content: center;
+  overflow-x: visible;
 }
 .thoughts-layout .note-tools button {
-  flex: 1 0 auto;
-  min-width: 62px;
+  flex: 1 1 74px;
+  min-width: 68px;
   padding-inline: 7px;
   font-size: var(--text-xs);
   white-space: nowrap;
-  scroll-snap-align: center;
 }
 .note-editor__bar, .note-editor__actions { gap: 2px; }
 .note-editor__bar { padding-inline: 6px; }
 .thought-format-bar button { min-height: 36px; }
-.thoughts-layout .note-tools button[aria-pressed=true] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.thoughts-layout .note-tools button[aria-pressed=true] { background: var(--color-marigold); color: var(--color-on-bright); }
 .thought-filters, .moodboard-controls .filter-tabs, .board-collections-row,
-.admin-tabs { flex-wrap: nowrap; overflow-x: auto; padding-block: 4px; }
-.board-collection-chip { flex: none; max-width: 100%; overflow-wrap: anywhere; }
+.tag-filter-row, .tag-filter-strip, .admin-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-block: 4px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.thought-filters::-webkit-scrollbar, .moodboard-controls .filter-tabs::-webkit-scrollbar,
+.board-collections-row::-webkit-scrollbar, .tag-filter-row::-webkit-scrollbar,
+.tag-filter-strip::-webkit-scrollbar, .admin-tabs::-webkit-scrollbar {
+  display: none;
+}
+.board-collection-chip { flex: none; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
 .capture-overlay {
   grid-template-columns: minmax(0, 1fr);
   overflow-y: auto;
@@ -117,6 +127,13 @@
   .motif-choice { width: 40px; height: 40px; }
   .voice-bear-btn.is-compact, .settings-header .icon-btn,
   .capture-card__head .icon-btn { width: 40px; height: 40px; justify-content: center; }
+  .home-layout, .todos-layout, .moodboard-layout, .connections-layout {
+    padding-inline: 16px;
+    padding-bottom: calc(86px + env(safe-area-inset-bottom));
+  }
+  .notes-list-pane {
+    padding-bottom: calc(86px + env(safe-area-inset-bottom));
+  }
 }
 @media (max-width: 740px) {
   .moodboard-header { flex-wrap: wrap; }
@@ -153,8 +170,9 @@
 @media (max-width: 640px) {
   .canvas-zoom-controls { top: auto; bottom: 12px; left: 10px; right: auto; }
   .canvas-view-toggle { top: 10px; left: auto; right: 10px; transform: none; }
-  .canvas-shell[data-subview=canvas] .canvas-view-toggle [aria-pressed=true] { display: none; }
-  .canvas-view-toggle .filter-tab { padding-inline: 12px; }
+  .canvas-view-toggle .filter-tab { padding-inline: 10px; font-size: var(--text-xs); }
+  .thought-source-grid { grid-template-columns: minmax(0, 1fr); }
+  .home-layout, .todos-layout, .moodboard-layout, .connections-layout { padding-inline: 14px; }
   .draw-tool-group .tool-pill-btn, .draw-tool-group .icon-btn { width: clamp(36px, 10.5vw, 42px); }
   .canvas-draw-toolbar { max-width: calc(100% - 20px); }
   .draw-ink-dots { flex-wrap: wrap; }
@@ -178,7 +196,7 @@
   .note-editor__bar button { width: min(44px, 13vw); }
   .settings-profile-row { flex-wrap: wrap; }
   .settings-profile-form { flex-basis: 100%; }
-  .home-layout { padding-inline: 12px; }
+  .home-layout, .todos-layout, .moodboard-layout, .connections-layout { padding-inline: 12px; }
   .home-hero-card { padding: 14px; }
   .connection-creator { grid-template-columns: minmax(0, 1fr); }
   .tag-add-form { flex-wrap: wrap; }

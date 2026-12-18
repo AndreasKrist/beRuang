@@ -169,18 +169,18 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   const handleNodeClick = (node: GraphNode) => onOpenItem(node.type, node.id);
 
   const options = ([
-    ['thought', 'Thoughts'], ['todo', 'Tasks'], ['canvas_item', 'Canvas cards'],
+    ['thought', tr('nav.thoughts')], ['todo', tr('nav.tasks')], ['canvas_item', tr('nav.canvas')],
   ] as [EntityKind, string][]).flatMap(([type, group]) => nodes.filter(n => n.type === type)
     .map(n => ({ value: n.id, label: n.title, group })));
 
   return (
-    <section className="connections-layout" aria-label="Connections map">
+    <section className="connections-layout" aria-label={tr('nav.map')}>
       <div className="connections-container">
         <header className="connections-header">
           <div>
-            <h2>Map</h2>
+            <h2>{tr('nav.map')}</h2>
             <p className="muted-hint">
-              See how things in this space belong together. Tap anything to open it.
+              {tr('map.subtitle')}
               {doneTaskCount > 0 && (
                 <>
                   {' '}
@@ -189,7 +189,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                     className="btn btn--ghost btn--sm"
                     onClick={() => setShowDoneTasks((v) => !v)}
                   >
-                    {showDoneTasks ? 'Hide done tasks' : `Show done tasks (${doneTaskCount})`}
+                    {showDoneTasks ? tr('map.hideDone') : tr('map.showDone', { count: doneTaskCount })}
                   </button>
                 </>
               )}
@@ -198,21 +198,21 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           <form className="connection-creator" onSubmit={handleConnect}>
             <StudioSelect
               className="field-select"
-              aria-label="First item"
+              aria-label={tr('map.linkThis')}
               value={fromKey}
               onChange={setFromKey}
               options={[
-                { value: '', label: 'Link this…' },
+                { value: '', label: tr('map.linkThis') },
                 ...options,
               ]}
             />
             <StudioSelect
               className="field-select"
-              aria-label="Second item"
+              aria-label={tr('map.toThis')}
               value={toKey}
               onChange={setToKey}
               options={[
-                { value: '', label: '…to this' },
+                { value: '', label: tr('map.toThis') },
                 ...options,
               ]}
             />
@@ -220,8 +220,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               type="text"
               autoComplete="off"
               className="field-input"
-              placeholder="Why? (optional)"
-              aria-label="Connection label"
+              placeholder={tr('map.whyPlaceholder')}
+              aria-label={tr('map.whyPlaceholder')}
               value={label}
               onChange={(e) => setLabel(e.target.value)}
             />
@@ -231,7 +231,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               disabled={!fromKey || !toKey || fromKey === toKey}
             >
               <Link2 size={15} />
-              <span>Link</span>
+              <span>{tr('map.linkBtn')}</span>
             </button>
           </form>
         </header>
@@ -253,11 +253,15 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   const a = nodes.find((n) => n.id === edge.fromId);
                   const b = nodes.find((n) => n.id === edge.toId);
                   if (!a || !b) return null;
-                  // Route links through the gap between columns, clear of the buttons.
+                  // Route links cleanly through the gap between columns without drawing loops on same-column edges.
                   const start = columns ? (a.x < 430 ? 320 : 540) : a.x;
                   const end = columns ? (b.x < 430 ? 320 : 540) : b.x;
+                  const sameCol = columns && start === end;
+                  const ctrlX = start < 430 ? start + 52 : start - 52;
                   const path = columns
-                    ? `M${start} ${a.y} C430 ${a.y} 430 ${b.y} ${end} ${b.y}`
+                    ? sameCol
+                      ? `M${start} ${a.y} Q${ctrlX} ${(a.y + b.y) / 2} ${end} ${b.y}`
+                      : `M${start} ${a.y} C430 ${a.y} 430 ${b.y} ${end} ${b.y}`
                     : `M${start} ${a.y} L${end} ${b.y}`;
                   return (
                     <path
@@ -286,9 +290,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         </div>
 
         <div className="connections-table-wrap">
-          <h3>Links ({edges.length})</h3>
+          <h3>{tr('map.linksCount', { count: edges.length })}</h3>
           {edges.length === 0 ? (
-            <p className="muted-hint">No links yet. Choose two things above and press Link.</p>
+            <p className="muted-hint">{tr('map.noLinks')}</p>
           ) : (
             <ul className="connections-list">
               {edges.map((edge) => {
@@ -296,7 +300,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                 const b = nodes.find((n) => n.id === edge.toId);
                 if (!a || !b) return null;
                 const IconA =
-                  a.type === 'note'
+                  a.type === 'note' || a.type === 'thought'
                     ? FileText
                     : a.type === 'todo'
                     ? CheckSquare
@@ -304,7 +308,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                     ? BookOpen
                     : LayoutGrid;
                 const IconB =
-                  b.type === 'note'
+                  b.type === 'note' || b.type === 'thought'
                     ? FileText
                     : b.type === 'todo'
                     ? CheckSquare

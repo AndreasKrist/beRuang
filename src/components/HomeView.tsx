@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { EntityKind, ShowToast, Thought } from '../types/workspace';
-import { useT } from '../i18n/translations';
+import { useLanguage, useT } from '../i18n/translations';
 import { dueLabel } from '../utils/dueDates';
 import {
   pickLatestThoughts,
@@ -69,6 +69,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
     updateTodo,
   } = useWorkspace();
   const tr = useT();
+  const [lang] = useLanguage();
+  const dateLocale = lang === 'id' ? 'id-ID' : 'en-US';
 
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const [excludedIds, setExcludedIds] = useState<string[]>([]);
@@ -90,11 +92,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const allThoughts = state.thoughts ?? [];
 
   const heroThought = useMemo<Thought | null>(() => {
+    const now = Date.now();
+    const DAY_MS = 24 * 60 * 60 * 1000;
     if (pinnedId && !excludedIds.includes(pinnedId)) {
-      const match = allThoughts.find((t) => t.id === pinnedId && t.body.trim().length >= 3);
+      const match = allThoughts.find(
+        (t) =>
+          t.id === pinnedId &&
+          !t.isFromSharedSpace &&
+          now - t.createdAt >= DAY_MS &&
+          (t.body.trim().length >= 3 || (t.title?.trim().length ?? 0) >= 3)
+      );
       if (match) return match;
     }
     const picked = pickResurfacedThought(allThoughts, state.connections, {
+      now,
       dayKeyStr: todayStr,
       excludeIds: excludedIds,
     });
@@ -231,7 +242,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     {heroThought.followUps.slice(-2).map((fu) => (
                       <li key={fu.id}>
                         <span>
-                          {new Date(fu.createdAt).toLocaleDateString(undefined, {
+                          {new Date(fu.createdAt).toLocaleDateString(dateLocale, {
                             month: 'short',
                             day: 'numeric',
                           })}
@@ -245,9 +256,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="home-hero-meta">
                   {(() => {
                     const heroTitle = (heroThought.title?.trim() || '').toLowerCase();
+                    const heroPassage = (heroThought.passage?.trim() || '').toLowerCase();
+                    const srcTitleLow = (heroThought.sourceTitle?.trim() || '').toLowerCase();
                     const showSrcTitle =
-                      heroThought.sourceTitle &&
-                      heroThought.sourceTitle.trim().toLowerCase() !== heroTitle;
+                      Boolean(srcTitleLow) &&
+                      srcTitleLow !== heroTitle &&
+                      !heroTitle.includes(srcTitleLow) &&
+                      !srcTitleLow.includes(heroTitle) &&
+                      (!heroPassage || (!heroPassage.includes(srcTitleLow) && !srcTitleLow.includes(heroPassage)));
                     const srcLine = [heroThought.sourceAuthor, showSrcTitle ? heroThought.sourceTitle : '']
                       .filter(Boolean)
                       .join(' · ');
@@ -439,7 +455,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   >
                     <span>{todo.title}</span>
                     <small>
-                      {todo.dueDate ? dueLabel(todo.dueDate) : ''}
+                      {todo.dueDate ? dueLabel(todo.dueDate, new Date(), lang) : ''}
                       {state.spaces.length > 1 ? ` · ${spaceName(todo.spaceId)}` : ''}
                     </small>
                   </button>
@@ -456,10 +472,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="home-latest-list">
               {latestThoughts.map((th) => {
                 const head = thoughtHeadline(th);
-                const srcPart =
-                  th.sourceTitle && th.sourceTitle.trim().toLowerCase() !== head.trim().toLowerCase()
-                    ? th.sourceTitle
-                    : th.sourceAuthor || '';
+                const srcLow = (th.sourceTitle?.trim() || '').toLowerCase();
+                const passLow = (th.passage?.trim() || '').toLowerCase();
+                const showSrcTitle =
+                  th.sourceTitle &&
+                  srcLow !== head.trim().toLowerCase() &&
+                  (!passLow || !passLow.includes(srcLow));
+                const srcPart = showSrcTitle ? th.sourceTitle : th.sourceAuthor || '';
                 return (
                 <button
                   key={th.id}

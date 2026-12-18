@@ -1,10 +1,12 @@
 /**
- * Plain HTTPS fallback for Convex queries when the real-time WebSocket stalls
- * or cannot connect (flaky mobile networks, corporate proxies, idle tab resume).
- * Uses Convex's standard public `/api/query` endpoint over HTTPS POST.
+ * Plain HTTPS fallback for Convex queries, mutations, and actions when the
+ * real-time WebSocket stalls or is blocked (flaky mobile networks, proxies,
+ * idle tab resume). Uses Convex's standard public `/api/query`, `/api/mutation`,
+ * and `/api/action` endpoints with `cache: 'no-store'` so plans and data never
+ * return stale cached responses.
  */
 
-export interface ConvexHttpQueryResult<T> {
+export interface ConvexHttpResult<T> {
   ok: boolean;
   value?: T;
   error?: string;
@@ -15,20 +17,25 @@ export function getConvexHttpBaseUrl(): string {
   return raw ? raw.replace(/\/$/, '') : '';
 }
 
-export async function queryConvexOverHttp<T>(
+async function callConvexHttpEndpoint<T>(
+  endpoint: 'query' | 'mutation' | 'action',
   path: string,
   args: Record<string, unknown>,
-  timeoutMs = 8000
-): Promise<ConvexHttpQueryResult<T>> {
+  timeoutMs: number
+): Promise<ConvexHttpResult<T>> {
   const baseUrl = getConvexHttpBaseUrl();
   if (!baseUrl) return { ok: false, error: 'Missing Convex URL' };
 
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${baseUrl}/api/query`, {
+    const res = await fetch(`${baseUrl}/api/${endpoint}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-cache',
+      },
       signal: controller.signal,
       body: JSON.stringify({
         path,
@@ -43,60 +50,75 @@ export async function queryConvexOverHttp<T>(
       status?: string;
       value?: T;
       errorMessage?: string;
+      errorData?: unknown;
     };
     if (json.status === 'success') {
       return { ok: true, value: json.value };
     }
-    return { ok: false, error: json.errorMessage || 'Query failed' };
+    const dataMsg = typeof json.errorData === 'string' && json.errorData.trim()
+      ? json.errorData.trim()
+      : null;
+    return {
+      ok: false,
+      error: dataMsg || json.errorMessage || `${endpoint} failed`,
+    };
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Network error',
+      error:
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Request timed out. Please try again.'
+          : err instanceof Error
+            ? err.message
+            : 'Network error',
     };
   } finally {
     window.clearTimeout(timer);
   }
 }
 
-export async function mutateConvexOverHttp<T>(
+export function queryConvexOverHttp<T>(
   path: string,
   args: Record<string, unknown>,
   timeoutMs = 8000
-): Promise<ConvexHttpQueryResult<T>> {
-  const baseUrl = getConvexHttpBaseUrl();
-  if (!baseUrl) return { ok: false, error: 'Missing Convex URL' };
+): Promise<ConvexHttpResult<T>> {
+  return callConvexHttpEndpoint<T>('query', path, args, timeoutMs);
+}
 
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(`${baseUrl}/api/mutation`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        path,
-        args,
-        format: 'json',
-      }),
-    });
-    if (!res.ok) {
-      return { ok: false, error: `HTTP ${res.status}` };
-    }
-    const json = (await res.json()) as {
-      status?: string;
-      value?: T;
-      errorMessage?: string;
-    };
-    if (json.status === 'success') {
-      return { ok: true, value: json.value };
-    }
-    return { ok: false, error: json.errorMessage || 'Mutation failed' };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Network error',
-    };
-  } finally {
-    window.clearTimeout(timer);
+export function mutateConvexOverHttp<T>(
+  path: string,
+  args: Record<string, unknown>,
+  timeoutMs = 12000
+): Promise<ConvexHttpResult<T>> {
+  return callConvexHttpEndpoint<T>('mutation', path, args, timeoutMs);
+}
+
+export function actionConvexOverHttp<T>(
+  path: string,
+  args: Record<string, unknown>,
+  timeoutMs = 25000
+): Promise<ConvexHttpResult<T>> {
+  return callConvexHttpEndpoint<T>('action', path, args, timeoutMs);
+}
+
+/**
+ * Strips `undefined` values from an argument object so Convex JSON HTTP API
+ * receives identical arguments to the WebSocket SDK.
+ */
+function stripUndefinedDeep(val: unknown): unknown {
+  if (Array.isArray(val)) {
+    return val.filter((v) => v !== undefined).map(stripUndefinedDeep);
   }
+  if (val && typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) out[k] = stripUndefinedDeep(v);
+    }
+    return out;
+  }
+  return val;
+}
+
+export function cleanConvexArgs<T extends Record<string, unknown>>(args: T): Record<string, unknown> {
+  return stripUndefinedDeep(args) as Record<string, unknown>;
 }

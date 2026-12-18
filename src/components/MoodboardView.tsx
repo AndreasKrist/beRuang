@@ -365,12 +365,15 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               <code>{css}</code>
               <button
                 type="button"
-                className="btn btn--secondary btn--sm"
+                className="btn btn--secondary btn--sm copy-css-btn"
+                title={tr('board.copyCss')}
+                aria-label={tr('board.copyCss')}
                 onClick={() => {
-                  void copyText(`background: ${css};`, 'Copied gradient CSS', onToast);
+                  void copyText(`background: ${css};`, tr('board.copiedGradient'), onToast);
                 }}
               >
-                <Copy size={12} /> Copy CSS
+                <Copy size={12} />
+                <span className="copy-css-btn__label">{tr('board.copyCss')}</span>
               </button>
             </div>
           </div>
@@ -513,14 +516,14 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   const photoButton = (label: string) => (
     <button type="button" className="btn btn--primary" disabled={busy} onClick={() => fileInputRef.current?.click()}>
       <ImagePlus size={16} />
-      <span>{busy ? 'Adding…' : label}</span>
+      <span>{busy ? tr('board.adding') : label}</span>
     </button>
   );
 
   return (
     <section
       className="moodboard-layout"
-      aria-label="Board"
+      aria-label={tr('board.title')}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
       onDrop={(e) => {
         if (!e.dataTransfer.files.length) return;
@@ -531,8 +534,8 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
       <div className="moodboard-container">
         <header className="moodboard-header">
           <div>
-            <h2>Board</h2>
-            <p className="muted-hint">Photos, links and colors. Drop, paste or add them here.</p>
+            <h2>{tr('board.title')}</h2>
+            <p className="muted-hint">{tr('board.subtitle')}</p>
           </div>
           <div className="moodboard-header__actions">
             <button
@@ -542,11 +545,11 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               onClick={() => setLibraryMenuOpen((v) => !v)}
             >
               <Plus size={15} />
-              <span>Library</span>
+              <span>{tr('board.library')}</span>
             </button>
             <button type="button" className="btn btn--secondary" onClick={handleAddColors}>
               <Palette size={15} />
-              <span>Colors</span>
+              <span>{tr('board.colors')}</span>
             </button>
             <button
               type="button"
@@ -555,31 +558,31 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               onClick={() => setAddingLink(!addingLink)}
             >
               {addingLink ? <X size={16} /> : <Link2 size={16} />}
-              <span>Link</span>
+              <span>{tr('board.link')}</span>
             </button>
-            {photoButton('Photos')}
+            {photoButton(tr('board.photos'))}
           </div>
         </header>
 
         {libraryMenuOpen && (
-          <div className="board-library-picker" role="group" aria-label="Add design library card">
+          <div className="board-library-picker" role="group" aria-label={tr('board.library')}>
             <button type="button" className="choice" onClick={() => handleAddLibraryCard('font_pair')}>
-              <Type size={14} /> Font pair
+              <Type size={14} /> {tr('board.fontPair')}
             </button>
             <button type="button" className="choice" onClick={() => handleAddLibraryCard('ui_snippet')}>
-              <Sparkles size={14} /> UI snippet
+              <Sparkles size={14} /> {tr('board.uiSnippet')}
             </button>
             <button type="button" className="choice" onClick={() => handleAddLibraryCard('before_after')}>
-              <Columns2 size={14} /> Before &amp; after
+              <Columns2 size={14} /> {tr('board.beforeAfter')}
             </button>
             <button type="button" className="choice" onClick={() => handleAddLibraryCard('gradient')}>
-              <Palette size={14} /> Gradient
+              <Palette size={14} /> {tr('board.gradient')}
             </button>
             <button type="button" className="choice" onClick={() => handleAddLibraryCard('icon')}>
-              <Shapes size={14} /> Icon
+              <Shapes size={14} /> {tr('board.icon')}
             </button>
             <button type="button" className="choice" onClick={() => handleAddLibraryCard('motion')}>
-              <Film size={14} /> Motion (GIF)
+              <Film size={14} /> {tr('board.motion')}
             </button>
           </div>
         )}
@@ -604,13 +607,13 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               inputMode="url"
               autoFocus
               className="field-input"
-              placeholder="Paste a link to a page or a picture"
-              aria-label="Web address"
+              placeholder={tr('board.linkPlaceholder')}
+              aria-label={tr('board.link')}
               value={linkUrl}
               onChange={(e) => setLinkUrl(e.target.value)}
             />
             <button type="submit" className="btn btn--primary" disabled={!linkUrl.trim() || busy}>
-              {busy ? 'Adding…' : 'Add'}
+              {busy ? tr('board.adding') : tr('tasks.add')}
             </button>
           </form>
         )}
@@ -621,8 +624,8 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             <input
               type="search"
               autoComplete="off"
-              placeholder="Search the board"
-              aria-label="Search the board"
+              placeholder={tr('board.searchPlaceholder')}
+              aria-label={tr('board.searchPlaceholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -638,28 +641,28 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 onClick={() => setFilter(tab)}
               >
                 {tab === 'all'
-                  ? 'All'
+                  ? tr('board.filterAll')
                   : tab === 'image'
-                  ? 'Photos'
+                  ? tr('board.filterPhotos')
                   : tab === 'swatch'
-                  ? 'Colors'
+                  ? tr('board.filterColors')
                   : tab === 'design'
-                  ? 'Design'
-                  : 'Links'}
+                  ? tr('board.filterDesign')
+                  : tr('board.filterLinks')}
               </button>
             ))}
           </div>
         </div>}
 
         {allCollections.length > 0 && (
-          <div className="board-collections-row" role="group" aria-label="Collections">
+          <div className="board-collections-row" role="group" aria-label={tr('board.collectionLabel')}>
             <button
               type="button"
               aria-pressed={!activeCollection}
               className={`board-collection-chip ${!activeCollection ? 'is-active' : ''}`}
               onClick={() => setActiveCollection(null)}
             >
-              All projects
+              {tr('board.allProjects')}
             </button>
             {allCollections.map((col) => (
               <button
@@ -677,14 +680,14 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
         )}
 
         {allTags.length > 0 && (
-          <div className="tag-filter-row" aria-label="Filter by tag">
+          <div className="tag-filter-row" aria-label={tr('board.tagsLabel')}>
             {activeTag && (
               <button
                 type="button"
                 className="tag-pill tag-pill--active"
                 onClick={() => setActiveTag(null)}
               >
-                Clear #{activeTag}
+                {tr('board.clearTag', { tag: activeTag })}
                 <X size={11} />
               </button>
             )}
@@ -703,15 +706,15 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
 
         {filteredItems.length === 0 && (search.trim() || filter !== 'all' || activeTag || activeCollection) ? (
           <div className="empty-panel">
-            <h3>Nothing matches</h3>
+            <h3>{tr('board.nothingMatches')}</h3>
             <button type="button" className="btn btn--secondary" onClick={resetFilters}>
-              Show everything
+              {tr('board.showEverything')}
             </button>
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="empty-panel">
             <BearPrompt mood="curious" size={44} line={tr('bear.emptyBoard')}>
-              <div style={{ marginTop: 6 }}>{photoButton('Add photos')}</div>
+              <div style={{ marginTop: 6 }}>{photoButton(tr('board.addPhotos'))}</div>
             </BearPrompt>
           </div>
         ) : (
@@ -728,6 +731,14 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           onClick={() => setLightboxId(null)}
         >
           <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="icon-btn lightbox-card__close"
+              aria-label={tr('common.close')}
+              onClick={() => setLightboxId(null)}
+            >
+              <X size={18} />
+            </button>
             <div className="lightbox-card__media">
               {safeImageUrl(lightboxItem.imageUrl) && (
                 <>
@@ -796,7 +807,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                       <span>{hex.toUpperCase()}</span>
                     </label>
                   ))}
-                  <p className="muted-hint">Tap a color to change it.</p>
+                  <p className="muted-hint">{tr('board.tapColorHint')}</p>
                 </div>
               )}
               {lightboxItem.kind === 'font_pair' && (() => {
@@ -850,8 +861,8 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                         <input type="range" min={0} max={360} value={meta.angle} onChange={(e) => updateGrad(Number(e.target.value), meta.stops)} />
                       </label>
                     </div>
-                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => { void copyText(`background: ${meta.css};`, 'Copied gradient CSS', onToast); }}>
-                      <Copy size={13} /> Copy CSS
+                    <button type="button" className="btn btn--secondary btn--sm copy-css-btn" onClick={() => { void copyText(`background: ${meta.css};`, tr('board.copiedGradient'), onToast); }}>
+                      <Copy size={13} /> <span>{tr('board.copyCss')}</span>
                     </button>
                   </div>
                 );
@@ -938,18 +949,10 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             </div>
             <div className="lightbox-card__meta">
               <div className="lightbox-card__top">
-                <h3>Details</h3>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Close"
-                  onClick={() => setLightboxId(null)}
-                >
-                  <X size={18} />
-                </button>
+                <h3>{tr('board.detailsTitle')}</h3>
               </div>
               <label className="field-label">
-                Collection (project)
+                {tr('board.collectionLabel')}
                 <input
                   type="text"
                   autoComplete="off"
@@ -963,7 +966,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 />
               </label>
               <label className="vault-field">
-                <span>Title</span>
+                <span>{tr('board.titleLabel')}</span>
                 <input
                   type="text"
                   autoComplete="off"
@@ -973,22 +976,22 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 />
               </label>
               <label className="vault-field">
-                <span>Note</span>
+                <span>{tr('board.noteLabel')}</span>
                 <textarea
                   className="field-textarea"
                   rows={3}
-                  placeholder="Why did you save it?"
+                  placeholder={tr('board.notePlaceholder')}
                   value={captionOf(lightboxItem) === lightboxItem.linkUrl ? '' : captionOf(lightboxItem)}
                   onChange={(e) => updateCanvasItem({ ...lightboxItem, content: e.target.value })}
                 />
               </label>
               <label className="vault-field">
-                <span>Where it’s from</span>
+                <span>{tr('board.sourceLabel')}</span>
                 <input
                   type="text"
                   autoComplete="off"
                   className="field-input"
-                  placeholder="A site, shop or person"
+                  placeholder={tr('board.sourcePlaceholder')}
                   value={lightboxItem.sourceLabel ?? ''}
                   onChange={(e) =>
                     updateCanvasItem({ ...lightboxItem, sourceLabel: e.target.value })
@@ -996,12 +999,12 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 />
               </label>
               <label className="vault-field">
-                <span>Tags</span>
+                <span>{tr('board.tagsLabel')}</span>
                 <input
                   type="text"
                   autoComplete="off"
                   className="field-input"
-                  placeholder="summer, blue"
+                  placeholder={tr('board.tagsPlaceholder')}
                   value={tagDraft}
                   onChange={(e) => {
                     setTagDraft(e.target.value);
@@ -1019,7 +1022,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                   }}
                 >
                   <LayoutGrid size={15} />
-                  <span>See on canvas</span>
+                  <span>{tr('board.seeOnCanvas')}</span>
                 </button>
                 <button
                   type="button"
@@ -1027,7 +1030,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                   onClick={() => remove(lightboxItem)}
                 >
                   <Trash2 size={15} />
-                  <span>Delete</span>
+                  <span>{tr('common.delete')}</span>
                 </button>
               </div>
             </div>

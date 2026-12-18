@@ -27,7 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ShowToast, Thought, ThoughtAttachment } from '../types/workspace';
-import { useT } from '../i18n/translations';
+import { useLanguage, useT } from '../i18n/translations';
 import { AutoField } from './AutoField';
 import { BearPrompt } from './BearMascot';
 import { LinkPreviewCard } from './LinkPreviewCard';
@@ -125,6 +125,7 @@ export function ThoughtEditor({
   children,
 }: ThoughtEditorProps) {
   const tr = useT();
+  const [lang] = useLanguage();
   const { fetchLinkPreview } = useWorkspace();
   const rows = useMemo(() => parseNote(thought.body || ''), [thought.body]);
   const open = rows.flatMap((row, i) => (row.done ? [] : [i]));
@@ -137,7 +138,7 @@ export function ThoughtEditor({
   const [showFormat, setShowFormat] = useState(false);
   const [showPassage, setShowPassage] = useState(Boolean(thought.passage));
   const [showSource, setShowSource] = useState(
-    Boolean(thought.sourceTitle || thought.sourceAuthor || thought.sourceUrl)
+    Boolean((thought.sourceTitle || thought.sourceAuthor) && !safeHttpUrl(thought.sourceUrl))
   );
   const [tag, setTag] = useState('');
   const [followUpDraft, setFollowUpDraft] = useState('');
@@ -155,7 +156,7 @@ export function ThoughtEditor({
 
   useEffect(() => {
     setShowPassage(Boolean(thought.passage));
-    setShowSource(Boolean(thought.sourceTitle || thought.sourceAuthor || thought.sourceUrl));
+    setShowSource(Boolean((thought.sourceTitle || thought.sourceAuthor) && !safeHttpUrl(thought.sourceUrl)));
     history.current = { past: [], future: [], field: '', time: 0 };
   }, [thought.id]);
 
@@ -574,7 +575,7 @@ export function ThoughtEditor({
 
   const canvasLabel = pinnedOnCanvas ? tr('thoughts.seeOnCanvas') : tr('thoughts.putOnCanvas');
   const panelTitle =
-    panel === 'tags' ? tr('thoughts.tags') : panel === 'links' ? tr('thoughts.links') : 'Options';
+    panel === 'tags' ? tr('thoughts.tags') : panel === 'links' ? tr('thoughts.links') : tr('thoughts.options');
   const safeUrl = safeHttpUrl(thought.sourceUrl);
   const fetchedForUrlRef = useRef<string>('');
 
@@ -845,7 +846,7 @@ export function ThoughtEditor({
           </div>
         )}
 
-        {/* Optional Source metadata */}
+        {/* Optional Source metadata (never duplicates the LinkPreviewCard Open button when a link card is already shown) */}
         {showSource && (
           <div className="thought-source-box">
             <div className="thought-source-box__head">
@@ -853,7 +854,7 @@ export function ThoughtEditor({
                 <BookOpen size={13} />
                 {tr('thoughts.sourceLabel')}
               </span>
-              {safeUrl && (
+              {safeUrl && !thought.sourceUrl && (
                 <a
                   href={safeUrl}
                   target="_blank"
@@ -902,7 +903,7 @@ export function ThoughtEditor({
           <div className="thought-backlinks">
             <h4 className="thought-section-label">
               <Link2 size={13} />
-              Connected thoughts ({backlinks.length})
+              {tr('thoughts.connectedCount', { count: backlinks.length })}
             </h4>
             <div className="thought-backlinks__list">
               {backlinks.map((b) => (
@@ -930,7 +931,7 @@ export function ThoughtEditor({
                 {thought.followUps.map((fu) => (
                   <li key={fu.id} className="thought-followup-item">
                     <span className="thought-followup-item__date">
-                      {new Date(fu.createdAt).toLocaleDateString(undefined, {
+                      {new Date(fu.createdAt).toLocaleDateString(lang === 'id' ? 'id-ID' : undefined, {
                         month: 'short',
                         day: 'numeric',
                         year: 'numeric',
@@ -970,15 +971,15 @@ export function ThoughtEditor({
 
       {/* Formatting bar (kept out of the way until tapped) */}
       {showFormat && (
-        <div className="thought-format-bar" role="group" aria-label="Text formatting">
+        <div className="thought-format-bar" role="group" aria-label={tr('thoughts.format')}>
           <button type="button" onClick={() => insertSnippet('**', '**')}>
-            <Bold size={16} /> Bold
+            <Bold size={16} /> {tr('thoughts.bold')}
           </button>
           <button type="button" onClick={() => insertSnippet('## ')}>
-            <Heading2 size={16} /> Heading
+            <Heading2 size={16} /> {tr('thoughts.heading')}
           </button>
           <button type="button" onClick={() => insertSnippet('- ')}>
-            <List size={16} /> Bullet
+            <List size={16} /> {tr('thoughts.bullet')}
           </button>
           <button type="button" onClick={() => insert('check')}>
             <ListChecks size={16} /> {tr('thoughts.addChecklist')}
@@ -989,10 +990,11 @@ export function ThoughtEditor({
       <div className="note-tools" role="group" aria-label="Thought tools">
         <button
           type="button"
+          className={showFormat ? 'is-active' : undefined}
           aria-pressed={showFormat}
           onClick={() => setShowFormat((v) => !v)}
         >
-          <Bold size={17} /> Format
+          <Bold size={17} /> {tr('thoughts.format')}
         </button>
         <button type="button" onClick={() => insert('check')}>
           <ListChecks size={19} /> {tr('thoughts.addChecklist')}
@@ -1000,10 +1002,10 @@ export function ThoughtEditor({
         <button type="button" onClick={() => fileInputRef.current?.click()}>
           <ImagePlus size={18} /> {tr('thoughts.addImage')}
         </button>
-        <button type="button" onClick={() => setShowPassage(true)}>
+        <button type="button" className={showPassage ? 'is-active' : undefined} aria-pressed={showPassage} onClick={() => setShowPassage((v) => !v)}>
           <Quote size={17} /> {tr('thoughts.addPassage')}
         </button>
-        <button type="button" aria-pressed={showSource} onClick={() => setShowSource((v) => !v)}>
+        <button type="button" className={showSource ? 'is-active' : undefined} aria-pressed={showSource} onClick={() => setShowSource((v) => !v)}>
           <BookOpen size={17} /> {tr('thoughts.addSource')}
         </button>
         <button type="button" onClick={() => setPanel('tags')}>
@@ -1118,14 +1120,14 @@ export function ThoughtEditor({
                     type="text"
                     autoComplete="off"
                     className="field-input"
-                    placeholder="Add a tag"
-                    aria-label="Add tag"
+                    placeholder={tr('thoughts.addTag')}
+                    aria-label={tr('thoughts.addTag')}
                     maxLength={40}
                     value={tag}
                     onChange={(e) => setTag(e.target.value)}
                   />
                   <button className="btn btn--primary" disabled={!tag.trim() || thought.tags.length >= 20}>
-                    Add
+                    {tr('tasks.add')}
                   </button>
                 </form>
                 <div className="tag-strip">

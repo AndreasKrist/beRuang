@@ -105,6 +105,7 @@ export const App: React.FC = () => {
     isLoading,
     syncMode,
     connectionHealth,
+    savingCount,
     refreshWorkspace,
     lastError,
     clearError,
@@ -737,10 +738,13 @@ export const App: React.FC = () => {
     <button
       type="button"
       className="icon-btn guide-trigger"
-      title="How it works"
-      aria-label="How it works"
+      title={tr('guide.title')}
+      aria-label={tr('guide.title')}
       aria-haspopup="dialog"
-      onClick={() => setGuideOpen(true)}
+      onClick={() => {
+        setSidebarOpen(false);
+        setGuideOpen(true);
+      }}
     >
       <CircleHelp size={20} />
     </button>
@@ -860,7 +864,11 @@ export const App: React.FC = () => {
         />
       )}
       {guideOpen && (
-        <StudioGuide view={viewMode} onChoose={chooseView} onClose={() => setGuideOpen(false)} />
+        <StudioGuide
+          view={homeOpen || settingsOpen || adminOpen ? null : viewMode}
+          onChoose={chooseView}
+          onClose={() => setGuideOpen(false)}
+        />
       )}
       {drawerOpen && (
         <button
@@ -1068,7 +1076,7 @@ export const App: React.FC = () => {
             <div className="plan-usage-card">
               <div className="plan-usage-card__head">
                 <span className={`plan-usage-pill plan-usage-pill--${auth.user.plan.accent}`}>
-                  {auth.user.plan.name}
+                  {auth.user.plan.slug === 'free' ? tr('sidebar.planFree') : auth.user.plan.name}
                 </span>
                 {auth.user.role === 'admin' && <span className="admin-chip">Admin</span>}
                 {auth.user.isTestAccount && <span className="admin-chip admin-chip--test">Test cap</span>}
@@ -1084,7 +1092,7 @@ export const App: React.FC = () => {
                   </strong>
                 </div>
                 <div className="plan-usage-row">
-                  <span>Storage</span>
+                  <span>{tr('sidebar.storage')}</span>
                   <strong>
                     {formatBytes(auth.user.usage?.storageBytes ?? 0)} /{' '}
                     {formatStorageCap(auth.user.plan.limits.maxStorageMb)}
@@ -1114,9 +1122,39 @@ export const App: React.FC = () => {
             </div>
           )}
           <div className="sidebar-status">
-            <div className={`sync-pill sync-pill--${syncMode}`}>
-              {isOffline && syncMode === 'convex' ? <WifiOff size={14} /> : syncMode === 'convex' ? <Cloud size={14} /> : <HardDrive size={14} />}
-              <span>{syncMode === 'local' ? tr('common.local') : isOffline ? tr('common.offline') : tr('common.synced')}</span>
+            <div
+              className={`sync-pill sync-pill--${syncMode} ${
+                unsavedCount > 0
+                  ? 'is-warning'
+                  : connectionHealth === 'cached'
+                    ? 'is-warning'
+                    : savingCount > 0
+                      ? 'is-saving'
+                      : ''
+              }`}
+            >
+              {(isOffline || unsavedCount > 0 || connectionHealth === 'cached') && syncMode === 'convex' ? (
+                <WifiOff size={14} />
+              ) : syncMode === 'convex' ? (
+                <Cloud size={14} />
+              ) : (
+                <HardDrive size={14} />
+              )}
+              <span>
+                {syncMode === 'local'
+                  ? tr('common.local')
+                  : isOffline
+                    ? tr('common.offline')
+                    : unsavedCount > 0
+                      ? tr('common.notSavedYet')
+                      : savingCount > 0
+                        ? tr('thoughts.savingStatus')
+                        : connectionHealth === 'cached'
+                          ? tr('common.readOnlyCopy')
+                          : connectionHealth === 'http'
+                            ? tr('common.savedHttps')
+                            : tr('common.synced')}
+              </span>
             </div>
             {guideButton}
           </div>
@@ -1275,22 +1313,22 @@ export const App: React.FC = () => {
         {(isOffline || unsavedCount > 0 || (syncMode === 'convex' && connectionHealth !== 'live')) && (
           <div className="offline-banner" role="status">
             <WifiOff size={14} />
-            <span>
+            <span className="offline-banner__text">
               {isOffline
-                ? 'You’re offline. Your changes are kept on this device until you’re back.'
+                ? tr('load.offlineBanner')
                 : unsavedCount > 0
-                  ? `${unsavedCount} ${unsavedCount === 1 ? 'change hasn’t' : 'changes haven’t'} saved yet. Kept on this device.`
+                  ? tr('load.unsavedBanner', { count: unsavedCount })
                   : connectionHealth === 'cached'
                     ? tr('load.cachedBanner')
                     : tr('load.httpBanner')}
             </span>
             {!isOffline && unsavedCount > 0 && (
-              <button type="button" className="btn btn--secondary btn--sm" onClick={retryUnsaved}>
-                Try saving again
+              <button type="button" className="btn btn--secondary btn--sm offline-banner__btn" onClick={retryUnsaved}>
+                {tr('load.retrySave')}
               </button>
             )}
             {!isOffline && unsavedCount === 0 && connectionHealth !== 'live' && (
-              <button type="button" className="btn btn--secondary btn--sm" onClick={refreshWorkspace}>
+              <button type="button" className="btn btn--secondary btn--sm offline-banner__btn" onClick={refreshWorkspace}>
                 {tr('load.retryNow')}
               </button>
             )}

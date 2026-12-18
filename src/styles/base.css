@@ -78,6 +78,58 @@ a {
   color: var(--color-ink);
 }
 
+/* Custom slim studio scrollbar & horizontal sidescroll bar */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-ink) 26%, transparent) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 5px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 4px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-ink) 24%, transparent);
+  border-radius: 999px;
+  border: 1.5px solid transparent;
+  background-clip: padding-box;
+  transition: background-color 140ms ease;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--color-accent);
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background: var(--color-marigold);
+  border: 1px solid color-mix(in srgb, var(--color-ink) 40%, transparent);
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:root[data-theme="dark"] * {
+  scrollbar-color: color-mix(in srgb, var(--color-paper) 28%, transparent) transparent;
+}
+
+:root[data-theme="dark"] *::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-ink) 32%, transparent);
+}
+
+:root[data-theme="dark"] *::-webkit-scrollbar-thumb:hover {
+  background: var(--color-marigold);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

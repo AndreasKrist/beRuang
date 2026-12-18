@@ -42,8 +42,12 @@ test('Home works cleanly with 0, 1, 5, and 100 thoughts and filters today tasks 
   assert.equal(pickResurfacedThought([], [], { now: ts }), null);
   assert.deepEqual(pickLatestThoughts([]), []);
 
-  const one = [{ id: 't1', spaceId: 's1', body: 'Just one thought', tags: [], pinned: false, createdAt: ts - 1000, updatedAt: ts }];
-  assert.equal(pickResurfacedThought(one, [], { now: ts }).id, 't1');
+  // Thoughts saved minutes ago are NOT "dug up" on Home; only older thoughts (>= 1 day) resurface.
+  const brandNew = [{ id: 't-new', spaceId: 's1', body: 'Just saved a minute ago', tags: [], pinned: false, createdAt: ts - 60_000, updatedAt: ts }];
+  assert.equal(pickResurfacedThought(brandNew, [], { now: ts }), null);
+
+  const older = [{ id: 't1', spaceId: 's1', body: 'Thought from two days ago', tags: [], pinned: false, createdAt: ts - 2 * DAY, updatedAt: ts }];
+  assert.equal(pickResurfacedThought(older, [], { now: ts }).id, 't1');
 
   const hundred = Array.from({ length: 100 }, (_, i) => ({
     id: `th-${i}`,

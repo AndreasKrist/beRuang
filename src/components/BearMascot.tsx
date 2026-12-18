@@ -35,12 +35,22 @@ export const BearAvatar: React.FC<{ mood?: BearMood; size?: number; className?: 
     >
       {/* Headphones band behind head */}
       {style.accessory === 'headphones' && (
-        <path
-          d="M11 32 C11 11, 53 11, 53 32"
-          stroke="var(--color-cobalt)"
-          strokeWidth="4"
-          strokeLinecap="round"
-        />
+        <g>
+          {style.fur === 'charcoal' && (
+            <path
+              d="M11 32 C11 11, 53 11, 53 32"
+              stroke="#D8E2FF"
+              strokeWidth="6.5"
+              strokeLinecap="round"
+            />
+          )}
+          <path
+            d="M11 32 C11 11, 53 11, 53 32"
+            stroke={style.fur === 'charcoal' ? '#5C82FF' : 'var(--color-cobalt)'}
+            strokeWidth="4"
+            strokeLinecap="round"
+          />
+        </g>
       )}
 
       {/* Ears */}
@@ -113,8 +123,26 @@ export const BearAvatar: React.FC<{ mood?: BearMood; size?: number; className?: 
       {/* Headphones ear cups */}
       {style.accessory === 'headphones' && (
         <g>
-          <rect x="6" y="27" width="6.5" height="13" rx="3" fill="var(--color-cobalt)" stroke="currentColor" strokeWidth="2" />
-          <rect x="51.5" y="27" width="6.5" height="13" rx="3" fill="var(--color-cobalt)" stroke="currentColor" strokeWidth="2" />
+          <rect
+            x="6"
+            y="27"
+            width="6.5"
+            height="13"
+            rx="3"
+            fill={style.fur === 'charcoal' ? '#5C82FF' : 'var(--color-cobalt)'}
+            stroke={style.fur === 'charcoal' ? '#D8E2FF' : 'currentColor'}
+            strokeWidth="2"
+          />
+          <rect
+            x="51.5"
+            y="27"
+            width="6.5"
+            height="13"
+            rx="3"
+            fill={style.fur === 'charcoal' ? '#5C82FF' : 'var(--color-cobalt)'}
+            stroke={style.fur === 'charcoal' ? '#D8E2FF' : 'currentColor'}
+            strokeWidth="2"
+          />
         </g>
       )}
 

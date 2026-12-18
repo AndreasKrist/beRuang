@@ -1,12 +1,12 @@
 import { StudioDialog } from './StudioDialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { MessageSquarePlus, Send, Sparkles, Trash2, X } from 'lucide-react';
-import { useAction, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { BearAvatar } from './BearMascot';
 import { BearStreamText, BearTypingDots } from './BearTypingEffect';
 import { useLanguage } from '../i18n/translations';
 import { friendlyError } from '../utils/friendlyError';
+import { useResilientAction, useResilientQuery } from '../utils/useResilientConvex';
 import type { ShowToast } from '../types/workspace';
 
 const qGetAiRecapState = makeFunctionReference<'query'>('aiRecap:getAiRecapState');
@@ -35,14 +35,19 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
   onToast,
 }) => {
   const [lang] = useLanguage();
-  const state = useQuery(qGetAiRecapState, sessionToken ? { sessionToken } : 'skip') as
-    | {
-        globalEnabled: boolean;
-        features?: { recap: boolean; find: boolean; chat: boolean };
-        userEnabled: boolean;
-      }
-    | undefined;
-  const askBearAct = useAction(aAskBearChat);
+  const { data: state } = useResilientQuery<{
+    globalEnabled: boolean;
+    features?: { recap: boolean; find: boolean; chat: boolean };
+    userEnabled: boolean;
+  }>(
+    qGetAiRecapState,
+    'aiRecap:getAiRecapState',
+    sessionToken ? { sessionToken } : 'skip'
+  );
+  const askBearAct = useResilientAction<{ ok: boolean; reply?: string; blocked?: boolean; message?: string }>(
+    aAskBearChat,
+    'aiRecap:askBearChat'
+  );
 
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<ChatTurn[]>([]);
@@ -97,11 +102,11 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
     setBusy(true);
 
     try {
-      const res = (await askBearAct({
+      const res = await askBearAct({
         sessionToken,
         message: text,
         history: historyToSend,
-      })) as { ok: boolean; reply?: string; blocked?: boolean; message?: string };
+      });
 
       if (res.ok && res.reply) {
         setMessages((prev) => [

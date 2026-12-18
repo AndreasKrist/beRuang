@@ -2,19 +2,21 @@ import { StudioDialog } from './StudioDialog';
 import React from 'react';
 import { ArrowUpRight, GripVertical, X } from 'lucide-react';
 import type { ViewMode } from '../types/workspace';
+import { useT } from '../i18n/translations';
 import { BrandMark } from './BrandMark';
 import { ViewIcon } from './ViewIcon';
 
 export const views = [
-  { id: 'canvas', label: 'Canvas', hint: 'Put stickies, thoughts, photos and links anywhere — or switch to Map to see all connections.' },
-  { id: 'thoughts', label: 'Thoughts', hint: 'Catch what clicked in your head — one line, a quote with its source, or a full page.' },
-  { id: 'moodboard', label: 'Board', hint: 'Collect photos, colors, font pairs, gradients and UI references in one place.' },
-  { id: 'todos', label: 'Tasks', hint: 'Type a task and press Add. Tap Today or Tomorrow to set when it’s due.' },
+  { id: 'canvas', label: 'Canvas', labelKey: 'nav.canvas', hintKey: 'guide.canvasHint', hint: 'Put stickies, thoughts, photos and links anywhere — or switch to Map to see all connections.' },
+  { id: 'thoughts', label: 'Thoughts', labelKey: 'nav.thoughts', hintKey: 'guide.thoughtsHint', hint: 'Catch what clicked in your head — one line, a quote with its source, or a full page.' },
+  { id: 'moodboard', label: 'Board', labelKey: 'nav.board', hintKey: 'guide.boardHint', hint: 'Collect photos, colors, font pairs, gradients and UI references in one place.' },
+  { id: 'todos', label: 'Tasks', labelKey: 'nav.tasks', hintKey: 'guide.tasksHint', hint: 'Type a task and press Add. Tap Today or Tomorrow to set when it’s due.' },
 ] as const;
 
 const tipKey = 'beruang:studio-tips-dismissed';
 
 export function StudioTip({ view, onGuide }: { view: ViewMode; onGuide: () => void }) {
+  const tr = useT();
   const [visible, setVisible] = React.useState(() => {
     try { return localStorage.getItem(tipKey) !== 'yes'; }
     catch { return true; }
@@ -25,12 +27,13 @@ export function StudioTip({ view, onGuide }: { view: ViewMode; onGuide: () => vo
     try { localStorage.setItem(tipKey, 'yes'); }
     catch { /* Private browsing can disable persistence. */ }
   };
+  const current = views.find((item) => item.id === view);
   return (
-    <aside className="studio-tip" aria-label="Getting started">
+    <aside className="studio-tip" aria-label={tr('guide.title')}>
       {view === 'canvas' && <GripVertical size={18} aria-hidden="true" />}
-      <span>{views.find((item) => item.id === view)?.hint}</span>
-      <button type="button" className="tip-guide" onClick={onGuide}>How it works</button>
-      <button type="button" className="icon-btn" aria-label="Dismiss tips" onClick={dismiss}>
+      <span>{current ? tr(current.hintKey) : ''}</span>
+      <button type="button" className="tip-guide" onClick={onGuide}>{tr('guide.title')}</button>
+      <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={dismiss}>
         <X size={16} />
       </button>
     </aside>
@@ -38,12 +41,18 @@ export function StudioTip({ view, onGuide }: { view: ViewMode; onGuide: () => vo
 }
 
 interface GuideProps {
-  view: ViewMode;
+  view: ViewMode | null;
   onChoose: (view: ViewMode) => void;
   onClose: () => void;
 }
 
 export function StudioGuide({ view, onChoose, onClose }: GuideProps) {
+  const tr = useT();
+  const isTouch =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+
   return (
     <StudioDialog
       className="studio-guide"
@@ -54,32 +63,30 @@ export function StudioGuide({ view, onChoose, onClose }: GuideProps) {
       <div className="guide-body">
         <header>
           <BrandMark compact />
-          <h2 id="guide-title">How it works</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close guide">
+          <h2 id="guide-title">{tr('guide.title')}</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label={tr('common.close')}>
             <X size={19} />
           </button>
         </header>
         <p className="muted-hint">
-          A space holds everything about one thing, like work or a trip. Inside it you get six ways to keep things. Everything saves by itself.
+          {tr('guide.intro')}
         </p>
         <div className="guide-list">
-          {views.map(({ id, label, hint }) => (
+          {views.map(({ id, labelKey, hintKey }) => (
             <button
               key={id}
               type="button"
-              aria-current={id === view ? 'page' : undefined}
+              aria-current={view && id === view ? 'page' : undefined}
               onClick={() => onChoose(id)}
             >
               <ViewIcon view={id} />
-              <span><strong>{label}</strong>{hint}</span>
+              <span><strong>{tr(labelKey)}</strong>{tr(hintKey)}</span>
               <ArrowUpRight size={16} />
             </button>
           ))}
         </div>
         <p className="guide-extra">
-          <strong>Good to know</strong> Use Find or add (Ctrl K) to search every space or save something
-          quickly. Deleted something by mistake? Press Undo in the message that appears. Lost on the
-          canvas? Press the arrows button next to the zoom controls to see every card.
+          <strong>{tr('guide.goodToKnow')}</strong> {isTouch ? tr('guide.extraTouch') : tr('guide.extraDesktop')}
         </p>
       </div>
     </StudioDialog>

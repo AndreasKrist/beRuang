@@ -4,7 +4,9 @@ import { StudioSelect } from './StudioSelect';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
+  Copy,
   Eraser,
+  Film,
   GripVertical,
   ExternalLink,
   FileText,
@@ -17,11 +19,22 @@ import {
   Palette,
   PenTool,
   Plus,
+  Shapes,
+  Sparkles,
   StickyNote,
   Trash2,
+  Type,
   Undo2,
   X,
 } from 'lucide-react';
+import {
+  parseBoardMeta,
+  type BeforeAfterMeta,
+  type FontPairMeta,
+  type GradientMeta,
+  type IconMeta,
+  type UiSnippetMeta,
+} from '../utils/boardMeta';
 import { notePreview } from '../utils/noteBlocks';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
 import { extractInlineTags, extractWikiLinkTitles, stripWikiBrackets } from '../utils/wikiLinks';
@@ -252,9 +265,25 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   const canvasConnections = useMemo(() => {
     const itemIds = new Set(spaceItems.map((i) => i.id));
-    return state.connections.filter(
-      (c) => itemIds.has(c.fromId) && itemIds.has(c.toId)
-    );
+    const thoughtToCardId = new Map<string, string>();
+    for (const item of spaceItems) {
+      if (item.kind === 'note_ref' && item.refNoteId && !thoughtToCardId.has(item.refNoteId)) {
+        thoughtToCardId.set(item.refNoteId, item.id);
+      }
+    }
+    const resolveToCard = (id: string) => (itemIds.has(id) ? id : thoughtToCardId.get(id));
+    const seen = new Set<string>();
+    const out: typeof state.connections = [];
+    for (const c of state.connections) {
+      const fromId = resolveToCard(c.fromId);
+      const toId = resolveToCard(c.toId);
+      if (!fromId || !toId || fromId === toId) continue;
+      const key = fromId < toId ? `${fromId}|${toId}` : `${toId}|${fromId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ ...c, fromId, toId });
+    }
+    return out;
   }, [state.connections, spaceItems]);
 
   const screenToWorld = useCallback((clientX: number, clientY: number): [number, number] => {
@@ -1036,8 +1065,18 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     className="canvas-card__title"
                     maxLength={200}
                     value={linkedThought ? linkedThought.title ?? '' : item.title}
-                    placeholder={linkedThought ? thoughtHeadline(linkedThought) : 'Title'}
-                    title={linkedThought ? thoughtHeadline(linkedThought) : item.title}
+                    placeholder={
+                      linkedThought
+                        ? thoughtHeadline(linkedThought)
+                        : item.kind === 'image'
+                          ? tr('board.photoTitle')
+                          : tr('canvas.titlePlaceholder')
+                    }
+                    title={
+                      linkedThought
+                        ? thoughtHeadline(linkedThought)
+                        : item.title || (item.kind === 'image' ? tr('board.photoTitle') : '')
+                    }
                     aria-label="Card title"
                     onChange={(e) => {
                       if (linkedThought) {
@@ -1122,7 +1161,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         className="canvas-caption-input"
                         value={captionOf(item)}
                         aria-label="Note about this photo"
-                        placeholder="Add a note"
+                        placeholder={tr('canvas.addNotePlaceholder')}
                         onChange={(e) => updateCanvasItem({ ...item, content: e.target.value })}
                       />
                     </div>
@@ -1160,7 +1199,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         className="canvas-caption-input"
                         value={item.content}
                         aria-label="Note about these colors"
-                        placeholder="Add a note"
+                        placeholder={tr('canvas.addNotePlaceholder')}
                         onChange={(e) => updateCanvasItem({ ...item, content: e.target.value })}
                       />
                     </div>
@@ -1214,7 +1253,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                             onClick={() => onOpenNote(linkedThought.id)}
                           >
                             <FileText size={14} />
-                            <span>Open thought</span>
+                            <span>{tr('canvas.openThought')}</span>
                           </button>
                         </>
                       ) : (
@@ -1226,7 +1265,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   {item.kind === 'todo_list' && (
                     <div className="canvas-todo-block">
                       {openTasks.length === 0 ? (
-                        <p className="canvas-noteref-excerpt">{spaceTodos.length ? 'All done.' : 'No tasks yet.'}</p>
+                        <p className="canvas-noteref-excerpt">{spaceTodos.length ? tr('canvas.allDone') : tr('canvas.noTasks')}</p>
                       ) : (
                         <ul className="canvas-todo-list">
                           {openTasks.slice(0, 6).map((todo) => (
@@ -1257,15 +1296,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                           type="text"
                           autoComplete="off"
                           className="canvas-caption-input"
-                          placeholder="Add a task, then Enter"
-                          aria-label="Add a task"
+                          placeholder={tr('canvas.addTaskPlaceholder')}
+                          aria-label={tr('tasks.add')}
                           maxLength={240}
                           enterKeyHint="done"
                         />
                       </form>
                       <button type="button" className="inline-action-btn" onClick={onTasks}>
                         <CheckSquare size={14} />
-                        {openTasks.length > 6 ? `See all ${openTasks.length} tasks` : 'Open tasks'}
+                        {openTasks.length > 6 ? tr('canvas.seeAllTasks', { count: openTasks.length }) : tr('canvas.openTasks')}
                       </button>
                     </div>
                   )}
@@ -1283,6 +1322,105 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         />
                       ) : (
                         <p className="canvas-link-url">{item.linkUrl || item.content}</p>
+                      )}
+                    </div>
+                  )}
+
+                  {item.kind === 'gradient' && (() => {
+                    const meta = parseBoardMeta<GradientMeta>(item.metaJson);
+                    const css = meta?.css || 'linear-gradient(135deg, #2653F5, #EC3D96)';
+                    return (
+                      <div className="canvas-board-preview">
+                        <div className="board-gradient-swatch" style={{ background: css }} />
+                        <div className="board-gradient-foot">
+                          <span>{meta ? `${meta.angle}°` : '135°'}</span>
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm copy-css-btn"
+                            title={tr('board.copyCss')}
+                            aria-label={tr('board.copyCss')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void copyText(`background: ${css};`, tr('board.copiedGradient'), onToast);
+                            }}
+                          >
+                            <Copy size={12} />
+                            <span className="copy-css-btn__label">{tr('board.copyCss')}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {item.kind === 'font_pair' && (() => {
+                    const meta = parseBoardMeta<FontPairMeta>(item.metaJson);
+                    return (
+                      <div className="board-font-card">
+                        <span className="board-kind-pill">
+                          <Type size={12} /> {meta?.headingFont || 'Heading'} + {meta?.bodyFont || 'Body'}
+                        </span>
+                        <p className="board-font-card__heading" style={{ fontFamily: meta?.headingFont }}>
+                          {meta?.sampleHeading || 'Good design is quiet'}
+                        </p>
+                        <p className="board-font-card__body" style={{ fontFamily: meta?.bodyFont }}>
+                          {meta?.sampleBody || 'Clear hierarchy lets ideas breathe.'}
+                        </p>
+                      </div>
+                    );
+                  })()}
+
+                  {item.kind === 'ui_snippet' && (() => {
+                    const meta = parseBoardMeta<UiSnippetMeta>(item.metaJson);
+                    const src = safeImageUrl(item.imageUrl);
+                    return (
+                      <div className="canvas-board-preview">
+                        {src && <img src={src} alt={item.title} className="canvas-image-block__img" draggable={false} />}
+                        <span className="board-kind-pill"><Sparkles size={12} /> UI snippet</span>
+                        {meta?.whyItWorks && <p className="canvas-noteref-excerpt">{meta.whyItWorks}</p>}
+                      </div>
+                    );
+                  })()}
+
+                  {item.kind === 'before_after' && (() => {
+                    const meta = parseBoardMeta<BeforeAfterMeta>(item.metaJson);
+                    return (
+                      <div className="board-compare-card">
+                        <div className="board-compare-slot">
+                          <span className="board-compare-label">{meta?.beforeLabel || 'Before'}</span>
+                          {safeImageUrl(meta?.beforeUrl) ? (
+                            <img src={safeImageUrl(meta?.beforeUrl)} alt="Before" draggable={false} />
+                          ) : (
+                            <div className="board-compare-empty">—</div>
+                          )}
+                        </div>
+                        <div className="board-compare-slot">
+                          <span className="board-compare-label">{meta?.afterLabel || 'After'}</span>
+                          {safeImageUrl(meta?.afterUrl) ? (
+                            <img src={safeImageUrl(meta?.afterUrl)} alt="After" draggable={false} />
+                          ) : (
+                            <div className="board-compare-empty">—</div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {item.kind === 'icon' && (() => {
+                    const meta = parseBoardMeta<IconMeta>(item.metaJson);
+                    return (
+                      <div className="canvas-board-preview">
+                        <span className="board-kind-pill"><Shapes size={12} /> {meta?.library || 'Icon'}</span>
+                        <strong>{meta?.iconName || item.title}</strong>
+                      </div>
+                    );
+                  })()}
+
+                  {item.kind === 'motion' && (
+                    <div className="canvas-board-preview">
+                      {safeImageUrl(item.imageUrl) ? (
+                        <img src={safeImageUrl(item.imageUrl)} alt={item.title} className="canvas-image-block__img" draggable={false} />
+                      ) : (
+                        <span className="board-kind-pill"><Film size={12} /> Motion</span>
                       )}
                     </div>
                   )}
@@ -1382,13 +1520,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               }}
             >
               <MousePointer2 size={15} />
-              <span className="tool-pill-btn__text">Move</span>
+              <span className="tool-pill-btn__text">{tr('canvas.move')}</span>
             </button>
             <button
               type="button"
               className={`tool-pill-btn ${mode === 'pen' ? 'is-active' : ''}`}
-              title="Freehand pen"
-              aria-label="Pen tool"
+              title={tr('canvas.pen')}
+              aria-label={tr('canvas.pen')}
               aria-pressed={mode === 'pen'}
               onClick={() => {
                 setConnectingFromId(null);
@@ -1396,13 +1534,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               }}
             >
               <PenTool size={15} />
-              <span className="tool-pill-btn__text">Pen</span>
+              <span className="tool-pill-btn__text">{tr('canvas.pen')}</span>
             </button>
             <button
               type="button"
               className={`tool-pill-btn ${mode === 'highlighter' ? 'is-active' : ''}`}
-              title="Highlighter marker"
-              aria-label="Highlighter tool"
+              title={tr('canvas.marker')}
+              aria-label={tr('canvas.marker')}
               aria-pressed={mode === 'highlighter'}
               onClick={() => {
                 setConnectingFromId(null);
@@ -1410,13 +1548,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               }}
             >
               <Highlighter size={15} />
-              <span className="tool-pill-btn__text">Marker</span>
+              <span className="tool-pill-btn__text">{tr('canvas.marker')}</span>
             </button>
             <button
               type="button"
               className={`tool-pill-btn ${mode === 'eraser' ? 'is-active' : ''}`}
-              title="Tap or swipe strokes to erase"
-              aria-label="Eraser tool"
+              title={tr('canvas.erase')}
+              aria-label={tr('canvas.erase')}
               aria-pressed={mode === 'eraser'}
               onClick={() => {
                 setConnectingFromId(null);
@@ -1424,7 +1562,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               }}
             >
               <Eraser size={15} />
-              <span className="tool-pill-btn__text">Erase</span>
+              <span className="tool-pill-btn__text">{tr('canvas.erase')}</span>
             </button>
             {spaceDrawings.length > 0 && (
               <button
@@ -1487,7 +1625,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             <BearPrompt mood="curious" size={44} line={tr('bear.emptyCanvas')}>
               <button type="button" className="btn btn--primary btn--sm" onClick={() => handleAddSticky()} style={{ alignSelf: 'flex-start', marginTop: 4 }}>
                 <Plus size={15} />
-                <span>Add a sticky</span>
+                <span>{tr('canvas.addSticky')}</span>
               </button>
             </BearPrompt>
           </div>
@@ -1570,7 +1708,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           onClick={() => setDock(dock ? null : 'menu')}
         >
           {dock ? <X size={18} /> : <Plus size={18} />}
-          {dock ? 'Close' : 'Add'}
+          {dock ? tr('common.close') : tr('canvas.add')}
         </button>
         <input
           ref={fileInputRef}
@@ -1610,7 +1748,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 onChange={(e) => setLinkUrlInput(e.target.value)}
               />
               <button type="submit" className="btn btn--primary btn--full" disabled={busy || !linkUrlInput.trim()}>
-                {busy ? 'Adding…' : 'Add'}
+                {busy ? tr('board.adding') : tr('canvas.add')}
               </button>
             </form>
           </div>
@@ -1661,7 +1799,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         >
           <button type="button" className="dock-btn" onClick={() => handleAddSticky()}>
             <StickyNote size={16} />
-            <span>Sticky</span>
+            <span>{tr('canvas.sticky')}</span>
           </button>
           <button
             type="button"
@@ -1670,11 +1808,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             onClick={() => fileInputRef.current?.click()}
           >
             <ImagePlus size={16} />
-            <span>{busy ? 'Adding…' : 'Photo'}</span>
+            <span>{busy ? tr('board.adding') : tr('board.photoTitle')}</span>
           </button>
           <button type="button" className="dock-btn" onClick={handleAddSwatch}>
             <Palette size={16} />
-            <span>Colors</span>
+            <span>{tr('board.colors')}</span>
           </button>
           <button
             type="button"
@@ -1683,11 +1821,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             onClick={() => setDock(dock === 'note' ? null : 'note')}
           >
             <FileText size={16} />
-            <span>Thought</span>
+            <span>{tr('find.kindThought')}</span>
           </button>
           <button type="button" className="dock-btn" onClick={handleAddTodoCard}>
             <CheckSquare size={16} />
-            <span>Tasks</span>
+            <span>{tr('nav.tasks')}</span>
           </button>
           <button
             type="button"
@@ -1696,7 +1834,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             onClick={() => setDock(dock === 'link' ? null : 'link')}
           >
             <Link2 size={16} />
-            <span>Link</span>
+            <span>{tr('board.link')}</span>
           </button>
         </div>
       </div>
