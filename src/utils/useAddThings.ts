@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { CanvasItem, ShowToast } from '../types/workspace';
 import { friendlyError } from './friendlyError';
+import { extractPaletteFromFile } from './colorPalette';
 import { readUrl } from './safeUrl';
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -41,14 +42,19 @@ export function useAddThings(spaceId: string, place: Place, onToast: ShowToast) 
     let problem = '';
     for (const file of photos) {
       try {
-        const photo = await uploadMoodboardImage(file);
+        const [photo, swatches] = await Promise.all([
+          uploadMoodboardImage(file),
+          extractPaletteFromFile(file, 5),
+        ]);
         const width = 280;
         const height = Math.min(420, Math.max(210, Math.round(width * photo.height / Math.max(1, photo.width)) + 64));
         added.push(addCanvasItem({
           spaceId, kind: 'image', ...place(width, height, added), width, height, tone: 'paper',
           title: '', content: '',
           imageUrl: photo.imageUrl, storageId: photo.storageId,
-          originalSizeBytes: photo.originalSizeBytes, fileName: photo.fileName, tags: [],
+          originalSizeBytes: photo.originalSizeBytes, fileName: photo.fileName,
+          swatches: swatches.length > 0 ? swatches : undefined,
+          tags: [],
         }));
       } catch (err) {
         problem = friendlyError(err, `“${file.name}” couldn’t be added. Please try again.`);

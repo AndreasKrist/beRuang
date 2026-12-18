@@ -17,6 +17,7 @@ import { freeSpot } from '../utils/canvasGeometry';
 import { useAddThings, usePaste } from '../utils/useAddThings';
 import type { Place } from '../utils/useAddThings';
 import { captionOf, cardLabel } from '../utils/workspaceText';
+import { extractPaletteFromUrl } from '../utils/colorPalette';
 import { useT } from '../i18n/translations';
 import { BearPrompt } from './BearMascot';
 
@@ -45,12 +46,29 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   const [tagDraft, setTagDraft] = useState('');
 
   const [lightboxId, setLightboxId] = useState<string | null>(null);
+  const [extractedPalette, setExtractedPalette] = useState<string[]>([]);
 
   const previewRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (!lightboxId) return;
+    if (!lightboxId) {
+      setExtractedPalette([]);
+      return;
+    }
     previewRef.current?.showModal();
-    setTagDraft((state.canvasItems.find((c) => c.id === lightboxId)?.tags ?? []).join(', '));
+    const item = state.canvasItems.find((c) => c.id === lightboxId);
+    setTagDraft((item?.tags ?? []).join(', '));
+    if (item?.kind === 'image') {
+      if (item.swatches && item.swatches.length > 0) {
+        setExtractedPalette(item.swatches);
+      } else if (item.imageUrl) {
+        setExtractedPalette([]);
+        void extractPaletteFromUrl(item.imageUrl, 5).then((colors) => {
+          if (colors.length > 0) setExtractedPalette(colors);
+        });
+      }
+    } else {
+      setExtractedPalette([]);
+    }
   }, [lightboxId]);
 
   const visualItems = useMemo(() => {
@@ -147,8 +165,26 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           onClick={() => setLightboxId(item.id)}
           aria-label={`Open ${cardLabel(item)}`}
         >
-          <img src={imgSrc} alt={item.title} loading="lazy" referrerPolicy="no-referrer" />
+          <img src={imgSrc} alt={item.title} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
         </button>
+      )}
+      {item.kind === 'image' && item.swatches && item.swatches.length > 0 && (
+        <div className="pin-auto-palette" aria-label={tr('board.extractPalette')}>
+          {item.swatches.map((hex, i) => (
+            <button
+              key={`${item.id}-ap-${i}`}
+              type="button"
+              className="pin-auto-palette__dot"
+              style={{ backgroundColor: hex }}
+              title={`Copy ${hex}`}
+              aria-label={`Copy ${hex}`}
+              onClick={() => {
+                navigator.clipboard?.writeText(hex);
+                onToast(`Copied ${hex}`);
+              }}
+            />
+          ))}
+        </div>
       )}
 
       {item.kind === 'swatch' && (
@@ -421,11 +457,58 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
             <div className="lightbox-card__media">
               {safeImageUrl(lightboxItem.imageUrl) && (
-                <img
-                  src={safeImageUrl(lightboxItem.imageUrl)}
-                  alt={lightboxItem.title}
-                  referrerPolicy="no-referrer"
-                />
+                <>
+                  <img
+                    src={safeImageUrl(lightboxItem.imageUrl)}
+                    alt={lightboxItem.title}
+                    referrerPolicy="no-referrer"
+                  />
+                  {extractedPalette.length > 0 && (
+                    <div className="lightbox-palette">
+                      <div className="lightbox-palette__head">
+                        <span>{tr('board.extractPalette')}</span>
+                        <button
+                          type="button"
+                          className="btn btn--secondary btn--sm"
+                          onClick={() => {
+                            addCanvasItem({
+                              spaceId,
+                              kind: 'swatch',
+                              ...place(332, 196, []),
+                              width: 332,
+                              height: 196,
+                              tone: 'paper',
+                              title: lightboxItem.title ? `${lightboxItem.title} colors` : tr('board.extractPalette'),
+                              content: '',
+                              swatches: extractedPalette,
+                              tags: lightboxItem.tags ?? [],
+                            });
+                            onToast(tr('board.paletteSaved'));
+                          }}
+                        >
+                          <Palette size={13} />
+                          <span>{tr('board.savePalette')}</span>
+                        </button>
+                      </div>
+                      <div className="masonry-hex-list">
+                        {extractedPalette.map((hex, idx) => (
+                          <button
+                            key={`lb-${idx}-${hex}`}
+                            type="button"
+                            className="masonry-hex-chip"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(hex);
+                              onToast(`Copied ${hex}`);
+                            }}
+                          >
+                            <span className="palette-chip-dot" style={{ backgroundColor: hex }} />
+                            {hex.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
               {lightboxItem.kind === 'swatch' && (
                 <div className="color-editor">

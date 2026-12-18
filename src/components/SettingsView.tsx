@@ -1,0 +1,393 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Download,
+  ExternalLink,
+  Globe,
+  HardDrive,
+  LogOut,
+  Monitor,
+  Moon,
+  Sun,
+  Trash2,
+  Upload,
+  User,
+  X,
+} from 'lucide-react';
+import { useMutation, useQuery } from 'convex/react';
+import { makeFunctionReference } from 'convex/server';
+import { useWorkspace } from '../store/WorkspaceContext';
+import { useLanguage, useT, type Language } from '../i18n/translations';
+import { useTheme, type ThemeMode } from '../utils/theme';
+import {
+  getSavedImageQuality,
+  setSavedImageQuality,
+  type ImageQualityPreset,
+} from '../utils/imageCompress';
+import { formatBytes, formatStorageCap, usageRatio } from '../utils/planLimits';
+import { friendlyError } from '../utils/friendlyError';
+import type { ShowToast } from '../types/workspace';
+
+interface UserFileRow {
+  id: string;
+  storageId: string;
+  sizeBytes: number;
+  originalSizeBytes: number | null;
+  fileName: string;
+  contentType: string;
+  createdAt: number;
+  url: string | null;
+}
+
+const qListUserFiles = makeFunctionReference<'query'>('workspace:listUserFiles');
+const mDeleteUserFile = makeFunctionReference<'mutation'>('workspace:deleteUserFile');
+
+interface SettingsViewProps {
+  onClose: () => void;
+  onRequestRestore: (file: File) => void;
+  restoring: boolean;
+  onToast: ShowToast;
+}
+
+const ConvexImagesManager: React.FC<{
+  sessionToken: string;
+  onToast: ShowToast;
+}> = ({ sessionToken, onToast }) => {
+  const tr = useT();
+  const files = useQuery(qListUserFiles, sessionToken ? { sessionToken } : 'skip') as UserFileRow[] | undefined;
+  const deleteFileMut = useMutation(mDeleteUserFile);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const compressionStats = useMemo(() => {
+    if (!files) return null;
+    let totalBefore = 0;
+    let totalAfter = 0;
+    let trackedCount = 0;
+    for (const f of files) {
+      if (f.originalSizeBytes && f.originalSizeBytes > f.sizeBytes) {
+        totalBefore += f.originalSizeBytes;
+        totalAfter += f.sizeBytes;
+        trackedCount++;
+      }
+    }
+    if (trackedCount === 0) return null;
+    return { totalBefore, totalAfter };
+  }, [files]);
+
+  const handleDelete = async (row: UserFileRow) => {
+    setDeletingId(row.storageId);
+    try {
+      await deleteFileMut({ sessionToken, storageId: row.storageId });
+      onToast('Image deleted');
+    } catch (err) {
+      onToast(friendlyError(err, 'Could not delete image.'));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  if (!files) return null;
+
+  return (
+    <div className="settings-images-wrap">
+      {compressionStats && (
+        <p className="settings-compression-banner">
+          {tr('settings.compressionSaved', {
+            before: formatBytes(compressionStats.totalBefore),
+            after: formatBytes(compressionStats.totalAfter),
+          })}
+        </p>
+      )}
+      <h4 className="settings-subheading">{tr('settings.yourImages')}</h4>
+      {files.length === 0 ? (
+        <p className="muted-hint">{tr('settings.noImages')}</p>
+      ) : (
+        <ul className="settings-file-list">
+          {files.map((row) => (
+            <li key={row.id} className="settings-file-row">
+              {row.url ? (
+                <img src={row.url} alt="" className="settings-file-thumb" loading="lazy" decoding="async" />
+              ) : (
+                <div className="settings-file-thumb settings-file-thumb--empty" />
+              )}
+              <div className="settings-file-meta">
+                <strong>{row.fileName || 'Photo'}</strong>
+                <span>
+                  {row.originalSizeBytes && row.originalSizeBytes > row.sizeBytes
+                    ? `${formatBytes(row.originalSizeBytes)} → ${formatBytes(row.sizeBytes)}`
+                    : formatBytes(row.sizeBytes)}
+                </span>
+              </div>
+              <div className="settings-file-actions">
+                {row.url && (
+                  <a
+                    href={row.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn--ghost btn--sm"
+                  >
+                    <ExternalLink size={13} />
+                    <span>{tr('settings.openImage')}</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--danger btn--sm"
+                  disabled={deletingId === row.storageId}
+                  onClick={() => void handleDelete(row)}
+                >
+                  <Trash2 size={13} />
+                  <span>{tr('settings.deleteImage')}</span>
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+};
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  onClose,
+  onRequestRestore,
+  restoring,
+  onToast,
+}) => {
+  const { auth, syncMode, exportBackup } = useWorkspace();
+  const tr = useT();
+  const [lang, setLang] = useLanguage();
+  const [theme, setTheme] = useTheme();
+  const [quality, setQuality] = useState<ImageQualityPreset>(() => getSavedImageQuality());
+  const [nameDraft, setNameDraft] = useState(auth.user?.name ?? '');
+  const [savingName, setSavingName] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
+  const usedBytes = auth.user?.usage?.storageBytes ?? 0;
+  const maxMb = auth.user?.plan?.limits.maxStorageMb ?? 16;
+  const maxBytes = maxMb !== null ? maxMb * 1024 * 1024 : null;
+  const pct = Math.round(usageRatio(usedBytes, maxBytes) * 100);
+
+  const handleQualityChange = (preset: ImageQualityPreset) => {
+    setQuality(preset);
+    setSavedImageQuality(preset);
+  };
+
+  const handleSaveName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nameDraft.trim() || nameDraft.trim() === auth.user?.name) return;
+    setSavingName(true);
+    try {
+      await auth.updateProfile(nameDraft.trim());
+      onToast(tr('thoughts.savedStatus'));
+    } catch (err) {
+      onToast(friendlyError(err));
+    } finally {
+      setSavingName(false);
+    }
+  };
+
+  return (
+    <section className="settings-layout" aria-label={tr('settings.title')}>
+      <div className="settings-container">
+        <header className="settings-header">
+          <h2>{tr('settings.title')}</h2>
+          <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={onClose}>
+            <X size={20} />
+          </button>
+        </header>
+
+        {/* 1. Profile */}
+        {auth.user && (
+          <div className="settings-card">
+            <h3 className="settings-card__title">
+              <User size={16} />
+              <span>{tr('settings.profile')}</span>
+            </h3>
+            <div className="settings-profile-row">
+              {auth.user.avatarUrl ? (
+                <img src={auth.user.avatarUrl} alt={auth.user.name} className="settings-avatar" referrerPolicy="no-referrer" />
+              ) : (
+                <span className="settings-avatar settings-avatar--initial">
+                  {(auth.user.name[0] || 'B').toUpperCase()}
+                </span>
+              )}
+              <form className="settings-profile-form" onSubmit={handleSaveName}>
+                <input
+                  type="text"
+                  className="field-input"
+                  value={nameDraft}
+                  maxLength={80}
+                  aria-label="Name"
+                  onChange={(e) => setNameDraft(e.target.value)}
+                />
+                <span className="muted-hint">{auth.user.email}</span>
+                {syncMode === 'convex' && nameDraft.trim() !== auth.user.name && (
+                  <button type="submit" className="btn btn--primary btn--sm" disabled={savingName || !nameDraft.trim()}>
+                    {tr('common.save')}
+                  </button>
+                )}
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* 2. Language */}
+        <div className="settings-card">
+          <h3 className="settings-card__title">
+            <Globe size={16} />
+            <span>{tr('settings.language')}</span>
+          </h3>
+          <div className="choice-row" role="group" aria-label={tr('settings.language')}>
+            {(
+              [
+                ['en', tr('settings.langEn')],
+                ['id', tr('settings.langId')],
+              ] as [Language, string][]
+            ).map(([code, label]) => (
+              <button
+                key={code}
+                type="button"
+                className="choice"
+                aria-pressed={lang === code}
+                onClick={() => setLang(code)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 3. Look (Light / Dark / System) */}
+        <div className="settings-card">
+          <h3 className="settings-card__title">
+            <Sun size={16} />
+            <span>{tr('settings.appearance')}</span>
+          </h3>
+          <div className="choice-row" role="group" aria-label={tr('settings.appearance')}>
+            {(
+              [
+                ['light', tr('settings.themeLight'), Sun],
+                ['dark', tr('settings.themeDark'), Moon],
+                ['system', tr('settings.themeSystem'), Monitor],
+              ] as [ThemeMode, string, typeof Sun][]
+            ).map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                className="choice"
+                aria-pressed={theme === id}
+                onClick={() => setTheme(id)}
+              >
+                <Icon size={14} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 4. Storage & images */}
+        <div className="settings-card">
+          <h3 className="settings-card__title">
+            <HardDrive size={16} />
+            <span>{tr('settings.storage')}</span>
+          </h3>
+
+          <div className="settings-storage-meter">
+            <div className="settings-storage-meter__head">
+              <strong>
+                {tr('settings.storageUsed', {
+                  used: formatBytes(usedBytes),
+                  max: formatStorageCap(maxMb),
+                })}
+              </strong>
+              <span>{pct}%</span>
+            </div>
+            <div className="settings-storage-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+              <div className="settings-storage-bar__fill" style={{ width: `${Math.min(100, pct)}%` }} />
+            </div>
+          </div>
+
+          <div className="settings-quality-group">
+            <h4 className="settings-subheading">{tr('settings.imageQuality')}</h4>
+            <div className="settings-quality-options" role="radiogroup" aria-label={tr('settings.imageQuality')}>
+              {(
+                [
+                  ['balanced', tr('settings.qualityBalanced'), tr('settings.qualityBalancedHint')],
+                  ['smaller', tr('settings.qualitySmaller'), tr('settings.qualitySmallerHint')],
+                  ['original', tr('settings.qualityOriginal'), tr('settings.qualityOriginalHint')],
+                ] as [ImageQualityPreset, string, string][]
+              ).map(([preset, title, hint]) => (
+                <button
+                  key={preset}
+                  type="button"
+                  role="radio"
+                  aria-checked={quality === preset}
+                  className={`settings-quality-option ${quality === preset ? 'is-selected' : ''}`}
+                  onClick={() => handleQualityChange(preset)}
+                >
+                  <strong>{title}</strong>
+                  <span>{hint}</span>
+                </button>
+              ))}
+            </div>
+            {quality === 'original' && (
+              <p className="settings-warning-note">
+                <AlertTriangle size={14} />
+                <span>{tr('settings.qualityOriginalHint')}</span>
+              </p>
+            )}
+          </div>
+
+          {syncMode === 'convex' && auth.sessionToken && (
+            <ConvexImagesManager sessionToken={auth.sessionToken} onToast={onToast} />
+          )}
+        </div>
+
+        {/* 5. Backup, Restore & Sign out */}
+        <div className="settings-card">
+          <h3 className="settings-card__title">
+            <Download size={16} />
+            <span>{tr('settings.dataAccount')}</span>
+          </h3>
+          <div className="settings-account-actions">
+            <button type="button" className="btn btn--secondary" onClick={exportBackup}>
+              <Download size={15} />
+              <span>{tr('settings.backup')}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn--secondary"
+              disabled={restoring}
+              onClick={() => restoreInputRef.current?.click()}
+            >
+              <Upload size={15} />
+              <span>{restoring ? 'Restoring…' : tr('settings.restore')}</span>
+            </button>
+            <input
+              ref={restoreInputRef}
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) onRequestRestore(file);
+              }}
+            />
+            {syncMode === 'convex' && (
+              <button
+                type="button"
+                className="btn btn--ghost btn--danger"
+                onClick={() => void auth.logout()}
+              >
+                <LogOut size={15} />
+                <span>{tr('settings.signOut')}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

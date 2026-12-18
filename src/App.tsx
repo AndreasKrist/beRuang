@@ -12,8 +12,8 @@ import {
   Pencil,
   Plus,
   Search,
+  Settings as SettingsIcon,
   Shield,
-  Upload,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -34,6 +34,7 @@ import { TodosView } from './components/TodosView';
 import { ConnectionsView } from './components/ConnectionsView';
 import { HomeView } from './components/HomeView';
 import { FirstOpenFlow } from './components/FirstOpenFlow';
+import { SettingsView } from './components/SettingsView';
 import { ShareCaptureScreen } from './components/ShareCaptureScreen';
 import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
@@ -111,7 +112,6 @@ export const App: React.FC = () => {
     addTodo,
     addCanvasItem,
     uploadMoodboardImage,
-    exportBackup,
     importBackup,
   } = useWorkspace();
 
@@ -195,6 +195,7 @@ export const App: React.FC = () => {
   });
   const [restoring, setRestoring] = useState(false);
   const [backupFile, setBackupFile] = useState<File | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [pathname, setPathname] = useState<string>(() => window.location.pathname);
   const route = resolvePathname(pathname);
   const [adminOpen, setAdminOpen] = useState<boolean>(() => {
@@ -205,7 +206,6 @@ export const App: React.FC = () => {
 
   const [toast, setToast] = useState<{ message: string; action?: () => void; label: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const menuRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -632,6 +632,7 @@ export const App: React.FC = () => {
   const chooseView = (id: ViewMode) => {
     setGuideOpen(false);
     setHomeOpen(false);
+    setSettingsOpen(false);
     if (id !== viewMode) {
       setCanvasTarget(null);
       dismissToast();
@@ -642,6 +643,7 @@ export const App: React.FC = () => {
   const openHome = () => {
     setGuideOpen(false);
     setAdminOpen(false);
+    setSettingsOpen(false);
     setHomeOpen(true);
     setSidebarOpen(false);
     dismissToast();
@@ -658,6 +660,7 @@ export const App: React.FC = () => {
     const home = spaceId ?? lists[kind].find((item) => item.id === id)?.spaceId;
     if (!home) return;
     setHomeOpen(false);
+    setSettingsOpen(false);
     setActiveSpaceId(home);
     setAdminOpen(false);
     setFindOpen(false);
@@ -864,19 +867,19 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        <button type="button" className="find-trigger" aria-label="Find or add" title="Find or add (Ctrl+K)" onClick={() => {
+        <button type="button" className="find-trigger" aria-label={tr('nav.findOrAdd')} title={`${tr('nav.findOrAdd')} (Ctrl+K)`} onClick={() => {
           setSidebarOpen(false);
           setFindOpen(true);
         }}>
           <Search size={17} />
-          <span>Find or add</span>
+          <span>{tr('nav.findOrAdd')}</span>
           <kbd>{/Mac|iP/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
 
         <button
           type="button"
-          className={`home-nav-btn ${homeOpen && !adminOpen ? 'is-current' : ''}`}
-          aria-current={homeOpen && !adminOpen ? 'page' : undefined}
+          className={`home-nav-btn ${homeOpen && !adminOpen && !settingsOpen ? 'is-current' : ''}`}
+          aria-current={homeOpen && !adminOpen && !settingsOpen ? 'page' : undefined}
           title={tr('nav.home')}
           onClick={openHome}
         >
@@ -886,7 +889,7 @@ export const App: React.FC = () => {
 
         <div className="sidebar-section">
           <div className="sidebar-section__head">
-            <span className="sidebar-heading">Spaces</span>
+            <span className="sidebar-heading">{tr('nav.spaces')}</span>
             <button
               type="button"
               className="icon-btn"
@@ -954,6 +957,7 @@ export const App: React.FC = () => {
                         dismissToast();
                       }
                       setHomeOpen(false);
+                      setSettingsOpen(false);
                       setAdminOpen(false);
                       setActiveSpaceId(space.id);
                       setSidebarOpen(false);
@@ -1046,53 +1050,24 @@ export const App: React.FC = () => {
           <div className="sidebar-status">
             <div className={`sync-pill sync-pill--${syncMode}`}>
               {isOffline && syncMode === 'convex' ? <WifiOff size={14} /> : syncMode === 'convex' ? <Cloud size={14} /> : <HardDrive size={14} />}
-              <span>{syncMode === 'local' ? 'Saved on this device' : isOffline ? 'Offline' : 'Saved to your account'}</span>
+              <span>{syncMode === 'local' ? tr('common.local') : isOffline ? tr('common.offline') : tr('common.synced')}</span>
             </div>
             {!compact && guideButton}
           </div>
-          <div className="backup-actions">
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              onClick={exportBackup}
-              title="Save a copy of everything to this device"
-            >
-              <Download size={13} />
-              <span>Back up</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              onClick={() => importInputRef.current?.click()}
-              title="Bring back a saved copy"
-              disabled={restoring}
-            >
-              <Upload size={13} />
-              <span>{restoring ? 'Restoring…' : 'Restore'}</span>
-            </button>
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".json,application/json"
-              hidden
-              onChange={(e) => {
-                setBackupFile(e.target.files?.[0] ?? null);
-                e.target.value = '';
-              }}
-            />
-          </div>
-          {syncMode === 'convex' && (
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm btn--full"
-              onClick={() => {
-                void auth.logout();
-              }}
-            >
-              <LogOut size={13} />
-              <span>Sign out</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className={`btn btn--secondary btn--sm btn--full settings-nav-btn ${settingsOpen ? 'is-active' : ''}`}
+            aria-current={settingsOpen ? 'page' : undefined}
+            title={tr('nav.settings')}
+            onClick={() => {
+              setAdminOpen(false);
+              setSettingsOpen((v) => !v);
+              setSidebarOpen(false);
+            }}
+          >
+            <SettingsIcon size={15} />
+            <span>{tr('nav.settings')}</span>
+          </button>
         </footer>
       </aside>
 
@@ -1103,6 +1078,15 @@ export const App: React.FC = () => {
             sessionToken={auth.sessionToken}
             currentUserId={auth.user?.id}
             onClose={() => setAdminOpen(false)}
+            onToast={showToast}
+          />
+        </div>
+      ) : settingsOpen ? (
+        <div className="studio-main" inert={drawerOpen}>
+          <SettingsView
+            onClose={() => setSettingsOpen(false)}
+            onRequestRestore={(file) => setBackupFile(file)}
+            restoring={restoring}
             onToast={showToast}
           />
         </div>
@@ -1192,18 +1176,27 @@ export const App: React.FC = () => {
               <span>{tr('nav.home')}</span>
             </button>
           )}
-          {views.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              aria-current={!homeOpen && viewMode === id ? 'page' : undefined}
-              className="view-tab"
-              onClick={() => chooseView(id)}
-            >
-              <ViewIcon view={id} />
-              <span>{label}</span>
-            </button>
-          ))}
+          {views.map(({ id }) => {
+            const labelMap = {
+              canvas: tr('nav.canvas'),
+              thoughts: tr('nav.thoughts'),
+              moodboard: tr('nav.board'),
+              todos: tr('nav.tasks'),
+              connections: tr('nav.map'),
+            };
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-current={!homeOpen && viewMode === id ? 'page' : undefined}
+                className="view-tab"
+                onClick={() => chooseView(id)}
+              >
+                <ViewIcon view={id} />
+                <span>{labelMap[id]}</span>
+              </button>
+            );
+          })}
         </nav>
 
         {(isOffline || unsavedCount > 0) && (

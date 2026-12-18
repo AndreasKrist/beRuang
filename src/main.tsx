@@ -4,11 +4,14 @@ import { ConvexProvider, ConvexReactClient } from 'convex/react';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ConvexWorkspaceProvider, LocalWorkspaceProvider } from './store/WorkspaceContext';
+import { initTheme } from './utils/theme';
 import './styles/base.css';
 import './styles/app.css';
 import './styles/admin.css';
 import './styles/landing.css';
 import './styles/status-page.css';
+
+initTheme();
 
 const convexUrl = import.meta.env.VITE_CONVEX_URL as string | undefined;
 const convexClient = convexUrl ? new ConvexReactClient(convexUrl) : null;

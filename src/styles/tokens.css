@@ -86,3 +86,53 @@
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+:root[data-theme="dark"] {
+  /* Warm charcoal studio surfaces */
+  --color-paper: #151519;
+  --color-surface: #1E1E24;
+  --color-panel: #25252D;
+  --color-panel-hover: #2E2E38;
+  --color-canvas-dot: #343440;
+
+  /* Inks */
+  --color-ink: #F4F1EA;
+  --color-ink-muted: #B8B3A8;
+  --color-ink-subtle: #8F8A7F;
+  --color-ink-inverse: #151519;
+
+  /* Lines */
+  --color-line: #343440;
+  --color-line-strong: #E4DFD4;
+
+  /* Bright studio accents adapted for dark surfaces */
+  --color-cobalt: #5A7EFF;
+  --color-cobalt-hover: #7393FF;
+  --color-cobalt-soft: rgba(90, 126, 255, 0.18);
+  --color-cobalt-ink: #C5D4FF;
+
+  --color-vermilion: #FF6F47;
+  --color-vermilion-soft: rgba(255, 111, 71, 0.18);
+  --color-vermilion-ink: #FFD2C4;
+
+  --color-marigold: #FFD24C;
+  --color-marigold-soft: rgba(255, 210, 76, 0.18);
+  --color-marigold-ink: #FFEAA8;
+
+  --color-mint: #2ED496;
+  --color-mint-soft: rgba(46, 212, 150, 0.18);
+  --color-mint-ink: #BDF5DE;
+
+  --color-orchid: #F463AD;
+  --color-orchid-soft: rgba(244, 99, 173, 0.18);
+  --color-orchid-ink: #FFC7E4;
+
+  --color-danger: #FF6B6B;
+  --color-danger-soft: rgba(255, 107, 107, 0.16);
+  --color-backdrop: rgba(0, 0, 0, 0.62);
+
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.35);
+  --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.5);
+  --shadow-studio: 3px 3px 0 rgba(244, 241, 234, 0.25);
+  --shadow-studio-sm: 2px 2px 0 rgba(244, 241, 234, 0.25);
+}
