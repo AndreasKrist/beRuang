@@ -14,6 +14,7 @@ import {
   Search,
   Settings as SettingsIcon,
   Shield,
+  Users,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ import { TodosView } from './components/TodosView';
 import { HomeView } from './components/HomeView';
 import { FirstOpenFlow } from './components/FirstOpenFlow';
 import { SettingsView } from './components/SettingsView';
+import { InviteJoinBanner, ShareSpaceDialog } from './components/ShareSpaceDialog';
 import { ShareCaptureScreen } from './components/ShareCaptureScreen';
 import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
@@ -58,7 +60,7 @@ import {
   isAtOrOverLimit,
 } from './utils/planLimits';
 import { readUrl } from './utils/safeUrl';
-import { resolvePathname } from './utils/routes';
+import { extractInviteToken, resolvePathname } from './utils/routes';
 import { smoothly } from './utils/smoothly';
 import type { Spotlight } from './utils/useSpotlight';
 import { useStoredFlag } from './utils/useStoredFlag';
@@ -199,6 +201,10 @@ export const App: React.FC = () => {
   const [restoring, setRestoring] = useState(false);
   const [backupFile, setBackupFile] = useState<File | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sharingSpace, setSharingSpace] = useState<Space | null>(null);
+  const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() =>
+    extractInviteToken(window.location.pathname)
+  );
   const [pathname, setPathname] = useState<string>(() => window.location.pathname);
   const route = resolvePathname(pathname);
   const [adminOpen, setAdminOpen] = useState<boolean>(() => {
@@ -259,7 +265,7 @@ export const App: React.FC = () => {
   // view or note instead of leaving the app.
   const placed = useRef(false);
   useEffect(() => {
-    if (route === 'not_found' || route === 'share' || isLoading || !auth.authenticated) return;
+    if (route === 'not_found' || route === 'share' || route === 'invite' || isLoading || !auth.authenticated) return;
     if (adminOpen || route === 'admin') {
       if (!isAdmin) return;
       const params = new URLSearchParams(window.location.search);
@@ -568,7 +574,7 @@ export const App: React.FC = () => {
         />
       );
     }
-    if (authModalTab || route === 'admin' || route === 'share' || sharedPayload) {
+    if (authModalTab || route === 'admin' || route === 'share' || route === 'invite' || sharedPayload || pendingInviteToken) {
       return (
         <VaultLockScreen
           initialTab={authModalTab ?? 'signin'}
@@ -823,6 +829,33 @@ export const App: React.FC = () => {
             : 'Things you’ve changed since the backup go back to how they were. Newer things stay.'}
         </ConfirmDialog>
       )}
+      {sharingSpace && syncMode === 'convex' && auth.sessionToken && (
+        <ShareSpaceDialog
+          space={sharingSpace}
+          sessionToken={auth.sessionToken}
+          onClose={() => setSharingSpace(null)}
+          onToast={showToast}
+        />
+      )}
+      {pendingInviteToken && syncMode === 'convex' && auth.sessionToken && (
+        <InviteJoinBanner
+          token={pendingInviteToken}
+          sessionToken={auth.sessionToken}
+          onJoined={(spaceId) => {
+            setPendingInviteToken(null);
+            setHomeOpen(false);
+            setActiveSpaceId(spaceId);
+            window.history.replaceState(null, '', '/');
+            setPathname('/');
+          }}
+          onDismiss={() => {
+            setPendingInviteToken(null);
+            window.history.replaceState(null, '', '/');
+            setPathname('/');
+          }}
+          onToast={showToast}
+        />
+      )}
       {guideOpen && (
         <StudioGuide view={viewMode} onChoose={chooseView} onClose={() => setGuideOpen(false)} />
       )}
@@ -967,21 +1000,37 @@ export const App: React.FC = () => {
                     }}
                   >
                     <SpaceMotifIcon motif={space.motif} accent={space.accent} size={22} />
-                    <span className="space-nav-btn__name">{space.name}</span>
+                    <span className="space-nav-btn__name">
+                      {space.name}
+                      {space.isShared && <span className="shared-space-badge">Shared</span>}
+                    </span>
                     <span className="space-nav-btn__count">{itemCount}</span>
                   </button>
-                  <button
-                    type="button"
-                    className="space-edit-btn"
-                    title="Edit space"
-                    aria-label={`Edit ${space.name}`}
-                    onClick={() => {
-                      setCreatingSpace(false);
-                      setEditingSpaceId(space.id);
-                    }}
-                  >
-                    <Pencil size={14} />
-                  </button>
+                  {syncMode === 'convex' && !space.isShared && (
+                    <button
+                      type="button"
+                      className="space-edit-btn"
+                      title="Share space"
+                      aria-label={`Share ${space.name}`}
+                      onClick={() => setSharingSpace(space)}
+                    >
+                      <Users size={14} />
+                    </button>
+                  )}
+                  {!space.isShared && (
+                    <button
+                      type="button"
+                      className="space-edit-btn"
+                      title="Edit space"
+                      aria-label={`Edit ${space.name}`}
+                      onClick={() => {
+                        setCreatingSpace(false);
+                        setEditingSpaceId(space.id);
+                      }}
+                    >
+                      <Pencil size={14} />
+                    </button>
+                  )}
                 </div>
               );
             })}

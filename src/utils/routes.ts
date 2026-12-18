@@ -1,4 +1,4 @@
-export type AppRoute = 'home' | 'admin' | 'share' | 'not_found';
+export type AppRoute = 'home' | 'admin' | 'share' | 'invite' | 'not_found';
 
 /**
  * Classifies the browser pathname into a known SPA route or `not_found`.
@@ -10,5 +10,11 @@ export function resolvePathname(pathname: string): AppRoute {
   if (normalized === '/' || normalized === '/index.html') return 'home';
   if (normalized === '/admin') return 'admin';
   if (normalized === '/share') return 'share';
+  if (/^\/invite\/[a-zA-Z0-9_-]{8,96}$/.test(normalized)) return 'invite';
   return 'not_found';
+}
+
+export function extractInviteToken(pathname: string): string | null {
+  const match = /^\/invite\/([a-zA-Z0-9_-]{8,96})\/?$/.exec(pathname.trim());
+  return match ? match[1] : null;
 }

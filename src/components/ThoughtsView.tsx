@@ -382,6 +382,9 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                   )}
 
                   <div className="thought-card__meta">
+                    {th.addedByName && th.isFromSharedSpace && (
+                      <span className="thought-card__author">by {th.addedByName}</span>
+                    )}
                     {sourceLine && <span className="thought-card__source">{sourceLine}</span>}
                     {preview.total > 0 && (
                       <span className="note-progress">

@@ -35,8 +35,9 @@ export function pickResurfacedThought(
   const dayKeyStr = opts.dayKeyStr ?? new Date(now).toISOString().slice(0, 10);
   const excluded = new Set(opts.excludeIds ?? []);
 
+  // Home stays strictly private: never resurface a friend's shared-space thoughts.
   const withWords = thoughts.filter(
-    (t) => !excluded.has(t.id) && (t.body?.trim().length ?? 0) >= 3
+    (t) => !t.isFromSharedSpace && !excluded.has(t.id) && (t.body?.trim().length ?? 0) >= 3
   );
   if (!withWords.length) return null;
 
@@ -84,7 +85,7 @@ export function pickResurfacedThought(
 /** Returns at most ONE saved link still waiting for the user's thought (never a pile or counter). */
 export function pickWaitingThought(thoughts: Thought[]): Thought | null {
   const waiting = thoughts
-    .filter((t) => t.needsThought && !(t.body?.trim()))
+    .filter((t) => !t.isFromSharedSpace && t.needsThought && !(t.body?.trim()))
     .sort((a, b) => b.createdAt - a.createdAt);
   return waiting[0] ?? null;
 }
@@ -98,7 +99,7 @@ export function pickTodayTasks(todos: TodoItem[], now = new Date(), limit = 5): 
 /** Returns the latest 3 thoughts with real words, avoiding duplicating the resurfaced hero when possible. */
 export function pickLatestThoughts(thoughts: Thought[], excludeId?: string, limit = 3): Thought[] {
   const sorted = [...thoughts]
-    .filter((t) => Boolean(t.body?.trim() || t.title?.trim() || t.passage?.trim()))
+    .filter((t) => !t.isFromSharedSpace && Boolean(t.body?.trim() || t.title?.trim() || t.passage?.trim()))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   const withoutHero = excludeId ? sorted.filter((t) => t.id !== excludeId) : sorted;

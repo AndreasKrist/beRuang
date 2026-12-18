@@ -8,6 +8,7 @@ export interface Space {
   name: string;
   accent: AccentColor;
   motif: SpaceMotif;
+  isShared?: boolean;
   createdAt: number;
 }
 
@@ -144,6 +145,8 @@ export interface Thought {
   /** Last time the bear surfaced this thought on Home. */
   lastSurfacedAt?: number;
   legacyKind?: 'note' | 'commonplace';
+  addedByName?: string;
+  isFromSharedSpace?: boolean;
   createdAt: number;
   updatedAt: number;
 }

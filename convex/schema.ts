@@ -253,10 +253,35 @@ export default defineSchema({
     legacyKind: v.optional(v.union(v.literal('note'), v.literal('commonplace'))),
     createdAt: v.number(),
     updatedAt: v.number(),
+    addedByName: v.optional(v.string()),
+    addedByUserId: v.optional(v.string()),
   })
     .index('by_ownerId', ['ownerId'])
     .index('by_owner_clientId', ['ownerId', 'clientId'])
     .index('by_owner_spaceId', ['ownerId', 'spaceId']),
+
+  spaceMembers: defineTable({
+    spaceOwnerId: v.string(),
+    spaceClientId: v.string(),
+    memberUserId: v.string(),
+    memberName: v.string(),
+    memberEmail: v.string(),
+    joinedAt: v.number(),
+  })
+    .index('by_memberUserId', ['memberUserId'])
+    .index('by_owner_space', ['spaceOwnerId', 'spaceClientId'])
+    .index('by_member_space', ['memberUserId', 'spaceOwnerId', 'spaceClientId']),
+
+  spaceInvites: defineTable({
+    token: v.string(),
+    spaceOwnerId: v.string(),
+    spaceClientId: v.string(),
+    active: v.boolean(),
+    expiresAt: v.number(),
+    createdAt: v.number(),
+  })
+    .index('by_token', ['token'])
+    .index('by_owner_space', ['spaceOwnerId', 'spaceClientId']),
 
   connections: defineTable({
     ownerId: v.optional(v.string()),
