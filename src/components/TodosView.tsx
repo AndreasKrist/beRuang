@@ -1,3 +1,5 @@
+import { DatePicker } from './DatePicker';
+import { StudioSelect } from './StudioSelect';
 import React, { useMemo, useRef, useState } from 'react';
 import { Calendar, Check, ChevronDown, Ellipsis, FileText, Flag, Plus, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
@@ -37,20 +39,7 @@ function DuePicker({ value, onChange }: { value: string; onChange: (due: string)
           {q.label}
         </button>
       ))}
-      <label className={`choice choice--date ${custom ? 'is-on' : ''}`}>
-        <Calendar size={15} aria-hidden="true" />
-        <span>{custom ? dueLabel(value) : 'Date'}</span>
-        <input
-          type="date"
-          aria-label="Pick a date"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onClick={(e) => {
-            try { e.currentTarget.showPicker(); }
-            catch { /* The browser opens its own picker. */ }
-          }}
-        />
-      </label>
+      <DatePicker value={value} onChange={onChange} custom={!!custom} />
     </div>
   );
 }
@@ -194,17 +183,18 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
                 ))}
             </div>
             <div className="todo-edit__last">
-              <select
+              <StudioSelect
                 className="field-select"
                 aria-label="Linked thought"
                 value={linkedThought?.id ?? ''}
-                onChange={(e) => updateTodo({ ...todo, linkedNoteId: e.target.value || undefined })}
-              >
-                <option value="">No linked thought</option>
-                {(state.thoughts ?? []).filter((t) => t.spaceId === todo.spaceId || t.id === linkedThought?.id).map((t) => (
-                  <option key={t.id} value={t.id}>{thoughtHeadline(t)}</option>
-                ))}
-              </select>
+                onChange={(next) => updateTodo({ ...todo, linkedNoteId: next || undefined })}
+                options={[
+                  { value: '', label: 'No linked thought' },
+                  ...(state.thoughts ?? [])
+                    .filter(t => t.spaceId === todo.spaceId || t.id === linkedThought?.id)
+                    .map(t => ({ value: t.id, label: thoughtHeadline(t) })),
+                ]}
+              />
               <button type="button" className="btn btn--ghost btn--danger btn--sm" onClick={() => remove(todo)}>
                 <Trash2 size={15} />
                 <span>Delete</span>

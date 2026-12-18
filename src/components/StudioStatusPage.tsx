@@ -1,3 +1,4 @@
+import { usePaperTheme } from '../utils/theme';
 import React, { useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, RotateCcw } from 'lucide-react';
 import { BrandMark } from './BrandMark';
@@ -33,6 +34,7 @@ export const StudioStatusPage: React.FC<StudioStatusPageProps> = ({
   onPrimaryAction,
   onSecondaryAction,
 }) => {
+  usePaperTheme();
   const [offsets, setOffsets] = useState<Record<ScrapKey, Offset>>({
     card: { x: 0, y: 0 },
     note: { x: 0, y: 0 },

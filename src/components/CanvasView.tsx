@@ -1,3 +1,6 @@
+import { copyText } from '../utils/clipboard';
+import { ColorPicker } from './ColorPicker';
+import { StudioSelect } from './StudioSelect';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
@@ -64,7 +67,7 @@ const TONES: { id: CardTone; label: string }[] = [
 ];
 
 const INK_COLORS = [
-  { id: 'ink', label: 'Black', hex: '#16161A' },
+  { id: 'ink', label: 'Ink', hex: '#16161A' },
   { id: 'cobalt', label: 'Blue', hex: '#2653F5' },
   { id: 'vermilion', label: 'Orange', hex: '#FF5626' },
   { id: 'marigold', label: 'Yellow', hex: '#FFC928' },
@@ -202,13 +205,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   // The view remounts per space. Wait for newly pinned cards to arrive, then
   // frame the target once so subsequent live edits never move the viewport.
   const framed = useRef(false);
+  const mapTarget = useRef<string | null>(null);
   React.useLayoutEffect(() => {
     const stage = stageRef.current;
     if (framed.current || !stage) return;
     const width = stage.clientWidth;
     const height = stage.clientHeight;
-    const target = targetId ? spaceItems.find((item) => item.id === targetId) : null;
-    if (targetId && !target) return;
+    const requested = mapTarget.current ?? targetId;
+    const target = requested ? spaceItems.find((item) => item.id === requested) : null;
+    if (requested && !target) return;
+    mapTarget.current = null;
     framed.current = true;
     const inView = spaceItems.some((c) =>
       c.x + c.width + 32 > 0 && c.x + 32 < width && c.y + c.height + 24 > 0 && c.y + 24 < height);
@@ -225,7 +231,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const top = target ? (height - card.height * scale) / 2 : 78;
     setZoom(scale);
     setPan({ x: left - card.x * scale, y: top - card.y * scale });
-  }, [targetId, spaceItems, initialMobileZoom]);
+  }, [targetId, spaceItems, initialMobileZoom, subView]);
 
   const spaceDrawings = useMemo(
     () => state.drawings.filter((d) => d.spaceId === spaceId),
@@ -779,6 +785,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   const handleMapOpenItem = (kind: EntityKind, id: string) => {
     if (kind === 'canvas_item') {
+      mapTarget.current = id;
+      framed.current = false;
       setSubView('canvas');
       setSelectedId(id);
       return;
@@ -790,7 +798,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   return (
     <section
-      className="canvas-shell"
+      className="canvas-shell" data-subview={subView}
       aria-label="Canvas"
       onPointerDownCapture={(e) => {
         if (dock && !(e.target as Element).closest('.canvas-dock-wrap')) setDock(null);
@@ -810,7 +818,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           type="button"
           className={`filter-tab ${subView === 'map' ? 'is-active' : ''}`}
           aria-pressed={subView === 'map'}
-          onClick={() => setSubView('map')}
+          onClick={() => { setConnectingFromId(null); setDock(null); setSubView('map'); }}
         >
           {tr('nav.map')}
         </button>
@@ -1039,16 +1047,14 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                               title={`Copy ${hex}`}
                               aria-label={`Copy color ${hex}`}
                               onClick={() => {
-                                navigator.clipboard?.writeText(hex);
-                                onToast(`Copied ${hex}`);
+                                void copyText(hex, `Copied ${hex}`, onToast);
                               }}
                             />
                             <label className="swatch-chip__code">
-                              <input
-                                type="color"
+                              <ColorPicker
                                 value={hex}
                                 aria-label={`Edit swatch ${idx + 1}`}
-                                onChange={(e) => handleSwatchEdit(item, idx, e.target.value)}
+                                onChange={next => handleSwatchEdit(item, idx, next)}
                               />
                               <span>{hex.toUpperCase()}</span>
                             </label>
@@ -1216,7 +1222,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   <path
                     d={d}
                     fill="none"
-                    stroke={stroke.color}
+                    stroke={stroke.color.toLowerCase() === '#16161a' ? 'var(--color-ink)' : stroke.color}
                     strokeWidth={stroke.size}
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -1241,7 +1247,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               <path
                 d={pointsToSmoothPath(activeStroke)}
                 fill="none"
-                stroke={inkColor}
+                stroke={inkColor === '#16161A' ? 'var(--color-ink)' : inkColor}
                 strokeWidth={mode === 'highlighter' ? strokeSize * 3.2 : strokeSize}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -1372,7 +1378,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     key={c.id}
                     type="button"
                     className={`ink-dot ${inkColor === c.hex ? 'is-current' : ''}`}
-                    style={{ backgroundColor: c.hex }}
+                    style={{ backgroundColor: c.id === 'ink' ? 'var(--color-ink)' : c.hex }}
+                    aria-pressed={inkColor === c.hex}
                     aria-label={c.label}
                     onClick={() => setInkColor(c.hex)}
                   />
@@ -1421,24 +1428,21 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         {connectingFromId && (
           <div className="canvas-connect-banner canvas-hud-stop" role="status">
             <span>Tap a card, pan to reach one, or pick:</span>
-            <select
+            <StudioSelect
               className="field-select canvas-connect-select"
               aria-label="Pick a card to link"
               value={connectSearch}
-              onChange={(e) => {
-                const chosen = spaceItems.find((c) => c.id === e.target.value);
+              onChange={(next) => {
+                const chosen = spaceItems.find((c) => c.id === next);
                 if (chosen) handleCardConnectClick(chosen);
               }}
-            >
-              <option value="">Choose card…</option>
-              {spaceItems
-                .filter((c) => c.id !== connectingFromId)
-                .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {cardLabel(c)}
-                  </option>
-                ))}
-            </select>
+              options={[
+                { value: '', label: 'Choose card…' },
+                ...spaceItems
+                  .filter(c => c.id !== connectingFromId)
+                  .map(c => ({ value: c.id, label: cardLabel(c) })),
+              ]}
+            />
             <button
               type="button"
               className="btn btn--ghost btn--sm"

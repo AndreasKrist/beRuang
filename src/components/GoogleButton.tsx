@@ -76,13 +76,22 @@ export function GoogleButton({ clientId, onCredential, onUnavailable }: GoogleBu
     };
     const drawn = new MutationObserver(check);
 
+    // Embedded browsers sometimes block the script without firing an error.
+    const deadline = window.setTimeout(() => {
+      if (!stopped && !el.firstElementChild) handlers.current.onUnavailable();
+    }, 8000);
     const start = () => {
       const id = window.google?.accounts?.id;
       if (stopped || !id) return;
-      id.initialize({
-        client_id: clientId,
-        callback: (res) => { if (res.credential) handlers.current.onCredential(res.credential); },
-      });
+      try {
+        id.initialize({
+          client_id: clientId,
+          callback: (res) => { if (res.credential) handlers.current.onCredential(res.credential); },
+        });
+      } catch {
+        handlers.current.onUnavailable();
+        return;
+      }
       let width = 0;
       const draw = () => {
         // A little wider than the frame, so Google's own square edge is cut off.
@@ -90,16 +99,21 @@ export function GoogleButton({ clientId, onCredential, onUnavailable }: GoogleBu
         if (el.clientWidth === 0 || next === width) return;
         width = next;
         setReady(false);
-        el.replaceChildren();
-        id.renderButton(el, {
-          theme: 'outline', size: 'large', shape: 'rectangular', text: 'continue_with', locale: 'en', width,
-        });
+        el.textContent = '';
+        try {
+          id.renderButton(el, {
+            theme: 'outline', size: 'large', shape: 'rectangular', text: 'continue_with', locale: 'en', width,
+          });
+        } catch {
+          handlers.current.onUnavailable();
+          return;
+        }
         reveal(3000);
       };
       drawn.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
       draw();
-      resize = new ResizeObserver(draw);
-      resize.observe(el);
+      resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(draw);
+      resize?.observe(el);
     };
 
     let script = document.querySelector<HTMLScriptElement>(`script[src="${SCRIPT}"]`);
@@ -120,6 +134,7 @@ export function GoogleButton({ clientId, onCredential, onUnavailable }: GoogleBu
     }
     return () => {
       stopped = true;
+      window.clearTimeout(deadline);
       window.clearTimeout(settle);
       drawn.disconnect();
       resize?.disconnect();

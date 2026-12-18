@@ -98,6 +98,7 @@
 }
 
 .admin-nav-btn:hover {
+  color: var(--color-on-bright);
   background-color: var(--color-marigold);
   transform: translate(-1px, -1px);
 }
@@ -810,7 +811,7 @@
   margin-left: auto;
   padding: 1px 7px;
   border-radius: var(--radius-pill);
-  font-size: 0.68rem;
+  font-size: .75rem;
   letter-spacing: 0.04em;
   background-color: var(--color-surface);
   border: 1px solid var(--color-line-strong);
@@ -819,7 +820,7 @@
 
 .landing-toggle-btn.is-shown .landing-toggle-btn__pill {
   background-color: var(--color-mint);
-  color: #FFFFFF;
+  color: var(--color-on-bright);
   border-color: var(--color-line-strong);
 }
 
@@ -903,6 +904,7 @@
 /* Plan Editor Modal */
 .plan-editor-dialog {
   width: min(680px, calc(100% - 24px));
+  max-height: calc(100vh - 32px);
   max-height: calc(100dvh - 32px);
   padding: 0;
   border: 1.5px solid var(--color-line-strong);
@@ -920,6 +922,7 @@
 .plan-editor {
   display: flex;
   flex-direction: column;
+  max-height: calc(100vh - 32px);
   max-height: calc(100dvh - 32px);
 }
 
@@ -1003,7 +1006,7 @@
 }
 
 .plan-field input,
-.plan-field select {
+.plan-field .studio-select {
   height: 38px;
   padding: 0 10px;
   border-radius: var(--radius-sm);

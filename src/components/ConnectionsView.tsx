@@ -1,3 +1,4 @@
+import { StudioSelect } from './StudioSelect';
 import React, { useMemo, useState } from 'react';
 import { BookOpen, CheckSquare, FileText, LayoutGrid, Link2, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
@@ -148,14 +149,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
 
   const options = ([
     ['thought', 'Thoughts'], ['todo', 'Tasks'], ['canvas_item', 'Canvas cards'],
-  ] as [EntityKind, string][]).map(([type, label]) => {
-    const items = nodes.filter((n) => n.type === type);
-    return items.length > 0 && (
-      <optgroup key={type} label={label}>
-        {items.map((n) => <option key={n.id} value={n.id}>{n.title}</option>)}
-      </optgroup>
-    );
-  });
+  ] as [EntityKind, string][]).flatMap(([type, group]) => nodes.filter(n => n.type === type)
+    .map(n => ({ value: n.id, label: n.title, group })));
 
   return (
     <section className="connections-layout" aria-label="Connections map">
@@ -180,24 +175,26 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             </p>
           </div>
           <form className="connection-creator" onSubmit={handleConnect}>
-            <select
+            <StudioSelect
               className="field-select"
               aria-label="First item"
               value={fromKey}
-              onChange={(e) => setFromKey(e.target.value)}
-            >
-              <option value="">Link this…</option>
-              {options}
-            </select>
-            <select
+              onChange={setFromKey}
+              options={[
+                { value: '', label: 'Link this…' },
+                ...options,
+              ]}
+            />
+            <StudioSelect
               className="field-select"
               aria-label="Second item"
               value={toKey}
-              onChange={(e) => setToKey(e.target.value)}
-            >
-              <option value="">…to this</option>
-              {options}
-            </select>
+              onChange={setToKey}
+              options={[
+                { value: '', label: '…to this' },
+                ...options,
+              ]}
+            />
             <input
               type="text"
               className="field-input"

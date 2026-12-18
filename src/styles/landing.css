@@ -28,10 +28,10 @@
   --landing-shadow-lg: 0 24px 76px #3520031c;
   --paper: #fcfaf4;
   --blue: #234eff;
-  --display: 'Studio Display', var(--font-display);
-  --sans: 'Studio Sans', var(--font-body);
+  --display: var(--font-display);
+  --sans: var(--font-body);
   --hand: 'Studio Pen', cursive;
-  --nav: clamp(76px, 10svh, 104px);
+  --nav: clamp(76px, 10vh, 104px);
   background: var(--paper);
   font-family: var(--sans);
 }
@@ -46,6 +46,7 @@
 .landing-page::after {
   content: '';
   z-index: 50;
+  height: clamp(12px, 2.3vh, 26.5px);
   height: clamp(12px, 2.3svh, 26.5px);
   background: linear-gradient(105deg, #ffcb68cc, #ffb5c9cc 28%, #c8baffcc 56%, #abd6ffcc 78%, #90e6cccc);
   backdrop-filter: blur(6px);
@@ -58,6 +59,7 @@
     content: '';
     z-index: 51;
     inset-inline: -100% 0;
+    height: clamp(18px, 3.65vh, 41px);
     height: clamp(18px, 3.65svh, 41px);
     transform-origin: center bottom;
     /* Two identical strips travel one viewport per loop. Match the gold at both edges. */
@@ -158,7 +160,7 @@
 }
 .is-compact .landing-nav nav { gap: clamp(18px, 2.3vw, 34px); }
 
-.landing-nav__actions { gap: clamp(16px, 2vw, 36px); }
+.landing-nav__actions { gap: clamp(16px, 2vw, 36px); white-space: nowrap; }
 .landing-nav nav a, .landing-login, .landing-footer a {
   font: 650 clamp(14px, 1.03vw, 17px) var(--sans);
   color: var(--color-ink);
@@ -210,15 +212,21 @@
 .landing-button:active { transform: translateY(1px); box-shadow: none; }
 
 /* One viewport of art, with native anchor targets at each resting pose. */
-.landing-track { position: relative; --step: 92svh; height: calc(100svh + 3.22 * var(--step)); }
+.landing-track { position: relative; --step: 92vh; height: calc(100vh + 3.22 * var(--step)); }
+@supports (height: 100svh) {
+  .landing-page { --nav: clamp(76px, 10svh, 104px); }
+  .landing-track { --step: 92svh; height: calc(100svh + 3.22 * var(--step)); }
+}
 .story-marker { position: absolute; top: var(--step); }
 #step-1 { top: calc(2 * var(--step)); }
 #step-2 { top: calc(3.1 * var(--step)); }
 .landing-pin {
   position: sticky;
   top: 0;
+  height: max(100vh, 590px);
   height: max(100svh, 590px);
   padding-top: calc(var(--nav) + env(safe-area-inset-top, 0px));
+  overflow: hidden;
   overflow: clip;
 }
 
@@ -614,9 +622,9 @@
 .scrap--print text { font: 700 91px var(--hand); }
 .scrap--print text:last-child { font: 800 18px var(--sans); letter-spacing: .18em; }
 .scrap--colors span { position: relative; transition: background .24s, transform .25s; }
-.scrap--colors span:has(input):hover { transform: translateY(-.034em); }
+.scrap--colors span:has(.color-trigger):hover { transform: translateY(-.034em); }
 .scrap--colors span:focus-within { outline: 3px solid var(--color-ink); }
-.scrap--colors input { position: absolute; width: 100%; height: 100%; inset: 0; opacity: 0; cursor: pointer; }
+.scrap--colors .color-trigger { position: absolute; width: 100%; height: 100%; inset: 0; opacity: 0; cursor: pointer; }
 .scrap--note textarea {
   font: 700 .139em/1.02 var(--hand);
   border: 0;
@@ -978,10 +986,10 @@
   pointer-events: none;
 }
 
-/* Positioned cleanly at top-center so it never collides with the bottom canvas dock */
+/* Keep the activation prompt clear of the canvas tools. */
 .live-canvas-unlock {
   position: absolute;
-  top: 14px;
+  top: 80px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 30;
@@ -1115,7 +1123,7 @@
   }
   .landing-nav-wrap .landing-nav nav.is-open { display: grid; gap: 2px; }
   .landing-nav nav a { padding: 14px 0; }
-  .landing-pin { height: max(100svh, 560px); }
+  .landing-pin { height: max(100vh, 560px); height: max(100svh, 560px); }
   .hero-copy { margin-top: -2cqh; }
   .hero-copy h1 { font-size: min(13.4cqw, 8.9cqh); line-height: .99; }
   .hero-copy p {
@@ -1138,19 +1146,19 @@
   .landing-footer .brand-mark { margin-inline: auto; }
   .landing-footer a { font-size: 12px; }
   .landing-container { width: 92%; }
-  .live-demo-stage { height: clamp(350px, 62svh, 540px); }
-  .live-canvas-unlock { top: auto; bottom: 68px; }
+  .live-demo-stage { height: clamp(350px, 62vh, 540px); height: clamp(350px, 62svh, 540px); }
+  .live-canvas-unlock { top: auto; bottom: 68px; padding-inline: 10px; }
 }
 
 @media (max-width: 600px) {
-  .live-demo-tabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 5px 3px; gap: 0; }
+  .live-demo-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 5px 3px; gap: 0; }
   .live-demo-tab {
     padding: 0;
     height: 48px;
     flex-direction: column;
     justify-content: center;
     gap: 3px;
-    font-size: clamp(10px, 2.8vw, 12px);
+    font-size: var(--text-xs);
     border-radius: 10px;
   }
   .live-demo-tab svg { height: 18px; width: 18px; }
@@ -1181,4 +1189,29 @@
   .story-static { display: grid; gap: 2.5em; padding-block: 54px; }
   .story-static h2 { font-size: clamp(34px, 4vw, 64px); margin-bottom: 16px; }
   .story-static p { max-width: 42em; }
+}
+
+/* Older in-app browsers get the same static tour as reduced motion. */
+@supports not ((width: 1cqw) and (height: 1svh) and (scale: 1)) {
+  .landing-track { height: auto; }
+  .landing-pin { position: relative; }
+  .scrap-paper { transform: rotate(var(--angle)) scale(var(--zoom)); animation: none; }
+  .landing-track #story { top: calc(100% - var(--nav)); }
+  #step-1, #step-2, .tour-tabs, .tour-caption, .tour-device, .tour-ink,
+  .scrap--print, .drag-hint { display: none; }
+  .story-static { display: grid; gap: 2.5em; padding-block: 54px; }
+  .story-static h2 { font-size: clamp(34px, 4vw, 64px); margin-bottom: 16px; }
+  .hero-copy h1 { font-size: min(8vw, 13vh); }
+  .hero-copy p { max-width: min(26em, 50vw); margin: 4vh auto 0; }
+  .hero-actions { margin-top: 3vh; }
+  @media (max-width: 740px) {
+    .hero-copy h1 { font-size: min(12vw, 7.5vh); }
+    .hero-copy p { font-size: 16px; max-width: min(88vw, 26em); }
+    .hero-actions .landing-button { font-size: 14px; padding-inline: 1em; }
+  }
+}
+.hero-copy { max-width: 96vw; min-width: 0; }
+.hero-actions { flex-wrap: wrap; }
+@media (max-width: 359px) {
+  .hero-actions .landing-button { padding-inline: .9em; font-size: 13px; }
 }

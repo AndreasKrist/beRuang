@@ -157,11 +157,11 @@ export function GrainGlow({ color }: { color: string }) {
     wake.current = () => { if (still) draw(0); };
     if (!still) frame = requestAnimationFrame(loop);
     // Redraw in the same frame the card changes height, so it never flashes.
-    const resize = new ResizeObserver(() => draw(last));
-    resize.observe(el.parentElement!);
+    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => draw(last));
+    resize?.observe(el.parentElement!);
     return () => {
       cancelAnimationFrame(frame);
-      resize.disconnect();
+      resize?.disconnect();
     };
   }, []);
 

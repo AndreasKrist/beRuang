@@ -1,3 +1,4 @@
+import { StudioDialog } from './StudioDialog';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, CheckCheck, ChevronDown, Ellipsis, GripVertical, LayoutGrid,
@@ -39,19 +40,10 @@ export function NoteEditor({
   const [expanded, setExpanded] = useState(true);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [tag, setTag] = useState('');
-  const modal = useRef<HTMLDialogElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<Focus | null>(null);
   const history = useRef({ past: [] as Snapshot[], future: [] as Snapshot[], field: '', time: 0 });
   const [drag, setDrag] = useState<{ from: number; to: number; start: number } | null>(null);
-
-  useLayoutEffect(() => {
-    const el = modal.current;
-    if (!el || !panel) return;
-    el.showModal();
-    if (panel === 'tags') el.querySelector('input')?.focus();
-    return () => el.close();
-  }, [panel]);
 
   const focus = ({ index, caret, grip }: Focus) => {
     const row = page.current?.querySelector<HTMLElement>('[data-row="' + index + '"]');
@@ -333,7 +325,7 @@ export function NoteEditor({
       </div>
 
       {panel && (
-        <dialog className="note-sheet" ref={modal} aria-label={panelTitle}
+        <StudioDialog focusInput={panel === 'tags'} className="note-sheet" aria-label={panelTitle}
           onCancel={() => setPanel(null)}
           onClick={(e) => { if (e.target === e.currentTarget) setPanel(null); }}>
           <div className="note-sheet-content">
@@ -396,7 +388,7 @@ export function NoteEditor({
               </>
             )}
           </div>
-        </dialog>
+        </StudioDialog>
       )}
     </div>
   );

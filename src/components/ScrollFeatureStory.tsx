@@ -1,3 +1,5 @@
+import { ColorPicker } from './ColorPicker';
+import { watchMedia } from '../utils/media';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowRight, Play } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
@@ -80,8 +82,8 @@ function Collage({ chapter }: { chapter: number }) {
       <Scrap name="colors">
         {colors.map((color, i) => (
           <span key={i} style={{ backgroundColor: color }}>
-            {chapter === 0 && swatch && <input type="color" aria-label={`Edit palette color ${i + 1}`} value={color}
-              onChange={e => updateCanvasItem({ ...swatch, swatches: colors.map((c, j) => i === j ? e.target.value : c) })} />}
+            {chapter === 0 && swatch && <ColorPicker aria-label={`Edit palette color ${i + 1}`} value={color}
+              onChange={next => updateCanvasItem({ ...swatch, swatches: colors.map((c, j) => i === j ? next : c) })} />}
           </span>
         ))}
       </Scrap>
@@ -247,21 +249,23 @@ export function ScrollFeatureStory({ onStart }: { onStart: () => void }) {
       });
     }
 
-    const observer = new ResizeObserver(resize);
-    observer.observe(stage);
-    observer.observe(root);
-    reduced.addEventListener('change', resize);
-    phone.addEventListener('change', resize);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize);
+    observer?.observe(stage);
+    observer?.observe(root);
+    if (!observer) window.addEventListener('resize', resize);
+    const stopMotion = watchMedia(reduced, resize);
+    const stopPhone = watchMedia(phone, resize);
     window.addEventListener('scroll', schedule, { passive: true });
     stage.addEventListener('pointerdown', start);
     stage.addEventListener('pointermove', move);
     stage.addEventListener('lostpointercapture', release);
     resize();
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
+      window.removeEventListener('resize', resize);
       cancelAnimationFrame(frame);
-      reduced.removeEventListener('change', resize);
-      phone.removeEventListener('change', resize);
+      stopMotion();
+      stopPhone();
       window.removeEventListener('scroll', schedule);
       stage.removeEventListener('pointerdown', start);
       stage.removeEventListener('pointermove', move);

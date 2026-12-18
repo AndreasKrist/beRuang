@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import { StudioDialog } from './StudioDialog';
+import React from 'react';
 import { ArrowUpRight, GripVertical, X } from 'lucide-react';
 import type { ViewMode } from '../types/workspace';
 import { BrandMark } from './BrandMark';
@@ -43,16 +44,9 @@ interface GuideProps {
 }
 
 export function StudioGuide({ view, onChoose, onClose }: GuideProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const el = dialog.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
   return (
-    <dialog
+    <StudioDialog
       className="studio-guide"
-      ref={dialog}
       aria-labelledby="guide-title"
       onCancel={onClose}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
@@ -88,6 +82,6 @@ export function StudioGuide({ view, onChoose, onClose }: GuideProps) {
           canvas? Press the arrows button next to the zoom controls to see every card.
         </p>
       </div>
-    </dialog>
+    </StudioDialog>
   );
 }

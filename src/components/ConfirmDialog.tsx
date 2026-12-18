@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import { StudioDialog } from './StudioDialog';
+import React from 'react';
 
 interface ConfirmDialogProps {
   title: string;
@@ -10,15 +11,8 @@ interface ConfirmDialogProps {
 
 /** Asks before something Undo can't cover. Prefer Undo wherever it can. */
 export function ConfirmDialog({ title, children, action, onConfirm, onClose }: ConfirmDialogProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const el = dialog.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
   return (
-    <dialog
-      ref={dialog}
+    <StudioDialog
       className="note-sheet"
       aria-labelledby="confirm-title"
       aria-describedby="confirm-text"
@@ -33,6 +27,6 @@ export function ConfirmDialog({ title, children, action, onConfirm, onClose }: C
           <button type="button" className="btn btn--primary" onClick={onConfirm}>{action}</button>
         </div>
       </div>
-    </dialog>
+    </StudioDialog>
   );
 }

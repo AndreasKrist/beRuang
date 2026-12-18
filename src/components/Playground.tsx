@@ -224,8 +224,8 @@ export default function Playground({ card, glow, onGlow, onStart }: PlaygroundPr
       }
       wake.current();
     };
-    const cardSize = new ResizeObserver(() => wake.current());
-    cardSize.observe(card.current!);
+    const cardSize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => wake.current());
+    cardSize?.observe(card.current!);
     const page = card.current!.parentElement!;
     const onScroll = () => wake.current();
     page.addEventListener('scroll', onScroll);
@@ -233,7 +233,7 @@ export default function Playground({ card, glow, onGlow, onStart }: PlaygroundPr
     return () => {
       cancelAnimationFrame(frame);
       frame = 0;
-      cardSize.disconnect();
+      cardSize?.disconnect();
       page.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', settle);
     };

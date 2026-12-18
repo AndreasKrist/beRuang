@@ -76,7 +76,7 @@
 
 /* ---- Phones: the form is the whole screen, not a card on top of it ---- */
 @media (max-width: 640px) {
-  .vault-screen:not(:has(> .vault-checking)) {
+  .vault-screen.vault-auth {
     position: relative;
     padding: 0;
     scrollbar-gutter: auto;
@@ -97,9 +97,14 @@
 
   /* The shapes take whatever height the longer form leaves free. */
   .vault-card > .vault-card__body--film {
-    --art: clamp(84px, 100dvh - 630px, 220px);
+    --art: clamp(84px, 100vh - 630px, 220px);
+    min-height: 100vh;
     min-height: 100dvh;
     padding: calc(var(--art) + 14px) max(22px, (100% - 440px) / 2) max(22px, env(safe-area-inset-bottom));
+  }
+
+  @supports (height: 100dvh) {
+    .vault-card > .vault-card__body--film { --art: clamp(84px, 100dvh - 630px, 220px); }
   }
 
   .vault-card__body--film > .vault-hanging {

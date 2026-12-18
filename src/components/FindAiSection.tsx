@@ -80,10 +80,11 @@ export const FindAiSection: React.FC<FindAiSectionProps> = ({
     if (!answer) return;
     try {
       await navigator.clipboard.writeText(answer);
+      setNotice(null);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      // ignore clipboard restrictions
+      setNotice('Copy unavailable. Select the answer and copy it manually.');
     }
   };
 

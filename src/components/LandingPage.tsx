@@ -1,3 +1,4 @@
+import { usePaperTheme } from '../utils/theme';
 import React from 'react';
 import { ArrowRight, ArrowUp, Menu, Plus, X } from 'lucide-react';
 import { LocalWorkspaceProvider } from '../store/WorkspaceContext';
@@ -90,6 +91,7 @@ function LandingNav({ onOpenAuth }: LandingPageProps) {
 }
 
 export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
+  usePaperTheme();
   const [project, setProject] = React.useState(0);
   const start = () => onOpenAuth('signup');
 

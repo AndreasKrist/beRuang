@@ -1,3 +1,4 @@
+import { ConfirmDialog } from './ConfirmDialog';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -215,6 +216,7 @@ const ConvexImagesManager: React.FC<{
   const tr = useT();
   const files = useQuery(qListUserFiles, sessionToken ? { sessionToken } : 'skip') as UserFileRow[] | undefined;
   const deleteFileMut = useMutation(mDeleteUserFile);
+  const [pendingImage, setPendingImage] = useState<UserFileRow | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const compressionStats = useMemo(() => {
@@ -249,6 +251,13 @@ const ConvexImagesManager: React.FC<{
 
   return (
     <div className="settings-images-wrap">
+      {pendingImage && (
+        <ConfirmDialog title="Delete this image?" action="Delete image"
+          onClose={() => setPendingImage(null)}
+          onConfirm={() => { setPendingImage(null); void handleDelete(pendingImage); }}>
+          {pendingImage.fileName || 'This photo'} will be removed from storage. This cannot be undone.
+        </ConfirmDialog>
+      )}
       {compressionStats && (
         <p className="settings-compression-banner">
           {tr('settings.compressionSaved', {
@@ -293,7 +302,7 @@ const ConvexImagesManager: React.FC<{
                   type="button"
                   className="btn btn--ghost btn--danger btn--sm"
                   disabled={deletingId === row.storageId}
-                  onClick={() => void handleDelete(row)}
+                  onClick={() => setPendingImage(row)}
                 >
                   <Trash2 size={13} />
                   <span>{tr('settings.deleteImage')}</span>

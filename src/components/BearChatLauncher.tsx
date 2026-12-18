@@ -1,3 +1,4 @@
+import { StudioDialog } from './StudioDialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { MessageSquarePlus, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { useAction, useQuery } from 'convex/react';
@@ -47,15 +48,7 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
   const [messages, setMessages] = useState<ChatTurn[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = dialogRef.current;
-    if (!el) return;
-    if (open && !el.open) el.showModal();
-    else if (!open && el.open) el.close();
-  }, [open]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -151,8 +144,7 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
         <span>{lang === 'id' ? 'Tanya Beruang' : 'Ask Bear'}</span>
       </button>
 
-      <dialog
-        ref={dialogRef}
+      <StudioDialog open={open}
         className="bear-chat-dialog"
         aria-label={lang === 'id' ? 'Tanya Beruang' : 'Ask the Bear'}
         onCancel={(e) => {
@@ -319,7 +311,7 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
             </div>
           </form>
         </div>
-      </dialog>
+      </StudioDialog>
     </>
   );
 };

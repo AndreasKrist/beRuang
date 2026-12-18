@@ -1,0 +1,173 @@
+/* Leave native text editing, autofill and virtual keyboards intact. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+button, input:not([type=file]), textarea {
+  -webkit-appearance: none;
+  appearance: none;
+  max-width: 100%;
+}
+input:not([type=file]), textarea { min-width: 0; caret-color: var(--color-focus); }
+input::placeholder, textarea::placeholder { color: var(--color-ink-subtle); opacity: 1; }
+input::-ms-reveal { display: none; }
+input[type=search]::-webkit-search-cancel-button,
+input[type=number]::-webkit-inner-spin-button,
+input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; }
+input[type=number] { -moz-appearance: textfield; }
+button:disabled { cursor: not-allowed; }
+.field-label { display: grid; gap: 5px; font-size: var(--text-sm); font-weight: 600; }
+input[aria-invalid=true] { border-color: var(--color-danger); }
+input[type=checkbox] {
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.5px solid var(--color-line-strong);
+  border-radius: 6px;
+  background: var(--color-surface);
+  cursor: pointer;
+}
+input[type=checkbox]:checked { background: var(--color-accent); }
+input[type=checkbox]:checked::after {
+  content: '';
+  width: 6px;
+  height: 11px;
+  border: solid var(--color-ink-inverse);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+input[type=range] {
+  height: 30px;
+  margin: 0;
+  cursor: pointer;
+  background: linear-gradient(var(--color-line), var(--color-line)) center / 100% 6px no-repeat;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--color-line-strong);
+  border-radius: 50%;
+  background: var(--color-marigold);
+}
+input[type=range]::-moz-range-thumb {
+  width: 17px;
+  height: 17px;
+  border: 2px solid var(--color-line-strong);
+  border-radius: 50%;
+  background: var(--color-marigold);
+}
+@media (forced-colors: active) {
+  input[type=checkbox], input[type=range] { appearance: auto; }
+  input[type=checkbox]:checked::after { content: none; }
+  .color-trigger, .color-preview, .swatch-chip__color { forced-color-adjust: none; }
+}
+@media (max-width: 960px), (pointer: coarse) {
+  /* Avoid focus zoom on small editable fields without shrinking larger headings. */
+  input:not([type=file]):not([type=range]):not([type=checkbox]):not(.note-title-input),
+  textarea:not(.note-row-field) { font-size: max(16px, 1rem); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::after, *::before { animation-delay: 0s !important; transition-delay: 0s !important; }
+}
+
+.dialog-fallback {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  background: var(--color-backdrop);
+}
+.dialog-fallback > dialog { position: relative; inset: auto; margin: auto; }
+.dialog-fallback > dialog:not(.find-dialog):not(.lightbox-backdrop):not(.capture-overlay) { display: block; }
+@media (max-width: 740px) {
+  .dialog-fallback > .note-sheet { margin: auto 0 0; }
+}
+dialog[open] { overscroll-behavior: contain; }
+dialog.capture-overlay {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  max-width: none;
+  margin: 0;
+  border: none;
+  color: var(--color-ink);
+}
+dialog.capture-overlay::backdrop { background: transparent; }
+dialog.note-sheet[open], dialog.find-dialog[open], dialog.studio-guide[open],
+dialog.bear-chat-dialog[open], dialog.plan-editor-dialog[open], .capture-card {
+  animation: sheet-in 180ms var(--ease-out);
+}
+@keyframes sheet-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.studio-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  text-align: left;
+  line-height: 1.35;
+}
+.studio-select > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+}
+.studio-select:hover, .studio-select[aria-expanded=true] { border-color: var(--color-focus); }
+.studio-select:disabled { opacity: .6; }
+.studio-select.admin-select { max-width: 18rem; }
+.choice-sheet .note-sheet-content { padding-top: 0; gap: 8px; }
+.choice-sheet header {
+  position: sticky;
+  top: 0;
+  background: var(--color-paper);
+  padding-top: 8px;
+  z-index: 1;
+}
+.choice-sheet__list h4 { padding: 12px 10px 4px; color: var(--color-ink-muted); }
+.choice-sheet__list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  text-align: left;
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  scroll-margin-block: 64px 6px;
+}
+.choice-sheet__list button:hover, .date-grid button:hover { background: var(--color-panel-hover); }
+.choice-sheet__list button[aria-pressed=true], .date-grid button[aria-pressed=true] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-ink);
+}
+.date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  gap: 3px;
+}
+.date-grid span { color: var(--color-ink-muted); font-size: var(--text-sm); }
+.date-grid button { min-height: 40px; padding: 0; border-radius: 10px; font-weight: 600; }
+.date-grid button[aria-current] { box-shadow: inset 0 0 0 2px var(--color-focus); }
+.color-trigger, .color-preview {
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+}
+.color-preview { width: 100%; height: 70px; }
+.color-picker label { display: grid; align-items: center; grid-template-columns: 4em minmax(0, 1fr) 3em; }
+.color-picker input[type=range] { width: 100%; }
+.color-picker output { text-align: right; font-variant-numeric: tabular-nums; }
+.swatch-chip__code:focus-within { outline: 2px solid var(--color-focus); }
+dialog > .studio-toast, dialog > .live-demo-toast { position: fixed; top: max(12px, env(safe-area-inset-top)); bottom: auto; max-width: calc(100% - 24px); width: max-content; }
+
+.field-error { color: var(--color-danger); font-size: var(--text-sm); }

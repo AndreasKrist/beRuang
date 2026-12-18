@@ -10,6 +10,8 @@ import './styles/app.css';
 import './styles/admin.css';
 import './styles/landing.css';
 import './styles/status-page.css';
+import './styles/controls.css';
+import './styles/workspace-layout.css';
 
 initTheme();
 

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { watchMedia } from './media';
+import { useEffect, useLayoutEffect, useState } from 'react';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
@@ -25,11 +26,26 @@ function resolveEffectiveTheme(mode: ThemeMode): 'light' | 'dark' {
 
 let currentTheme: ThemeMode = getSavedTheme();
 
+// The illustrated public pages use light paper and fixed-color artwork.
+// Apply their palette before paint without overwriting the workspace preference.
+let publicPage = false;
+export function usePaperTheme() {
+  useLayoutEffect(() => {
+    publicPage = true;
+    applyTheme();
+    return () => {
+      publicPage = false;
+      applyTheme();
+    };
+  }, []);
+}
+
 export function applyTheme(mode: ThemeMode = currentTheme): void {
   if (typeof document === 'undefined') return;
-  const effective = resolveEffectiveTheme(mode);
+  const effective = publicPage ? 'light' : resolveEffectiveTheme(mode);
   document.documentElement.dataset.theme = effective;
-  document.documentElement.style.colorScheme = effective;
+  const scheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (scheme) scheme.content = effective === 'light' ? 'only light' : 'dark';
   const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (metaTheme) {
     metaTheme.content = effective === 'dark' ? '#151519' : '#FAF7F0';
@@ -51,7 +67,7 @@ export function initTheme(): void {
   applyTheme(currentTheme);
   if (typeof window !== 'undefined' && window.matchMedia) {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
-    media.addEventListener('change', () => {
+    watchMedia(media, () => {
       if (currentTheme === 'system') applyTheme('system');
     });
   }

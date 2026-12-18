@@ -1,3 +1,6 @@
+import { copyText } from '../utils/clipboard';
+import { ColorPicker } from './ColorPicker';
+import { StudioDialog } from './StudioDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Columns2,
@@ -79,13 +82,11 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   const [lightboxId, setLightboxId] = useState<string | null>(null);
   const [extractedPalette, setExtractedPalette] = useState<string[]>([]);
 
-  const previewRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (!lightboxId) {
       setExtractedPalette([]);
       return;
     }
-    previewRef.current?.showModal();
     const item = state.canvasItems.find((c) => c.id === lightboxId);
     setTagDraft((item?.tags ?? []).join(', '));
     if (item?.kind === 'image') {
@@ -275,8 +276,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               title={`Copy ${hex}`}
               aria-label={`Copy ${hex}`}
               onClick={() => {
-                navigator.clipboard?.writeText(hex);
-                onToast(`Copied ${hex}`);
+                void copyText(hex, `Copied ${hex}`, onToast);
               }}
             />
           ))}
@@ -295,8 +295,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 title={`Copy ${hex}`}
                 aria-label={`Copy ${hex}`}
                 onClick={() => {
-                  navigator.clipboard?.writeText(hex);
-                  onToast(`Copied ${hex}`);
+                  void copyText(hex, `Copied ${hex}`, onToast);
                 }}
               />
             ))}
@@ -308,8 +307,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 type="button"
                 className="masonry-hex-chip"
                 onClick={() => {
-                  navigator.clipboard?.writeText(hex);
-                  onToast(`Copied ${hex}`);
+                  void copyText(hex, `Copied ${hex}`, onToast);
                 }}
               >
                 {hex.toUpperCase()}
@@ -355,8 +353,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 type="button"
                 className="btn btn--secondary btn--sm"
                 onClick={() => {
-                  navigator.clipboard?.writeText(`background: ${css};`);
-                  onToast('Copied gradient CSS');
+                  void copyText(`background: ${css};`, 'Copied gradient CSS', onToast);
                 }}
               >
                 <Copy size={12} /> Copy CSS
@@ -705,8 +702,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
 
       {/* Lightbox Modal for inspecting & editing a photo pin */}
       {lightboxItem && (
-        <dialog
-          ref={previewRef}
+        <StudioDialog
           className="lightbox-backdrop"
           onCancel={() => setLightboxId(null)}
           aria-label={cardLabel(lightboxItem)}
@@ -755,8 +751,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                             type="button"
                             className="masonry-hex-chip"
                             onClick={() => {
-                              navigator.clipboard?.writeText(hex);
-                              onToast(`Copied ${hex}`);
+                              void copyText(hex, `Copied ${hex}`, onToast);
                             }}
                           >
                             <span className="palette-chip-dot" style={{ backgroundColor: hex }} />
@@ -772,12 +767,11 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 <div className="color-editor">
                   {(lightboxItem.swatches ?? []).map((hex, i, all) => (
                     <label key={i}>
-                      <input
-                        type="color"
+                      <ColorPicker
                         value={hex}
                         aria-label={`Color ${i + 1}`}
-                        onChange={(e) => updateCanvasItem({
-                          ...lightboxItem, swatches: all.map((c, n) => (n === i ? e.target.value : c)),
+                        onChange={next => updateCanvasItem({
+                          ...lightboxItem, swatches: all.map((c, n) => (n === i ? next : c)),
                         })}
                       />
                       <span>{hex.toUpperCase()}</span>
@@ -828,7 +822,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                     <div className="choice-row">
                       {meta.stops.map((stop, idx) => (
                         <label key={idx} className="choice">
-                          <input type="color" value={stop} onChange={(e) => updateGrad(meta.angle, meta.stops.map((c, i) => (i === idx ? e.target.value : c)))} />
+                          <ColorPicker aria-label={"Gradient color " + (idx + 1)} value={stop} onChange={next => updateGrad(meta.angle, meta.stops.map((c, i) => (i === idx ? next : c)))} />
                           <span>{stop.toUpperCase()}</span>
                         </label>
                       ))}
@@ -837,7 +831,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                         <input type="range" min={0} max={360} value={meta.angle} onChange={(e) => updateGrad(Number(e.target.value), meta.stops)} />
                       </label>
                     </div>
-                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => { navigator.clipboard?.writeText(`background: ${meta.css};`); onToast('Copied gradient CSS'); }}>
+                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => { void copyText(`background: ${meta.css};`, 'Copied gradient CSS', onToast); }}>
                       <Copy size={13} /> Copy CSS
                     </button>
                   </div>
@@ -1011,7 +1005,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               </div>
             </div>
           </div>
-        </dialog>
+        </StudioDialog>
       )}
     </section>
   );

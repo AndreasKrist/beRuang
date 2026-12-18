@@ -1,3 +1,4 @@
+import { StudioSelect } from './StudioSelect';
 import React, { useMemo, useState } from 'react';
 import {
   CheckSquare,
@@ -239,11 +240,11 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
 
   return (
     <section
-      className={`notes-layout thoughts-layout ${activeThought ? 'has-selection' : ''} ${listHidden ? 'is-list-hidden' : ''}`}
+      className={`notes-layout thoughts-layout ${activeThought ? 'has-selection' : ''} ${listHidden && activeThought ? 'is-list-hidden' : ''}`}
       aria-label={tr('thoughts.title')}
     >
-      <aside className="notes-sidebar">
-        <div className="notes-sidebar__top">
+      <aside className="notes-list-pane">
+        <div className="notes-list-heading">
           <h2>{tr('thoughts.title')}</h2>
           <button type="button" className="btn btn--primary btn--sm" onClick={handleNewBlank}>
             <Plus size={15} />
@@ -299,11 +300,10 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
           ))}
         </div>
 
-        <div className="search-input-wrap">
+        <div className="search-box">
           <Search size={15} />
           <input
             type="search"
-            className="field-input"
             placeholder={tr('thoughts.searchPlaceholder')}
             aria-label={tr('thoughts.searchPlaceholder')}
             value={search}
@@ -350,7 +350,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                 <button
                   key={th.id}
                   type="button"
-                  className={`note-list-item thought-card ${activeThought?.id === th.id ? 'is-active' : ''}`}
+                  className={`note-list-item thought-card ${activeThought?.id === th.id ? 'is-current' : ''}`}
                   onClick={() => onSelectThought(th.id)}
                 >
                   <div className="note-list-item__head">
@@ -412,9 +412,10 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
         </div>
       </aside>
 
-      <div className="notes-editor-pane">
+      <div className="note-editor-pane">
         {activeThought ? (
           <ThoughtEditor
+            key={activeThought.id}
             thought={activeThought}
             allThoughts={state.thoughts ?? []}
             backlinks={activeBacklinks}
@@ -440,7 +441,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
             leading={
               <button
                 type="button"
-                className="icon-btn notes-list-toggle"
+                className="icon-btn list-fold"
                 aria-label={listHidden ? 'Show list' : 'Hide list'}
                 title={listHidden ? 'Show list' : 'Hide list'}
                 onClick={() => setListHidden(!listHidden)}
@@ -496,19 +497,16 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                     onToast('Linked');
                   }}
                 >
-                  <select
+                  <StudioSelect
                     className="field-select"
                     aria-label="Link another item"
                     value={linkTargetId}
-                    onChange={(e) => setLinkTargetId(e.target.value)}
-                  >
-                    <option value="">Link to a thought, task, or card…</option>
-                    {linkCandidates.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setLinkTargetId}
+                    options={[
+                      { value: '', label: 'Choose an item' },
+                      ...linkCandidates.map(c => ({ value: c.id, label: c.label })),
+                    ]}
+                  />
                   <button type="submit" className="btn btn--primary" disabled={!linkTargetId}>
                     <Link2 size={15} />
                     <span>Link</span>

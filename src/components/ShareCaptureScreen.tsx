@@ -1,3 +1,6 @@
+import { readUrl } from '../utils/safeUrl';
+import { StudioSelect } from './StudioSelect';
+import { StudioDialog } from './StudioDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ImagePlus, Link2, Send, WifiOff, X } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
@@ -37,6 +40,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
 
   const savedDraft = useMemo(() => (initialShare ? null : readCaptureDraft()), [initialShare]);
 
+  const [invalidUrl, setInvalidUrl] = useState(false);
   const [url, setUrl] = useState(initialShare?.url ?? savedDraft?.url ?? '');
   const [body, setBody] = useState(
     initialShare?.extraText && !initialShare.url ? initialShare.extraText : savedDraft?.body ?? ''
@@ -134,7 +138,8 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
     e?.preventDefault();
     const targetSpace = spaceId || state.spaces[0]?.id;
     const cleanBody = body.trim();
-    const cleanUrl = url.trim();
+    const cleanUrl = readUrl(url) ?? '';
+    if (url.trim() && !cleanUrl) { setInvalidUrl(true); return; }
     if (!cleanBody && !cleanUrl) return;
 
     // Duplicate link -> add a line to existing thought unless user chose separate
@@ -173,7 +178,11 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
   };
 
   return (
-    <div className={`capture-overlay ${standalone ? 'is-standalone' : ''}`} role="dialog" aria-modal="true" aria-label={tr('capture.title')}>
+    <StudioDialog
+      onCancel={() => { clearPendingShare(); onClose(); }}
+      className={`capture-overlay ${standalone ? 'is-standalone' : ''}`}
+      aria-label={tr('capture.title')}
+    >
       <div className="capture-card">
         <header className="capture-card__head">
           <span className="capture-card__eyebrow">{tr('capture.title')}</span>
@@ -203,7 +212,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
             </div>
           </div>
         ) : (
-          <form className="capture-form" onSubmit={(e) => handleSave(e)}>
+          <form noValidate className="capture-form" onSubmit={(e) => handleSave(e)}>
             <BearPrompt mood="curious" size={46} line={tr('bear.afterShare')} />
 
             {/* Source chip when shared from another app or pasted */}
@@ -218,20 +227,23 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
             )}
 
             {/* Link field (always accessible for iPad/iPhone paste or editing) */}
-            {(!initialShare?.url || !sourceLabel) && (
-              <input
-                type="url"
-                inputMode="url"
-                className="field-input capture-link-input"
-                placeholder={tr('capture.linkPlaceholder')}
-                aria-label={tr('capture.linkPlaceholder')}
-                value={url}
-                onChange={(e) => {
-                  setUrl(e.target.value);
-                  setFetchedTitle('');
-                }}
-              />
-            )}
+            <input
+              type="url"
+              aria-invalid={invalidUrl}
+              aria-describedby={invalidUrl ? 'capture-url-error' : undefined}
+              inputMode="url"
+              className="field-input capture-link-input"
+              placeholder={tr('capture.linkPlaceholder')}
+              aria-label={tr('capture.linkPlaceholder')}
+              value={url}
+              onChange={(e) => {
+                setInvalidUrl(false);
+                setUrl(e.target.value);
+                setFetchedTitle('');
+              }}
+            />
+
+            {invalidUrl && <p id="capture-url-error" className="field-error" role="alert">{tr('capture.invalidLink')}</p>}
 
             {/* Duplicate link notice */}
             {duplicateThought && (
@@ -335,18 +347,13 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
 
             <div className="capture-footer">
               {state.spaces.length > 1 && (
-                <select
+                <StudioSelect
                   className="field-select capture-space-select"
                   aria-label={tr('capture.spaceLabel')}
                   value={spaceId}
-                  onChange={(e) => setSpaceId(e.target.value)}
-                >
-                  {state.spaces.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSpaceId}
+                  options={state.spaces.map(s => ({ value: s.id, label: s.name }))}
+                />
               )}
 
               {isOffline && (
@@ -386,6 +393,6 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
           </form>
         )}
       </div>
-    </div>
+    </StudioDialog>
   );
 };

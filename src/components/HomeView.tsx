@@ -302,11 +302,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       <X size={16} />
                     </button>
                   </div>
-                  <div className="search-input-wrap">
+                  <div className="search-box">
                     <Search size={14} />
                     <input
                       type="search"
-                      className="field-input"
                       autoFocus
                       placeholder={tr('home.connectSearch')}
                       value={connectQuery}

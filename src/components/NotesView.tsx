@@ -1,3 +1,4 @@
+import { StudioSelect } from './StudioSelect';
 import React, { useMemo, useState } from 'react';
 import { CheckSquare, LayoutGrid, Link2, ListChecks, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, X } from 'lucide-react';
 import { NoteEditor } from './NoteEditor';
@@ -290,18 +291,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
             <footer className="note-connections-panel">
               <div className="note-connections-panel__head">
                 <form className="quick-link-form" onSubmit={handleConnectItem}>
-                  <select
+                  <StudioSelect
                     aria-label="Choose something to link"
                     value={linkTargetId}
-                    onChange={(e) => setLinkTargetId(e.target.value)}
-                  >
-                    <option value="">Choose something to link…</option>
-                    {linkableEntities.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setLinkTargetId}
+                    options={[
+                      { value: '', label: 'Choose something to link…' },
+                      ...linkableEntities.map(e => ({ value: e.id, label: e.label })),
+                    ]}
+                  />
                   <button
                     type="submit"
                     className="btn btn--secondary btn--sm"

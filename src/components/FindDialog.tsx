@@ -1,3 +1,4 @@
+import { StudioDialog } from './StudioDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckSquare, FileText, Link2, MessageSquareText, Quote, Search, StickyNote, X } from 'lucide-react';
 import type { EntityKind, WorkspaceState } from '../types/workspace';
@@ -33,17 +34,10 @@ interface FindDialogProps {
 }
 
 export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onClose }: FindDialogProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
   const query = text.trim();
-
-  useEffect(() => {
-    const el = dialog.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
 
   const results = useMemo(() => searchWorkspace(state, query, query ? 30 : 6), [state, query]);
   const saves = !query ? [] : SAVES.filter((s) => s.kind !== 'link' || readUrl(query));
@@ -68,8 +62,7 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
   });
 
   return (
-    <dialog
-      ref={dialog}
+    <StudioDialog
       className="find-dialog"
       aria-label="Find or add"
       onCancel={onClose}
@@ -149,6 +142,6 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
           </div>
         )}
       </div>
-    </dialog>
+    </StudioDialog>
   );
 }

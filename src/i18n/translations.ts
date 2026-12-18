@@ -114,10 +114,11 @@ export const translations = {
     'thoughts.migrationNotice': 'Moved {notes} notes and {quotes} quotes into {total} thoughts.',
 
     // Share / Quick capture (Phase 4)
+    'capture.invalidLink': 'Enter a valid link, like example.com.',
     'capture.title': 'Catch a thought',
     'capture.save': 'Save thought',
     'capture.saveWithout': 'Save for later',
-    'capture.linkPlaceholder': 'Paste a link (Instagram, X, YouTube, website…)',
+    'capture.linkPlaceholder': 'Paste a link',
     'capture.spaceLabel': 'Space',
     'capture.recentTags': 'Recent tags',
     'capture.offlineSaved': 'Saved on this phone. It’ll sync when you’re back online.',
@@ -261,10 +262,11 @@ export const translations = {
     'thoughts.migrationNotice': '{notes} catatan dan {quotes} kutipan dipindahkan jadi {total} pikiran.',
 
     // Share / Quick capture (Phase 4)
+    'capture.invalidLink': 'Masukkan tautan yang valid, seperti example.com.',
     'capture.title': 'Tangkap pikiran',
     'capture.save': 'Simpan pikiran',
     'capture.saveWithout': 'Simpan dulu aja',
-    'capture.linkPlaceholder': 'Tempel link (Instagram, X, YouTube, web…)',
+    'capture.linkPlaceholder': 'Tempel tautan',
     'capture.spaceLabel': 'Ruang',
     'capture.recentTags': 'Tag terakhir',
     'capture.offlineSaved': 'Disimpan di HP ini dulu. Nanti otomatis naik pas online lagi.',

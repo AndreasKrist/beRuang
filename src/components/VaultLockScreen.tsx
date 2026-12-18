@@ -1,3 +1,5 @@
+import { watchMedia } from '../utils/media';
+import { usePaperTheme } from '../utils/theme';
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole } from 'lucide-react';
 import { BrandMark } from './BrandMark';
@@ -29,6 +31,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
   onLogin,
   onLoginWithGoogle,
 }) => {
+  usePaperTheme();
   const [authTab, setAuthTab] = useState<'signin' | 'signup'>(initialTab);
   const [nameInput, setNameInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
@@ -44,8 +47,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
   useEffect(() => {
     const media = window.matchMedia(ROOMY);
     const onChange = () => setRoomy(media.matches);
-    media.addEventListener('change', onChange);
-    return () => media.removeEventListener('change', onChange);
+    return watchMedia(media, onChange);
   }, []);
 
   const handleGoogle = useCallback(async (idToken: string) => {
@@ -100,7 +102,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
   };
 
   return (
-    <div className="vault-screen">
+    <div className="vault-screen vault-auth">
       {onBack && (
         <div className="vault-back-row">
           <button type="button" className="btn btn--secondary btn--sm" aria-label="Back to beRuang" onClick={onBack}>

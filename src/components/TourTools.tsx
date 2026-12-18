@@ -115,7 +115,7 @@ export function TourTools({ chapter }: { chapter: number }) {
   const [pen, setPen] = useState(false);
   const card = state.canvasItems.find(c => c.id === cardOrigins.colors.id);
   const colors = card?.swatches ?? palettes[0];
-  const lastDrawing = state.drawings.filter(d => d.spaceId === 'demo-design').at(-1);
+  const lastDrawing = state.drawings.filter(d => d.spaceId === 'demo-design').pop();
   const shuffle = () => {
     const index = palettes.findIndex(p => p.join() === colors.join());
     if (card) updateCanvasItem({ ...card, swatches: palettes[(index + 1) % palettes.length] });

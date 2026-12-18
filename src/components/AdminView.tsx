@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { StudioSelect } from './StudioSelect';
+import { StudioDialog } from './StudioDialog';
+import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import {
@@ -293,18 +295,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const [planToDelete, setPlanToDelete] = useState<AdminPlanRow | null>(null);
 
-  const editorDialogRef = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = editorDialogRef.current;
-    if (!dialog) return;
-    if (editorForm && !dialog.open) {
-      dialog.showModal();
-    } else if (!editorForm && dialog.open) {
-      dialog.close();
-    }
-  }, [editorForm]);
-
   const filteredUsers = useMemo(() => {
     if (!overview) return [];
     const q = search.trim().toLowerCase();
@@ -462,6 +452,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const handleSavePlan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editorForm) return;
+    const invalid = e.currentTarget.querySelector<HTMLInputElement>('input:invalid');
+    if (invalid) {
+      invalid.focus();
+      setEditorError(invalid.validationMessage);
+      return;
+    }
     setEditorError(null);
 
     try {
@@ -717,19 +713,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </div>
 
                   {overview.plans.length > 0 && (
-                    <select
+                    <StudioSelect
                       className="admin-select"
                       aria-label="Filter by plan"
                       value={planFilter}
-                      onChange={(e) => setPlanFilter(e.target.value)}
-                    >
-                      <option value="all">All plans</option>
-                      {overview.plans.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} ({p.userCount})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setPlanFilter}
+                      options={[
+                        { value: 'all', label: 'All plans' },
+                        ...overview.plans.map(p => ({ value: p.id, label: p.name + ' (' + p.userCount + ')' })),
+                      ]}
+                    />
                   )}
                 </div>
               </div>
@@ -878,21 +871,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                   <span>User</span>
                                 </div>
                               ) : (
-                                <select
+                                <StudioSelect
                                   className={`admin-select admin-select--role ${u.role === 'admin' ? 'is-admin' : ''}`}
                                   aria-label={`Role for ${u.email}`}
                                   value={u.role}
                                   disabled={isBusy}
-                                  onChange={(e) => {
-                                    const nextRole = e.target.value as UserRole;
+                                  onChange={(next) => {
+                                    const nextRole = next as UserRole;
                                     if (nextRole !== u.role) {
                                       setPendingRoleChange({ user: u, nextRole });
                                     }
                                   }}
-                                >
-                                  <option value="user">User</option>
-                                  <option value="admin">Admin</option>
-                                </select>
+                                  options={[{ value: 'user', label: 'User' }, { value: 'admin', label: 'Admin' }]}
+                                />
                               )}
                             </td>
 
@@ -902,23 +893,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                   Free (built-in)
                                 </span>
                               ) : (
-                                <select
+                                <StudioSelect
                                   className={`admin-select admin-select--plan accent-border--${u.effectivePlanAccent}`}
                                   aria-label={`Plan for ${u.email}`}
                                   value={u.planId ?? '__default__'}
                                   disabled={isBusy}
-                                  onChange={(e) => void handlePlanAssignment(u, e.target.value)}
-                                >
-                                  <option value="__default__">
-                                    Default ({overview.plans.find((p) => p.isDefault)?.name ?? 'Free'})
-                                  </option>
-                                  {overview.plans.map((p) => (
-                                    <option key={p.id} value={p.id}>
-                                      {p.name} ({formatCountCap(p.maxSpaces)} sp ·{' '}
-                                      {formatStorageCap(p.maxStorageMb)})
-                                    </option>
-                                  ))}
-                                </select>
+                                  onChange={(next) => void handlePlanAssignment(u, next)}
+                                  options={[
+                                    { value: '__default__', label: 'Default (' + (overview.plans.find(p => p.isDefault)?.name ?? 'Free') + ')' },
+                                    ...overview.plans.map(p => ({
+                                      value: p.id,
+                                      label: p.name + ' (' + formatCountCap(p.maxSpaces) + ' sp · ' + formatStorageCap(p.maxStorageMb) + ')',
+                                    })),
+                                  ]}
+                                />
                               )}
                             </td>
                           </tr>
@@ -1359,8 +1347,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       {/* Plan Create / Edit Dialog */}
-      <dialog
-        ref={editorDialogRef}
+      <StudioDialog open={!!editorForm}
         className="plan-editor-dialog"
         aria-label={editorForm?.planId ? 'Edit plan' : 'Create plan'}
         onCancel={(e) => {
@@ -1372,7 +1359,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         }}
       >
         {editorForm && (
-          <form className="plan-editor" onSubmit={(e) => void handleSavePlan(e)}>
+          <form noValidate className="plan-editor" onSubmit={(e) => void handleSavePlan(e)}>
             <header className="plan-editor__head">
               <div>
                 <h2>{editorForm.planId ? `Edit ${editorForm.name || 'plan'}` : 'New plan tier'}</h2>
@@ -1388,13 +1375,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </button>
             </header>
 
+            {editorError && (
+              <div className="admin-error-banner" role="alert">
+                {editorError}
+              </div>
+            )}
             <div className="plan-editor__scroll">
-              {editorError && (
-                <div className="admin-error-banner" role="alert">
-                  {editorError}
-                </div>
-              )}
-
               {/* Identity */}
               <div className="plan-editor__section">
                 <h3>Identity &amp; pricing</h3>
@@ -1451,23 +1437,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
                   <label className="plan-field">
                     <span>Billing period</span>
-                    <select
+                    <StudioSelect
+                      aria-label="Billing period"
                       value={editorForm.billingPeriod}
-                      onChange={(e) => {
-                        const period = e.target.value as BillingPeriod;
+                      onChange={(next) => {
+                        const period = next as BillingPeriod;
                         setEditorForm({
                           ...editorForm,
                           billingPeriod: period,
                           priceMonthly: period === 'free' ? '0' : editorForm.priceMonthly,
                         });
                       }}
-                    >
-                      {BILLING_PERIODS.map((bp) => (
-                        <option key={bp.id} value={bp.id}>
-                          {bp.label}
-                        </option>
-                      ))}
-                    </select>
+                      options={BILLING_PERIODS.map(bp => ({ value: bp.id, label: bp.label }))}
+                    />
                   </label>
 
                   <label className="plan-field">
@@ -1853,7 +1835,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </footer>
           </form>
         )}
-      </dialog>
+      </StudioDialog>
     </div>
   );
 };

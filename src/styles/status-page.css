@@ -48,6 +48,7 @@
 .status-scene {
   position: relative;
   width: min(100%, 1260px);
+  min-height: clamp(460px, 68vh, 640px);
   min-height: clamp(460px, 68svh, 640px);
   display: grid;
   place-items: center;

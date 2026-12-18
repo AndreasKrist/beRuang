@@ -1,3 +1,4 @@
+import { StudioDialog } from './StudioDialog';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -109,7 +110,6 @@ export function ThoughtEditor({
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const saveTimerRef = useRef<number | null>(null);
 
-  const modal = useRef<HTMLDialogElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pendingFocus = useRef<Focus | null>(null);
@@ -123,14 +123,6 @@ export function ThoughtEditor({
     setShowSource(Boolean(thought.sourceTitle || thought.sourceAuthor || thought.sourceUrl));
     history.current = { past: [], future: [], field: '', time: 0 };
   }, [thought.id]);
-
-  useLayoutEffect(() => {
-    const el = modal.current;
-    if (!el || !panel) return;
-    el.showModal();
-    if (panel === 'tags') el.querySelector('input')?.focus();
-    return () => el.close();
-  }, [panel]);
 
   const markSaved = () => {
     setSaveState('saving');
@@ -547,7 +539,7 @@ export function ThoughtEditor({
           <ArrowLeft size={22} />
         </button>
         {leading}
-        <span className="thought-save-indicator" aria-live="polite">
+        <span className="thought-save-indicator" data-busy={saveState === 'saving'} aria-live="polite">
           {saveState === 'saving'
             ? tr('thoughts.savingStatus')
             : saveState === 'saved'
@@ -903,7 +895,7 @@ export function ThoughtEditor({
         <button type="button" onClick={() => setShowPassage(true)}>
           <Quote size={17} /> {tr('thoughts.addPassage')}
         </button>
-        <button type="button" onClick={() => setShowSource((v) => !v)}>
+        <button type="button" aria-pressed={showSource} onClick={() => setShowSource((v) => !v)}>
           <BookOpen size={17} /> {tr('thoughts.addSource')}
         </button>
         <button type="button" onClick={() => setPanel('tags')}>
@@ -931,9 +923,8 @@ export function ThoughtEditor({
       />
 
       {panel && (
-        <dialog
+        <StudioDialog focusInput={panel === 'tags'}
           className="note-sheet"
-          ref={modal}
           aria-label={panelTitle}
           onCancel={() => setPanel(null)}
           onClick={(e) => {
@@ -1045,7 +1036,7 @@ export function ThoughtEditor({
               </>
             )}
           </div>
-        </dialog>
+        </StudioDialog>
       )}
     </div>
   );

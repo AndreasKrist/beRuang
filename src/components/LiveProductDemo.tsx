@@ -1,3 +1,5 @@
+import { watchMedia } from '../utils/media';
+import { NoticeHost } from './NoticeHost';
 import React, { useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronDown, MousePointerClick, RotateCcw } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
@@ -94,6 +96,11 @@ export const LiveProductDemo: React.FC<{
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [canvasTarget, setCanvasTarget] = useState<string | null>(null);
   const [spotlight, setSpotlight] = useState<Spotlight | null>(null);
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 960px)').matches);
+  React.useEffect(() => {
+    const media = window.matchMedia('(max-width: 960px)');
+    return watchMedia(media, () => setCompact(media.matches));
+  }, []);
   const [canvasInteractive, setCanvasInteractive] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastRef = useRef<number | null>(null);
@@ -186,7 +193,7 @@ export const LiveProductDemo: React.FC<{
         </div>
       </div>
 
-      {/* Real 6-Mode View Switcher */}
+      {/* Workspace views */}
       <div className="live-demo-tabs-wrap">
         <nav className="live-demo-tabs" aria-label="Live app views">
           {views.map(({ id, label }) => {
@@ -218,6 +225,8 @@ export const LiveProductDemo: React.FC<{
               <div className={`live-canvas-wrap ${canvasInteractive ? 'is-unlocked' : 'is-locked'}`}>
                 <CanvasView
                   targetId={canvasTarget}
+                  compact={compact}
+                  onOpenItem={openItem}
                   initialMobileZoom={0.75}
                   onTasks={() => setViewMode('todos')}
                   spaceId={activeSpace.id}
@@ -231,7 +240,7 @@ export const LiveProductDemo: React.FC<{
                     onClick={() => setCanvasInteractive(true)}
                   >
                     <MousePointerClick size={15} aria-hidden="true" />
-                    <span>Click to drag, draw &amp; zoom</span>
+                    <span>Try dragging, drawing &amp; zooming</span>
                   </button>
                 )}
               </div>
@@ -262,7 +271,7 @@ export const LiveProductDemo: React.FC<{
             )}
             {viewMode === 'connections' && (
               <ConnectionsView
-                compact={false}
+                compact={compact}
                 spaceId={activeSpace.id}
                 onOpenItem={openItem}
                 onToast={showToast}
@@ -272,9 +281,11 @@ export const LiveProductDemo: React.FC<{
         )}
 
         {toast && (
-          <div className="live-demo-toast" role="status" aria-live="polite">
-            {toast}
-          </div>
+          <NoticeHost>
+            <div className="live-demo-toast" role="status" aria-live="polite">
+              {toast}
+            </div>
+          </NoticeHost>
         )}
       </div>
     </div>

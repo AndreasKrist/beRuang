@@ -1,3 +1,4 @@
+import { StudioSelect } from './StudioSelect';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
@@ -202,11 +203,13 @@ export const CommonplaceView: React.FC<CommonplaceViewProps> = ({
                     value={draft.sourceUrl} onChange={(e) => set('sourceUrl', e.target.value)} />
                   <input type="text" className="field-input" placeholder="Tags, like work, life" aria-label="Tags, separated by commas"
                     value={draft.tags} onChange={(e) => set('tags', e.target.value)} />
-                  <select className="field-select" aria-label="Linked note"
-                    value={draft.linkedNoteId} onChange={(e) => set('linkedNoteId', e.target.value)}>
-                    <option value="">No linked note</option>
-                    {spaceNotes.map((n) => <option key={n.id} value={n.id}>{n.title || 'Untitled note'}</option>)}
-                  </select>
+                  <StudioSelect className="field-select" aria-label="Linked note"
+                    value={draft.linkedNoteId} onChange={(next) => set('linkedNoteId', next)}
+                    options={[
+                      { value: '', label: 'No linked note' },
+                      ...spaceNotes.map(n => ({ value: n.id, label: n.title || 'Untitled note' })),
+                    ]}
+                  />
                 </div>
                 <div className="choice-row" role="group" aria-label="Type">
                   {KINDS.map((k) => (

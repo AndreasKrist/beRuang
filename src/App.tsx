@@ -1,3 +1,5 @@
+import { NoticeHost } from './components/NoticeHost';
+import { watchMedia } from './utils/media';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
@@ -238,8 +240,7 @@ export const App: React.FC = () => {
       setCompact(media.matches);
       setSidebarOpen(false);
     };
-    media.addEventListener('change', onChange);
-    return () => media.removeEventListener('change', onChange);
+    return watchMedia(media, onChange);
   }, []);
 
   const wasOpen = useRef(false);
@@ -986,6 +987,7 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     className="space-nav-btn"
+                    aria-label={rail ? space.name : undefined}
                     aria-current={isCurrent || undefined}
                     title={space.name}
                     onClick={() => {
@@ -1016,7 +1018,7 @@ export const App: React.FC = () => {
                       aria-label={`Share ${space.name}`}
                       onClick={() => setSharingSpace(space)}
                     >
-                      <Users size={14} />
+                      <Users size={16} />
                     </button>
                   )}
                   {!space.isShared && (
@@ -1030,7 +1032,7 @@ export const App: React.FC = () => {
                         setEditingSpaceId(space.id);
                       }}
                     >
-                      <Pencil size={14} />
+                      <Pencil size={16} />
                     </button>
                   )}
                 </div>
@@ -1106,7 +1108,7 @@ export const App: React.FC = () => {
               {isOffline && syncMode === 'convex' ? <WifiOff size={14} /> : syncMode === 'convex' ? <Cloud size={14} /> : <HardDrive size={14} />}
               <span>{syncMode === 'local' ? tr('common.local') : isOffline ? tr('common.offline') : tr('common.synced')}</span>
             </div>
-            {!compact && guideButton}
+            {guideButton}
           </div>
           <button
             type="button"
@@ -1136,7 +1138,7 @@ export const App: React.FC = () => {
           />
         </div>
       ) : settingsOpen ? (
-        <div className="studio-main" inert={drawerOpen}>
+        <div className="studio-main studio-main--settings" inert={drawerOpen}>
           <SettingsView
             onClose={() => setSettingsOpen(false)}
             onRequestRestore={(file) => setBackupFile(file)}
@@ -1208,11 +1210,19 @@ export const App: React.FC = () => {
               <span>{tr('capture.title')}</span>
             </button>
           )}
-          {compact && guideButton}
+          {syncMode === 'convex' && auth.sessionToken && activeSpace && (
+            <BearChatLauncher
+              sessionToken={auth.sessionToken}
+              onSaveThought={(text) => {
+                addThought(activeSpace.id, { body: text });
+              }}
+              onToast={showToast}
+            />
+          )}
         </header>
 
         <nav
-          className="view-switcher"
+          className="view-switcher" data-home={homeOpen || undefined}
           aria-label="Workspace view"
           style={{
             '--index': homeOpen ? 0 : (compact ? VALID_VIEWS.indexOf(viewMode) + 1 : VALID_VIEWS.indexOf(viewMode)),
@@ -1381,28 +1391,20 @@ export const App: React.FC = () => {
       </div>
       )}
 
-      {syncMode === 'convex' && auth.sessionToken && activeSpace && !adminOpen && !settingsOpen && (
-        <BearChatLauncher
-          sessionToken={auth.sessionToken}
-          onSaveThought={(text) => {
-            addThought(activeSpace.id, { body: text });
-          }}
-          onToast={showToast}
-        />
-      )}
-
       {toast && (
-        <div className={`studio-toast ${toast.action ? 'has-action' : ''}`} role="status" aria-live="polite">
-          <span>{toast.message}</span>
-          {toast.action && (
-            <button type="button" onClick={() => {
-              setToast(null);
-              toast.action?.();
-            }}>
-              {toast.label}
-            </button>
-          )}
-        </div>
+        <NoticeHost>
+          <div className={`studio-toast ${toast.action ? 'has-action' : ''}`} role="status" aria-live="polite">
+            <span>{toast.message}</span>
+            {toast.action && (
+              <button type="button" onClick={() => {
+                setToast(null);
+                toast.action?.();
+              }}>
+                {toast.label}
+              </button>
+            )}
+          </div>
+        </NoticeHost>
       )}
     </div>
   );
