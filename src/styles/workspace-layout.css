@@ -39,6 +39,8 @@
 :root[data-theme="dark"] .admin-tab.is-active { background: var(--color-on-bright); }
 :root[data-theme="dark"] .view-tab[aria-current] { color: var(--color-on-bright); }
 :root[data-theme="dark"] .admin-tab.is-active { color: var(--color-ink); }
+/* The active item turns cream in dark mode, where a yellow icon washes out. */
+:root[data-theme="dark"] .admin-nav-btn.is-active svg { color: inherit; }
 :root[data-theme="dark"] .thought-source-box,
 :root[data-theme="dark"] .home-connect-option:hover { background: var(--color-panel); }
 :root[data-theme="dark"] :is(.home-task-row, .home-latest-card, .thought-source-box,

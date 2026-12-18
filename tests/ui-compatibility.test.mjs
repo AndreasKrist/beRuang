@@ -19,15 +19,16 @@ function luminance(hex) {
 
 for (const [name, colors] of [['light', light], ['dark', { ...light, ...dark }]]) {
   test(name + ' workspace has readable text on paper, panels, accented cards and buttons', () => {
-    const check = (text, background) => {
+    const check = (text, background, least = 4.5) => {
       const a = luminance(colors[text]);
       const b = luminance(colors[background]);
       const ratio = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
-      assert.ok(ratio >= 4.5, text + ' on ' + background + ' has contrast ' + ratio.toFixed(2));
+      assert.ok(ratio >= least, text + ' on ' + background + ' has contrast ' + ratio.toFixed(2));
     };
     for (const bg of ['surface', 'paper', 'panel', 'panel-hover']) {
       for (const fg of ['ink', 'ink-muted', 'ink-subtle', 'danger']) check(fg, bg);
     }
+    for (const bg of ['surface', 'paper', 'panel']) check('line-strong', bg, 3);
     for (const tone of ['cobalt', 'marigold', 'mint', 'vermilion', 'orchid']) {
       for (const fg of ['ink', 'ink-muted', tone + '-ink']) check(fg, tone + '-soft');
     }
@@ -35,6 +36,14 @@ for (const [name, colors] of [['light', light], ['dark', { ...light, ...dark }]]
     for (const bg of ['cobalt', 'cobalt-hover']) check('ink-inverse', bg);
   });
 }
+
+test('the bear and logo keep their own colors instead of flipping with the theme', () => {
+  const read = file => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  assert.equal(dark['on-bright'], undefined);
+  assert.match(read('styles/app.css'), /\.bear-avatar \{[^}]*color: var\(--color-on-bright\)/);
+  const logoBear = read('components/BrandMark.tsx').split('{/* Doorway')[1].split('{!compact')[0];
+  assert.doesNotMatch(logoBear, /var\(--color-(ink|paper)\)/);
+});
 
 test('media changes subscribe and unsubscribe in older WebKit', () => {
   const listeners = new Set();

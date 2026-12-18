@@ -1050,7 +1050,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <span>
                             {plan.showOnLanding
                               ? 'Shown on landing page'
-                              : 'Show on landing page'}
+                              : 'Hidden from landing page'}
                           </span>
                           <span className="landing-toggle-btn__pill" aria-hidden="true">
                             {plan.showOnLanding ? 'ON' : 'OFF'}

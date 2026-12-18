@@ -23,6 +23,23 @@ const questions = [
   ['Can I take my work with me?', 'You can export your workspace as a JSON backup and restore it in beRuang whenever you need it.'],
 ];
 
+function Question({ question, answer }: { question: string; answer: string }) {
+  const [open, setOpen] = React.useState(false);
+  const id = React.useId();
+  return (
+    <div className="landing-question">
+      <h3>
+        <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+          {question}<Plus size={24} aria-hidden="true" />
+        </button>
+      </h3>
+      <div id={id} className="landing-answer" aria-hidden={!open}>
+        <p>{answer}</p>
+      </div>
+    </div>
+  );
+}
+
 function LandingNav({ onOpenAuth, hasPricing }: LandingPageProps & { hasPricing: boolean }) {
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [section, setSection] = React.useState('');
@@ -123,10 +140,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
           <h2 className="landing-title">A few <br />questions<span>?</span></h2>
           <div>
             {questions.map(([question, answer]) => (
-              <details key={question}>
-                <summary>{question}<Plus size={24} /></summary>
-                <p>{answer}</p>
-              </details>
+              <Question key={question} question={question} answer={answer} />
             ))}
           </div>
         </section>

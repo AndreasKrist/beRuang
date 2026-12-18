@@ -1158,7 +1158,7 @@
 
 .accent-swatch.is-selected {
   transform: scale(1.18);
-  box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-line-strong);
+  box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-ink);
 }
 
 .accent-swatch--cobalt {

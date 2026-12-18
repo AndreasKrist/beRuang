@@ -23,6 +23,9 @@ export const BearAvatar: React.FC<{ mood?: BearMood; size?: number; className?: 
 }) => {
   const [style] = useBearStyle();
   const palette = BEAR_FURS[style.fur] ?? BEAR_FURS.honey;
+  // Drawn in ink in both themes, so the face never flips. Only the ink-colored
+  // bear needs light eyes to be seen against its own fur.
+  const onFur = style.fur === 'charcoal' ? palette.snout : 'currentColor';
 
   return (
     <svg
@@ -31,6 +34,7 @@ export const BearAvatar: React.FC<{ mood?: BearMood; size?: number; className?: 
       viewBox="0 0 64 64"
       fill="none"
       aria-hidden="true"
+      style={{ '--edge': `${Math.min(1.2, size / 50)}px` } as React.CSSProperties}
       className={`bear-avatar bear-avatar--${mood} ${className}`.trim()}
     >
       {/* Headphones band behind head */}
@@ -101,19 +105,19 @@ export const BearAvatar: React.FC<{ mood?: BearMood; size?: number; className?: 
       {/* Eyes */}
       {mood === 'happy' ? (
         <>
-          <path d="M21 31 Q23.5 27.5 26 31" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
-          <path d="M38 31 Q40.5 27.5 43 31" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
+          <path d="M21 31 Q23.5 27.5 26 31" stroke={onFur} strokeWidth="2.6" strokeLinecap="round" />
+          <path d="M38 31 Q40.5 27.5 43 31" stroke={onFur} strokeWidth="2.6" strokeLinecap="round" />
         </>
       ) : (
         <>
-          <circle cx="23.5" cy="30.5" r="2.7" fill="currentColor" className="bear-eye" />
-          <circle cx="40.5" cy="30.5" r="2.7" fill="currentColor" className="bear-eye" />
+          <circle cx="23.5" cy="30.5" r="2.7" fill={onFur} className="bear-eye" />
+          <circle cx="40.5" cy="30.5" r="2.7" fill={onFur} className="bear-eye" />
         </>
       )}
 
       {/* Round Glasses */}
       {style.accessory === 'glasses' && (
-        <g stroke="currentColor" strokeWidth="2">
+        <g stroke={onFur} strokeWidth="2">
           <circle cx="23.5" cy="30.5" r="6.2" fill="rgba(255,255,255,0.2)" />
           <circle cx="40.5" cy="30.5" r="6.2" fill="rgba(255,255,255,0.2)" />
           <path d="M29.7 30.5 H34.3" />

@@ -989,11 +989,12 @@
   gap: 5%;
 }
 .landing-faq h2 span { color: var(--blue); }
-.landing-faq details { border-top: 1px solid #c7c4bb; }
-.landing-faq details:last-child { border-bottom: 1px solid #c7c4bb; }
-.landing-faq summary {
-  list-style: none;
-  cursor: pointer;
+.landing-question { border-top: 1px solid #c7c4bb; }
+.landing-question:last-child { border-bottom: 1px solid #c7c4bb; }
+.landing-question button {
+  width: 100%;
+  text-align: left;
+  color: inherit;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1002,10 +1003,30 @@
   letter-spacing: -.026em;
   padding: 1.08em 0;
 }
-.landing-faq summary::-webkit-details-marker { display: none; }
-.landing-faq summary svg { flex: none; transition: transform .18s; }
-.landing-faq details[open] svg { transform: rotate(45deg); }
-.landing-faq p { font-size: clamp(16px, 1.16vw, 20px); padding: 0 8% 1.7em 0; }
+.landing-question button svg { flex: none; transition: transform .42s var(--ease-spring), color .2s; }
+.landing-question button:hover svg, .landing-question button[aria-expanded="true"] svg { color: var(--blue); }
+.landing-question button[aria-expanded="true"] svg { transform: rotate(135deg); }
+/* The row unrolls to the height of its answer while the words settle in. Hiding
+   waits for the roll-up, and keeps closed answers out of the tab order. */
+.landing-answer {
+  --roll: cubic-bezier(.4, 0, .15, 1);
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition: grid-template-rows .38s var(--roll), visibility 0s .38s;
+}
+.landing-faq .landing-answer p {
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 8% 0 0;
+  font-size: clamp(16px, 1.16vw, 20px);
+  opacity: 0;
+  transform: translateY(-10px);
+  transition: opacity .22s var(--ease-out), transform .38s var(--roll);
+}
+.landing-answer p::after { content: ''; display: block; height: 1.7em; }
+.landing-question:has([aria-expanded="true"]) .landing-answer { grid-template-rows: 1fr; visibility: visible; transition-duration: .5s, 0s; transition-delay: 0s; }
+.landing-faq .landing-question:has([aria-expanded="true"]) p { opacity: 1; transform: none; transition-duration: .4s, .5s; transition-delay: .12s, 0s; }
 .landing-close {
   background: var(--color-marigold);
   text-align: center;
