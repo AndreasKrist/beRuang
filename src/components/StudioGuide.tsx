@@ -12,6 +12,7 @@ export const views = [
   { id: 'canvas', label: 'Canvas', labelKey: 'nav.canvas', hintKey: 'guide.canvasHint', hint: 'Put stickies, thoughts, photos and links anywhere — or switch to Map to see all connections.' },
   { id: 'thoughts', label: 'Thoughts', labelKey: 'nav.thoughts', hintKey: 'guide.thoughtsHint', hint: 'Catch what clicked in your head — one line, a quote with its source, or a full page.' },
   { id: 'moodboard', label: 'Board', labelKey: 'nav.board', hintKey: 'guide.boardHint', hint: 'Collect photos, colors, font pairs, gradients and UI references in one place.' },
+  { id: 'design', label: 'Design', labelKey: 'nav.design', hintKey: 'guide.designHint', hint: 'Make posters, social posts and app screens with frames, shapes and text.' },
   { id: 'todos', label: 'Tasks', labelKey: 'nav.tasks', hintKey: 'guide.tasksHint', hint: 'Type a task and press Add. Tap Today or Tomorrow to set when it’s due.' },
 ] as const;
 

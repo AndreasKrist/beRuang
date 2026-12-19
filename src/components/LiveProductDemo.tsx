@@ -196,7 +196,7 @@ export const LiveProductDemo: React.FC<{
       {/* Workspace views */}
       <div className="live-demo-tabs-wrap">
         <nav className="live-demo-tabs" aria-label="Live app views">
-          {views.map(({ id, label }) => {
+          {views.filter((v) => v.id !== 'design').map(({ id, label }) => {
             const isCurrent = viewMode === id;
             return (
               <button

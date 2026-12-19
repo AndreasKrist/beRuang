@@ -37,6 +37,7 @@ const CARD_KIND_KEYWORDS: Record<CanvasItem['kind'], string> = {
   todo_list: 'tasks checklist todo',
   link: 'link url bookmark board',
   font_pair: 'design font pair typography type library board',
+  design: 'design live card frame poster',
   ui_snippet: 'design ui snippet interface screenshot library board',
   before_after: 'design before after compare redesign library board',
   gradient: 'design gradient color css library board',

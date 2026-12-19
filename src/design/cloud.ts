@@ -1,0 +1,36 @@
+import { cleanConvexArgs, mutateConvexOverHttp, queryConvexOverHttp, type ConvexHttpResult } from '../utils/convexHttpFallback';
+import { cutParts } from './model/parts';
+import type { DesignCloud, DesignSummary } from './files';
+
+const SLOW = 45_000;
+
+/** Plain requests instead of live queries: a design is only read when opened, so nothing is re-sent while drawing. */
+export function connectCloud(sessionToken: string): DesignCloud {
+  const unwrap = <T>(r: ConvexHttpResult<T>): T => {
+    if (!r.ok) throw new Error(r.error || 'Network error');
+    return r.value as T;
+  };
+  const ask = async <T>(path: string, args: Record<string, unknown>, timeout = 12_000) =>
+    unwrap(await queryConvexOverHttp<T>(`designs:${path}`, cleanConvexArgs({ sessionToken, ...args }), timeout));
+  const tell = async <T>(path: string, args: Record<string, unknown>, timeout = SLOW) =>
+    unwrap(await mutateConvexOverHttp<T>(`designs:${path}`, cleanConvexArgs({ sessionToken, ...args }), timeout));
+
+  return {
+    list: (spaceId) => ask<DesignSummary[]>('list', { spaceId }),
+    load: async (id) => {
+      const found = await ask<{ spaceId: string; revision: number; parts: string[] } | null>('load', { id }, SLOW);
+      return found && { spaceId: found.spaceId, revision: found.revision, doc: JSON.parse(found.parts.join('')) as unknown };
+    },
+    save: ({ doc, ...rest }) => tell('save', { ...rest, parts: cutParts(doc) }),
+    remove: async (id) => { await tell('remove', { id }); },
+    uploadImage: async (blob) => {
+      const url = await tell<string>('uploadUrl', {});
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': blob.type || 'image/webp' }, body: blob });
+      if (!res.ok) throw new Error('Image upload failed');
+      return ((await res.json()) as { storageId: string }).storageId;
+    },
+    imageUrl: (storageId) => ask<string | null>('imageUrl', { storageId }),
+    savePictures: async (id, pictures) => { await tell('savePictures', { id, pictures }); },
+    cardPicture: (cardId, spaceId) => ask<string | null>('cardPicture', { cardId, spaceId }),
+  };
+}

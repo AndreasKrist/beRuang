@@ -1,0 +1,123 @@
+import { useEffect } from 'react';
+import type { Actions } from '../actions';
+import { Actions as ActionsClass } from '../actions';
+import type { Tool } from '../editorStore';
+
+interface Extra {
+  pickImage: () => void;
+  addFiles: (files: File[]) => void;
+  rename: () => void;
+}
+
+const TOOLS: Record<string, Tool> = {
+  v: 'select', h: 'hand', f: 'frame', r: 'rectangle', o: 'ellipse', l: 'line', t: 'text',
+};
+
+/** Fields keep their own keys; so does anything inside an open dialog or menu. */
+const busyElsewhere = (t: EventTarget | null): boolean =>
+  t instanceof HTMLElement && !!t.closest('input, textarea, select, dialog, [role=menu], [role=dialog]');
+
+export function useShortcuts(actions: Actions, extra: Extra): void {
+  useEffect(() => {
+    const { editor } = actions;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || busyElsewhere(e.target) || document.querySelector('dialog[open]')) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      const on = (run: () => void) => { e.preventDefault(); e.stopPropagation(); run(); };
+      // Enter and arrows on a focused button should work that button.
+      const onButton = e.target instanceof HTMLElement && !!e.target.closest('button');
+
+      if (ctrl) {
+        if (key === 'z') return on(() => (e.shiftKey ? editor.redo() : editor.undo()));
+        if (key === 'y') return on(() => editor.redo());
+        if (key === 'a') return on(actions.selectAll);
+        if (key === 'd') return on(actions.duplicate);
+        if (e.altKey && key === 'k') return on(actions.makeComponents);
+        if (e.altKey && key === 'b') return on(actions.detachInstances);
+        if (key === 'g') return on(e.altKey ? actions.frame : e.shiftKey ? actions.ungroup : actions.group);
+        // Saving is automatic and the app's own search sits behind the editor: keep both quiet.
+        if (key === 's' || (key === 'k' && !e.shiftKey)) return on(() => {});
+        if (e.code === 'BracketRight') return on(() => actions.arrange(e.altKey || e.shiftKey ? 'front' : 'forward'));
+        if (e.code === 'BracketLeft') return on(() => actions.arrange(e.altKey || e.shiftKey ? 'back' : 'backward'));
+        if (e.code === 'Backslash') return on(() => editor.set({ panelsHidden: !editor.state.panelsHidden }));
+        if (e.shiftKey && key === 'h') return on(actions.toggleHidden);
+        if (e.shiftKey && key === 'l') return on(actions.toggleLocked);
+        if (e.shiftKey && key === 'k') return on(extra.pickImage);
+        if (e.code === 'Equal') return on(() => editor.zoomBy(1.25));
+        if (e.code === 'Minus') return on(() => editor.zoomBy(0.8));
+        if (key === '0') return on(() => editor.zoomTo(1));
+        return;
+      }
+      if (e.altKey) {
+        const to = ({ KeyA: 'left', KeyH: 'center', KeyD: 'right', KeyW: 'top', KeyV: 'middle', KeyS: 'bottom' } as const)[e.code as 'KeyA'];
+        if (to) on(() => actions.align(to));
+        return;
+      }
+      if (e.shiftKey) {
+        if (e.code === 'Digit0') return on(() => editor.zoomTo(1));
+        if (e.code === 'Digit1') return on(() => editor.zoomToFit());
+        if (e.code === 'Digit2') return on(() => editor.zoomToSelection());
+        if (key === 'l') return on(() => actions.setTool('arrow'));
+        if (key === 'a') return on(actions.autoLayout);
+      }
+      const step = e.shiftKey ? 10 : 1;
+      const arrows: Record<string, [number, number]> = {
+        arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step],
+      };
+      if (arrows[key]) {
+        if (actions.has && !(e.target as HTMLElement).closest?.('[role=tree]')) on(() => actions.nudge({ x: arrows[key][0], y: arrows[key][1] }));
+        return;
+      }
+      if (key === 'delete' || key === 'backspace') return on(actions.delete);
+      if (key === 'escape') {
+        return on(() => {
+          if (editor.state.tool !== 'select') actions.setTool('select');
+          else editor.select([]);
+        });
+      }
+      if (key === 'f2') return on(extra.rename);
+      if (key === 'enter' && !onButton) return on(e.shiftKey ? actions.selectParent : actions.selectChildren);
+      // Tab walks through layers on the canvas only, so panels stay reachable by keyboard.
+      if (key === 'tab' && (e.target as HTMLElement).classList?.contains('de-canvas') && actions.has) {
+        return on(() => actions.selectSibling(e.shiftKey ? -1 : 1));
+      }
+      if (e.code === 'BracketRight') return on(() => actions.arrange('front'));
+      if (e.code === 'BracketLeft') return on(() => actions.arrange('back'));
+      if (key === '+' || key === '=') return on(() => editor.zoomBy(1.25));
+      if (key === '-') return on(() => editor.zoomBy(0.8));
+      if (TOOLS[key] && !e.shiftKey) return on(() => actions.setTool(TOOLS[key]));
+      if (/^\d$/.test(key) && actions.has) return on(() => actions.patch({ opacity: key === '0' ? 1 : Number(key) / 10 }));
+    };
+
+    const onCopy = (e: ClipboardEvent) => {
+      if (busyElsewhere(e.target) || !actions.has) return;
+      const text = actions.clipboardText();
+      if (!text) return;
+      e.preventDefault();
+      e.clipboardData?.setData('text/plain', text);
+      if (e.type === 'cut') actions.delete();
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      if (busyElsewhere(e.target) || document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+      if (files.length) { extra.addFiles(files); return; }
+      const text = e.clipboardData?.getData('text/plain') ?? '';
+      const clip = ActionsClass.readClip(text);
+      if (clip) actions.paste(clip);
+      else if (text.trim()) actions.pasteText(text.trim().slice(0, 20_000));
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('copy', onCopy);
+    document.addEventListener('cut', onCopy);
+    document.addEventListener('paste', onPaste);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('copy', onCopy);
+      document.removeEventListener('cut', onCopy);
+      document.removeEventListener('paste', onPaste);
+    };
+  }, [actions, extra]);
+}

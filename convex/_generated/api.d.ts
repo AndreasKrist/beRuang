@@ -17,6 +17,7 @@ import type * as bear from "../bear.js";
 import type * as bearChat from "../bearChat.js";
 import type * as bearTools from "../bearTools.js";
 import type * as crons from "../crons.js";
+import type * as designs from "../designs.js";
 import type * as plansHelper from "../plansHelper.js";
 import type * as rateLimit from "../rateLimit.js";
 import type * as recall from "../recall.js";
@@ -42,6 +43,7 @@ declare const fullApi: ApiFromModules<{
   bearChat: typeof bearChat;
   bearTools: typeof bearTools;
   crons: typeof crons;
+  designs: typeof designs;
   plansHelper: typeof plansHelper;
   rateLimit: typeof rateLimit;
   recall: typeof recall;

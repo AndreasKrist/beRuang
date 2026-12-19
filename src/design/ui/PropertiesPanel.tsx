@@ -1,0 +1,501 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlignCenter, AlignCenterHorizontal, AlignLeft, AlignRight, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignHorizontalSpaceBetween, AlignStartHorizontal,
+  AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, Eye, EyeOff, FoldVertical,
+  Italic, Minus, MoveHorizontal, MoveVertical, Plus, RotateCw, Scan, Spline, Square, Strikethrough, Triangle, Type, Underline, WrapText,
+} from 'lucide-react';
+import { useStore } from 'zustand';
+import type { Actions } from '../actions';
+import { FONTS, findFont, hasItalic } from '../engine/fonts';
+import { isInFlow, setSize } from '../model/commands';
+import { newId } from '../model/document';
+import { normalizeAngle } from '../model/geometry';
+import type { AutoLayout, BlendMode, DesignNode, Effect, HConstraint, Paint, Sizing, StrokeAlign, TextStyle, VConstraint } from '../model/types';
+import { useSay, type Say, type StringKey } from '../strings';
+import { focusCanvas, IconButton, MIXED, NumberField, Popover, Section, SelectField, shared, type Maybe } from './controls';
+import { ColorArea, HexField, newSolid, paintBackground, PaintEditor, useUsedColors } from './PaintEditor';
+
+interface Props { actions: Actions; onPickImage: (use: (imageId: string) => void) => void; children?: React.ReactNode }
+
+const PRESETS: [StringKey, number, number][] = [
+  ['presetPhone', 390, 844], ['presetTablet', 834, 1194], ['presetDesktop', 1440, 900],
+  ['presetPost', 1080, 1080], ['presetPortrait', 1080, 1350], ['presetStory', 1080, 1920], ['presetThumb', 1280, 720],
+  ['presetSlide', 1920, 1080], ['presetA4', 794, 1123], ['presetA3', 1123, 1587],
+];
+
+export function PropertiesPanel({ actions, onPickImage, children }: Props) {
+  const say = useSay();
+  const { editor } = actions;
+  const nodeMap = useStore(editor.store, (s) => s.doc.nodes);
+  const selection = useStore(editor.store, (s) => s.selection);
+  const tool = useStore(editor.store, (s) => s.tool);
+  const nodes = useMemo(() => selection.map((id) => nodeMap[id]).filter(Boolean), [nodeMap, selection]);
+
+  if (tool === 'frame' || !nodes.length) {
+    return (
+      <div className="de-props">
+        {!nodes.length && <PageSettings actions={actions} />}
+        <Section title={say('framePresets')}>
+          <ul className="de-presets">
+            {PRESETS.map(([key, w, h]) => (
+              <li key={key}><button type="button" onClick={() => { actions.addFrame(say(key), w, h); focusCanvas(); }}><span>{say(key)}</span><small>{w} × {h}</small></button></li>
+            ))}
+          </ul>
+        </Section>
+      </div>
+    );
+  }
+  const title = nodes.length > 1 ? say('selected', { count: nodes.length }) : say(nodeKind(nodes[0]));
+  const all = (test: (n: DesignNode) => boolean) => nodes.every(test);
+  return (
+    <div className="de-props">
+      <h2 className="de-props__title">{title}</h2>
+      <ComponentRow actions={actions} say={say} />
+      <AlignRow actions={actions} count={nodes.length} inFrame={!!nodeMap[nodes[0].parentId]} say={say} />
+      <Layout
+        actions={actions} nodes={nodes} say={say}
+        inFrame={all((n) => nodeMap[n.parentId]?.type === 'frame' && !isInFlow(nodeMap, n.id))}
+        flows={all((n) => isInFlow(nodeMap, n.id))} inLayout={all((n) => !!nodeMap[n.parentId]?.layout)}
+      />
+      {all((n) => n.type === 'frame') && <AutoLayoutSettings actions={actions} nodes={nodes} say={say} />}
+      {all((n) => n.type === 'text') && <TextSettings actions={actions} nodes={nodes} say={say} />}
+      <Appearance actions={actions} nodes={nodes} say={say} />
+      {all((n) => n.type !== 'group' && n.type !== 'line') && (
+        <Paints actions={actions} nodes={nodes} field="fills" title={say('fill')} add={say('addFill')} say={say} onPickImage={onPickImage} />
+      )}
+      {all((n) => n.type !== 'group') && (
+        <Paints actions={actions} nodes={nodes} field="strokes" title={say('stroke')} add={say('addStroke')} say={say} onPickImage={onPickImage}>
+          <StrokeSettings actions={actions} nodes={nodes} say={say} />
+        </Paints>
+      )}
+      <Effects actions={actions} nodes={nodes} say={say} />
+      {children}
+    </div>
+  );
+}
+
+const nodeKind = (n: DesignNode): StringKey =>
+  (n.component ? 'component' : n.instanceOf ? 'instance' : n.type === 'polygon' && (n.starRatio ?? 1) < 1 ? 'star' : n.type === 'line' && (n.arrowEnd || n.arrowStart) ? 'arrow' : n.type);
+
+function ComponentRow({ actions, say }: { actions: Actions; say: Say }) {
+  const { main, changed, instances } = actions.components;
+  if (!main && !changed && !instances) return null;
+  return (
+    <div className="de-component-row">
+      {main && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.goToMain}>{say('goToMain')}</button>}
+      {changed && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.resetChanges}>{say('resetChanges')}</button>}
+      {instances && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.detachInstances}>{say('detach')}</button>}
+    </div>
+  );
+}
+
+interface Part { actions: Actions; nodes: DesignNode[]; say: Say }
+
+function PageSettings({ actions }: { actions: Actions }) {
+  const say = useSay();
+  const { editor } = actions;
+  const page = useStore(editor.store, (s) => s.doc.pages[s.pageId]);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const used = useUsedColors(editor);
+  const set = (background: string) => editor.edit((e) => e.patchPage(page.id, { background }), `page:${page.id}`);
+  return (
+    <Section title={say('pageBackground')}>
+      <div className="de-paint-row">
+        <button type="button" className="de-chip" aria-label={say('editColor', { name: say('pageBackground') })} aria-expanded={!!anchor}
+          style={{ background: page.background }} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} />
+        <HexField value={page.background} label={say('hex')} onChange={set} />
+      </div>
+      {anchor && (
+        <Popover anchor={anchor} label={say('pageBackground')} onClose={() => setAnchor(null)}>
+          <ColorArea color={page.background} opacity={1} used={used} onChange={(c) => set(c)} />
+        </Popover>
+      )}
+    </Section>
+  );
+}
+
+function AlignRow({ actions, count, inFrame, say }: { actions: Actions; count: number; inFrame: boolean; say: Say }) {
+  const off = count < 2 && !inFrame;
+  return (
+    <div className="de-align" role="group" aria-label={say('position')}>
+      <IconButton label={say('alignLeft')} hint="Alt+A" disabled={off} onClick={() => actions.align('left')}><AlignStartVertical size={16} /></IconButton>
+      <IconButton label={say('alignCenter')} hint="Alt+H" disabled={off} onClick={() => actions.align('center')}><AlignCenterVertical size={16} /></IconButton>
+      <IconButton label={say('alignRight')} hint="Alt+D" disabled={off} onClick={() => actions.align('right')}><AlignEndVertical size={16} /></IconButton>
+      <IconButton label={say('alignTop')} hint="Alt+W" disabled={off} onClick={() => actions.align('top')}><AlignStartHorizontal size={16} /></IconButton>
+      <IconButton label={say('alignMiddle')} hint="Alt+V" disabled={off} onClick={() => actions.align('middle')}><AlignCenterHorizontal size={16} /></IconButton>
+      <IconButton label={say('alignBottom')} hint="Alt+S" disabled={off} onClick={() => actions.align('bottom')}><AlignEndHorizontal size={16} /></IconButton>
+      {count > 2 && (
+        <>
+          <IconButton label={say('distributeX')} onClick={() => actions.distribute('x')}><AlignHorizontalSpaceAround size={16} /></IconButton>
+          <IconButton label={say('distributeY')} onClick={() => actions.distribute('y')}><AlignVerticalSpaceAround size={16} /></IconButton>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Layout({ actions, nodes, say, inFrame, flows, inLayout }: Part & { inFrame: boolean; flows: boolean; inLayout: boolean }) {
+  const { editor } = actions;
+  const mixed = say('mixed');
+  const ids = nodes.map((n) => n.id);
+  const h = [['left', 'cLeft'], ['right', 'cRight'], ['left-right', 'cLeftRight'], ['center', 'cCenter'], ['scale', 'cScale']] as const;
+  const v = [['top', 'cTop'], ['bottom', 'cBottom'], ['top-bottom', 'cTopBottom'], ['center', 'cCenter'], ['scale', 'cScale']] as const;
+  const resize = (size: { width?: number; height?: number }) =>
+    editor.edit((e) => ids.forEach((id) => setSize(e, id, size)), `size:${Object.keys(size)}:${ids}`);
+  const text = nodes.every((n) => n.type === 'text');
+  const line = nodes.some((n) => n.type === 'line');
+  return (
+    <Section title={say('position')}>
+      <div className="de-grid">
+        <NumberField label="X" icon="X" value={shared(nodes, (n) => n.x)} disabled={flows} mixedLabel={mixed} onChange={(x) => actions.patch({ x }, 'x')} />
+        <NumberField label="Y" icon="Y" value={shared(nodes, (n) => n.y)} disabled={flows} mixedLabel={mixed} onChange={(y) => actions.patch({ y }, 'y')} />
+        <NumberField label={say('width')} icon={<MoveHorizontal size={13} />} min={1} value={shared(nodes, (n) => n.width)} mixedLabel={mixed} onChange={(width) => resize({ width })} />
+        <NumberField label={say('height')} icon={<MoveVertical size={13} />} min={1} disabled={line} value={shared(nodes, (n) => n.height)} mixedLabel={mixed} onChange={(height) => resize({ height })} />
+        {(flows || nodes.every((n) => n.layout)) && (['sizeX', 'sizeY'] as const).map((key) => (
+          <SelectField<Sizing> key={key} label={say(key === 'sizeX' ? 'sizingX' : 'sizingY')} value={shared(nodes, (n) => n[key] ?? 'fixed')} mixedLabel={mixed}
+            options={[
+              { value: 'fixed', label: say(nodes.every((n) => n.type === 'text') ? 'sOwn' : 'sFixed') },
+              ...(nodes.every((n) => n.layout) ? [{ value: 'hug' as const, label: say('sHug') }] : []),
+              ...(flows && !line ? [{ value: 'fill' as const, label: say('sFill') }] : []),
+            ]}
+            onChange={(next) => actions.patch({ [key]: next === 'fixed' ? undefined : next })} />
+        ))}
+        <NumberField label={say('rotation')} icon={<RotateCw size={12} />} unit="°" value={shared(nodes, (n) => n.rotation)} mixedLabel={mixed}
+          onChange={(r) => actions.patch({ rotation: normalizeAngle(r) }, 'rotation')} />
+        {text && (
+          <SelectField label={say('size')} value={shared(nodes, (n) => n.textResize!)} mixedLabel={mixed}
+            options={[{ value: 'auto-width', label: say('autoWidth') }, { value: 'auto-height', label: say('autoHeight') }, { value: 'fixed', label: say('fixedSize') }]}
+            onChange={(textResize) => actions.patch({ textResize })} />
+        )}
+      </div>
+      {inLayout && (
+        <label className="de-check">
+          <input type="checkbox" checked={shared(nodes, (n) => !!n.absolute) === true} onChange={(e) => actions.patch({ absolute: e.target.checked || undefined })} />
+          {say('absolute')}
+        </label>
+      )}
+      {inFrame && (
+        <fieldset className="de-constraints">
+          <legend>{say('constraints')}</legend>
+          <SelectField<HConstraint> label={say('width')} value={shared(nodes, (n) => n.constraints.h)} mixedLabel={mixed}
+            options={h.map(([value, key]) => ({ value, label: say(key) }))}
+            onChange={(next) => actions.patch((n) => ({ constraints: { ...n.constraints, h: next } }))} />
+          <SelectField<VConstraint> label={say('height')} value={shared(nodes, (n) => n.constraints.v)} mixedLabel={mixed}
+            options={v.map(([value, key]) => ({ value, label: say(key) }))}
+            onChange={(next) => actions.patch((n) => ({ constraints: { ...n.constraints, v: next } }))} />
+        </fieldset>
+      )}
+    </Section>
+  );
+}
+
+function AutoLayoutSettings({ actions, nodes, say }: Part) {
+  const mixed = say('mixed');
+  const [each, setEach] = useState(false);
+  const on = nodes.filter((n) => n.layout);
+  if (!on.length) {
+    return <Section title={say('autoLayout')} action={<IconButton label={say('addLayout')} hint="Shift+A" onClick={actions.autoLayout}><Plus size={15} /></IconButton>} />;
+  }
+  const set = (change: Partial<AutoLayout>, key?: string) => actions.patch((n) => (n.layout ? { layout: { ...n.layout, ...change } } : {}), key);
+  const pad = (sides: number[], value: number) => actions.patch((n) => {
+    if (!n.layout) return {};
+    const padding = [...n.layout.padding] as AutoLayout['padding'];
+    sides.forEach((i) => { padding[i] = value; });
+    return { layout: { ...n.layout, padding } };
+  }, `pad${sides}`);
+  const read = <T,>(get: (l: AutoLayout) => T) => shared(on, (n) => get(n.layout!));
+  const direction = read((l) => l.direction);
+  const justify = read((l) => l.justify);
+  const align = read((l) => l.align);
+  const spots = ['start', 'center', 'end'] as const;
+  const padField = (key: StringKey, sides: number[], icon: React.ReactNode) => (
+    <NumberField key={key} label={say(key)} icon={icon} min={0} max={2000} mixedLabel={mixed} value={shared(on.flatMap((n) => sides.map((i) => n.layout!.padding[i])), (v) => v)} onChange={(v) => pad(sides, v)} />
+  );
+  return (
+    <Section title={say('autoLayout')} action={<IconButton label={say('removeLayout')} onClick={actions.dropLayout}><Minus size={15} /></IconButton>}>
+      <div className="de-auto">
+        <div className="de-spots" role="group" aria-label={say('place')}>
+          {spots.flatMap((y) => spots.map((x) => {
+            const [j, a] = direction === 'column' ? [y, x] : [x, y];
+            const picked = align === a && (justify === j || justify === 'between');
+            const name = `${say(({ start: 'alignLeft', center: 'alignCenter', end: 'alignRight' } as const)[x])}, ${say(({ start: 'alignTop', center: 'alignMiddle', end: 'alignBottom' } as const)[y])}`;
+            return <button key={`${x}${y}`} type="button" aria-label={name} title={name} aria-pressed={picked} onClick={() => set({ justify: justify === 'between' ? 'between' : j, align: a })}><i /></button>;
+          }))}
+        </div>
+        <div className="de-auto__side">
+          <div className="de-buttons">
+            <div role="group" aria-label={say('autoLayout')}>
+              <IconButton label={say('row')} on={direction === 'row'} onClick={() => set({ direction: 'row' })}><ArrowRight size={15} /></IconButton>
+              <IconButton label={say('column')} on={direction === 'column'} onClick={() => set({ direction: 'column', wrap: false })}><ArrowDown size={15} /></IconButton>
+              <IconButton label={say('wrap')} on={read((l) => l.wrap) === true} disabled={direction !== 'row'} onClick={() => set({ wrap: read((l) => l.wrap) !== true })}><WrapText size={15} /></IconButton>
+              <IconButton label={say('spread')} on={justify === 'between'} onClick={() => set({ justify: justify === 'between' ? 'start' : 'between' })}><AlignHorizontalSpaceBetween size={15} /></IconButton>
+            </div>
+          </div>
+          <NumberField label={say('gap')} icon={<AlignHorizontalSpaceAround size={13} />} min={0} max={2000} value={read((l) => l.gap)} mixedLabel={mixed} onChange={(gap) => set({ gap }, 'gap')} />
+        </div>
+      </div>
+      <div className="de-with-button">
+        {padField('padX', [1, 3], <MoveHorizontal size={13} />)}
+        {padField('padY', [0, 2], <MoveVertical size={13} />)}
+        <IconButton label={say('padEach')} on={each} onClick={() => setEach(!each)}><Scan size={14} /></IconButton>
+      </div>
+      {each && (
+        <div className="de-grid">
+          {padField('padT', [0], <ArrowUpToLine size={13} />)}{padField('padR', [1], <ArrowRightToLine size={13} />)}
+          {padField('padB', [2], <ArrowDownToLine size={13} />)}{padField('padL', [3], <ArrowLeftToLine size={13} />)}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+const BLENDS: [BlendMode, StringKey][] = [
+  ['normal', 'bNormal'], ['darken', 'bDarken'], ['multiply', 'bMultiply'], ['color-burn', 'bColorBurn'], ['lighten', 'bLighten'], ['screen', 'bScreen'],
+  ['color-dodge', 'bColorDodge'], ['overlay', 'bOverlay'], ['soft-light', 'bSoftLight'], ['hard-light', 'bHardLight'], ['difference', 'bDifference'], ['exclusion', 'bExclusion'],
+];
+
+function Appearance({ actions, nodes, say }: Part) {
+  const mixed = say('mixed');
+  const [each, setEach] = useState(false);
+  const cornered = nodes.every((n) => n.type === 'rectangle' || n.type === 'frame');
+  const polygon = nodes.every((n) => n.type === 'polygon');
+  const uniform = shared(nodes.flatMap((n) => n.radius), (r) => r);
+  const most = Math.max(...nodes.map((n) => Math.min(n.width, n.height) / 2));
+  const set = (i: number, value: number) => actions.patch((n) => {
+    const radius = [...n.radius] as DesignNode['radius'];
+    radius[i] = value;
+    return { radius };
+  }, `radius${i}`);
+  return (
+    <Section title={say('layer')}>
+      <div className="de-grid">
+        <NumberField label={say('opacity')} icon={<Blend size={13} />} unit="%" min={0} max={100} places={0} mixedLabel={mixed}
+          value={percent(shared(nodes, (n) => n.opacity))} onChange={(v) => actions.patch({ opacity: v / 100 }, 'opacity')} />
+        <SelectField<BlendMode> label={say('blend')} value={shared(nodes, (n) => n.blendMode)} mixedLabel={mixed}
+          options={BLENDS.map(([value, key]) => ({ value, label: say(key) }))} onChange={(blendMode) => actions.patch({ blendMode })} />
+        {cornered && (
+          <div className="de-with-button">
+            <NumberField label={say('radius')} icon={<Spline size={13} />} min={0} max={Math.max(most, 1)} value={uniform} mixedLabel={mixed}
+              onChange={(r) => actions.patch({ radius: [r, r, r, r] }, 'radius')} />
+            <IconButton label={say('radiusEach')} on={each} onClick={() => setEach(!each)}><Scan size={14} /></IconButton>
+          </div>
+        )}
+        {polygon && (
+          <>
+            <NumberField label={say('sides')} icon={<Triangle size={12} />} min={3} max={60} places={0} value={shared(nodes, (n) => n.sides!)} mixedLabel={mixed}
+              onChange={(sides) => actions.patch({ sides }, 'sides')} />
+            {nodes.every((n) => (n.starRatio ?? 1) < 1) && (
+              <NumberField label={say('starRatio')} icon={<Minus size={12} />} unit="%" min={5} max={99} places={0} value={percent(shared(nodes, (n) => n.starRatio!))}
+                mixedLabel={mixed} onChange={(v) => actions.patch({ starRatio: v / 100 }, 'star')} />
+            )}
+          </>
+        )}
+      </div>
+      {cornered && each && (
+        <div className="de-grid">
+          {(['radiusTL', 'radiusTR', 'radiusBL', 'radiusBR'] as const).map((key) => {
+            const i = { radiusTL: 0, radiusTR: 1, radiusBR: 2, radiusBL: 3 }[key];
+            return (
+              <NumberField key={key} label={say(key)} icon={<CornerIcon turn={i} />} min={0} max={Math.max(most, 1)} value={shared(nodes, (n) => n.radius[i])} mixedLabel={mixed}
+                onChange={(r) => set(i, r)} />
+            );
+          })}
+        </div>
+      )}
+      {nodes.every((n) => n.type === 'frame') && (
+        <label className="de-check">
+          <input type="checkbox" checked={shared(nodes, (n) => !!n.clip) === true} onChange={(e) => actions.patch({ clip: e.target.checked })} />
+          {say('clip')}
+        </label>
+      )}
+    </Section>
+  );
+}
+
+const CornerIcon = ({ turn }: { turn: number }) => (
+  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ transform: `rotate(${turn * 90}deg)` }}>
+    <path d="M2 11V7a5 5 0 0 1 5-5h4" />
+  </svg>
+);
+
+const percent = (v: Maybe<number>): Maybe<number> => (v === MIXED ? MIXED : v * 100);
+
+function TextSettings({ actions, nodes, say }: Part) {
+  const mixed = say('mixed');
+  const set = (change: Partial<TextStyle>, key?: string) => actions.patch((n) => {
+    const next = { ...n.textStyle!, ...change };
+    const font = findFont(next.fontFamily);
+    if (font) next.fontWeight = Math.min(font.max, Math.max(font.min, next.fontWeight));
+    return { textStyle: next };
+  }, key);
+  const read = <K extends keyof TextStyle>(key: K): Maybe<TextStyle[K]> => shared(nodes, (n) => n.textStyle![key]);
+  const family = read('fontFamily');
+  const font = family === MIXED ? undefined : findFont(family);
+  const weights = [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000].filter((w) => !font || (w >= font.min && w <= font.max));
+  const weight = read('fontWeight');
+  const align = read('align');
+  const vertical = read('verticalAlign');
+  const decoration = read('decoration');
+  return (
+    <Section title={say('text')}>
+      <SelectField label={say('font')} value={family} mixedLabel={mixed} options={FONTS.map((f) => ({ value: f.name, label: f.name }))} onChange={(fontFamily) => set({ fontFamily })} />
+      <div className="de-grid">
+        <SelectField label={say('weight')} value={weight === MIXED ? MIXED : String(weight)} mixedLabel={mixed}
+          options={weights.map((w) => ({ value: String(w), label: say(`w${w}` as StringKey) }))} onChange={(w) => set({ fontWeight: Number(w) })} />
+        <NumberField label={say('fontSize')} icon={<Type size={12} />} min={1} max={2000} value={read('fontSize')} mixedLabel={mixed} onChange={(fontSize) => set({ fontSize }, 'fontSize')} />
+        <NumberField label={say('lineHeight')} icon={<FoldVertical size={13} />} min={0.5} max={5} step={0.05} value={read('lineHeight')} mixedLabel={mixed} onChange={(lineHeight) => set({ lineHeight }, 'lineHeight')} />
+        <NumberField label={say('letterSpacing')} icon={<Baseline size={13} />} min={-100} max={200} step={0.1} value={read('letterSpacing')} mixedLabel={mixed} onChange={(letterSpacing) => set({ letterSpacing }, 'letterSpacing')} />
+      </div>
+      <div className="de-buttons">
+        <div role="group" aria-label={say('textLeft')}>
+          <IconButton label={say('textLeft')} on={align === 'left'} onClick={() => set({ align: 'left' })}><AlignLeft size={15} /></IconButton>
+          <IconButton label={say('textCenter')} on={align === 'center'} onClick={() => set({ align: 'center' })}><AlignCenter size={15} /></IconButton>
+          <IconButton label={say('textRight')} on={align === 'right'} onClick={() => set({ align: 'right' })}><AlignRight size={15} /></IconButton>
+        </div>
+        <div role="group" aria-label={say('textTop')}>
+          <IconButton label={say('textTop')} on={vertical === 'top'} onClick={() => set({ verticalAlign: 'top' })}><ArrowUpToLine size={15} /></IconButton>
+          <IconButton label={say('textMiddle')} on={vertical === 'middle'} onClick={() => set({ verticalAlign: 'middle' })}><AlignCenterHorizontal size={15} /></IconButton>
+          <IconButton label={say('textBottom')} on={vertical === 'bottom'} onClick={() => set({ verticalAlign: 'bottom' })}><ArrowDownToLine size={15} /></IconButton>
+        </div>
+        <div role="group" aria-label={say('font')}>
+          <IconButton label={say('italic')} on={read('italic') === true} disabled={!!font && !hasItalic(font.name)} onClick={() => set({ italic: read('italic') !== true })}><Italic size={15} /></IconButton>
+          <IconButton label={say('underline')} on={decoration === 'underline'} onClick={() => set({ decoration: decoration === 'underline' ? 'none' : 'underline' })}><Underline size={15} /></IconButton>
+          <IconButton label={say('strike')} on={decoration === 'line-through'} onClick={() => set({ decoration: decoration === 'line-through' ? 'none' : 'line-through' })}><Strikethrough size={15} /></IconButton>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+const samePaints = (a: Paint[], b: Paint[]) =>
+  a === b || (a.length === b.length && a.every((p, i) => JSON.stringify({ ...p, id: 0 }) === JSON.stringify({ ...b[i], id: 0 })));
+
+function Paints({ actions, nodes, field, title, add, say, onPickImage, children }: Part & {
+  field: 'fills' | 'strokes'; title: string; add: string; children?: React.ReactNode; onPickImage: Props['onPickImage'];
+}) {
+  const [open, setOpen] = useState<{ index: number; anchor: HTMLElement } | null>(null);
+  const list = nodes[0][field];
+  const same = nodes.every((n) => samePaints(n[field], list));
+  const images = useStore(actions.editor.store, (s) => s.doc.images);
+  const set = (next: Paint[], key?: string) => actions.patch({ [field]: next }, key && `${field}${key}`);
+  const ids = nodes.map((n) => n.id).join();
+  const shownFor = useRef(ids);
+  if (shownFor.current !== ids) { shownFor.current = ids; if (open) setOpen(null); }
+  const current = open && same ? list[open.index] : undefined;
+  const names = { solid: say('solid'), linear: say('linear'), radial: say('radial'), image: say('image') };
+  return (
+    <Section title={title} action={(
+      <IconButton label={add} onClick={() => set([...(same ? list : []), newSolid(list.length && same ? '#16161A' : field === 'fills' ? '#D5CEBE' : '#16161A')])}><Plus size={15} /></IconButton>
+    )}>
+      {!same && <p className="de-hint">{say('mixedPaints')}</p>}
+      {/* Front to back, like the layer list. */}
+      {same && list.map((p, i) => ({ p, i })).reverse().map(({ p, i }) => (
+        <div className="de-paint-row" key={p.id} data-off={!p.visible || undefined}>
+          <button
+            type="button" className="de-chip" aria-label={say('editColor', { name: title })} aria-expanded={open?.index === i} style={{ background: paintBackground(p) }}
+            onClick={(e) => setOpen(open?.index === i ? null : { index: i, anchor: e.currentTarget })}
+          />
+          {p.type === 'solid'
+            ? <HexField value={p.color} label={say('hex')} onChange={(color) => set(list.map((q, j) => (j === i ? { ...p, color } : q)))} />
+            : <span className="de-paint-name">{p.type === 'image' ? images[p.imageId]?.name ?? names.image : names[p.type]}</span>}
+          <NumberField label={say('opacity')} icon="%" min={0} max={100} places={0} value={p.opacity * 100} mixedLabel=""
+            onChange={(v) => set(list.map((q, j) => (j === i ? { ...q, opacity: v / 100 } : q)), `o${i}`)} />
+          <IconButton label={say(p.visible ? 'hide' : 'show')} onClick={() => set(list.map((q, j) => (j === i ? { ...q, visible: !q.visible } : q)))}>
+            {p.visible ? <Eye size={14} /> : <EyeOff size={14} />}
+          </IconButton>
+          <IconButton label={say('remove')} onClick={() => { setOpen(null); set(list.filter((_, j) => j !== i)); }}><Minus size={14} /></IconButton>
+        </div>
+      ))}
+      {(same ? list.length > 0 : true) && children}
+      {open && current && (
+        <Popover anchor={open.anchor} label={title} onClose={() => setOpen(null)}>
+          <PaintEditor
+            key={open.index} editor={actions.editor} paint={current} allowImage={field === 'fills'}
+            onChange={(p) => set(list.map((q, j) => (j === open.index ? p : q)), `p${open.index}`)}
+            onPickImage={() => onPickImage((imageId) => set(list.map((q, j) => (j === open.index
+              ? { id: q.id, visible: q.visible, opacity: q.opacity, type: 'image', imageId, fit: 'fill', zoom: 1, panX: 0, panY: 0 } : q))))}
+          />
+        </Popover>
+      )}
+    </Section>
+  );
+}
+
+function StrokeSettings({ actions, nodes, say }: Part) {
+  const mixed = say('mixed');
+  const line = nodes.every((n) => n.type === 'line');
+  const boxed = nodes.every((n) => n.type !== 'line' && n.type !== 'text');
+  return (
+    <div className="de-grid">
+      <NumberField label={say('strokeWidth')} icon={<Minus size={13} />} min={0} max={500} value={shared(nodes, (n) => n.strokeWidth)} mixedLabel={mixed} onChange={(strokeWidth) => actions.patch({ strokeWidth }, 'strokeWidth')} />
+      {boxed && (
+        <SelectField<StrokeAlign> label={say('strokeAlign')} value={shared(nodes, (n) => n.strokeAlign)} mixedLabel={mixed}
+          options={[{ value: 'inside', label: say('inside') }, { value: 'center', label: say('center') }, { value: 'outside', label: say('outside') }]}
+          onChange={(strokeAlign) => actions.patch({ strokeAlign })} />
+      )}
+      {(boxed || line) && <NumberField label={say('dash')} icon="- -" min={0} max={500} value={shared(nodes, (n) => n.strokeDash)} mixedLabel={mixed} onChange={(strokeDash) => actions.patch({ strokeDash }, 'dash')} />}
+      {line && (
+        <div className="de-buttons">
+          <div role="group" aria-label={say('arrow')}>
+            <IconButton label={say('arrowStart')} on={nodes.every((n) => n.arrowStart)} onClick={() => actions.patch({ arrowStart: !nodes.every((n) => n.arrowStart) })}><ArrowLeft size={15} /></IconButton>
+            <IconButton label={say('arrowEnd')} on={nodes.every((n) => n.arrowEnd)} onClick={() => actions.patch({ arrowEnd: !nodes.every((n) => n.arrowEnd) })}><ArrowRight size={15} /></IconButton>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type Shadow = Extract<Effect, { color: string }>;
+
+function Effects({ actions, nodes, say }: Part) {
+  const [open, setOpen] = useState<{ index: number; anchor: HTMLElement } | null>(null);
+  const used = useUsedColors(actions.editor);
+  const list = nodes[0].effects;
+  const same = nodes.every((n) => JSON.stringify(n.effects.map((e) => ({ ...e, id: 0 }))) === JSON.stringify(list.map((e) => ({ ...e, id: 0 }))));
+  const set = (next: Effect[], key?: string) => actions.patch({ effects: next }, key && `effects${key}`);
+  const change = (i: number, next: Effect, key?: string) => set(list.map((e, j) => (j === i ? next : e)), key && `${key}${i}`);
+  const shadow = (type: Shadow['type']): Shadow => ({ id: newId(), type, visible: true, color: '#000000', opacity: 0.2, x: 0, y: 4, blur: 12 });
+  // Inner shadows need a surface to fall on.
+  const options = [
+    { value: 'drop-shadow' as const, label: say('dropShadow') },
+    ...(nodes.every((n) => !['text', 'group', 'line'].includes(n.type)) ? [{ value: 'inner-shadow' as const, label: say('innerShadow') }] : []),
+    { value: 'layer-blur' as const, label: say('layerBlur') },
+  ];
+  return (
+    <Section title={say('effects')} action={(
+      <IconButton label={say('addEffect')} onClick={() => set([...(same ? list : []), shadow('drop-shadow')])}><Plus size={15} /></IconButton>
+    )}>
+      {!same && <p className="de-hint">{say('mixedPaints')}</p>}
+      {same && list.map((e, i) => (
+        <div className="de-effect" key={e.id} data-off={!e.visible || undefined}>
+          <div className="de-paint-row">
+            <SelectField<Effect['type']> label={say('effectType')} value={e.type} options={options} onChange={(type) => {
+              if (type === e.type) return;
+              change(i, type === 'layer-blur' ? { id: e.id, type, visible: e.visible, blur: e.blur } : { ...shadow(type), ...(e.type === 'layer-blur' ? { blur: e.blur } : e), id: e.id, type });
+            }} />
+            <IconButton label={say(e.visible ? 'hide' : 'show')} onClick={() => change(i, { ...e, visible: !e.visible })}>{e.visible ? <Eye size={14} /> : <EyeOff size={14} />}</IconButton>
+            <IconButton label={say('remove')} onClick={() => { setOpen(null); set(list.filter((_, j) => j !== i)); }}><Minus size={14} /></IconButton>
+          </div>
+          <div className="de-effect__values">
+            {e.type !== 'layer-blur' && (
+              <>
+                <button type="button" className="de-chip" aria-label={say('editColor', { name: say('effects') })} aria-expanded={open?.index === i} style={{ background: e.color }}
+                  onClick={(ev) => setOpen(open?.index === i ? null : { index: i, anchor: ev.currentTarget })} />
+                <NumberField label="X" icon="X" value={e.x} mixedLabel="" onChange={(x) => change(i, { ...e, x }, 'x')} />
+                <NumberField label="Y" icon="Y" value={e.y} mixedLabel="" onChange={(y) => change(i, { ...e, y }, 'y')} />
+              </>
+            )}
+            <NumberField label={say('blur')} icon={<Square size={11} />} min={0} max={500} value={e.blur} mixedLabel="" onChange={(blur) => change(i, { ...e, blur }, 'b')} />
+          </div>
+        </div>
+      ))}
+      {open && same && list[open.index] && list[open.index].type !== 'layer-blur' && (
+        <Popover anchor={open.anchor} label={say('effects')} onClose={() => setOpen(null)}>
+          <ColorArea color={(list[open.index] as Shadow).color} opacity={(list[open.index] as Shadow).opacity} used={used}
+            onChange={(color, opacity) => change(open.index, { ...(list[open.index] as Shadow), color, opacity }, 'c')} />
+        </Popover>
+      )}
+    </Section>
+  );
+}

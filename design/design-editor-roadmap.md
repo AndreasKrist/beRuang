@@ -1,0 +1,279 @@
+# beRuang Design Editor: Roadmap & Checklist
+
+Panduan jangka panjang untuk editor desain ala Figma di dalam beRuang, dari fondasi sampai AI. Isinya sengaja general. Detail teknis diputuskan waktu fiturnya dikerjakan.
+
+**Fokus sekarang:** dites langsung oleh designer, lalu lanjut Fase 2 (variants, styles, variables).
+
+Terakhir diupdate: 2026-12-19. Semua masih di branch `feature/design-editor` dan backend dev, belum rilis ke production.
+
+## Status
+
+| Tanda | Arti |
+|---|---|
+| ⬜ | Belum dikerjakan |
+| 🟡 | Sebagian sudah jadi |
+| 🧪 | Sudah dibuat, masih perlu dites |
+| 🐞 | Sudah dibuat, masih ada bug |
+| ✅ | Selesai dan sudah dites |
+
+**Cara update**
+- Ganti tandanya setiap status fitur berubah. Untuk 🟡, 🧪, dan 🐞, tambahkan catatan singkat di belakangnya, misalnya: `🐞 1.12 Rotate: bergeser kalau multi-select`.
+- ✅ hanya dipakai kalau fiturnya sudah dicoba langsung di editor, bukan cuma lolos build. Untuk sekarang, itu berarti lolos tes otomatis di Chrome; rasa pakainya tetap perlu dinilai designer.
+- Nomor fitur jangan diubah. Fitur baru dapat nomor berikutnya di fase yang sama.
+
+## Tujuan
+
+Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti Figma. Pembedanya: **catatan dan moodboard → desain → balik ke canvas space, atau lanjut ke kode**, semuanya di beRuang.
+
+## Prinsip
+
+1. **Data desain terpisah dari mesin gambar.** Dokumen adalah JSON rapi yang tidak bergantung ke CanvasKit.
+2. **Semua perubahan lewat satu jalur.** Editan manual, AI, dan MCP memakai perintah yang sama, jadi semuanya bisa di-undo.
+3. **Siap tumbuh dari awal.** Dokumen punya versi skema, ID tetap, dan urutan layer yang aman untuk multiplayer.
+4. **Aturan layout mengikuti CSS flexbox**, supaya hasil ke kode akurat.
+5. **Yang bisa pasti, jangan pakai AI.** Contohnya export kode.
+6. **Editor dimuat hanya saat dibuka**, supaya halaman beRuang lain tetap ringan.
+7. **Data user aman.** Akses selalu dicek per pemilik, dan pekerjaan tidak boleh hilang.
+
+## Stack
+
+| Bagian | Pilihan |
+|---|---|
+| UI | React + TypeScript + Vite |
+| Mesin canvas | CanvasKit (Skia WASM) |
+| State & undo | Zustand + riwayat snapshot |
+| Database & file | Convex |
+| Hosting | Cloudflare Pages |
+| Multiplayer (nanti) | Yjs atau sinkronisasi Convex, diputuskan di Fase 6 |
+
+---
+
+## Fase 1: Fondasi editor
+
+**Selesai kalau:** orang bisa membuat satu poster atau satu layar aplikasi sederhana, menyimpannya, membukanya lagi, dan meng-export hasilnya.
+
+### Dokumen & mesin
+- ✅ 1.01 Format dokumen: halaman → frame → group → layer
+- ✅ 1.02 Versi skema, ID tetap, dan urutan layer (fractional indexing)
+- ✅ 1.03 Render canvas dengan CanvasKit, tajam di semua level zoom
+- ✅ 1.04 Sistem perintah + undo/redo
+- 🟡 1.05 Pemuatan font (pilihan awal dari Google Fonts): _15 font open-source, huruf Latin saja; belum ada emoji dan aksara lain_
+
+### Canvas & interaksi
+- ✅ 1.06 Canvas tanpa batas: pan, zoom, zoom to fit
+- ✅ 1.07 Select, multi-select, dan select dengan area
+- ✅ 1.08 Masuk ke dalam group/frame (deep select)
+- ✅ 1.09 Geser, termasuk dengan tombol panah
+- ✅ 1.10 Resize, termasuk jaga proporsi dan dari tengah
+- ✅ 1.11 Frame bersarang, clip content, pindah layer antar frame
+- ✅ 1.12 Rotate
+- 🧪 1.13 Snapping, smart guides, dan ukuran jarak: _rasa dan kekuatan magnetnya perlu dinilai dengan tangan_
+- 🧪 1.14 Align, distribute, dan rapikan jarak: _align sudah dicoba di editor; ratakan jarak baru lewat tes otomatis_
+- ✅ 1.15 Copy, paste, duplicate, hapus, group/ungroup
+- 🧪 1.16 Shortcut ala Figma dan menu klik kanan: _belum semua shortcut dicoba satu per satu_
+
+### Objek
+- ✅ 1.17 Frame + preset ukuran (mobile, desktop, sosial media, poster)
+- ✅ 1.18 Kotak, elips, garis, panah, poligon
+- 🟡 1.19 Teks: edit langsung di canvas, font, ukuran, berat, jarak, rata: _satu gaya per layer; belum bisa menebalkan sebagian kata_
+- 🟡 1.20 Gambar: upload, drag & drop, paste, crop, fit/fill: _crop lewat slider, belum langsung di canvas_
+
+### Tampilan layer
+- ✅ 1.21 Fill warna dan gradient, bisa lebih dari satu
+- ✅ 1.22 Stroke
+- ✅ 1.23 Corner radius, termasuk per sudut
+- ✅ 1.24 Opacity, shadow, dan blur
+- 🧪 1.25 Color picker + eyedropper: _eyedropper belum dites_
+
+### Panel
+- ✅ 1.26 Panel layer: nama, urutan, sembunyikan, kunci
+- ✅ 1.27 Panel properti yang mengikuti layer terpilih
+- ✅ 1.28 Toolbar
+- ✅ 1.29 Halaman (pages)
+- ✅ 1.30 Constraints saat frame di-resize
+
+### Simpan & hasil
+- ✅ 1.31 Daftar file desain per space: buat, ganti nama, duplikat, hapus
+- ✅ 1.32 Autosave ke Convex + status simpan yang jelas
+- ✅ 1.33 Pekerjaan tetap aman saat offline atau koneksi putus
+- ✅ 1.34 Export PNG/JPG per frame atau layer, dengan pilihan skala
+- ✅ 1.35 Taruh hasil export sebagai gambar di canvas space
+- ✅ 1.36 Kartu desain live di canvas space: preview ikut berubah, klik untuk membuka
+- 🟡 1.37 Kuota storage dan batas plan: _gambar sudah masuk kuota; jumlah desain per plan belum diatur (sementara maksimal 500 per akun)_
+
+### Kualitas
+- ✅ 1.38 Tetap lancar dengan ratusan sampai ribuan layer
+- ✅ 1.39 Tes otomatis untuk format dokumen, perintah, dan undo
+- 🟡 1.40 Bahasa Indonesia & Inggris, plus aksesibilitas dasar panel: _bahasa sudah lengkap; panel bisa dipakai dengan keyboard, belum diuji dengan screen reader_
+- ⬜ 1.41 Desain ikut di backup/restore workspace
+- ⬜ 1.42 Desain di ruang bersama bisa dibuka anggota (sekarang hanya pemilik)
+
+---
+
+## Fase 2: Sistem desain (inti Figma)
+
+**Selesai kalau:** orang bisa membangun UI satu aplikasi dengan komponen yang dipakai ulang.
+
+- ✅ 2.01 Auto layout: arah, gap, padding, perataan, wrap
+- 🟡 2.02 Ukuran fixed, hug, dan fill, termasuk min/max: _min/max belum ada_
+- ✅ 2.03 Posisi absolute di dalam auto layout
+- ⬜ 2.04 Layout grid dan ruler/guides
+- ✅ 2.05 Komponen dan instance
+- 🧪 2.06 Override di instance, reset, dan detach: _detach sudah dicoba; tombol reset baru lewat tes otomatis_
+- ⬜ 2.07 Variants dan component properties
+- ⬜ 2.08 Slots (isi komponen yang bisa diganti)
+- ⬜ 2.09 Styles warna, teks, dan efek
+- ⬜ 2.10 Variables / design tokens
+- ⬜ 2.11 Mode variables, misalnya light/dark
+- ⬜ 2.12 Library yang dipakai lintas file
+- ⬜ 2.13 Cari dan ganti layer, font, atau warna
+- 🧪 2.14 Taruh komponen live di canvas space: _memakai jalur kartu live yang sama dengan frame, belum dicoba khusus komponen_
+- ⬜ 2.15 Starter kit komponen UI
+
+---
+
+## Fase 3: Graphic design
+
+**Selesai kalau:** designer bisa membuat logo, ikon, dan poster tanpa pindah aplikasi.
+
+- ⬜ 3.01 Pen tool dan edit titik/kurva
+- ⬜ 3.02 Pencil / gambar bebas
+- ⬜ 3.03 Boolean: gabung, potong, iris, exclude
+- ⬜ 3.04 Masking
+- 🧪 3.05 Blend mode: _12 mode tersedia, baru Multiply yang dicek_
+- ⬜ 3.06 Outline stroke, flatten, dan ubah teks jadi path
+- ⬜ 3.07 Teks mengikuti path
+- ⬜ 3.08 Tipografi lanjutan: OpenType dan variable font
+- ⬜ 3.09 Upload font sendiri
+- ⬜ 3.10 Import dan export SVG
+- 🟡 3.11 Export PDF dan WebP: _WebP sudah, PDF belum_
+- ⬜ 3.12 Penyesuaian gambar: exposure, kontras, saturasi
+- ⬜ 3.13 Pattern, texture, dan noise
+- ⬜ 3.14 Warna OkLCH dan Display P3
+- ⬜ 3.15 Vector networks, brush, dan shape builder
+- ⬜ 3.16 PDF siap cetak: bleed dan CMYK (riset dulu)
+
+---
+
+## Fase 4: Nyambung dengan beRuang
+
+**Selesai kalau:** ide di moodboard bisa jadi desain tanpa download dan upload manual.
+
+- ⬜ 4.01 Tarik gambar dari moodboard/canvas ke editor
+- ⬜ 4.02 Palet warna dan pasangan font dari board jadi styles
+- ⬜ 4.03 Panel referensi di samping editor
+- ⬜ 4.04 Hubungkan desain dengan catatan, todo, dan connections
+- ⬜ 4.05 Desain ikut muncul di pencarian beRuang
+- ⬜ 4.06 Riwayat versi: beri nama, bandingkan, kembalikan
+- ⬜ 4.07 Mode presentasi
+- ⬜ 4.08 Template buatan sendiri
+
+---
+
+## Fase 5: Desain ke kode
+
+**Selesai kalau:** AI coding agent bisa membuat halaman yang mirip desain tanpa menebak dari screenshot.
+
+- ⬜ 5.01 Mode inspect: ukuran, jarak, warna, font
+- ⬜ 5.02 Copy CSS
+- ⬜ 5.03 Export HTML/CSS dan Tailwind tanpa AI
+- ⬜ 5.04 Export React, termasuk komponen dan props
+- ⬜ 5.05 Export design tokens
+- ⬜ 5.06 Copy for AI: struktur desain + token + screenshot
+- ⬜ 5.07 MCP server baca: daftar file, struktur, token, screenshot
+- ⬜ 5.08 MCP mengirim desain besar per bagian, supaya tidak boros token
+- ⬜ 5.09 MCP server tulis, dengan izin dan undo
+- ⬜ 5.10 Hubungkan komponen desain dengan komponen di kode
+- ⬜ 5.11 Import halaman web/HTML jadi layer
+- ⬜ 5.12 Import dari Figma (riset dulu)
+
+---
+
+## Fase 6: Prototype & kolaborasi
+
+**Selesai kalau:** tim bisa mengerjakan, mencoba, dan mereview satu desain bersama.
+
+- ⬜ 6.01 Prototype: hubungkan frame, klik, hover, kembali
+- ⬜ 6.02 Transisi dan overlay
+- ⬜ 6.03 Preview prototype di HP
+- ⬜ 6.04 Share link dengan izin lihat, komentar, atau edit
+- ⬜ 6.05 Komentar di canvas, balas, dan resolve
+- ⬜ 6.06 Multiplayer: edit bareng secara real-time
+- ⬜ 6.07 Kursor dan selection orang lain
+- ⬜ 6.08 Undo yang benar saat banyak orang mengedit
+- ⬜ 6.09 Branch dan merge desain
+
+---
+
+## Fase 7: AI
+
+**Selesai kalau:** AI mempercepat kerja designer, dan designer tetap memegang kendali.
+
+### Aturan AI
+- ⬜ 7.01 Perubahan AI bisa dilihat dulu, dikonfirmasi, dan di-undo per batch
+- ⬜ 7.02 Batas pemakaian dan biaya per plan
+- ⬜ 7.03 Hasil AI selalu berupa layer yang bisa diedit, bukan gambar flat
+
+### Bantuan kecil
+- ⬜ 7.04 Beri nama layer otomatis
+- ⬜ 7.05 Tulis ulang, pendekkan, dan terjemahkan teks
+- ⬜ 7.06 Isi konten contoh yang realistis
+- ⬜ 7.07 Cek kontras, konsistensi, dan aksesibilitas
+- ⬜ 7.08 Rapikan layout dan ubah ke auto layout
+
+### Membuat & mengubah desain
+- ⬜ 7.09 Bear mengedit layer terpilih lewat perintah teks
+- ⬜ 7.10 Prompt → desain
+- ⬜ 7.11 Moodboard + catatan → arah desain
+- ⬜ 7.12 Beberapa variasi sekaligus untuk dibandingkan
+- ⬜ 7.13 AI memakai komponen dan token milik user
+- ⬜ 7.14 Screenshot → desain yang bisa diedit
+- ⬜ 7.15 Resize pintar ke banyak ukuran
+- ⬜ 7.16 AI membaca komentar dan mengusulkan perbaikan
+
+### Gambar
+- ⬜ 7.17 Hapus background
+- ⬜ 7.18 Buat dan edit gambar
+- ⬜ 7.19 Ubah gambar jadi vector
+
+---
+
+## Fase 8: Ide jauh ke depan
+
+Belum dijanjikan. Dikerjakan hanya kalau user benar-benar butuh.
+
+- ⬜ 8.01 Motion: timeline, easing, export video/GIF
+- ⬜ 8.02 Shader dan efek visual
+- ⬜ 8.03 Layer yang dihasilkan script, misalnya chart dan pola
+- ⬜ 8.04 Plugin
+- ⬜ 8.05 Banyak aset sekaligus dari spreadsheet
+- ⬜ 8.06 Komponen kode hidup di canvas
+- ⬜ 8.07 Beberapa AI agent bekerja paralel
+- ⬜ 8.08 Aplikasi desktop dan font lokal
+- ⬜ 8.09 Galeri template komunitas
+
+## Tidak dikejar
+
+Supaya fokus, hal ini di luar rencana: backend/CMS builder, hosting website, dan fitur admin enterprise seperti SCIM.
+
+## Pelajaran dari riset
+
+Dari dokumen riset `tus.md` (Desember 2026). Klaim di dalamnya belum dicek ulang ke sumber asli.
+
+| Tool | Yang ditiru | Yang dihindari |
+|---|---|---|
+| Figma | Rasa editor, auto layout, komponen, variables, pen tool | Produk melebar ke mana-mana sampai rumit |
+| Paper | Dekat dengan CSS, warna OkLCH/P3 | Komponen dan mode tema datang belakangan |
+| Pen.dev | Format JSON terbuka, komponen asal + instance | Verifikasi AI dengan screenshot berulang yang boros token |
+| Subframe | Export kode yang pasti tanpa AI, aturan desain untuk AI | Tanpa vector bebas, perubahan MCP tidak bisa di-undo biasa |
+
+## Catatan keputusan
+
+| Tanggal | Keputusan | Alasan |
+|---|---|---|
+| 2026-12-19 | Arah produk seperti Figma, bukan Canva | Target graphic designer dan UI/UX |
+| 2026-12-19 | Mesin canvas: CanvasKit | Terbukti di prototype: 3.000 layer tetap sekitar 6 ms per frame (RTX 2060) |
+| 2026-12-19 | Undo memakai snapshot, bukan Immer | Lebih sederhana dan cepat; layer yang tidak berubah dipakai bersama |
+| 2026-12-19 | Dua perangkat bentrok: versi lokal jadi salinan | Tidak ada pekerjaan yang hilang |
+| 2026-12-19 | Isi instance disimpan sebagai layer biasa | Render, klik, dan export tidak perlu aturan khusus |
+| 2026-12-19 | Fondasi editor dulu, AI belakangan | AI butuh format dokumen dan sistem perintah yang matang |

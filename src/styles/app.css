@@ -1130,6 +1130,13 @@
   font-size: var(--text-xs);
 }
 
+.design-live { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; }
+.design-live img { width: 100%; height: auto; object-fit: contain; display: block; }
+.design-live p { color: var(--color-ink-muted); font-size: var(--text-xs); text-align: center; }
+.design-live .btn { position: absolute; right: 8px; bottom: 8px; opacity: 0; transition: opacity var(--dur-micro); }
+.canvas-card:hover .design-live .btn, .design-live .btn:focus-visible { opacity: 1; }
+@media (hover: none) { .design-live .btn { opacity: 1; } }
+
 .canvas-caption-input {
   border: none;
   background: transparent;

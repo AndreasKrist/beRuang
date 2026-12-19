@@ -1,6 +1,6 @@
 import { NoticeHost } from './components/NoticeHost';
 import { watchMedia } from './utils/media';
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   CircleHelp,
@@ -68,11 +68,14 @@ import { smoothly } from './utils/smoothly';
 import type { Spotlight } from './utils/useSpotlight';
 import { useStoredFlag } from './utils/useStoredFlag';
 
+// The editor is large, so it only loads when someone opens the Design tab.
+const DesignTab = lazy(() => import('./design/DesignTab'));
+
 const VALID_VIEWS: ViewMode[] = views.map((t) => t.id);
 
 const PLACE_KEY = 'beruang:last-place';
 
-interface Place { spaceId: string | null; view: ViewMode; noteId: string | null; home: boolean }
+interface Place { spaceId: string | null; view: ViewMode; noteId: string | null; designId: string | null; home: boolean }
 
 /** Where to open: Home opens first unless the address bar points directly into a space/view. */
 function readPlace(): Place {
@@ -94,6 +97,7 @@ function readPlace(): Place {
     spaceId: params.get('space'),
     view: normalizedView && VALID_VIEWS.includes(normalizedView) ? normalizedView : 'canvas',
     noteId: params.get('note'),
+    designId: params.get('design'),
     home: !hasExplicitSpaceOrView && urlParams.get('home') !== '0',
   };
 }
@@ -139,6 +143,9 @@ export const App: React.FC = () => {
   const [spotlight, setSpotlight] = useState<Spotlight | null>(null);
   const [localOnboardingDone, setLocalOnboardingDone] = useStoredFlag('beruang:onboarding-done');
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(initial.noteId);
+  const [openDesign, setOpenDesign] = useState<{ id: string; node: string | null } | null>(
+    initial.designId ? { id: initial.designId, node: null } : null
+  );
   const [bearPromptThoughtId, setBearPromptThoughtId] = useState<string | null>(null);
   const [captureOpen, setCaptureOpen] = useState<boolean>(() => {
     if (resolvePathname(window.location.pathname) === 'share') {
@@ -313,6 +320,8 @@ export const App: React.FC = () => {
     params.set('view', viewMode);
     if (viewMode === 'thoughts' && selectedNoteId) params.set('note', selectedNoteId);
     else params.delete('note');
+    if (viewMode === 'design' && openDesign) params.set('design', openDesign.id);
+    else params.delete('design');
     const next = params.toString();
     try { localStorage.setItem(PLACE_KEY, next); }
     catch { /* Private browsing can disable storage. */ }
@@ -323,7 +332,7 @@ export const App: React.FC = () => {
       if (pathname !== '/') setPathname('/');
     }
     placed.current = true;
-  }, [activeSpace, state.spaces, viewMode, selectedNoteId, auth.authenticated, isLoading, adminOpen, homeOpen, isAdmin, route, pathname]);
+  }, [activeSpace, state.spaces, viewMode, selectedNoteId, openDesign, auth.authenticated, isLoading, adminOpen, homeOpen, isAdmin, route, pathname]);
 
   useEffect(() => {
     const onBack = () => {
@@ -337,6 +346,7 @@ export const App: React.FC = () => {
       if (place.spaceId) setActiveSpaceId(place.spaceId);
       setViewMode(place.view);
       setSelectedNoteId(place.noteId);
+      setOpenDesign(place.designId ? { id: place.designId, node: null } : null);
       setCanvasTarget(null);
       setSpotlight(null);
       setSidebarOpen(false);
@@ -409,7 +419,7 @@ export const App: React.FC = () => {
     if (!auth.authenticated || !activeSpace) return;
     const onPaste = (e: ClipboardEvent) => {
       if (document.querySelector('dialog[open]')) return;
-      if (viewMode === 'canvas' || viewMode === 'moodboard') return;
+      if (viewMode === 'canvas' || viewMode === 'moodboard' || viewMode === 'design') return;
       if (viewMode === 'thoughts' && selectedNoteId) return;
       if ((e.target as Element | null)?.closest?.('input, textarea, select')) return;
       const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'));
@@ -1057,6 +1067,7 @@ export const App: React.FC = () => {
                       if (!isCurrent) {
                         setCanvasTarget(null);
                         setSelectedNoteId(null);
+                        setOpenDesign(null);
                         dismissToast();
                       }
                       setHomeOpen(false);
@@ -1369,6 +1380,7 @@ export const App: React.FC = () => {
               canvas: tr('nav.canvas'),
               thoughts: tr('nav.thoughts'),
               moodboard: tr('nav.board'),
+              design: tr('nav.design'),
               todos: tr('nav.tasks'),
             };
             return (
@@ -1499,6 +1511,10 @@ export const App: React.FC = () => {
                   spaceId={activeSpace.id}
                   onOpenNote={handleOpenNote}
                   onOpenItem={openItem}
+                  onOpenDesign={(link) => {
+                    setOpenDesign({ id: link.designId, node: link.nodeId });
+                    setViewMode('design');
+                  }}
                   onToast={showToast}
                 />
               )}
@@ -1523,6 +1539,11 @@ export const App: React.FC = () => {
                   onOpenItem={openItem}
                   onToast={showToast}
                 />
+              )}
+              {viewMode === 'design' && (
+                <Suspense fallback={<div className="loading-skeleton" aria-busy="true"><div className="skeleton-card" /><div className="skeleton-card" /></div>}>
+                  <DesignTab space={activeSpace} open={openDesign} onOpen={setOpenDesign} />
+                </Suspense>
               )}
               {viewMode === 'todos' && (
                 <TodosView

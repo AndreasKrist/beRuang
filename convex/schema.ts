@@ -386,6 +386,40 @@ export default defineSchema({
     .index('by_owner_day', ['ownerId', 'dayKey'])
     .index('by_cardId', ['cardId']),
 
+  /** Design files. The document itself is in designParts. */
+  designs: defineTable({
+    ownerId: v.string(),
+    clientId: v.string(),
+    spaceId: v.string(),
+    name: v.string(),
+    /** Goes up by one on every save; a save from an older revision is refused. */
+    revision: v.number(),
+    saveId: v.string(),
+    imageStorageIds: v.array(v.id('_storage')),
+    /** Small data: picture for the list. */
+    preview: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_clientId', ['ownerId', 'clientId'])
+    .index('by_owner_spaceId', ['ownerId', 'spaceId']),
+
+  designParts: defineTable({
+    ownerId: v.string(),
+    designId: v.string(),
+    part: v.number(),
+    data: v.string(),
+  }).index('by_owner_design_part', ['ownerId', 'designId', 'part']),
+
+  /** What live cards on the canvas show: one data: picture per placed layer. */
+  designPictures: defineTable({
+    ownerId: v.string(),
+    designId: v.string(),
+    nodeId: v.string(),
+    data: v.string(),
+  }).index('by_owner_design_node', ['ownerId', 'designId', 'nodeId']),
+
   connections: defineTable({
     ownerId: v.optional(v.string()),
     clientId: v.string(),

@@ -1,0 +1,392 @@
+import { createStore } from 'zustand/vanilla';
+import { compressImageToWebP } from '../utils/imageCompress';
+import { localDesigns, localImages, type LocalDesign } from './localDb';
+import { pictureKey } from './link';
+import { createDocument, newId, packDocument, parseDocument } from './model/document';
+import type { DesignDocument, DesignImage } from './model/types';
+import type { SaveStatus } from './ui/DesignEditor';
+
+export interface DesignSummary {
+  id: string;
+  spaceId: string;
+  name: string;
+  updatedAt: number;
+  revision: number;
+  /** Small picture for the list. */
+  preview: string | null;
+}
+
+/** The account's copy. Not there when the app runs without a backend. */
+export interface DesignCloud {
+  list: (spaceId: string) => Promise<DesignSummary[]>;
+  load: (id: string) => Promise<{ doc: unknown; revision: number; spaceId: string } | null>;
+  /** `base` is the revision this version grew from; the cloud refuses when it has moved on. */
+  save: (design: {
+    id: string; spaceId: string; name: string; doc: string; base: number; saveId: string; previousSaveId?: string; imageStorageIds: string[]; preview?: string;
+  }) => Promise<{ ok: true; revision: number; missing: string[] } | { ok: false; reason: 'conflict' | 'deleted' | 'too-large' }>;
+  remove: (id: string) => Promise<void>;
+  uploadImage: (blob: Blob) => Promise<string>;
+  imageUrl: (storageId: string) => Promise<string | null>;
+  savePictures: (id: string, pictures: { nodeId: string; data: string }[]) => Promise<void>;
+  cardPicture: (cardId: string, spaceId: string) => Promise<string | null>;
+}
+
+export interface OpenedDesign { doc: DesignDocument; spaceId: string }
+
+const LOCAL_DELAY = 400;
+const CLOUD_DELAY = 2500;
+const CLOUD_MAX_WAIT = 15_000;
+
+const toDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result));
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(blob);
+});
+
+const usedImages = (doc: DesignDocument): Set<string> => new Set(
+  Object.values(doc.nodes).flatMap((n) => [...n.fills, ...n.strokes]).flatMap((p) => (p.type === 'image' ? [p.imageId] : [])),
+);
+
+/** The designs of one account on this device, and their copies in the cloud. */
+export class DesignFiles {
+  readonly owner: string;
+  readonly cloud: DesignCloud | null;
+  constructor(owner: string, cloud: DesignCloud | null) {
+    this.owner = owner;
+    this.cloud = cloud;
+  }
+
+  /** Everything in a space, newest first. `offline` means only this device's copies could be read. */
+  async list(spaceId: string): Promise<{ designs: (DesignSummary & { onlyHere: boolean })[]; offline: boolean }> {
+    const local = (await localDesigns.byOwner(this.owner).catch(() => [])).filter((d) => d.spaceId === spaceId);
+    let remote: DesignSummary[] = [];
+    let offline = false;
+    if (this.cloud) {
+      try { remote = await this.cloud.list(spaceId); } catch { offline = true; }
+    }
+    const known = new Map(remote.map((r) => [r.id, r]));
+    const out = new Map<string, DesignSummary & { onlyHere: boolean }>();
+    for (const r of remote) out.set(r.id, { ...r, onlyHere: false });
+    for (const d of local) {
+      const r = known.get(d.id);
+      if (!r && !offline && this.cloud && d.revision > 0 && !d.dirty) {
+        // Deleted on another device.
+        await localDesigns.remove(d.id).catch(() => {});
+        continue;
+      }
+      if (r && !d.dirty) continue;
+      out.set(d.id, {
+        id: d.id, spaceId, name: d.name, updatedAt: d.updatedAt, revision: d.revision,
+        preview: d.preview ? await toDataUrl(d.preview).catch(() => null) : r?.preview ?? null, onlyHere: !!this.cloud && !r,
+      });
+    }
+    return { designs: [...out.values()].sort((a, b) => b.updatedAt - a.updatedAt), offline };
+  }
+
+  async create(spaceId: string, name: string, pageName: string): Promise<DesignDocument> {
+    const doc = createDocument(name, undefined, pageName);
+    await this.keep(doc, spaceId, 0, true);
+    return doc;
+  }
+
+  private keep(doc: DesignDocument, spaceId: string, revision: number, dirty: boolean, preview: Blob | null = null): Promise<unknown> {
+    return localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: Date.now(), doc, preview, dirty, revision });
+  }
+
+  /** The newest version: this device's when it has unsent changes, otherwise the cloud's. */
+  async open(id: string): Promise<OpenedDesign> {
+    const found = await localDesigns.get(id).catch(() => undefined);
+    const local = found?.owner === this.owner ? found : undefined;
+    if (this.cloud && !local?.dirty) {
+      try {
+        const remote = await this.cloud.load(id);
+        if (remote && (!local || remote.revision !== local.revision)) {
+          const doc = parseDocument(remote.doc);
+          await this.keep(doc, remote.spaceId, remote.revision, false, local?.preview ?? null).catch(() => {});
+          return { doc, spaceId: remote.spaceId };
+        }
+        if (!remote && local?.revision) {
+          await localDesigns.remove(id);
+          throw new Error('design-gone');
+        }
+      } catch (e) {
+        if (!local || (e instanceof Error && (e.message === 'newer-version' || e.message === 'design-gone'))) throw e;
+      }
+    }
+    if (!local) throw new Error('design-gone');
+    return { doc: parseDocument(local.doc), spaceId: local.spaceId };
+  }
+
+  async rename(id: string, name: string): Promise<void> {
+    const { doc, spaceId } = await this.open(id);
+    const save = new DesignSaver(this, doc, spaceId);
+    save.change({ ...doc, name });
+    await save.close();
+  }
+
+  async duplicate(id: string, name: string): Promise<void> {
+    const { doc, spaceId } = await this.open(id);
+    const preview = (await localDesigns.get(id))?.preview ?? null;
+    // Images get their own copy, so deleting one design never breaks the other.
+    const images: DesignDocument['images'] = {};
+    const ids = new Map<string, string>();
+    for (const image of Object.values(doc.images)) {
+      const blob = await this.image(image).catch(() => null);
+      if (!blob) continue;
+      const copy = newId();
+      await localImages.put(copy, blob);
+      ids.set(image.id, copy);
+      images[copy] = { id: copy, name: image.name, width: image.width, height: image.height };
+    }
+    const nodes = Object.fromEntries(Object.entries(doc.nodes).map(([key, n]) => [key, n.fills.some((p) => p.type === 'image')
+      ? { ...n, fills: n.fills.map((p) => (p.type === 'image' ? { ...p, imageId: ids.get(p.imageId) ?? p.imageId } : p)) } : n]));
+    const copy = { ...doc, id: newId(), name, images, nodes };
+    await this.keep(copy, spaceId, 0, true, preview);
+    const save = new DesignSaver(this, copy, spaceId);
+    save.push();
+    await save.close();
+  }
+
+  async remove(id: string): Promise<void> {
+    const local = await localDesigns.get(id).catch(() => undefined);
+    // The cloud goes first: if that fails, the design simply stays everywhere.
+    await this.cloud?.remove(id);
+    await localDesigns.remove(id).catch(() => {});
+    const others = await localDesigns.byOwner(this.owner).catch(() => []);
+    const kept = new Set(others.flatMap((d) => Object.keys(d.doc.images)));
+    for (const imageId of Object.keys(local?.doc.images ?? {})) {
+      if (!kept.has(imageId)) await localImages.remove(imageId).catch(() => {});
+    }
+  }
+
+  /** New pictures for the live cards of a design. */
+  async savePictures(designId: string, pictures: { nodeId: string; picture: Blob }[]): Promise<void> {
+    if (!pictures.length) return;
+    if (!this.cloud) {
+      for (const p of pictures) await localImages.put(pictureKey({ designId, nodeId: p.nodeId }), p.picture);
+      return;
+    }
+    await this.cloud.savePictures(designId, await Promise.all(pictures.map(async (p) => ({ nodeId: p.nodeId, data: await toDataUrl(p.picture) }))));
+  }
+
+  async addImage(file: File): Promise<DesignImage | null> {
+    const small = await compressImageToWebP(file);
+    const id = newId();
+    await localImages.put(id, small.blob);
+    return { id, width: small.width, height: small.height, name: file.name.slice(0, 120) };
+  }
+
+  async image(image: DesignImage): Promise<Blob | null> {
+    const local = await localImages.get(image.id).catch(() => undefined);
+    if (local) return local;
+    if (!image.storageId || !this.cloud) return null;
+    const url = await this.cloud.imageUrl(image.storageId);
+    if (!url) return null;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    await localImages.put(image.id, blob).catch(() => {});
+    return blob;
+  }
+
+  /** Uploads what earlier sessions on this device couldn't. */
+  async sendUnsent(except?: string): Promise<void> {
+    if (!this.cloud) return;
+    const waiting = (await localDesigns.byOwner(this.owner).catch(() => [])).filter((d) => d.dirty && d.id !== except);
+    for (const d of waiting) {
+      const save = new DesignSaver(this, d.doc, d.spaceId);
+      save.push();
+      await save.close();
+    }
+  }
+}
+
+/** Saves one open design: to this device almost at once, to the cloud when there's a pause. */
+export class DesignSaver {
+  readonly status = createStore<{ status: SaveStatus; conflict: string | null; problem: string | null }>(
+    () => ({ status: 'saved', conflict: null, problem: null }),
+  );
+  /** Draws a small picture of the design for the list. */
+  drawPreview: (() => Promise<Blob | null>) | null = null;
+  /** Tells the open editor where an image ended up. */
+  onImageStored: (imageId: string, storageId: string | undefined) => void = () => {};
+  /** Name for the copy made when two devices changed the same design. */
+  copyName: (name: string) => string = (name) => `${name} 2`;
+  private files: DesignFiles;
+  private doc: DesignDocument;
+  private spaceId: string;
+  private revision = -1;
+  private preview: Blob | null = null;
+  private localTimer = 0;
+  private cloudTimer = 0;
+  private waitingSince = 0;
+  private changed = false;
+  /** Last save sent without hearing back; the cloud may have it after all. */
+  private lastTry: string | undefined;
+  private copy: { id: string; name: string; from: string } | null = null;
+  private previewStale = false;
+  private sending: Promise<void> | null = null;
+
+  constructor(files: DesignFiles, doc: DesignDocument, spaceId: string) {
+    this.files = files;
+    this.doc = doc;
+    this.spaceId = spaceId;
+    if (!files.cloud) this.status.setState({ status: 'local' });
+  }
+
+  private setStatus(status: SaveStatus): void { this.status.setState({ status }); }
+
+  change(doc: DesignDocument): void {
+    if (doc === this.doc) return;
+    // After a conflict the editor keeps going under the old id, but its work belongs to the copy.
+    this.doc = this.copy ? { ...doc, id: this.copy.id, name: doc.name === this.copy.from ? this.copy.name : doc.name } : doc;
+    this.previewStale = true;
+    this.push();
+  }
+
+  push(): void {
+    this.changed = true;
+    this.setStatus('saving');
+    window.clearTimeout(this.localTimer);
+    this.localTimer = window.setTimeout(() => void this.writeLocal(true), LOCAL_DELAY);
+    this.planCloud();
+  }
+
+  private planCloud(delay = CLOUD_DELAY): void {
+    if (!this.files.cloud) return;
+    this.waitingSince ||= Date.now();
+    window.clearTimeout(this.cloudTimer);
+    this.cloudTimer = window.setTimeout(() => void this.send(), Math.max(0, Math.min(delay, this.waitingSince + CLOUD_MAX_WAIT - Date.now())));
+  }
+
+  private async base(): Promise<void> {
+    if (this.revision >= 0) return;
+    const local = await localDesigns.get(this.doc.id).catch(() => undefined);
+    this.revision = local?.revision ?? 0;
+    this.preview = local?.preview ?? null;
+    this.lastTry = local?.lastTry;
+    if (!this.preview) this.previewStale = true;
+  }
+
+  private async writeLocal(dirty: boolean): Promise<boolean> {
+    window.clearTimeout(this.localTimer);
+    this.localTimer = 0;
+    await this.base();
+    const { doc } = this;
+    const record: LocalDesign = {
+      id: doc.id, owner: this.files.owner, spaceId: this.spaceId, name: doc.name, updatedAt: Date.now(), doc, preview: this.preview, dirty, revision: this.revision, lastTry: this.lastTry,
+    };
+    try {
+      await localDesigns.put(record);
+      if (!this.files.cloud) this.setStatus('local');
+      return true;
+    } catch {
+      if (!this.files.cloud) this.setStatus('failed');
+      return false;
+    }
+  }
+
+  private async refreshPreview(): Promise<boolean> {
+    const next = await this.drawPreview?.().catch(() => null);
+    this.previewStale = false;
+    if (next) this.preview = next;
+    return !!next;
+  }
+
+  private send(): Promise<void> {
+    window.clearTimeout(this.cloudTimer);
+    this.sending ??= this.sendNow().finally(() => { this.sending = null; });
+    return this.sending;
+  }
+
+  private async sendNow(withPreview = false): Promise<void> {
+    const { cloud } = this.files;
+    if (!cloud || !this.changed) return;
+    this.waitingSince = 0;
+    await this.base();
+    if (!navigator.onLine) { await this.writeLocal(true); this.setStatus('offline'); return; }
+    try {
+      for (const id of usedImages(this.doc)) {
+        const image = this.doc.images[id];
+        if (!image || image.storageId) continue;
+        const blob = await localImages.get(id);
+        if (!blob) continue;
+        const storageId = await cloud.uploadImage(blob);
+        this.markImage(id, storageId);
+      }
+      this.changed = false;
+      const { doc } = this;
+      const used = usedImages(doc);
+      const saveId = newId();
+      const previousSaveId = this.lastTry;
+      this.lastTry = saveId;
+      const result = await cloud.save({
+        id: doc.id, spaceId: this.spaceId, name: doc.name, doc: JSON.stringify(packDocument(doc)), base: this.revision, saveId, previousSaveId,
+        imageStorageIds: Object.values(doc.images).filter((i) => i.storageId && used.has(i.id)).map((i) => i.storageId!),
+        preview: withPreview && this.preview ? await toDataUrl(this.preview) : undefined,
+      });
+      if (result.ok) {
+        this.revision = result.revision;
+        this.lastTry = undefined;
+        for (const image of Object.values(this.doc.images)) {
+          // Uploaded, but cleaned up before a save could claim it: send it again.
+          if (image.storageId && result.missing.includes(image.storageId) && await localImages.get(image.id)) {
+            this.markImage(image.id, undefined);
+            this.changed = true;
+          }
+        }
+        this.status.setState({ problem: null });
+        await this.writeLocal(this.changed);
+        if (this.changed) this.planCloud(); else this.setStatus('saved');
+      } else if (result.reason === 'conflict' || result.reason === 'deleted') await this.saveAsCopy();
+      else { this.changed = true; await this.writeLocal(true); this.setStatus('too-large'); }
+    } catch (e) {
+      this.changed = true;
+      await this.writeLocal(true);
+      this.setStatus(navigator.onLine ? 'failed' : 'offline');
+      if (navigator.onLine && e instanceof Error) this.status.setState({ problem: e.message });
+      this.planCloud(CLOUD_MAX_WAIT);
+    }
+  }
+
+  private markImage(id: string, storageId: string | undefined): void {
+    this.doc = { ...this.doc, images: { ...this.doc.images, [id]: { ...this.doc.images[id], storageId } } };
+    this.onImageStored(id, storageId);
+  }
+
+  /** Both sides changed. Neither is thrown away: this device's version becomes its own file. */
+  private async saveAsCopy(): Promise<void> {
+    const old = this.doc.id;
+    const from = this.copy?.from ?? this.doc.name;
+    this.copy = { id: newId(), name: this.copyName(this.doc.name), from };
+    this.doc = { ...this.doc, id: this.copy.id, name: this.copy.name };
+    this.revision = 0;
+    this.lastTry = undefined;
+    this.changed = true;
+    await this.writeLocal(true);
+    await localDesigns.remove(old).catch(() => {});
+    this.status.setState({ conflict: this.doc.name });
+    await this.sendNow();
+  }
+
+  /** Call when the page is being hidden: timers may never fire again. */
+  flush(): void {
+    if (!this.changed) return;
+    void this.writeLocal(true);
+    if (this.files.cloud) void this.send();
+  }
+
+  /** Writes everything, with a fresh preview. The design is always on this device when this resolves. */
+  async close(): Promise<void> {
+    window.clearTimeout(this.localTimer);
+    window.clearTimeout(this.cloudTimer);
+    await this.sending;
+    await this.base();
+    if (this.previewStale && await this.refreshPreview()) this.changed = true;
+    if (!this.changed) return;
+    await this.writeLocal(true);
+    if (this.files.cloud) await this.sendNow(true);
+    window.clearTimeout(this.cloudTimer);
+  }
+}

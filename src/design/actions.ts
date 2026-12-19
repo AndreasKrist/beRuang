@@ -1,0 +1,248 @@
+import type { Editor, Tool } from './editorStore';
+import {
+  addLayout, align, createComponents, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type Clip,
+} from './model/commands';
+import { addInstance, componentAbove, detach, instanceRoot, resetOverrides } from './model/components';
+import { childrenOf, createNode, hasChildren, newId, topLevel, worldBounds, worldMatrix } from './model/document';
+import { applyTo, intersects, invert, unionRects } from './model/geometry';
+import { frameAt } from './model/hit';
+import type { DesignImage, DesignNode, Point } from './model/types';
+
+const CLIP_PREFIX = 'beruang-design:';
+
+/** The name shown for a layer: untouched text layers show their words. */
+export const layerName = (n: DesignNode): string =>
+  (n.type === 'text' && n.name === 'Text' && n.text?.trim().split('\n')[0].slice(0, 60)) || n.name;
+
+/** Menu, shortcut and button actions. Each one is a single undo step. */
+export class Actions {
+  readonly editor: Editor;
+  private pastes = 0;
+  constructor(editor: Editor) { this.editor = editor; }
+
+  private get s() { return this.editor.state; }
+  get has(): boolean { return this.s.selection.length > 0; }
+  private withSelection(run: (ids: string[]) => void): void { if (this.has) run(this.s.selection); }
+
+  setTool = (tool: Tool) => this.editor.set({ tool, editingText: null });
+
+  delete = () => this.withSelection((ids) => this.editor.edit((e) => { removeAll(e, ids); return []; }));
+
+  duplicate = () => this.withSelection((ids) => {
+    const { doc } = this.s;
+    const box = unionRects(ids.map((id) => worldBounds(doc.nodes, id)))!;
+    // Screens go side by side; everything else lands just off the original.
+    const screens = ids.every((id) => doc.nodes[id].type === 'frame' && doc.pages[doc.nodes[id].parentId]);
+    this.editor.edit((e) => duplicate(e, ids, screens ? { x: box.width + 80, y: 0 } : { x: 10, y: 10 }));
+  });
+
+  group = () => this.withSelection((ids) => this.editor.edit((e) => [wrap(e, ids, 'group')!]));
+  frame = () => this.withSelection((ids) => this.editor.edit((e) => [wrap(e, ids, 'frame')!]));
+  ungroup = () => this.withSelection((ids) => this.editor.edit((e) => unwrap(e, ids)));
+  arrange = (how: Arrange) => this.withSelection((ids) => this.editor.edit((e) => arrange(e, ids, how)));
+  align = (to: AlignTo) => this.withSelection((ids) => this.editor.edit((e) => align(e, ids, to)));
+  distribute = (axis: 'x' | 'y') => this.withSelection((ids) => this.editor.edit((e) => distribute(e, ids, axis)));
+  makeComponents = () => this.withSelection((ids) => this.editor.edit((e) => createComponents(e, ids)));
+  detachInstances = () => this.withSelection((ids) => this.editor.edit((e) => detach(e, ids)));
+  resetChanges = () => this.withSelection((ids) => this.editor.edit((e) => resetOverrides(e, ids)));
+
+  /** What the component commands can do with the selection. */
+  get components(): { canMake: boolean; instances: boolean; changed: boolean; main: string | null } {
+    const { doc: { nodes }, selection } = this.s;
+    const some = selection.length > 0;
+    const top = selection.length === 1 ? instanceRoot(nodes, selection[0]) : null;
+    const main = top ? nodes[top].instanceOf! : null;
+    const changed = (id: string): boolean => !!nodes[id].overrides?.length || childrenOf(nodes, id).some((k) => changed(k.id));
+    return {
+      canMake: some && selection.every((id) => !instanceRoot(nodes, id) && !componentAbove(nodes, id)),
+      instances: some && selection.every((id) => !!nodes[id].instanceOf && instanceRoot(nodes, id) === id),
+      changed: some && selection.every((id) => !!instanceRoot(nodes, id)) && selection.some(changed),
+      main: main && nodes[main] ? main : null,
+    };
+  }
+
+  goToMain = () => {
+    const { main } = this.components;
+    if (main) this.editor.reveal(main);
+  };
+
+  /** Puts an instance in the middle of the view, inside whatever frame is there. */
+  insertInstance = (mainId: string) => {
+    const { doc, pageId } = this.s;
+    const main = doc.nodes[mainId];
+    if (!main) return;
+    const c = this.center();
+    const parentId = frameAt(doc.nodes, pageId, c);
+    const at = applyTo(invert(worldMatrix(doc.nodes, parentId)), c);
+    this.editor.edit((e) => [addInstance(e, mainId, parentId, Math.round(at.x - main.width / 2), Math.round(at.y - main.height / 2))]);
+  };
+
+  autoLayout = () => this.withSelection((ids) => this.editor.edit((e) => addLayout(e, ids)));
+  dropLayout = () => this.withSelection((ids) => this.editor.edit((e) => removeLayout(e, ids)));
+
+  /** Arrow keys: moves a layer, or moves it up and down the line inside auto layout. */
+  nudge = (delta: Point) => this.withSelection((ids) => {
+    const { nodes } = this.s.doc;
+    if (ids.every((id) => isInFlow(nodes, id))) this.arrange(delta.x + delta.y < 0 ? 'backward' : 'forward');
+    else this.editor.edit((e) => moveBy(e, ids, delta), 'nudge');
+  });
+
+  /** Changes every selected layer the same way. */
+  patch = (change: Partial<DesignNode> | ((n: DesignNode) => Partial<DesignNode>), mergeKey?: string) =>
+    this.withSelection((ids) => this.editor.edit((e) => {
+      for (const id of ids) if (e.nodes[id]) e.patch(id, typeof change === 'function' ? change(e.nodes[id]) : change);
+    }, mergeKey && `${mergeKey}:${ids.join()}`));
+
+  patchOne = (id: string, change: Partial<DesignNode>) => this.editor.edit((e) => e.patch(id, change));
+
+  toggleHidden = () => this.withSelection((ids) => {
+    const show = ids.every((id) => !this.s.doc.nodes[id].visible);
+    this.patch({ visible: show });
+  });
+
+  toggleLocked = () => this.withSelection((ids) => {
+    const lock = ids.some((id) => !this.s.doc.nodes[id].locked);
+    this.patch({ locked: lock });
+  });
+
+  selectAll = () => {
+    const { doc, selection, pageId } = this.s;
+    const parent = selection.length ? doc.nodes[selection[0]].parentId : pageId;
+    this.editor.select(childrenOf(doc.nodes, parent).filter((n) => n.visible && !n.locked).map((n) => n.id));
+  };
+
+  selectChildren = () => this.withSelection((ids) => {
+    const { doc } = this.s;
+    const [only] = ids;
+    if (ids.length === 1 && doc.nodes[only].type === 'text') { this.editor.set({ editingText: only }); return; }
+    const kids = ids.flatMap((id) => childrenOf(doc.nodes, id)).map((n) => n.id);
+    if (kids.length) this.editor.select(kids);
+  });
+
+  selectParent = () => this.withSelection((ids) => {
+    const { doc } = this.s;
+    this.editor.select(ids.map((id) => doc.nodes[id].parentId));
+  });
+
+  selectSibling = (step: 1 | -1) => {
+    const { doc, selection, pageId } = this.s;
+    const current = selection.at(-1);
+    const kids = childrenOf(doc.nodes, current ? doc.nodes[current].parentId : pageId);
+    if (!kids.length) return;
+    const at = kids.findIndex((n) => n.id === current);
+    this.editor.select([kids[at < 0 ? 0 : (at + step + kids.length) % kids.length].id]);
+  };
+
+  // ---------------------------------------------------------------- clipboard
+
+  /** Text for the system clipboard, so copies also work between files and tabs. */
+  clipboardText(): string | null {
+    const clip = this.editor.copy();
+    this.pastes = 0;
+    return clip && CLIP_PREFIX + JSON.stringify(clip);
+  }
+
+  static readClip(text: string): Clip | null {
+    if (!text.startsWith(CLIP_PREFIX)) return null;
+    try {
+      const clip = JSON.parse(text.slice(CLIP_PREFIX.length)) as Clip;
+      return Array.isArray(clip.nodes) && Array.isArray(clip.roots) && Array.isArray(clip.images) ? clip : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private center(): Point {
+    const { camera: c, viewport: v } = this.s;
+    return { x: Math.round(c.x + v.width / 2 / c.zoom), y: Math.round(c.y + v.height / 2 / c.zoom) };
+  }
+
+  /** Into the selected frame, otherwise next to what is selected. */
+  private pasteParent(roots: string[] = []): string {
+    const { doc, selection, pageId } = this.s;
+    if (selection.length !== 1) return selection.length ? doc.nodes[selection[0]].parentId : pageId;
+    const n = doc.nodes[selection[0]];
+    const instance = instanceRoot(doc.nodes, n.id);
+    if (instance) return doc.nodes[instance].parentId;
+    return n.type === 'frame' && !roots.includes(n.id) ? n.id : n.parentId;
+  }
+
+  paste(clip: Clip): void {
+    const { doc, camera: c, viewport: v } = this.s;
+    const roots = clip.nodes.filter((n) => clip.roots.includes(n.id));
+    const box = unionRects(roots.map((n) => ({ x: n.x, y: n.y, width: n.width, height: n.height })));
+    if (!box) return;
+    const parentId = this.pasteParent(clip.roots);
+    const parent = doc.nodes[parentId];
+    const view = { x: c.x, y: c.y, width: v.width / c.zoom, height: v.height / c.zoom };
+    const area = parent ? worldBounds(doc.nodes, parentId) : view;
+    let offset: Point;
+    if (intersects(box, area) && intersects(box, view)) {
+      // Step aside from the original, and from earlier pastes of it.
+      const step = 10 * ++this.pastes;
+      offset = { x: step, y: step };
+    } else offset = { x: Math.round(area.x + (area.width - box.width) / 2 - box.x), y: Math.round(area.y + (area.height - box.height) / 2 - box.y) };
+    this.editor.edit((e) => pasteNodes(e, clip, parentId, offset));
+  }
+
+  pasteText(text: string): void {
+    const at = this.center();
+    const parentId = this.pasteParent();
+    const { nodes } = this.s.doc;
+    const local = applyTo(invert(worldMatrix(nodes, parentId)), at);
+    const long = text.length > 60;
+    this.editor.edit((e) => [e.insert(createNode('text', {
+      parentId, order: e.topOrder(parentId), text, x: Math.round(local.x - (long ? 200 : 60)), y: Math.round(local.y - 16),
+      width: long ? 400 : 120, textResize: long ? 'auto-height' : 'auto-width',
+    })).id]);
+  }
+
+  addImages(images: DesignImage[], at?: Point): void {
+    if (!images.length) return;
+    const point = at ?? this.center();
+    const { doc, pageId } = this.s;
+    const parentId = at ? frameAt(doc.nodes, pageId, at) : this.pasteParent();
+    const parent = doc.nodes[parentId];
+    const most = parent ? Math.min(parent.width, parent.height) : 800;
+    const local = applyTo(invert(worldMatrix(doc.nodes, parentId)), point);
+    const middle = !at && parent ? { x: parent.width / 2, y: parent.height / 2 } : local;
+    this.editor.edit((e) => {
+      const ids: string[] = [];
+      let x = middle.x;
+      for (const image of images) {
+        const scale = Math.min(1, most / Math.max(image.width, image.height));
+        const width = Math.max(1, Math.round(image.width * scale));
+        const height = Math.max(1, Math.round(image.height * scale));
+        e.images = { ...e.images, [image.id]: image };
+        ids.push(e.insert(createNode('rectangle', {
+          parentId, order: e.topOrder(parentId), name: image.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Image',
+          x: Math.round(x - width / 2), y: Math.round(middle.y - height / 2), width, height,
+          fills: [{ id: newId(), type: 'image', imageId: image.id, fit: 'fill', zoom: 1, panX: 0, panY: 0, opacity: 1, visible: true }],
+        })).id);
+        x += width + 20;
+      }
+      return ids;
+    });
+  }
+
+  addFrame(name: string, width: number, height: number): void {
+    const { doc, pageId } = this.s;
+    const others = childrenOf(doc.nodes, pageId).map((n) => worldBounds(doc.nodes, n.id));
+    const all = unionRects(others);
+    const c = this.center();
+    const spot = { x: c.x - Math.round(width / 2), y: c.y - Math.round(height / 2), width, height };
+    const free = !others.some((o) => intersects(o, spot));
+    this.editor.edit((e) => [e.insert(createNode('frame', {
+      parentId: pageId, order: e.topOrder(pageId), name, width, height,
+      x: free || !all ? spot.x : Math.round(all.x + all.width + 80), y: free || !all ? spot.y : Math.round(all.y),
+    })).id]);
+    this.setTool('select');
+    this.editor.showRect(worldBounds(this.s.doc.nodes, this.s.selection[0]));
+  }
+
+  /** What "Ungroup" would apply to. */
+  get canUngroup(): boolean {
+    const { doc, selection } = this.s;
+    return topLevel(doc.nodes, selection).some((id) => hasChildren(doc.nodes[id]));
+  }
+}

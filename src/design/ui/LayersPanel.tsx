@@ -1,0 +1,287 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronDown, ChevronRight, Circle, Component, Diamond, Eye, EyeOff, Frame, Group, Image as ImageIcon, Lock, LockOpen, Minus, MoveRight, Plus, Square, Star, Triangle, Type,
+} from 'lucide-react';
+import { useStore } from 'zustand';
+import { layerName, type Actions } from '../actions';
+import { addPage, removePage, reparent } from '../model/commands';
+import { instanceRoot } from '../model/components';
+import { ancestorsOf, childrenOf, hasChildren, sortedPages } from '../model/document';
+import type { DesignNode } from '../model/types';
+import { useSay } from '../strings';
+import { EditableName, focusCanvas, IconButton, Menu } from './controls';
+
+const ROW = 28;
+
+export function NodeIcon({ node }: { node: DesignNode }) {
+  const Icon = node.component ? Component : node.instanceOf ? Diamond : node.type === 'frame' ? Frame : node.type === 'group' ? Group : node.type === 'text' ? Type : node.type === 'ellipse' ? Circle
+    : node.type === 'line' ? (node.arrowEnd || node.arrowStart ? MoveRight : Minus)
+      : node.type === 'polygon' ? ((node.starRatio ?? 1) < 1 ? Star : Triangle)
+        : node.fills.some((f) => f.type === 'image') ? ImageIcon : Square;
+  return <Icon size={14} aria-hidden="true" />;
+}
+
+interface Row { node: DesignNode; depth: number; full: boolean; open: boolean; faded: boolean; held: boolean }
+interface Drop { id: string; where: 'above' | 'inside' | 'below' }
+
+interface Props {
+  actions: Actions;
+  renaming: string | null;
+  onRenaming: (id: string | null) => void;
+  onMenu: (x: number, y: number) => void;
+}
+
+export function LayersPanel({ actions, renaming, onRenaming, onMenu }: Props) {
+  const say = useSay();
+  const { editor } = actions;
+  const { store } = editor;
+  const nodes = useStore(store, (s) => s.doc.nodes);
+  const pageId = useStore(store, (s) => s.pageId);
+  const selection = useStore(store, (s) => s.selection);
+  const hover = useStore(store, (s) => s.hover);
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const [drop, setDrop] = useState<Drop | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ top: 0, height: 600 });
+  const fromTree = useRef(false);
+
+  const rows = useMemo(() => {
+    const out: Row[] = [];
+    const walk = (parent: string, depth: number, faded: boolean, held: boolean) => {
+      // Front to back, except in auto layout, where the list reads like the design does.
+      const kids = nodes[parent]?.layout ? childrenOf(nodes, parent) : [...childrenOf(nodes, parent)].reverse();
+      for (const node of kids) {
+        const full = hasChildren(node) && childrenOf(nodes, node.id).length > 0;
+        const open = full && opened.has(node.id);
+        const hidden = faded || !node.visible;
+        const locked = held || node.locked;
+        out.push({ node, depth, full, open, faded: hidden, held: locked });
+        if (open) walk(node.id, depth + 1, hidden, locked);
+      }
+    };
+    walk(pageId, 0, false, false);
+    return out;
+  }, [nodes, pageId, opened]);
+
+  useEffect(() => {
+    const el = list.current!;
+    const measure = () => setView({ top: el.scrollTop, height: el.clientHeight });
+    const size = new ResizeObserver(measure);
+    size.observe(el);
+    el.addEventListener('scroll', measure, { passive: true });
+    return () => { size.disconnect(); el.removeEventListener('scroll', measure); };
+  }, []);
+
+  // Picking something on the canvas unfolds the tree down to it.
+  const last = selection.at(-1);
+  const parent = last ? nodes[last]?.parentId : undefined;
+  useEffect(() => {
+    if (fromTree.current) { fromTree.current = false; return; }
+    const parents = selection.flatMap((id) => ancestorsOf(editor.state.doc.nodes, id));
+    setOpened((was) => (parents.every((p) => was.has(p)) ? was : new Set([...was, ...parents])));
+  }, [selection, parent, editor]);
+  const at = last ? rows.findIndex((r) => r.node.id === last) : -1;
+  useEffect(() => {
+    const el = list.current;
+    if (!el || at < 0) return;
+    const y = at * ROW;
+    if (y < el.scrollTop || y + ROW > el.scrollTop + el.clientHeight) el.scrollTop = y - el.clientHeight / 2;
+  }, [last, at]);
+
+  const toggle = (id: string) => setOpened((was) => {
+    const next = new Set(was);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+
+  const choose = (id: string, e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
+    fromTree.current = true;
+    if (e.ctrlKey || e.metaKey) editor.select(selection.includes(id) ? selection.filter((s) => s !== id) : [...selection, id]);
+    else if (e.shiftKey && last) {
+      const [a, b] = [rows.findIndex((r) => r.node.id === last), rows.findIndex((r) => r.node.id === id)].sort((p, q) => p - q);
+      editor.select(rows.slice(Math.max(0, a), b + 1).map((r) => r.node.id));
+    } else editor.select([id]);
+  };
+
+  const finishDrop = () => {
+    if (!drop) return;
+    const target = nodes[drop.id];
+    setDrop(null);
+    if (!target) return;
+    const ids = editor.state.selection;
+    if (ids.includes(target.id) && drop.where !== 'inside') return;
+    editor.edit((e) => {
+      if (drop.where === 'inside') { reparent(e, ids, target.id); return; }
+      const siblings = e.children(target.parentId).filter((n) => !ids.includes(n.id));
+      const i = siblings.findIndex((n) => n.id === target.id);
+      // The list normally runs front to back, so "below" a row means just behind it.
+      const behind = nodes[target.parentId]?.layout ? 'above' : 'below';
+      reparent(e, ids, target.parentId, drop.where === behind ? target.id : siblings[i + 1]?.id ?? null);
+    });
+    if (drop.where === 'inside') setOpened((was) => new Set([...was, target.id]));
+  };
+
+  const onKey = (e: React.KeyboardEvent) => {
+    const row = rows[at];
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (step && rows.length) {
+      e.preventDefault();
+      const next = rows[Math.min(rows.length - 1, Math.max(0, at + step))];
+      choose(next.node.id, { shiftKey: false, ctrlKey: false, metaKey: false });
+    } else if (row && e.key === 'ArrowRight' && row.full && !row.open) { e.preventDefault(); toggle(row.node.id); }
+    else if (row && e.key === 'ArrowLeft') {
+      e.preventDefault();
+      if (row.open) toggle(row.node.id);
+      else if (nodes[row.node.parentId]) choose(row.node.parentId, { shiftKey: false, ctrlKey: false, metaKey: false });
+    }
+  };
+
+  const first = Math.max(0, Math.floor(view.top / ROW) - 6);
+  const shown = rows.slice(first, first + Math.ceil(view.height / ROW) + 12);
+
+  return (
+    <>
+      <Pages actions={actions} />
+      <Components actions={actions} />
+      <div className="de-layers">
+        <header><h3 id="de-layers-title">{say('layers')}</h3></header>
+        <div
+          ref={list} className="de-tree" role="tree" aria-labelledby="de-layers-title" aria-multiselectable="true" tabIndex={0}
+          aria-activedescendant={at >= 0 ? `de-row-${last}` : undefined}
+          onKeyDown={onKey}
+          onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop(null); }}
+        >
+          {!rows.length && <p className="de-hint">{say('noLayers')}</p>}
+          <div style={{ height: rows.length * ROW, position: 'relative' }}>
+            {shown.map(({ node, depth, full, open, faded, held }, i) => {
+              const picked = selection.includes(node.id);
+              return (
+                <div
+                  key={node.id} id={`de-row-${node.id}`} role="treeitem" aria-level={depth + 1} aria-selected={picked}
+                  aria-expanded={full ? open : undefined}
+                  className="de-row" data-hover={hover === node.id || undefined} data-faded={faded || undefined} data-component={node.component || !!instanceRoot(nodes, node.id) || undefined}
+                  data-drop={drop?.id === node.id ? drop.where : undefined}
+                  style={{ top: (first + i) * ROW, paddingLeft: 6 + depth * 14 }}
+                  draggable={renaming !== node.id}
+                  onClick={(e) => choose(node.id, e)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    if (!picked) choose(node.id, { shiftKey: false, ctrlKey: false, metaKey: false });
+                    onMenu(e.clientX, e.clientY);
+                  }}
+                  onPointerEnter={() => editor.set({ hover: node.id })}
+                  onPointerLeave={() => editor.set({ hover: null })}
+                  onDragStart={(e) => {
+                    if (!picked) choose(node.id, { shiftKey: false, ctrlKey: false, metaKey: false });
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('application/x-beruang-layer', node.id);
+                  }}
+                  onDragOver={(e) => {
+                    if (!e.dataTransfer.types.includes('application/x-beruang-layer')) return;
+                    e.preventDefault();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    const part = (e.clientY - r.top) / r.height;
+                    const where = hasChildren(node) && part > 0.25 && part < 0.75 ? 'inside' : part < 0.5 ? 'above' : 'below';
+                    if (drop?.id !== node.id || drop.where !== where) setDrop({ id: node.id, where });
+                  }}
+                  onDrop={(e) => { e.preventDefault(); finishDrop(); }}
+                  onDragEnd={() => setDrop(null)}
+                >
+                  {full ? (
+                    <button
+                      type="button" className="de-twist" tabIndex={-1} aria-label={say(open ? 'collapse' : 'expand')}
+                      onClick={(e) => { e.stopPropagation(); toggle(node.id); }}
+                    >
+                      {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                    </button>
+                  ) : <span className="de-twist" />}
+                  <NodeIcon node={node} />
+                  <EditableName
+                    value={layerName(node)} label={say('rename')} editing={renaming === node.id}
+                    onEditing={(on) => onRenaming(on ? node.id : null)} onSave={(name) => actions.patchOne(node.id, { name })}
+                  />
+                  <span className="de-row__tools">
+                    <IconButton
+                      label={say(node.locked ? 'unlock' : 'lock')} tabIndex={-1} data-on={held || undefined}
+                      onClick={(e) => { e.stopPropagation(); actions.patchOne(node.id, { locked: !node.locked }); }}
+                    >{held ? <Lock size={13} /> : <LockOpen size={13} />}</IconButton>
+                    <IconButton
+                      label={say(node.visible ? 'hide' : 'show')} tabIndex={-1} data-on={!node.visible || undefined}
+                      onClick={(e) => { e.stopPropagation(); actions.patchOne(node.id, { visible: !node.visible }); }}
+                    >{node.visible ? <Eye size={13} /> : <EyeOff size={13} />}</IconButton>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Pages({ actions }: { actions: Actions }) {
+  const say = useSay();
+  const { editor } = actions;
+  const pages = useStore(editor.store, (s) => s.doc.pages);
+  const pageId = useStore(editor.store, (s) => s.pageId);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const sorted = sortedPages({ pages });
+  return (
+    <div className="de-pages">
+      <header>
+        <h3>{say('pages')}</h3>
+        <IconButton
+          label={say('addPage')}
+          onClick={() => {
+            let id = '';
+            editor.edit((e) => { id = addPage(e, `${say('page')} ${sorted.length + 1}`); });
+            editor.openPage(id);
+          }}
+        ><Plus size={15} /></IconButton>
+      </header>
+      <ul>
+        {sorted.map((p) => (
+          <li key={p.id} className="de-page" aria-current={p.id === pageId ? 'page' : undefined}
+            onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}>
+            {renaming === p.id ? (
+              <EditableName value={p.name} label={say('renamePage')} editing onEditing={(on) => setRenaming(on ? p.id : null)}
+                onSave={(name) => editor.edit((e) => e.patchPage(p.id, { name }))} />
+            ) : (
+              <button type="button" onClick={() => editor.openPage(p.id)} onDoubleClick={() => setRenaming(p.id)}>{p.name}</button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {menu && (
+        <Menu x={menu.x} y={menu.y} label={say('pages')} onClose={() => setMenu(null)} items={[
+          { label: say('renamePage'), run: () => setRenaming(menu.id) },
+          { label: say('deletePage'), danger: true, disabled: sorted.length < 2, run: () => editor.edit((e) => removePage(e, menu.id)) },
+        ]} />
+      )}
+    </div>
+  );
+}
+
+/** Every component in the file; a click adds an instance. */
+function Components({ actions }: { actions: Actions }) {
+  const say = useSay();
+  const nodes = useStore(actions.editor.store, (s) => s.doc.nodes);
+  const all = useMemo(() => Object.values(nodes).filter((n) => n.component).sort((a, b) => a.name.localeCompare(b.name)), [nodes]);
+  if (!all.length) return null;
+  return (
+    <div className="de-pages de-components">
+      <header><h3>{say('components')}</h3></header>
+      <ul>
+        {all.map((n) => (
+          <li key={n.id} className="de-page">
+            <button type="button" title={say('insertComponent', { name: n.name })} onClick={() => { actions.insertInstance(n.id); focusCanvas(); }}>
+              <Component size={13} aria-hidden="true" /><span>{n.name}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

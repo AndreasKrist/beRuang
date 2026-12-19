@@ -1,0 +1,284 @@
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { round } from '../model/geometry';
+
+/** After choosing something to place, the next key should work on the design, not press the button again. */
+export const focusCanvas = (): void => document.querySelector<HTMLElement>('.de-canvas')?.focus({ preventScroll: true });
+
+export const MIXED = Symbol('mixed');
+export type Maybe<T> = T | typeof MIXED;
+
+/** The value all items share, or MIXED. */
+export function shared<A, T>(items: A[], read: (item: A) => T): Maybe<T> {
+  const first = read(items[0]);
+  return items.every((i) => Object.is(read(i), first)) ? first : MIXED;
+}
+
+/** Reads "120", "100+20", "50*2" or, with a current value, "+10" and "*2". */
+export function readNumber(text: string, current: number | null): number | null {
+  const s = text.trim().replace(/,/g, '.').replace(/(px|%|°)$/i, '').trim();
+  const n = '(-?\\d*\\.?\\d+)';
+  const plain = new RegExp(`^${n}$`).exec(s);
+  if (plain) return Number(plain[1]);
+  const full = new RegExp(`^${n}\\s*([-+*/])\\s*${n}$`).exec(s);
+  const short = /^([+*/])\s*(-?\d*\.?\d+)$/.exec(s);
+  const [a, op, b] = full ? [Number(full[1]), full[2], Number(full[3])] : short && current !== null ? [current, short[1], Number(short[2])] : [0, '', 0];
+  const out = op === '+' ? a + b : op === '-' ? a - b : op === '*' ? a * b : op === '/' && b ? a / b : NaN;
+  return Number.isFinite(out) ? out : null;
+}
+
+interface NumberProps {
+  label: string;
+  icon: React.ReactNode;
+  value: Maybe<number>;
+  onChange: (value: number) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  places?: number;
+  unit?: string;
+  mixedLabel: string;
+  disabled?: boolean;
+}
+
+/** Type a number or sum, use the arrow keys, or drag the icon. */
+export function NumberField({ label, icon, value, onChange, min = -1e6, max = 1e6, step = 1, places = 2, unit = '', mixedLabel, disabled }: NumberProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const drag = useRef<{ x: number; from: number } | null>(null);
+  const shown = value === MIXED ? '' : `${round(value, places)}${unit}`;
+  const fit = (n: number) => round(Math.min(max, Math.max(min, n)), places);
+  const commit = () => {
+    if (draft === null) return;
+    const next = readNumber(draft, value === MIXED ? null : value);
+    setDraft(null);
+    if (next !== null && (value === MIXED || fit(next) !== round(value, places))) onChange(fit(next));
+  };
+  return (
+    <label className="de-field" title={label} data-disabled={disabled || undefined}>
+      <span
+        className="de-field__icon"
+        aria-hidden="true"
+        onPointerDown={(e) => {
+          if (value === MIXED || disabled) return;
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag.current = { x: e.clientX, from: value };
+        }}
+        onPointerMove={(e) => {
+          if (!drag.current) return;
+          const moved = Math.round((e.clientX - drag.current.x) / 2) * step * (e.shiftKey ? 10 : 1);
+          onChange(fit(drag.current.from + moved));
+        }}
+        onPointerUp={() => { drag.current = null; }}
+        onPointerCancel={() => { drag.current = null; }}
+      >
+        {icon}
+      </span>
+      <input
+        type="text"
+        inputMode="decimal"
+        aria-label={label}
+        autoComplete="off"
+        disabled={disabled}
+        placeholder={value === MIXED ? mixedLabel : undefined}
+        value={draft ?? shown}
+        onFocus={(e) => { setDraft(shown); const el = e.currentTarget; requestAnimationFrame(() => el.select()); }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') { commit(); e.currentTarget.blur(); }
+          if (e.key === 'Escape') { setDraft(null); const el = e.currentTarget; requestAnimationFrame(() => el.blur()); }
+          if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && value !== MIXED) {
+            e.preventDefault();
+            const from = readNumber(draft ?? shown, value) ?? value;
+            const next = fit(from + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1));
+            setDraft(`${next}${unit}`);
+            onChange(next);
+          }
+        }}
+      />
+    </label>
+  );
+}
+
+interface SelectProps<T extends string> {
+  label: string;
+  value: Maybe<T>;
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T) => void;
+  mixedLabel?: string;
+}
+
+export function SelectField<T extends string>({ label, value, options, onChange, mixedLabel = '' }: SelectProps<T>) {
+  return (
+    <span className="de-select" title={label}>
+      <select aria-label={label} value={value === MIXED ? '' : value} onChange={(e) => onChange(e.target.value as T)}>
+        {value === MIXED && <option value="" disabled>{mixedLabel}</option>}
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </span>
+  );
+}
+
+interface IconButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> { label: string; on?: boolean; hint?: string }
+
+export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton({ label, on, hint, className = '', ...rest }, ref) {
+  return (
+    <button
+      ref={ref} type="button" className={`de-icon ${className}`} aria-label={label} title={hint ? `${label} (${hint})` : label}
+      aria-pressed={on} {...rest}
+    />
+  );
+});
+
+export function Section({ title, action, children }: { title: string; action?: React.ReactNode; children?: React.ReactNode }) {
+  const id = useId();
+  return (
+    <section className="de-section" aria-labelledby={id}>
+      <header><h3 id={id}>{title}</h3>{action}</header>
+      {children}
+    </section>
+  );
+}
+
+/** Text that turns into a field on double-click, or when `editing` is set. */
+export function EditableName({ value, label, editing, onEditing, onSave }: {
+  value: string; label: string; editing: boolean; onEditing: (on: boolean) => void; onSave: (name: string) => void;
+}) {
+  const done = useRef(false);
+  useEffect(() => { done.current = false; }, [editing]);
+  if (!editing) return <span className="de-name" onDoubleClick={(e) => { e.stopPropagation(); onEditing(true); }}>{value}</span>;
+  const finish = (text: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    const name = text?.trim().slice(0, 120);
+    if (name && name !== value) onSave(name);
+    onEditing(false);
+  };
+  return (
+    <input
+      className="de-name-input" aria-label={label} defaultValue={value} autoFocus maxLength={120}
+      onFocus={(e) => e.currentTarget.select()}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onBlur={(e) => finish(e.currentTarget.value)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') finish(e.currentTarget.value);
+        if (e.key === 'Escape') finish(null);
+      }}
+    />
+  );
+}
+
+/** A small panel next to a control. Closes on Escape or a click outside it. */
+export function Popover({ anchor, label, onClose, children }: {
+  anchor: HTMLElement | null; label: string; onClose: () => void; children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const place = () => {
+      const a = anchor?.getBoundingClientRect();
+      const panel = anchor?.closest('.de-side')?.getBoundingClientRect();
+      const { width, height } = el.getBoundingClientRect();
+      const left = (panel?.left ?? a?.left ?? 0) - width - 8;
+      setAt({
+        left: left < 8 ? Math.max(8, Math.min(window.innerWidth - width - 8, a?.left ?? 8)) : left,
+        top: Math.max(8, Math.min(window.innerHeight - height - 8, (a?.top ?? 0) - 12)),
+      });
+    };
+    place();
+    const size = new ResizeObserver(place);
+    size.observe(el);
+    return () => size.disconnect();
+  }, [anchor]);
+
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+    const away = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!ref.current?.contains(t) && !anchor?.contains(t)) close.current();
+    };
+    window.addEventListener('pointerdown', away, true);
+    return () => window.removeEventListener('pointerdown', away, true);
+  }, [anchor]);
+
+  return createPortal(
+    <div
+      ref={ref} className="de-popover" role="dialog" aria-label={label} tabIndex={-1}
+      style={{ left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? undefined : 'hidden' }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.stopPropagation();
+        onClose();
+        anchor?.focus();
+      }}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
+export type MenuItem = { label: string; keys?: string; disabled?: boolean; danger?: boolean; run: () => void } | 'line';
+
+export function Menu({ x, y, label, items, onClose }: { x: number; y: number; label: string; items: MenuItem[]; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState({ left: x, top: y });
+  const back = useRef<Element | null>(document.activeElement);
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useLayoutEffect(() => {
+    const { width, height } = ref.current!.getBoundingClientRect();
+    setAt({ left: Math.max(8, Math.min(x, window.innerWidth - width - 8)), top: Math.max(8, Math.min(y, window.innerHeight - height - 8)) });
+    ref.current!.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+  }, [x, y]);
+
+  useEffect(() => {
+    const away = (e: Event) => { if (!ref.current?.contains(e.target as Node)) close.current(); };
+    window.addEventListener('pointerdown', away, true);
+    window.addEventListener('wheel', away, true);
+    window.addEventListener('blur', away);
+    return () => {
+      window.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('wheel', away, true);
+      window.removeEventListener('blur', away);
+    };
+  }, []);
+
+  const leave = () => {
+    onClose();
+    if (back.current instanceof HTMLElement) back.current.focus({ preventScroll: true });
+  };
+  return createPortal(
+    <div
+      ref={ref} className="de-menu" role="menu" aria-label={label} style={at}
+      onContextMenu={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); leave(); }
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        e.preventDefault();
+        const all = [...ref.current!.querySelectorAll<HTMLElement>('button:not(:disabled)')];
+        const i = all.indexOf(document.activeElement as HTMLElement) + (e.key === 'ArrowDown' ? 1 : -1);
+        all[(i + all.length) % all.length]?.focus();
+      }}
+    >
+      {items.map((item, i) => (item === 'line' ? <hr key={i} /> : (
+        <button
+          key={item.label} type="button" role="menuitem" disabled={item.disabled} className={item.danger ? 'is-danger' : undefined}
+          onClick={() => { leave(); item.run(); }}
+        >
+          <span>{item.label}</span>{item.keys && <kbd>{item.keys}</kbd>}
+        </button>
+      )))}
+    </div>,
+    document.body,
+  );
+}

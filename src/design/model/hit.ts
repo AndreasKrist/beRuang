@@ -1,0 +1,100 @@
+import { ancestorsOf, childrenOf, hasChildren, worldBounds, type Nodes } from './document.ts';
+import { applyTo, containsRect, intersects, invert, localMatrix, polygonPoints } from './geometry.ts';
+import type { DesignNode, Point, Rect } from './types.ts';
+
+function inPolygon(points: Point[], p: Point): boolean {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const a = points[i];
+    const b = points[j];
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/** `p` is in the node's own space. `slop` is how far off a thin line may be clicked. */
+function touches(n: DesignNode, p: Point, slop: number): boolean {
+  const within = (o: number) => p.x >= -o && p.y >= -o && p.x <= n.width + o && p.y <= n.height + o;
+  const stroked = n.strokes.some((s) => s.visible);
+  if (n.type === 'line') return within(Math.max(slop, n.strokeWidth / 2));
+  if (n.type === 'text' || n.type === 'frame') return within(0);
+  const reach = stroked && n.strokeAlign !== 'inside' ? n.strokeWidth : 0;
+  if (!within(reach + slop)) return false;
+  // An outline without a fill is only solid along its edge.
+  const hollow = !n.fills.some((f) => f.visible);
+  const rim = Math.max(slop, n.strokeWidth);
+  if (n.type === 'ellipse') {
+    const rx = n.width / 2;
+    const ry = n.height / 2;
+    const at = (o: number) => ((p.x - rx) / Math.max(0.1, rx + o)) ** 2 + ((p.y - ry) / Math.max(0.1, ry + o)) ** 2;
+    return at(reach) <= 1 && (!hollow || at(-rim) >= 1);
+  }
+  if (n.type === 'polygon') return inPolygon(polygonPoints(n.width, n.height, n.sides ?? 3, n.starRatio), p);
+  return within(reach) && (!hollow || !within(-rim));
+}
+
+/** The layers under a point from the outermost to the one actually hit, or null over empty canvas. */
+export function hitPath(nodes: Nodes, pageId: string, point: Point, slop = 0, skip?: Set<string>): string[] | null {
+  const visit = (parentId: string, p: Point): string[] | null => {
+    const kids = childrenOf(nodes, parentId);
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const n = kids[i];
+      if (!n.visible || n.locked || skip?.has(n.id)) continue;
+      const local = applyTo(invert(localMatrix(n)), p);
+      const own = n.type !== 'group' && touches(n, local, slop);
+      if (hasChildren(n) && (own || !n.clip)) {
+        const deeper = visit(n.id, local);
+        if (deeper) return [n.id, ...deeper];
+      }
+      if (own) return [n.id];
+    }
+    return null;
+  };
+  return visit(pageId, point);
+}
+
+/**
+ * Which layer a click means. Layers directly inside a top-level frame are picked straight away;
+ * anything deeper needs a double-click, or a neighbour that is already selected.
+ */
+export function pickFrom(nodes: Nodes, path: string[], selection: string[], deep = false): string {
+  if (deep) return path[path.length - 1];
+  const first = path.length > 1 && nodes[path[0]].type === 'frame' ? 1 : 0;
+  for (let i = path.length - 1; i > first; i--) {
+    if (selection.some((id) => id === path[i] || nodes[id]?.parentId === nodes[path[i]].parentId)) return path[i];
+  }
+  return path[first];
+}
+
+/** The innermost frame under a point, where a new or dropped layer should go. */
+export function frameAt(nodes: Nodes, pageId: string, point: Point, skip?: Set<string>): string {
+  const visit = (parentId: string, p: Point): string => {
+    const kids = childrenOf(nodes, parentId);
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const n = kids[i];
+      if (!hasChildren(n) || n.instanceOf || !n.visible || n.locked || skip?.has(n.id)) continue;
+      const local = applyTo(invert(localMatrix(n)), p);
+      const inside = local.x >= 0 && local.y >= 0 && local.x <= n.width && local.y <= n.height;
+      if (!inside) continue;
+      const deeper = visit(n.id, local);
+      if (deeper !== n.id || n.type === 'frame') return deeper;
+    }
+    return parentId;
+  };
+  return visit(pageId, point);
+}
+
+/** The frame or page a layer lives in, looking through groups. */
+export const homeOf = (nodes: Nodes, id: string): string =>
+  ancestorsOf(nodes, id).find((a) => nodes[a]?.type !== 'group') ?? '';
+
+/** Layers touched by a selection box. Top-level frames must be covered completely, or their content is picked instead. */
+export function marqueePick(nodes: Nodes, pageId: string, rect: Rect): string[] {
+  const usable = (n: DesignNode) => n.visible && !n.locked;
+  return childrenOf(nodes, pageId).filter(usable).flatMap((n) => {
+    const bounds = worldBounds(nodes, n.id);
+    if (n.type !== 'frame' || containsRect(rect, bounds)) return intersects(rect, bounds) ? [n.id] : [];
+    if (!intersects(rect, bounds)) return [];
+    return childrenOf(nodes, n.id).filter((k) => usable(k) && intersects(rect, worldBounds(nodes, k.id))).map((k) => k.id);
+  });
+}

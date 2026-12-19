@@ -1,0 +1,360 @@
+import {
+  ancestorsOf, childrenOf, createNode, hasChildren, newId, topLevel, worldBounds, worldMatrix, worldRotation,
+  type Edit, type Nodes,
+} from './document.ts';
+import { applyTo, applyVector, invert, multiply, normalizeAngle, round, unionRects } from './geometry.ts';
+import { componentAbove, detach, instanceRoot, isInsideInstance, linkCopies, makeComponent } from './components.ts';
+import { DEFAULT_LAYOUT, inFlow, keepTextSize, scaleAlong, stretch } from './layout.ts';
+import { orderBetween, ordersBetween } from './order.ts';
+import type { AutoLayout, DesignImage, DesignNode, Point, Rect } from './types.ts';
+
+/* Every function here takes an Edit and changes it. Ids are trusted to exist on the same page. */
+
+/** Moves by a distance on the page, whatever the parent's rotation. */
+export function moveBy(edit: Edit, ids: string[], delta: Point): void {
+  for (const id of topLevel(edit.nodes, ids)) {
+    const n = edit.nodes[id];
+    const d = applyVector(invert(worldMatrix(edit.nodes, n.parentId)), delta);
+    edit.patch(id, { x: round(n.x + d.x, 4), y: round(n.y + d.y, 4) });
+  }
+}
+
+/** Moves layers into another frame, group or page without them jumping on screen. `before` is the sibling to land under. */
+export function reparent(edit: Edit, ids: string[], parentId: string, before: string | null = null): void {
+  const moving = topLevel(edit.nodes, ids)
+    // What's in an instance is decided by its component.
+    .filter((id) => id !== parentId && !ancestorsOf(edit.nodes, parentId).includes(id) && !isInsideInstance(edit.nodes, id));
+  if (!moving.length || instanceRoot(edit.nodes, parentId)) return;
+  const set = new Set(moving);
+  const siblings = edit.children(parentId).filter((n) => !set.has(n.id));
+  const found = before === null ? -1 : siblings.findIndex((n) => n.id === before);
+  const at = found < 0 ? siblings.length : found;
+  const orders = ordersBetween(siblings[at - 1]?.order ?? null, siblings[at]?.order ?? null, moving.length);
+  const toParent = invert(worldMatrix(edit.nodes, parentId));
+  const parentRotation = worldRotation(edit.nodes, parentId);
+  moving.forEach((id, i) => {
+    const n = edit.nodes[id];
+    if (n.parentId === parentId) {
+      edit.patch(id, { order: orders[i] });
+      return;
+    }
+    const center = applyTo(multiply(toParent, worldMatrix(edit.nodes, id)), { x: n.width / 2, y: n.height / 2 });
+    edit.patch(id, {
+      parentId, order: orders[i],
+      x: round(center.x - n.width / 2, 4), y: round(center.y - n.height / 2, 4),
+      rotation: normalizeAngle(worldRotation(edit.nodes, id) - parentRotation),
+    });
+  });
+}
+
+/** Resizes a node inside its own space. A size set by hand is fixed from then on. */
+export function resizeLocal(edit: Edit, id: string, box: Rect): void {
+  const n = edit.nodes[id];
+  stretch(edit, id, box);
+  keepTextSize(edit, n, box.width, box.height);
+  if (n.sizeX && Math.abs(box.width - n.width) > 0.01) edit.patch(id, { sizeX: undefined });
+  if (n.sizeY && Math.abs(box.height - n.height) > 0.01) edit.patch(id, { sizeY: undefined });
+}
+
+/** Sets width and/or height: the top-left corner stays put. */
+export function setSize(edit: Edit, id: string, size: { width?: number; height?: number }): void {
+  const n = edit.nodes[id];
+  const line = n.type === 'line';
+  resizeLocal(edit, id, {
+    x: 0, y: 0, width: Math.max(1, size.width ?? n.width), height: line ? 0 : Math.max(1, size.height ?? n.height),
+  });
+}
+
+/** Stretches several layers together from one page rectangle to another. */
+export function resizeMany(edit: Edit, ids: string[], from: Rect, to: Rect): void {
+  const sx = from.width ? to.width / from.width : 1;
+  const sy = from.height ? to.height / from.height : 1;
+  for (const id of topLevel(edit.nodes, ids)) {
+    const n = edit.nodes[id];
+    const center = applyTo(worldMatrix(edit.nodes, id), { x: n.width / 2, y: n.height / 2 });
+    const target = { x: to.x + (center.x - from.x) * sx, y: to.y + (center.y - from.y) * sy };
+    const [kx, ky] = scaleAlong(worldRotation(edit.nodes, id), sx, sy);
+    const width = n.width * kx;
+    const height = n.height * ky;
+    resizeLocal(edit, id, { x: 0, y: 0, width, height });
+    const local = applyTo(invert(worldMatrix(edit.nodes, n.parentId)), target);
+    edit.patch(id, { x: round(local.x - width / 2, 4), y: round(local.y - height / 2, 4) });
+  }
+}
+
+/** Turns layers around a point on the page. */
+export function rotateBy(edit: Edit, ids: string[], degrees: number, pivot: Point): void {
+  const r = (degrees * Math.PI) / 180;
+  for (const id of topLevel(edit.nodes, ids)) {
+    const n = edit.nodes[id];
+    const c = applyTo(worldMatrix(edit.nodes, id), { x: n.width / 2, y: n.height / 2 });
+    const dx = c.x - pivot.x;
+    const dy = c.y - pivot.y;
+    const turned = { x: pivot.x + dx * Math.cos(r) - dy * Math.sin(r), y: pivot.y + dx * Math.sin(r) + dy * Math.cos(r) };
+    const local = applyTo(invert(worldMatrix(edit.nodes, n.parentId)), turned);
+    edit.patch(id, {
+      x: round(local.x - n.width / 2, 4), y: round(local.y - n.height / 2, 4), rotation: normalizeAngle(n.rotation + degrees),
+    });
+  }
+}
+
+/** Layers inside an instance can't be removed, only hidden. */
+export function removeAll(edit: Edit, ids: string[]): void {
+  for (const id of topLevel(edit.nodes, ids)) {
+    if (isInsideInstance(edit.nodes, id)) edit.patch(id, { visible: false });
+    else edit.remove(id);
+  }
+}
+
+/** Wraps layers in a group or frame, placed where the frontmost one was. Returns the new id. */
+export function wrap(edit: Edit, ids: string[], type: 'group' | 'frame'): string | null {
+  const items = topLevel(edit.nodes, ids).filter((id) => !isInsideInstance(edit.nodes, id));
+  const bounds = unionRects(items.map((id) => worldBounds(edit.nodes, id)));
+  if (!bounds) return null;
+  const front = edit.nodes[items.at(-1)!];
+  const { parentId } = front;
+  const siblings = edit.children(parentId);
+  const next = siblings[siblings.findIndex((s) => s.id === front.id) + 1];
+  const center = applyTo(invert(worldMatrix(edit.nodes, parentId)), { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
+  const box = edit.insert(createNode(type, {
+    parentId, order: orderBetween(front.order, next?.order ?? null),
+    x: center.x - bounds.width / 2, y: center.y - bounds.height / 2, width: bounds.width, height: bounds.height,
+    rotation: normalizeAngle(-worldRotation(edit.nodes, parentId)),
+    fills: [],
+  }));
+  reparent(edit, items, box.id);
+  return box.id;
+}
+
+/** Dissolves groups and frames; returns the freed children. */
+export function unwrap(edit: Edit, ids: string[]): string[] {
+  const freed: string[] = [];
+  for (const id of topLevel(edit.nodes, ids)) {
+    const box = edit.nodes[id];
+    if (!hasChildren(box) || isInsideInstance(edit.nodes, id)) { freed.push(id); continue; }
+    detach(edit, [id]);
+    const kids = edit.children(id).map((k) => k.id);
+    reparent(edit, kids, box.parentId, id);
+    edit.remove(id);
+    freed.push(...kids);
+  }
+  return freed;
+}
+
+export type Arrange = 'front' | 'forward' | 'backward' | 'back';
+
+export function arrange(edit: Edit, ids: string[], how: Arrange): void {
+  const byParent = new Map<string, string[]>();
+  for (const id of topLevel(edit.nodes, ids)) {
+    const p = edit.nodes[id].parentId;
+    byParent.set(p, [...(byParent.get(p) ?? []), id]);
+  }
+  for (const [parent, moving] of byParent) {
+    const set = new Set(moving);
+    const all = edit.children(parent);
+    const rest = all.filter((n) => !set.has(n.id));
+    const restBelow = (id: string) => all.slice(0, all.findIndex((n) => n.id === id)).filter((n) => !set.has(n.id)).length;
+    const at = {
+      front: rest.length,
+      forward: restBelow(moving.at(-1)!) + 1,
+      backward: Math.max(0, restBelow(moving[0]) - 1),
+      back: 0,
+    }[how];
+    reparent(edit, moving, parent, rest[at]?.id ?? null);
+  }
+}
+
+export type AlignTo = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';
+
+/** One layer aligns to its frame, several align to each other. */
+export function align(edit: Edit, ids: string[], to: AlignTo): void {
+  const items = topLevel(edit.nodes, ids);
+  const boxes = items.map((id) => worldBounds(edit.nodes, id));
+  let t = unionRects(boxes);
+  if (items.length === 1) {
+    const parent = edit.nodes[edit.nodes[items[0]].parentId];
+    if (!parent) return;
+    t = worldBounds(edit.nodes, parent.id);
+  }
+  if (!t) return;
+  const target = t;
+  items.forEach((id, i) => {
+    const b = boxes[i];
+    moveBy(edit, [id], {
+      left: { x: target.x - b.x, y: 0 },
+      center: { x: target.x + target.width / 2 - b.x - b.width / 2, y: 0 },
+      right: { x: target.x + target.width - b.x - b.width, y: 0 },
+      top: { x: 0, y: target.y - b.y },
+      middle: { x: 0, y: target.y + target.height / 2 - b.y - b.height / 2 },
+      bottom: { x: 0, y: target.y + target.height - b.y - b.height },
+    }[to]);
+  });
+}
+
+/** Evens out the gaps. Without `gap`, the outer two layers stay where they are. */
+export function distribute(edit: Edit, ids: string[], axis: 'x' | 'y', gap?: number): void {
+  const size = axis === 'x' ? 'width' : 'height';
+  const items = topLevel(edit.nodes, ids)
+    .map((id) => ({ id, box: worldBounds(edit.nodes, id) }))
+    .sort((a, b) => a.box[axis] - b.box[axis]);
+  if (items.length < (gap === undefined ? 3 : 2)) return;
+  const last = items.at(-1)!.box;
+  const span = last[axis] + last[size] - items[0].box[axis];
+  const step = gap ?? (span - items.reduce((sum, i) => sum + i.box[size], 0)) / (items.length - 1);
+  let at = items[0].box[axis];
+  for (const { id, box } of items) {
+    moveBy(edit, [id], axis === 'x' ? { x: at - box.x, y: 0 } : { x: 0, y: at - box.y });
+    at += box[size] + step;
+  }
+}
+
+export interface Clip { roots: string[]; nodes: DesignNode[]; images: DesignImage[] }
+
+const withDescendants = (nodes: Nodes, id: string): DesignNode[] =>
+  childrenOf(nodes, id).flatMap((c) => [c, ...withDescendants(nodes, c.id)]);
+
+/** Roots are stored in page space, so they can be pasted under any parent. */
+export function copyNodes(nodes: Nodes, images: Record<string, DesignImage>, ids: string[]): Clip {
+  const roots = topLevel(nodes, ids);
+  const list = roots.flatMap((id) => {
+    const n = nodes[id];
+    const c = applyTo(worldMatrix(nodes, id), { x: n.width / 2, y: n.height / 2 });
+    const root = { ...n, x: c.x - n.width / 2, y: c.y - n.height / 2, rotation: normalizeAngle(worldRotation(nodes, id)) };
+    return [root, ...withDescendants(nodes, id)];
+  });
+  const used = new Set(list.flatMap((n) => [...n.fills, ...n.strokes]).flatMap((p) => (p.type === 'image' ? [p.imageId] : [])));
+  return { roots, nodes: list, images: Object.values(images).filter((i) => used.has(i.id)) };
+}
+
+/** Adds copies with fresh ids, on top of `parentId` (or right above `above`). Returns the new roots. */
+export function pasteNodes(edit: Edit, clip: Clip, parentId: string, offset: Point, above?: string): string[] {
+  const ids = new Map(clip.nodes.map((n) => [n.id, newId()]));
+  const roots = new Set(clip.roots);
+  // Nothing can be added to an instance, so land next to it instead.
+  const instance = instanceRoot(edit.nodes, parentId);
+  if (instance) parentId = edit.nodes[instance].parentId;
+  for (const image of clip.images) {
+    if (!edit.images[image.id]) edit.images = { ...edit.images, [image.id]: image };
+  }
+  const siblings = edit.children(parentId);
+  const at = above ? siblings.findIndex((s) => s.id === above) : siblings.length - 1;
+  const orders = ordersBetween(siblings[at]?.order ?? null, siblings[at + 1]?.order ?? null, clip.roots.length);
+  const toParent = invert(worldMatrix(edit.nodes, parentId));
+  const rotation = worldRotation(edit.nodes, parentId);
+  for (const n of clip.nodes) {
+    const id = ids.get(n.id)!;
+    if (roots.has(n.id)) {
+      const c = applyTo(toParent, { x: n.x + n.width / 2 + offset.x, y: n.y + n.height / 2 + offset.y });
+      edit.insert({
+        ...n, id, parentId, order: orders[clip.roots.indexOf(n.id)],
+        x: round(c.x - n.width / 2, 4), y: round(c.y - n.height / 2, 4), rotation: normalizeAngle(n.rotation - rotation),
+      });
+    } else if (ids.has(n.parentId)) edit.insert({ ...n, id, parentId: ids.get(n.parentId)! });
+  }
+  linkCopies(edit, clip.nodes, ids);
+  return clip.roots.map((id) => ids.get(id)!);
+}
+
+/** Puts a copy right above each original. */
+export function duplicate(edit: Edit, ids: string[], offset: Point): string[] {
+  const { nodes, images } = edit.base;
+  return topLevel(nodes, ids).flatMap((id) =>
+    pasteNodes(edit, copyNodes(nodes, images, [id]), nodes[id].parentId, offset, id));
+}
+
+export function addPage(edit: Edit, name: string): string {
+  const last = Object.values(edit.pages).map((p) => p.order).sort().at(-1) ?? null;
+  const id = newId();
+  edit.pages = { ...edit.pages, [id]: { id, name, order: orderBetween(last, null), background: '#E7E5E1' } };
+  return id;
+}
+
+/** The last page can't be removed. */
+export function removePage(edit: Edit, id: string): void {
+  if (Object.keys(edit.pages).length < 2) return;
+  for (const n of edit.children(id)) edit.remove(n.id);
+  const { [id]: _gone, ...rest } = edit.pages;
+  edit.pages = rest;
+}
+
+/** Reads direction, spacing and order from where the children already are. */
+function guessLayout(edit: Edit, id: string): AutoLayout {
+  const n = edit.nodes[id];
+  const kids = edit.children(id);
+  if (!kids.length) return DEFAULT_LAYOUT;
+  const spread = (key: 'x' | 'y', size: 'width' | 'height') => {
+    const sorted = [...kids].sort((a, b) => a[key] - b[key]);
+    const gaps = sorted.slice(1).map((k, i) => k[key] - sorted[i][key] - sorted[i][size]);
+    return { sorted, gap: gaps.length ? gaps.reduce((s, g) => s + g, 0) / gaps.length : 0 };
+  };
+  const row = spread('x', 'width');
+  const column = spread('y', 'height');
+  const down = column.gap > row.gap;
+  const { sorted, gap } = down ? column : row;
+  const orders = ordersBetween(null, null, kids.length);
+  sorted.forEach((k, i) => edit.patch(k.id, { order: orders[i] }));
+  const left = Math.min(...kids.map((k) => k.x));
+  const top = Math.min(...kids.map((k) => k.y));
+  const right = n.width - Math.max(...kids.map((k) => k.x + k.width));
+  const bottom = n.height - Math.max(...kids.map((k) => k.y + k.height));
+  const centered = down
+    ? kids.every((k) => Math.abs(k.x + k.width / 2 - left - (n.width - right - left) / 2) < 1)
+    : kids.every((k) => Math.abs(k.y + k.height / 2 - top - (n.height - bottom - top) / 2) < 1);
+  const whole = (v: number) => Math.max(0, Math.round(v));
+  return {
+    direction: down ? 'column' : 'row', gap: kids.length > 1 ? whole(gap) : DEFAULT_LAYOUT.gap,
+    padding: [whole(top), whole(Math.min(right, left)), whole(Math.min(bottom, top)), whole(left)],
+    justify: 'start', align: centered && kids.length > 1 ? 'center' : 'start', wrap: false,
+  };
+}
+
+/** Turns frames into auto layouts. Anything else is wrapped in a new one first. */
+export function addLayout(edit: Edit, ids: string[]): string[] {
+  const items = topLevel(edit.nodes, ids).filter((id) => !instanceRoot(edit.nodes, id));
+  if (!items.length) return ids;
+  const wrapped = !items.every((id) => edit.nodes[id].type === 'frame');
+  const boxes = wrapped ? [wrap(edit, items, 'frame')!] : items;
+  for (const id of boxes) {
+    const layout = guessLayout(edit, id);
+    // A big screen keeps its size; a box around a few layers hugs them.
+    const hug = wrapped || !edit.pages[edit.nodes[id].parentId];
+    edit.patch(id, { layout, sizeX: hug ? 'hug' : undefined, sizeY: hug ? 'hug' : undefined });
+  }
+  return boxes;
+}
+
+/** Layers stay exactly where auto layout put them. */
+export function removeLayout(edit: Edit, ids: string[]): void {
+  for (const id of ids) {
+    if (!edit.nodes[id]?.layout) continue;
+    edit.patch(id, { layout: undefined, sizeX: edit.nodes[id].sizeX === 'fill' ? 'fill' : undefined, sizeY: edit.nodes[id].sizeY === 'fill' ? 'fill' : undefined });
+    for (const k of edit.children(id)) edit.touch(k.id);
+  }
+}
+
+/** Where in an auto layout a layer dropped at `point` (in the frame's space) belongs: the sibling it goes before. */
+export function dropBefore(nodes: Nodes, frameId: string, point: Point, moving: Set<string>): string | null {
+  const l = nodes[frameId].layout!;
+  const kids = childrenOf(nodes, frameId).filter((k) => !moving.has(k.id) && k.visible && !k.absolute);
+  const hit = kids.find((k) => {
+    if (l.direction === 'column') return point.y < k.y + k.height / 2;
+    if (!l.wrap) return point.x < k.x + k.width / 2;
+    return point.y < k.y - l.gap / 2 || (point.y <= k.y + k.height + l.gap / 2 && point.x < k.x + k.width / 2);
+  });
+  return hit?.id ?? null;
+}
+
+export const isInFlow = (nodes: Nodes, id: string): boolean => !!nodes[id] && inFlow({ nodes }, nodes[id]);
+
+/** One component per selected layer. Anything that isn't a frame yet gets one around it. */
+export function createComponents(edit: Edit, ids: string[]): string[] {
+  return topLevel(edit.nodes, ids).map((id) => {
+    if (instanceRoot(edit.nodes, id) || componentAbove(edit.nodes, id)) return id;
+    const n = edit.nodes[id];
+    const frame = n.type === 'frame' ? id : wrap(edit, [id], 'frame')!;
+    if (frame !== id) edit.patch(frame, { name: n.name === 'Group' ? 'Component' : n.name });
+    if (n.type === 'group') unwrap(edit, [id]);
+    makeComponent(edit, frame);
+    return frame;
+  });
+}

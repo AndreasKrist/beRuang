@@ -1,0 +1,238 @@
+import { createStore, type StoreApi } from 'zustand/vanilla';
+import type { Camera } from './engine/engine';
+import { copyNodes, type Clip } from './model/commands';
+import { Edit, pageOf, sortedPages, worldBounds, type TextMeasure } from './model/document';
+import { unionRects } from './model/geometry';
+import type { DesignDocument, Rect } from './model/types';
+
+export type Tool = 'select' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text';
+
+interface Snapshot { doc: DesignDocument; selection: string[]; pageId: string }
+
+export interface EditorState {
+  doc: DesignDocument;
+  pageId: string;
+  selection: string[];
+  hover: string | null;
+  tool: Tool;
+  camera: Camera;
+  /** Size of the canvas on screen, in CSS pixels. */
+  viewport: { width: number; height: number };
+  editingText: string | null;
+  /** True while a pointer gesture is changing the document. */
+  busy: boolean;
+  panelsHidden: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+const HISTORY = 200;
+const MERGE_MS = 900;
+const MIN_ZOOM = 0.02;
+const MAX_ZOOM = 64;
+
+/** Everything the editor can do to a document. The screen, shortcuts and panels all call this. */
+export class Editor {
+  readonly store: StoreApi<EditorState>;
+  measure?: TextMeasure;
+  private past: Snapshot[] = [];
+  private future: Snapshot[] = [];
+  private merge: { key: string; at: number } | null = null;
+  private start: Snapshot | null = null;
+
+  constructor(doc: DesignDocument) {
+    this.store = createStore<EditorState>(() => ({
+      doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
+      camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
+      editingText: null, busy: false, panelsHidden: false, canUndo: false, canRedo: false,
+    }));
+  }
+
+  get state(): EditorState { return this.store.getState(); }
+  set(patch: Partial<EditorState>): void { this.store.setState(patch); }
+
+  private snapshot(): Snapshot {
+    const { doc, selection, pageId } = this.state;
+    return { doc, selection, pageId };
+  }
+
+  private run(base: DesignDocument, change: (edit: Edit) => string[] | void): { doc: DesignDocument; selection?: string[] } {
+    const edit = new Edit(base, this.measure);
+    const selection = change(edit);
+    return { doc: edit.finish(), selection: selection ?? undefined };
+  }
+
+  private apply(doc: DesignDocument, selection?: string[]): void {
+    const next = (selection ?? this.state.selection).filter((id) => doc.nodes[id]);
+    const pageId = doc.pages[this.state.pageId] ? this.state.pageId : sortedPages(doc)[0].id;
+    const same = next.length === this.state.selection.length && next.every((id, i) => id === this.state.selection[i]);
+    this.set({ doc, pageId, ...(same ? {} : { selection: next }) });
+  }
+
+  private remember(snapshot: Snapshot): void {
+    this.past.push(snapshot);
+    if (this.past.length > HISTORY) this.past.shift();
+    this.future = [];
+    this.set({ canUndo: true, canRedo: false });
+  }
+
+  /**
+   * Changes the document as one undo step. Return ids from `change` to select them.
+   * Quick repeats with the same `mergeKey` (nudging, dragging a slider) become a single step.
+   */
+  edit(change: (edit: Edit) => string[] | void, mergeKey?: string): void {
+    this.commit();
+    const before = this.snapshot();
+    const { doc, selection } = this.run(before.doc, change);
+    if (doc !== before.doc) {
+      const now = Date.now();
+      const merged = !!mergeKey && this.merge?.key === mergeKey && now - this.merge.at < MERGE_MS && this.past.length > 0;
+      if (!merged) this.remember(before);
+      this.merge = mergeKey ? { key: mergeKey, at: now } : null;
+    }
+    this.apply(doc, selection);
+  }
+
+  /** Starts a gesture: every `preview` replaces the last one, and `commit` makes one undo step of it. */
+  begin(): void {
+    this.commit();
+    this.start = this.snapshot();
+    this.merge = null;
+    this.set({ busy: true });
+  }
+
+  preview(change: (edit: Edit) => string[] | void): void {
+    if (!this.start) this.begin();
+    const { doc, selection } = this.run(this.start!.doc, change);
+    this.apply(doc, selection);
+  }
+
+  commit(): void {
+    const { start } = this;
+    if (!start) return;
+    this.start = null;
+    if (this.state.doc !== start.doc) this.remember(start);
+    this.set({ busy: false });
+  }
+
+  cancel(): void {
+    const { start } = this;
+    if (!start) return;
+    this.start = null;
+    this.set({ ...start, busy: false });
+  }
+
+  undo(): void { this.step(this.past, this.future); }
+  redo(): void { this.step(this.future, this.past); }
+
+  private step(from: Snapshot[], to: Snapshot[]): void {
+    if (this.start) { this.cancel(); return; }
+    const target = from.pop();
+    if (!target) return;
+    to.push(this.snapshot());
+    this.merge = null;
+    this.set({ ...target, editingText: null, hover: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
+  }
+
+  /** Re-measures text after a font arrives. Not an undo step: the person didn't change anything. */
+  refitText(): void {
+    if (this.start) return;
+    const { doc } = this.run(this.state.doc, (e) => {
+      for (const n of Object.values(e.nodes)) if (n.type === 'text') e.touch(n.id);
+    });
+    if (doc !== this.state.doc) this.set({ doc });
+  }
+
+  /** Stores where an image was uploaded. Not an undo step, and it has to survive undoing. */
+  setImageStorage(imageId: string, storageId: string | undefined): void {
+    const add = (doc: DesignDocument): DesignDocument => (doc.images[imageId]
+      ? { ...doc, images: { ...doc.images, [imageId]: { ...doc.images[imageId], storageId } } } : doc);
+    for (const s of [...this.past, ...this.future]) s.doc = add(s.doc);
+    if (this.start) this.start.doc = add(this.start.doc);
+    this.set({ doc: add(this.state.doc) });
+  }
+
+  // ---------------------------------------------------------------- selection
+
+  select(ids: string[]): void {
+    this.merge = null;
+    this.set({ selection: ids.filter((id, i) => this.state.doc.nodes[id] && ids.indexOf(id) === i) });
+  }
+
+  openPage(pageId: string): void {
+    if (pageId === this.state.pageId) return;
+    this.commit();
+    this.set({ pageId, selection: [], hover: null, editingText: null });
+    this.zoomToFit();
+  }
+
+  /** Selects a layer wherever it is, and brings it into view. */
+  reveal(id: string): void {
+    const { doc } = this.state;
+    if (!doc.nodes[id]) return;
+    this.openPage(pageOf(doc.nodes, id));
+    this.select([id]);
+    this.zoomToSelection();
+  }
+
+  copy(): Clip | null {
+    const { doc, selection } = this.state;
+    return selection.length ? copyNodes(doc.nodes, doc.images, selection) : null;
+  }
+
+  // ---------------------------------------------------------------- camera
+
+  zoomAt(screenX: number, screenY: number, zoom: number): void {
+    const { camera } = this.state;
+    const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+    this.set({
+      camera: {
+        x: camera.x + screenX / camera.zoom - screenX / next,
+        y: camera.y + screenY / camera.zoom - screenY / next,
+        zoom: next,
+      },
+    });
+  }
+
+  zoomBy(factor: number): void {
+    const { viewport, camera } = this.state;
+    this.zoomAt(viewport.width / 2, viewport.height / 2, camera.zoom * factor);
+  }
+
+  zoomTo(zoom: number): void {
+    const { viewport } = this.state;
+    this.zoomAt(viewport.width / 2, viewport.height / 2, zoom);
+  }
+
+  pan(dx: number, dy: number): void {
+    const { camera } = this.state;
+    this.set({ camera: { ...camera, x: camera.x - dx / camera.zoom, y: camera.y - dy / camera.zoom } });
+  }
+
+  showRect(rect: Rect | null, maxZoom = 1): void {
+    const { viewport: v } = this.state;
+    if (!v.width || !v.height) return;
+    if (!rect) {
+      this.set({ camera: { x: -v.width / 2, y: -v.height / 2, zoom: 1 } });
+      return;
+    }
+    const room = 0.82;
+    const zoom = Math.min(
+      maxZoom, MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((v.width * room) / Math.max(1, rect.width), (v.height * room) / Math.max(1, rect.height))),
+    );
+    this.set({
+      camera: { x: rect.x + rect.width / 2 - v.width / 2 / zoom, y: rect.y + rect.height / 2 - v.height / 2 / zoom, zoom },
+    });
+  }
+
+  zoomToFit(): void {
+    const { doc, pageId } = this.state;
+    const top = Object.values(doc.nodes).filter((n) => n.parentId === pageId && n.visible);
+    this.showRect(unionRects(top.map((n) => worldBounds(doc.nodes, n.id))));
+  }
+
+  zoomToSelection(): void {
+    const { doc, selection } = this.state;
+    if (selection.length) this.showRect(unionRects(selection.map((id) => worldBounds(doc.nodes, id))), 4);
+  }
+}

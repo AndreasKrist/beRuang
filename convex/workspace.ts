@@ -10,6 +10,7 @@ import {
   storageLimitError,
 } from './plansHelper';
 import { canUsePhoto, hasConcurrentEditConflict } from './sharingRules';
+import { deleteDesignsForSpace } from './designs';
 import { deleteRecallForSource, deleteRecallForSpace, markRecallSourceEdited } from './recall';
 
 const ALLOWED_IMAGE_MIME = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
@@ -80,7 +81,8 @@ const vCanvasKind = v.union(
   v.literal('before_after'),
   v.literal('gradient'),
   v.literal('icon'),
-  v.literal('motion')
+  v.literal('motion'),
+  v.literal('design')
 );
 const vDrawingTool = v.union(v.literal('pen'), v.literal('highlighter'));
 const vCommonplaceKind = v.union(
@@ -690,6 +692,7 @@ export const deleteSpace = mutation({
     for (const cp of cpItems) await ctx.db.delete(cp._id);
     for (const c of conns) await ctx.db.delete(c._id);
     await deleteRecallForSpace(ctx, userId, id);
+    await deleteDesignsForSpace(ctx, userId, id);
   },
 });
 

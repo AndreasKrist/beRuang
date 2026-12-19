@@ -1,0 +1,267 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Ellipsis, Frame, Plus } from 'lucide-react';
+import { useStore } from 'zustand';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { friendlyError } from '../utils/friendlyError';
+import { useLanguage } from '../i18n/translations';
+import '../styles/design.css';
+import { DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign } from './files';
+import { childrenOf, sortedPages } from './model/document';
+import { drawPicture } from './engine/picture';
+import { useSay } from './strings';
+import { EditableName, IconButton, Menu } from './ui/controls';
+import { DesignEditor, type DesignHost } from './ui/DesignEditor';
+
+interface Props {
+  files: DesignFiles;
+  spaceId: string;
+  /** Design to show in the editor, and the layer to jump to. */
+  openId: string | null;
+  focusNode: string | null;
+  onOpen: (id: string | null) => void;
+  /** Layers of a design that have a live card, so their pictures can be kept fresh. */
+  liveNodes: (designId: string) => string[];
+  toCanvas?: (designId: string, ...rest: Parameters<NonNullable<DesignHost['toCanvas']>>) => Promise<void>;
+}
+
+type Listed = DesignSummary & { onlyHere: boolean };
+
+export default function DesignView({ files, spaceId, openId, focusNode, onOpen, liveNodes, toCanvas }: Props) {
+  const say = useSay();
+  const [lang] = useLanguage();
+  const [designs, setDesigns] = useState<Listed[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; design: Listed } | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<Listed | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const { designs: next, offline } = await files.list(spaceId);
+      setDesigns(next);
+      setFailed(offline && !next.length);
+    } catch {
+      setDesigns([]);
+      setFailed(true);
+    }
+  }, [files, spaceId]);
+
+  useEffect(() => {
+    if (openId) return;
+    let live = true;
+    void refresh().then(() => files.sendUnsent()).then(() => { if (live) void refresh(); }).catch(() => {});
+    return () => { live = false; };
+  }, [openId, refresh, files]);
+
+  const act = async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    try { await work(); } catch (e) { setNotice(friendlyError(e, say('openFailed'))); }
+    await refresh();
+    setBusy(false);
+  };
+
+  const when = (time: number) => {
+    const minutes = Math.round((Date.now() - time) / 60_000);
+    if (minutes < 1) return say('justNow');
+    const format = new Intl.RelativeTimeFormat(lang, { numeric: 'auto' });
+    if (minutes < 60) return format.format(-minutes, 'minute');
+    if (minutes < 60 * 24) return format.format(-Math.round(minutes / 60), 'hour');
+    if (minutes < 60 * 24 * 30) return format.format(-Math.round(minutes / 1440), 'day');
+    return new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short', year: 'numeric' }).format(time);
+  };
+
+  const create = () => act(async () => onOpen((await files.create(spaceId, say('untitled'), `${say('page')} 1`)).id));
+
+  return (
+    <div className="designs">
+      {designs && designs.length > 0 && (
+        <div className="designs__head">
+          <h2>{say('designs')}</h2>
+          <button type="button" className="btn btn--primary btn--sm" disabled={busy} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
+        </div>
+      )}
+      {failed && (
+        <div className="designs__empty" role="alert">
+          <p>{say('listFailed')}</p>
+          <button type="button" className="btn btn--secondary" onClick={() => void refresh()}>{say('tryAgain')}</button>
+        </div>
+      )}
+      {designs && !designs.length && !failed && (
+        <div className="designs__empty">
+          <h2>{say('emptyTitle')}</h2>
+          <p>{say('emptyHint')}</p>
+          <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
+        </div>
+      )}
+      {!designs && <div className="loading-skeleton" aria-busy="true"><div className="skeleton-card" /><div className="skeleton-card" /></div>}
+      <ul className="designs__grid">
+        {designs?.map((d) => (
+          <li key={d.id} className="design-card">
+            <button type="button" className="design-card__open" aria-label={say('open', { name: d.name })} onClick={() => onOpen(d.id)}
+              onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, design: d }); }}>
+              <span className="design-card__art">{d.preview ? <img src={d.preview} alt="" draggable={false} /> : <Frame size={34} strokeWidth={1.4} />}</span>
+            </button>
+            <div className="design-card__meta">
+              <div>
+                {renaming === d.id
+                  ? <EditableName value={d.name} label={say('rename')} editing onEditing={(on) => { if (!on) setRenaming(null); }} onSave={(name) => void act(() => files.rename(d.id, name))} />
+                  : <strong title={d.name}>{d.name}</strong>}
+                <span>{d.onlyHere ? say('onlyHere') : say('edited', { when: when(d.updatedAt) })}</span>
+              </div>
+              <IconButton label={say('more', { name: d.name })} aria-haspopup="menu" onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenu({ x: r.left, y: r.bottom + 4, design: d });
+              }}><Ellipsis size={18} /></IconButton>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {menu && (
+        <Menu x={menu.x} y={menu.y} label={menu.design.name} onClose={() => setMenu(null)} items={[
+          { label: say('rename'), run: () => setRenaming(menu.design.id) },
+          { label: say('duplicateFile'), run: () => void act(() => files.duplicate(menu.design.id, say('copyOf', { name: menu.design.name }))) },
+          { label: say('deleteFile'), danger: true, run: () => setDeleting(menu.design) },
+        ]} />
+      )}
+      {deleting && (
+        <ConfirmDialog title={say('deleteTitle', { name: deleting.name })} action={say('deleteFile')} onClose={() => setDeleting(null)}
+          onConfirm={() => { const { id } = deleting; setDeleting(null); void act(() => files.remove(id)); }}>
+          {say('deleteText')}
+        </ConfirmDialog>
+      )}
+      {openId && createPortal(
+        <OpenDesign key={openId} files={files} id={openId} focusNode={focusNode} onNotice={setNotice} onClose={() => onOpen(null)} liveNodes={() => liveNodes(openId)}
+          toCanvas={toCanvas && ((...args) => toCanvas(openId, ...args))} />,
+        document.body,
+      )}
+      {notice && createPortal(<Notice text={notice} onDone={() => setNotice(null)} />, document.body)}
+    </div>
+  );
+}
+
+function Notice({ text, onDone }: { text: string; onDone: () => void }) {
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    const timer = window.setTimeout(() => done.current(), Math.max(3500, text.length * 70));
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  return <div className="studio-toast de-notice" role="status" aria-live="polite"><span>{text}</span></div>;
+}
+
+function OpenDesign({ files, id, focusNode, onClose, onNotice, liveNodes, toCanvas }: {
+  files: DesignFiles; liveNodes: () => string[]; id: string; focusNode: string | null; onClose: () => void; onNotice: (text: string) => void; toCanvas?: DesignHost['toCanvas'];
+}) {
+  const say = useSay();
+  const [opened, setOpened] = useState<(OpenedDesign & { saver: DesignSaver }) | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
+  const words = useRef(say);
+  words.current = say;
+  const live = useRef(liveNodes);
+  live.current = liveNodes;
+  const drawCards = useRef<(() => Promise<void>) | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    let saver: DesignSaver | null = null;
+    files.open(id).then((found) => {
+      if (!live) return;
+      saver = new DesignSaver(files, found.doc, found.spaceId);
+      saver.copyName = (name) => words.current('copyOf', { name });
+      setOpened({ ...found, saver });
+    }, (e) => {
+      if (live) setProblem(words.current(e instanceof Error && e.message === 'newer-version' ? 'newerVersion' : 'openFailed'));
+    });
+    const flush = () => saver?.flush();
+    const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('online', flush);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      live = false;
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('online', flush);
+      document.removeEventListener('visibilitychange', onHide);
+      flush();
+    };
+  }, [files, id]);
+
+  // The editor covers the app, so nothing behind it should take focus or keys.
+  useEffect(() => {
+    const root = document.getElementById('root');
+    if (!root) return;
+    root.inert = true;
+    return () => { root.inert = false; };
+  }, []);
+
+  const close = useCallback(async () => {
+    setClosing(true);
+    // Never trap someone here: the design is safe on this device even when the upload drags on.
+    if (opened) await Promise.race([opened.saver.close().then(() => drawCards.current?.()), new Promise((r) => setTimeout(r, 6000))]).catch(() => {});
+    onClose();
+  }, [opened, onClose]);
+
+  const host = useMemo<DesignHost | null>(() => opened && ({
+    onChange: (doc) => opened.saver.change(doc),
+    onClose: () => void close(),
+    onNotice,
+    loadImage: (image) => files.image(image),
+    addImage: (file) => files.addImage(file),
+    toCanvas,
+    onReady: ({ editor, engine }) => {
+      const before = editor.state.doc;
+      drawCards.current = async () => {
+        const { doc } = editor.state;
+        // A copy made after a conflict is another design; the cards still show the original.
+        if (doc === before || opened.saver.status.getState().conflict) return;
+        const nodes = live.current().filter((n) => doc.nodes[n]).slice(0, 20);
+        const pictures = [];
+        for (const nodeId of nodes) pictures.push({ nodeId, picture: await drawPicture(engine, doc, nodeId) });
+        await files.savePictures(doc.id, pictures);
+      };
+      opened.saver.onImageStored = (imageId, storageId) => editor.setImageStorage(imageId, storageId);
+      opened.saver.drawPreview = async () => {
+        const { doc } = editor.state;
+        const first = sortedPages(doc).map((p) => childrenOf(doc.nodes, p.id).find((n) => n.type === 'frame' && n.visible) ?? childrenOf(doc.nodes, p.id)[0]).find(Boolean);
+        if (!first) return null;
+        const box = engine.exportBounds(doc, first.id);
+        const scale = Math.min(1, 480 / Math.max(box.width, box.height));
+        return engine.exportNode(doc, first.id, scale, 'webp').catch(() => engine.exportNode(doc, first.id, scale, 'jpg'));
+      };
+    },
+  }), [opened, close, files, onNotice, toCanvas]);
+
+  if (!opened || !host) {
+    return (
+      <div className="de-root" data-hidden>
+        <div className="de-stage">
+          <div className="de-wait" role={problem ? 'alert' : 'status'}>
+            {problem ?? say('loading')}
+            {problem && <button type="button" className="btn btn--primary" onClick={onClose}>{say('back')}</button>}
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return <WithStatus opened={opened} host={host} focusNode={focusNode} closing={closing} onNotice={onNotice} />;
+}
+
+function WithStatus({ opened, host, focusNode, closing, onNotice }: {
+  opened: OpenedDesign & { saver: DesignSaver }; host: DesignHost; focusNode: string | null; closing: boolean; onNotice: (text: string) => void;
+}) {
+  const say = useSay();
+  const status = useStore(opened.saver.status, (s) => s.status);
+  const problem = useStore(opened.saver.status, (s) => s.problem);
+  useEffect(() => {
+    if (problem) onNotice(friendlyError(new Error(problem), say('saveFailed')));
+  }, [problem]); // eslint-disable-line react-hooks/exhaustive-deps
+  const conflict = useStore(opened.saver.status, (s) => s.conflict);
+  useEffect(() => {
+    if (conflict) onNotice(`${say('conflictTitle')}. ${say('conflictText', { name: conflict })}`);
+  }, [conflict]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <DesignEditor doc={opened.doc} status={closing ? 'saving' : status} host={host} focusNode={focusNode} />;
+}

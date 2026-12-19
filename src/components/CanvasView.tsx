@@ -50,6 +50,8 @@ import { BearPrompt } from './BearMascot';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { ConnectionsView } from './ConnectionsView';
 import type { CanvasItem, CardTone, DrawingTool, EntityKind, ShowToast } from '../types/workspace';
+import { DesignCard } from './DesignCard';
+import type { DesignLink } from '../design/link';
 
 interface CanvasViewProps {
   targetId: string | null;
@@ -59,6 +61,7 @@ interface CanvasViewProps {
   initialMobileZoom?: number;
   onOpenNote: (noteId: string) => void;
   onOpenItem?: (kind: EntityKind, id: string, spaceId?: string) => void;
+  onOpenDesign?: (link: DesignLink) => void;
   onTasks: () => void;
   onToast: ShowToast;
 }
@@ -112,7 +115,7 @@ function pointsToSmoothPath(pts: [number, number][]): string {
 }
 
 export const CanvasView: React.FC<CanvasViewProps> = ({
-  spaceId, targetId, compact = false, initialSubView = 'canvas', initialMobileZoom, onOpenNote, onOpenItem, onTasks, onToast,
+  spaceId, targetId, compact = false, initialSubView = 'canvas', initialMobileZoom, onOpenNote, onOpenItem, onOpenDesign, onTasks, onToast,
 }) => {
   const tr = useT();
   const [subView, setSubView] = useState<'canvas' | 'map'>(initialSubView);
@@ -1173,6 +1176,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     />
                   )}
 
+                  {item.kind === 'design' && <DesignCard item={item} onOpen={onOpenDesign} />}
                   {item.kind === 'image' && (
                     <div className="canvas-image-block">
                       {safeImageUrl(item.imageUrl) ? (

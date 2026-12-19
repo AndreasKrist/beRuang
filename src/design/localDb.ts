@@ -1,0 +1,68 @@
+import type { DesignDocument } from './model/types';
+
+/**
+ * Designs and their images, kept in this browser. Every edit lands here first,
+ * so going offline or closing the tab never loses work; the cloud copy follows.
+ */
+export interface LocalDesign {
+  id: string;
+  owner: string;
+  spaceId: string;
+  name: string;
+  updatedAt: number;
+  doc: DesignDocument;
+  preview: Blob | null;
+  /** True while this device has changes the cloud doesn't. */
+  dirty: boolean;
+  /** Cloud revision these changes started from; 0 when it was never uploaded. */
+  revision: number;
+  /** Name of a save that was sent but never answered. */
+  lastTry?: string;
+}
+
+const DESIGNS = 'designs';
+const IMAGES = 'images';
+let opening: Promise<IDBDatabase> | null = null;
+
+function open(): Promise<IDBDatabase> {
+  opening ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open('beruang-design', 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore(DESIGNS, { keyPath: 'id' }).createIndex('owner', 'owner');
+      req.result.createObjectStore(IMAGES);
+    };
+    req.onsuccess = () => {
+      req.result.onclose = () => { opening = null; };
+      req.result.onversionchange = () => { req.result.close(); opening = null; };
+      resolve(req.result);
+    };
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('storage-blocked'));
+  }).catch((e) => { opening = null; throw e; });
+  return opening;
+}
+
+async function run<T>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, mode);
+    const req = work(tx.objectStore(store));
+    // Writes only count once the whole transaction is on disk.
+    tx.oncomplete = () => resolve(req.result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('storage-failed'));
+  });
+}
+
+export const localDesigns = {
+  get: (id: string) => run<LocalDesign | undefined>(DESIGNS, 'readonly', (s) => s.get(id)),
+  put: (design: LocalDesign) => run(DESIGNS, 'readwrite', (s) => s.put(design)),
+  remove: (id: string) => run(DESIGNS, 'readwrite', (s) => s.delete(id)),
+  byOwner: (owner: string) => run<LocalDesign[]>(DESIGNS, 'readonly', (s) => s.index('owner').getAll(owner)),
+};
+
+export const localImages = {
+  get: (id: string) => run<Blob | undefined>(IMAGES, 'readonly', (s) => s.get(id)),
+  put: (id: string, blob: Blob) => run(IMAGES, 'readwrite', (s) => s.put(blob, id)),
+  remove: (id: string) => run(IMAGES, 'readwrite', (s) => s.delete(id)),
+};

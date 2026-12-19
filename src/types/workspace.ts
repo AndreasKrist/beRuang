@@ -1,7 +1,7 @@
 export type AccentColor = 'cobalt' | 'vermilion' | 'marigold' | 'mint' | 'orchid';
 export type SpaceMotif = 'arch' | 'circle' | 'blocks' | 'wave';
 export type CardTone = 'paper' | AccentColor;
-export type ViewMode = 'canvas' | 'thoughts' | 'moodboard' | 'todos' | 'connections' | 'notes' | 'commonplace';
+export type ViewMode = 'canvas' | 'thoughts' | 'moodboard' | 'design' | 'todos' | 'connections' | 'notes' | 'commonplace';
 
 export interface Space {
   id: string;
@@ -47,7 +47,8 @@ export type CanvasItemKind =
   | 'before_after'
   | 'gradient'
   | 'icon'
-  | 'motion';
+  | 'motion'
+  | 'design';
 
 export interface CanvasItem {
   id: string;

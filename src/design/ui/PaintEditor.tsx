@@ -1,0 +1,247 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { Minus, Pipette, Plus, RotateCw } from 'lucide-react';
+import type { Editor } from '../editorStore';
+import { newId } from '../model/document';
+import { round } from '../model/geometry';
+import type { GradientPaint, Paint } from '../model/types';
+import { useSay } from '../strings';
+import { IconButton, NumberField, SelectField } from './controls';
+
+type Hsv = { h: number; s: number; v: number };
+
+export function hexToHsv(hex: string): Hsv {
+  const n = parseInt(hex.slice(1, 7), 16) || 0;
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => c / 255);
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  const h = !d ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: h * 60, s: max ? d / max : 0, v: max };
+}
+
+export function hsvToHex({ h, s, v }: Hsv): string {
+  const f = (n: number) => {
+    const k = (n + h / 60) % 6;
+    return Math.round((v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255).toString(16).padStart(2, '0');
+  };
+  return `#${f(5)}${f(3)}${f(1)}`.toUpperCase();
+}
+
+/** Accepts #RGB, #RRGGBB, with or without the #. */
+export function readHex(text: string): string | null {
+  const s = text.trim().replace(/^#/, '');
+  if (/^[0-9a-f]{3}$/i.test(s)) return `#${[...s].map((c) => c + c).join('')}`.toUpperCase();
+  return /^[0-9a-f]{6}$/i.test(s) ? `#${s}`.toUpperCase() : null;
+}
+
+export function HexField({ value, label, onChange }: { value: string; label: string; onChange: (hex: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    const hex = draft === null ? null : readHex(draft);
+    setDraft(null);
+    if (hex && hex !== value) onChange(hex);
+  };
+  return (
+    <input
+      className="de-hex" type="text" aria-label={label} autoComplete="off" spellCheck={false} maxLength={7} value={draft ?? value.slice(1, 7)}
+      onFocus={(e) => e.currentTarget.select()} onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
+    />
+  );
+}
+
+const swatch = (p: Paint): string => {
+  if (p.type === 'solid') return p.color;
+  if (p.type === 'image') return 'repeating-conic-gradient(#B8B3A8 0 25%, #F2ECE0 0 50%) 0 0 / 8px 8px';
+  const stops = [...p.stops].sort((a, b) => a.offset - b.offset).map((s) => `${s.color} ${round(s.offset * 100)}%`).join(', ');
+  return p.type === 'linear' ? `linear-gradient(${p.angle}deg, ${stops})` : `radial-gradient(closest-side, ${stops})`;
+};
+export const paintBackground = swatch;
+
+interface ColorProps { color: string; opacity: number; used: string[]; onChange: (color: string, opacity: number) => void }
+
+export function ColorArea({ color, opacity, used, onChange }: ColorProps) {
+  const say = useSay();
+  // Hue is lost in grays and black, so remember it while this stays open.
+  const [memory, setMemory] = useState<Hsv>(() => hexToHsv(color));
+  const real = hexToHsv(color);
+  const hsv: Hsv = hsvToHex(memory) === color.toUpperCase() ? memory : real.s === 0 ? { ...real, h: memory.h } : real;
+  const set = (next: Hsv) => { setMemory(next); onChange(hsvToHex(next), opacity); };
+  const pad = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const clamp = (n: number) => Math.min(1, Math.max(0, n));
+    set({ h: hsv.h, s: clamp((e.clientX - r.left) / r.width), v: 1 - clamp((e.clientY - r.top) / r.height) });
+  };
+  const canPick = 'EyeDropper' in window;
+  return (
+    <div className="de-color">
+      <div
+        className="de-shade" role="slider" tabIndex={0} aria-label={say('shade')} aria-valuenow={Math.round(hsv.v * 100)} aria-valuetext={color}
+        style={{ '--hue': `hsl(${hsv.h} 100% 50%)` } as React.CSSProperties}
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); pad(e); }}
+        onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) pad(e); }}
+        onKeyDown={(e) => {
+          const d = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] } as Record<string, number[]>)[e.key];
+          if (!d) return;
+          e.preventDefault();
+          const by = e.shiftKey ? 0.1 : 0.01;
+          set({ h: hsv.h, s: Math.min(1, Math.max(0, hsv.s + d[0] * by)), v: Math.min(1, Math.max(0, hsv.v + d[1] * by)) });
+        }}
+      >
+        <i style={{ left: `${hsv.s * 100}%`, top: `${(1 - hsv.v) * 100}%`, background: color }} />
+      </div>
+      <div className="de-color__row">
+        {canPick && (
+          <IconButton label={say('pickColor')} onClick={async () => {
+            try {
+              const picked = await new (window as unknown as { EyeDropper: new () => { open(): Promise<{ sRGBHex: string }> } }).EyeDropper().open();
+              const hex = readHex(picked.sRGBHex);
+              if (hex) onChange(hex, opacity);
+            } catch { /* Closed without picking. */ }
+          }}><Pipette size={15} /></IconButton>
+        )}
+        <div className="de-sliders">
+          <input className="de-hue" type="range" min={0} max={360} value={hsv.h} aria-label={say('hue')} onChange={(e) => set({ ...hsv, h: Number(e.target.value) })} />
+          <input
+            className="de-alpha" type="range" min={0} max={100} value={Math.round(opacity * 100)} aria-label={say('opacity')}
+            style={{ '--c': color } as React.CSSProperties} onChange={(e) => onChange(color, Number(e.target.value) / 100)}
+          />
+        </div>
+      </div>
+      <div className="de-color__row">
+        <HexField value={color} label={say('hex')} onChange={(hex) => onChange(hex, opacity)} />
+        <NumberField label={say('opacity')} icon="%" value={Math.round(opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange(color, v / 100)} />
+      </div>
+      {used.length > 0 && (
+        <div className="de-used">
+          <span>{say('usedColors')}</span>
+          <div>{used.map((c) => <button key={c} type="button" className="de-chip" aria-label={c} title={c} style={{ background: c }} onClick={() => onChange(c, opacity)} />)}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Colors in the file, most used first. */
+export function useUsedColors(editor: Editor): string[] {
+  return useMemo(() => {
+    const count = new Map<string, number>();
+    const { nodes } = editor.state.doc;
+    for (const n of Object.values(nodes)) {
+      for (const p of [...n.fills, ...n.strokes]) if (p.type === 'solid') count.set(p.color.toUpperCase(), (count.get(p.color.toUpperCase()) ?? 0) + 1);
+    }
+    return [...count].sort((a, b) => b[1] - a[1]).slice(0, 18).map(([c]) => c);
+  }, [editor]);
+}
+
+interface Props {
+  editor: Editor;
+  paint: Paint;
+  /** Strokes can't hold images. */
+  allowImage: boolean;
+  onChange: (paint: Paint) => void;
+  onPickImage: () => void;
+}
+
+export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage }: Props) {
+  const say = useSay();
+  const used = useUsedColors(editor);
+  const [active, setActive] = useState(0);
+  const types = [
+    { value: 'solid', label: say('solid') }, { value: 'linear', label: say('linear') }, { value: 'radial', label: say('radial') },
+    ...(allowImage ? [{ value: 'image', label: say('image') }] : []),
+  ] as { value: Paint['type']; label: string }[];
+  const base = { id: paint.id, visible: paint.visible, opacity: paint.opacity };
+  const color = paint.type === 'solid' ? paint.color : paint.type === 'image' ? '#2653F5' : paint.stops[0].color.slice(0, 7);
+
+  const switchTo = (type: Paint['type']) => {
+    if (type === paint.type) return;
+    if (type === 'image') { onPickImage(); return; }
+    if (type === 'solid') onChange({ ...base, type, color });
+    else if (paint.type === 'linear' || paint.type === 'radial') onChange({ ...paint, type });
+    else onChange({ ...base, type, angle: 180, stops: [{ offset: 0, color }, { offset: 1, color: `${color}00` }] });
+  };
+
+  return (
+    <div className="de-paint">
+      <div className="de-tabs" role="group" aria-label={say('paintType')}>
+        {types.map((t) => <button key={t.value} type="button" aria-pressed={paint.type === t.value} onClick={() => switchTo(t.value)}>{t.label}</button>)}
+      </div>
+      {paint.type === 'solid' && (
+        <ColorArea color={paint.color} opacity={paint.opacity} used={used} onChange={(c, opacity) => onChange({ ...paint, color: c, opacity })} />
+      )}
+      {(paint.type === 'linear' || paint.type === 'radial') && (
+        <GradientEditor paint={paint} active={Math.min(active, paint.stops.length - 1)} onActive={setActive} used={used} onChange={onChange} />
+      )}
+      {paint.type === 'image' && (
+        <div className="de-image-fill">
+          <button type="button" className="btn btn--secondary btn--sm" onClick={onPickImage}>{say('replaceImage')}</button>
+          <SelectField label={say('fit')} value={paint.fit} onChange={(fit) => onChange({ ...paint, fit })} options={[
+            { value: 'fill', label: say('fitFill') }, { value: 'fit', label: say('fitFit') }, { value: 'stretch', label: say('fitStretch') },
+          ]} />
+          {paint.fit === 'fill' && ([['cropZoom', 'zoom', 1, 5], ['cropX', 'panX', -1, 1], ['cropY', 'panY', -1, 1]] as const).map(([name, key, min, max]) => (
+            <label key={key} className="de-range">
+              <span>{say(name)}</span>
+              <input type="range" min={min} max={max} step={0.01} value={paint[key]} onChange={(e) => onChange({ ...paint, [key]: Number(e.target.value) })} />
+            </label>
+          ))}
+          <NumberField label={say('opacity')} icon="%" value={Math.round(paint.opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange({ ...paint, opacity: v / 100 })} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GradientEditor({ paint, active, onActive, used, onChange }: {
+  paint: GradientPaint; active: number; onActive: (i: number) => void; used: string[]; onChange: (p: Paint) => void;
+}) {
+  const say = useSay();
+  const bar = useRef<HTMLDivElement>(null);
+  const stop = paint.stops[active];
+  const alpha = stop.color.length === 9 ? parseInt(stop.color.slice(7), 16) / 255 : 1;
+  const setStop = (i: number, change: Partial<(typeof paint.stops)[0]>) =>
+    onChange({ ...paint, stops: paint.stops.map((s, j) => (j === i ? { ...s, ...change } : s)) });
+  const offsetAt = (x: number) => {
+    const r = bar.current!.getBoundingClientRect();
+    return round(Math.min(1, Math.max(0, (x - r.left) / r.width)), 3);
+  };
+  return (
+    <>
+      <div className="de-stops" ref={bar} style={{ '--g': paintBackground({ ...paint, type: 'linear', angle: 90 }) } as React.CSSProperties}>
+        {paint.stops.map((s, i) => (
+          <button
+            key={i} type="button" aria-label={say('stop', { n: i + 1 })} aria-pressed={i === active}
+            style={{ left: `${s.offset * 100}%`, '--c': s.color } as React.CSSProperties}
+            onPointerDown={(e) => { onActive(i); e.currentTarget.setPointerCapture(e.pointerId); }}
+            onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) setStop(i, { offset: offsetAt(e.clientX) }); }}
+            onKeyDown={(e) => {
+              const d = e.key === 'ArrowLeft' ? -0.01 : e.key === 'ArrowRight' ? 0.01 : 0;
+              if (d) { e.preventDefault(); setStop(i, { offset: round(Math.min(1, Math.max(0, s.offset + d)), 3) }); }
+            }}
+          />
+        ))}
+      </div>
+      <div className="de-color__row">
+        {paint.type === 'linear' && (
+          <NumberField label={say('angle')} icon={<RotateCw size={12} />} unit="°" value={paint.angle} mixedLabel="" onChange={(angle) => onChange({ ...paint, angle: ((angle % 360) + 360) % 360 })} />
+        )}
+        <IconButton label={say('addStop')} disabled={paint.stops.length >= 8} onClick={() => {
+          const sorted = [...paint.stops].sort((a, b) => a.offset - b.offset);
+          const at = sorted.indexOf(stop);
+          const next = sorted[at + 1] ?? sorted[at - 1];
+          onChange({ ...paint, stops: [...paint.stops, { offset: round((stop.offset + next.offset) / 2, 3), color: stop.color }] });
+          onActive(paint.stops.length);
+        }}><Plus size={15} /></IconButton>
+        <IconButton label={say('removeStop')} disabled={paint.stops.length <= 2} onClick={() => {
+          onChange({ ...paint, stops: paint.stops.filter((_, i) => i !== active) });
+          onActive(Math.max(0, active - 1));
+        }}><Minus size={15} /></IconButton>
+      </div>
+      <ColorArea
+        key={active} color={stop.color.slice(0, 7)} opacity={alpha} used={used}
+        onChange={(c, a) => setStop(active, { color: a < 1 ? `${c}${Math.round(a * 255).toString(16).padStart(2, '0').toUpperCase()}` : c })}
+      />
+    </>
+  );
+}
+
+export const newSolid = (color: string): Paint => ({ id: newId(), type: 'solid', color, opacity: 1, visible: true });
