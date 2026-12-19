@@ -43,6 +43,20 @@ test('batch state machine permits explicit confirmation and one idempotent Undo'
   expect(() => nextState('undone', 'confirm')).toThrow();
 });
 
+test('the full Gemini tool payload uses provider types for every field, even on a single task request', async () => {
+  await plan([task]);
+  const tools = JSON.parse(payloads[0]).tools[0].functionDeclarations;
+  expect(tools).toHaveLength(12);
+  for (const { parameters } of tools) {
+    expect(parameters.type).toBe('OBJECT');
+    for (const [name, field] of Object.entries<{ type: string; items?: { type: string } }>(parameters.properties)) {
+      if (name === 'limit') expect(field.type).toBe('INTEGER');
+      else if (name === 'items' || name === 'tags') expect(field).toEqual({ type: 'ARRAY', items: { type: 'STRING' } });
+      else expect(field.type).toBe(['done', 'fromToday'].includes(name) ? 'BOOLEAN' : 'STRING');
+    }
+  }
+});
+
 test('schemas and date, argument and size checks', async () => {
   expect(declarations).toHaveLength(12);
   expect(declarations[0].parameters.required).toEqual(['query']);

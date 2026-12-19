@@ -52,7 +52,8 @@ export const declarations = tool.members.map(({ fields }) => {
       type: 'OBJECT',
       properties: Object.fromEntries(args.map(([key, field]) => [key,
         field.kind === 'array' ? { type: 'ARRAY', items: { type: 'STRING' } }
-          : { type: field.kind === 'number' ? 'INTEGER' : field.kind.toUpperCase() },
+          // Convex calls v.number() "float64". Gemini needs the semantic type.
+          : { type: key === 'limit' ? 'INTEGER' : field.kind.toUpperCase() },
       ])),
       required: args.filter(([, field]) => field.isOptional !== 'optional').map(([key]) => key),
     },
