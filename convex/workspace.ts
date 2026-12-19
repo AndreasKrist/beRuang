@@ -9,7 +9,7 @@ import {
   resolveEffectivePlanForUser,
   storageLimitError,
 } from './plansHelper';
-import { hasConcurrentEditConflict } from './sharingRules';
+import { canUsePhoto, hasConcurrentEditConflict } from './sharingRules';
 
 const ALLOWED_IMAGE_MIME = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
 
@@ -186,6 +186,43 @@ async function resolveWritableSpaceOwner(
     .first();
   if (!sharedSpace) return null;
   return { spaceOwnerId: match.spaceOwnerId, isSharedMember: true };
+}
+
+/** Whether a photo is already on a card or thought in this space (or on the item being saved). */
+async function isPhotoInSpace(
+  ctx: MutationCtx,
+  spaceOwnerId: string,
+  spaceId: string,
+  itemId: string,
+  storageId: Id<'_storage'>
+): Promise<boolean> {
+  const cards = await ctx.db
+    .query('canvasItems')
+    .withIndex('by_storageId', (q) => q.eq('storageId', storageId))
+    .collect();
+  if (cards.some((c) => c.ownerId === spaceOwnerId && (c.spaceId === spaceId || c.clientId === itemId))) return true;
+  const [item, inSpace] = await Promise.all([
+    ctx.db
+      .query('thoughts')
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', spaceOwnerId).eq('clientId', itemId))
+      .first(),
+    ctx.db
+      .query('thoughts')
+      .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', spaceOwnerId).eq('spaceId', spaceId))
+      .collect(),
+  ]);
+  return [item, ...inSpace].some((t) => t?.attachments?.some((a) => a.storageId === storageId));
+}
+
+/** Being in one shared space never lets someone overwrite an item in the owner's other spaces. */
+function assertItemInSharedSpace(
+  existing: { spaceId: string } | null,
+  access: { isSharedMember: boolean },
+  spaceId: string
+): void {
+  if (existing && access.isSharedMember && existing.spaceId !== spaceId) {
+    throw new ConvexError('Space not found.');
+  }
 }
 
 /**
@@ -589,6 +626,18 @@ export const deleteSpace = mutation({
     if (!space) return;
     await ctx.db.delete(space._id);
 
+    const [invites, members] = await Promise.all([
+      ctx.db
+        .query('spaceInvites')
+        .withIndex('by_owner_space', (q) => q.eq('spaceOwnerId', userId).eq('spaceClientId', id))
+        .collect(),
+      ctx.db
+        .query('spaceMembers')
+        .withIndex('by_owner_space', (q) => q.eq('spaceOwnerId', userId).eq('spaceClientId', id))
+        .collect(),
+    ]);
+    for (const row of [...invites, ...members]) await ctx.db.delete(row._id);
+
     const [thoughtsList, notes, todos, items, drawings, cpItems, conns] = await Promise.all([
       ctx.db.query('thoughts').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', userId).eq('spaceId', id)).collect(),
       ctx.db.query('notes').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', userId).eq('spaceId', id)).collect(),
@@ -742,6 +791,7 @@ export const upsertTodo = mutation({
       .query('todos')
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
       .first();
+    assertItemInSharedSpace(existing, access, args.spaceId);
 
     const payload = {
       spaceId: args.spaceId,
@@ -839,6 +889,12 @@ export const upsertCanvasItem = mutation({
     if (!access) throw new ConvexError('Space not found.');
     const targetOwnerId = access.spaceOwnerId;
 
+    const existing = await ctx.db
+      .query('canvasItems')
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
+      .first();
+    assertItemInSharedSpace(existing, access, args.spaceId);
+
     // Strict storageId ownership + file size & MIME validation (blocks IDOR & storage DoS!)
     let validatedStorageId = args.storageId;
     if (validatedStorageId) {
@@ -848,7 +904,14 @@ export const upsertCanvasItem = mutation({
         .first();
 
       if (existingFile) {
-        if (existingFile.ownerId !== userId && existingFile.ownerId !== targetOwnerId) {
+        const allowed = canUsePhoto({
+          fileOwnerId: existingFile.ownerId,
+          userId,
+          alreadyInSpace:
+            existingFile.ownerId !== userId &&
+            (await isPhotoInSpace(ctx, targetOwnerId, args.spaceId, args.id, validatedStorageId)),
+        });
+        if (!allowed) {
           throw new ConvexError('That photo belongs to another account.');
         }
       } else {
@@ -908,11 +971,6 @@ export const upsertCanvasItem = mutation({
     const safeSwatches = args.swatches
       ? args.swatches.slice(0, 12).filter((c) => HEX_COLOR_RE.test(c))
       : undefined;
-
-    const existing = await ctx.db
-      .query('canvasItems')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
-      .first();
 
     // Never store giant data: URIs in DB when storageId is set
     const safeImageUrl = validatedStorageId ? undefined : sanitizeImageUrl(args.imageUrl);
@@ -1432,6 +1490,12 @@ export const upsertThought = mutation({
     if (!access) throw new ConvexError('Space not found.');
     const targetOwnerId = access.spaceOwnerId;
 
+    const existing = await ctx.db
+      .query('thoughts')
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
+      .first();
+    assertItemInSharedSpace(existing, access, args.spaceId);
+
     // Validate ownership & register any uploaded attachment storageIds
     const cleanAttachments: Array<{
       id: string;
@@ -1451,7 +1515,14 @@ export const upsertThought = mutation({
             .withIndex('by_storageId', (q) => q.eq('storageId', validStorageId!))
             .first();
           if (existingFile) {
-            if (existingFile.ownerId !== userId) {
+            const allowed = canUsePhoto({
+              fileOwnerId: existingFile.ownerId,
+              userId,
+              alreadyInSpace:
+                existingFile.ownerId !== userId &&
+                (await isPhotoInSpace(ctx, targetOwnerId, args.spaceId, args.id, validStorageId)),
+            });
+            if (!allowed) {
               throw new ConvexError('That photo belongs to another account.');
             }
           } else {
@@ -1511,11 +1582,6 @@ export const upsertThought = mutation({
           createdAt: Number.isFinite(f.createdAt) ? f.createdAt : Date.now(),
         }))
       : undefined;
-
-    const existing = await ctx.db
-      .query('thoughts')
-      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
-      .first();
 
     if (
       existing &&

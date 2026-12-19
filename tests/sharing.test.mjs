@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canUsePhoto,
   canUserAccessSpace,
   hasConcurrentEditConflict,
   isInviteUsable,
+  needsNewInviteToken,
 } from '../convex/sharingRules.ts';
 import { pickLatestThoughts, pickResurfacedThought } from '../src/utils/homeResurface.ts';
 import { extractInviteToken, resolvePathname } from '../src/utils/routes.ts';
@@ -63,4 +65,19 @@ test('shared-space thoughts never leak into Home resurfacing and concurrent edit
 
   assert.equal(hasConcurrentEditConflict(10_000, 10_000), false);
   assert.equal(hasConcurrentEditConflict(15_000, 10_000), true);
+});
+
+test('people in a shared space can edit each other\'s photos there, and no others', () => {
+  const b = { userId: 'user-b' };
+  assert.equal(canUsePhoto({ ...b, fileOwnerId: 'user-b', alreadyInSpace: false }), true);
+  assert.equal(canUsePhoto({ ...b, fileOwnerId: 'user-a', alreadyInSpace: true }), true);
+  assert.equal(canUsePhoto({ ...b, fileOwnerId: 'user-a', alreadyInSpace: false }), false);
+});
+
+test('a link that was turned off or ran out gets a new address when sharing starts again', () => {
+  const now = 1_000_000;
+  const invite = { token: 't', spaceOwnerId: 'a', spaceClientId: 's', active: true, expiresAt: now + 1000 };
+  assert.equal(needsNewInviteToken(invite, now), false, 'a working link is kept');
+  assert.equal(needsNewInviteToken({ ...invite, active: false }, now), true);
+  assert.equal(needsNewInviteToken({ ...invite, expiresAt: now - 1 }, now), true);
 });

@@ -110,6 +110,7 @@ export const App: React.FC = () => {
     reconnectFailed,
     savingCount,
     refreshWorkspace,
+    pullIfNotLive,
     lastError,
     clearError,
     unsavedCount,
@@ -632,7 +633,9 @@ export const App: React.FC = () => {
   }
 
   const spaceLimit = syncMode === 'convex' ? auth.user?.plan?.limits.maxSpaces ?? null : null;
-  const atSpaceLimit = isAtOrOverLimit(state.spaces.length, spaceLimit);
+  // Spaces someone shared with you count toward their plan, not yours.
+  const ownSpacesCount = state.spaces.filter((s) => !s.isShared).length;
+  const atSpaceLimit = isAtOrOverLimit(ownSpacesCount, spaceLimit);
 
   const handleCreateSpace = (look: Pick<Space, 'name' | 'accent' | 'motif'>) => {
     if (atSpaceLimit) {
@@ -878,7 +881,9 @@ export const App: React.FC = () => {
         <InviteJoinBanner
           token={pendingInviteToken}
           sessionToken={auth.sessionToken}
-          onJoined={(spaceId) => {
+          onJoined={async (spaceId) => {
+            // Without live sync the new space has to be fetched before it can be opened.
+            await pullIfNotLive();
             setPendingInviteToken(null);
             setHomeOpen(false);
             setActiveSpaceId(spaceId);
@@ -1032,7 +1037,7 @@ export const App: React.FC = () => {
                       setEditingSpaceId(null);
                     }}
                     onCancel={() => setEditingSpaceId(null)}
-                    onDelete={state.spaces.length > 1 ? () => handleDeleteSpace(space) : undefined}
+                    onDelete={ownSpacesCount > 1 ? () => handleDeleteSpace(space) : undefined}
                   />
                 );
               }
@@ -1129,7 +1134,7 @@ export const App: React.FC = () => {
                     <strong>
                       {(isLoading && state.spaces.length === 0
                         ? auth.user.usage?.spacesCount ?? 0
-                        : Math.max(state.spaces.length, isLoading ? auth.user.usage?.spacesCount ?? 0 : 0))}{' '}
+                        : Math.max(ownSpacesCount, isLoading ? auth.user.usage?.spacesCount ?? 0 : 0))}{' '}
                       / {formatCountCap(auth.user.plan.limits.maxSpaces)}
                     </strong>
                   </div>
@@ -1308,6 +1313,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="btn btn--primary btn--sm topbar-capture-btn"
+              aria-label={tr('capture.title')}
               title={tr('capture.title')}
               onClick={() => {
                 setSharedPayload(null);

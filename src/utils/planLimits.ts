@@ -134,6 +134,21 @@ export function formatBytes(bytes: number): string {
   return `${kb} KB`;
 }
 
+/**
+ * Both sides of "before → after" in one unit. Under 1 MB that is KB, and above it MB gets
+ * a second decimal, so a small saving never rounds away.
+ */
+export function formatSavings(before: number, after: number): { before: string; after: string } {
+  const MB = 1024 * 1024;
+  const format =
+    before < MB
+      ? (bytes: number) => `${Math.max(1, Math.round(bytes / 1024))} KB`
+      : before < 10 * MB
+        ? (bytes: number) => `${(bytes / MB).toFixed(2)} MB`
+        : (bytes: number) => `${(bytes / MB).toFixed(1)} MB`;
+  return { before: format(before), after: format(after) };
+}
+
 export function formatStorageCap(mb: number | null): string {
   if (mb === null) return 'Unlimited';
   if (mb >= 1024 && mb % 1024 === 0) return `${mb / 1024} GB`;

@@ -4,6 +4,7 @@ import { ConvexProvider, ConvexReactClient } from 'convex/react';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ConvexWorkspaceProvider, LocalWorkspaceProvider } from './store/WorkspaceContext';
+import { initSyncDebug, syncMonitor } from './utils/syncMonitor';
 import { initTheme } from './utils/theme';
 import './styles/base.css';
 import './styles/app.css';
@@ -14,6 +15,11 @@ import './styles/controls.css';
 import './styles/workspace-layout.css';
 
 initTheme();
+try {
+  syncMonitor.debug = initSyncDebug(window.location.search, window.localStorage);
+} catch {
+  // Storage can be blocked; diagnostics just stay off.
+}
 
 const convexUrl = (import.meta.env.VITE_CONVEX_URL as string | undefined)?.trim();
 
@@ -26,28 +32,50 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 }
 
+function openClient(url: string) {
+  const sockets = syncMonitor.track(WebSocket);
+  return { convex: new ConvexReactClient(url, { webSocketConstructor: sockets.WebSocketImpl }), sockets };
+}
+
 const ConvexRoot: React.FC<{ url: string }> = ({ url }) => {
-  const [client, setClient] = useState<ConvexReactClient>(() => new ConvexReactClient(url));
+  const [client, setClient] = useState(() => openClient(url));
   const clientRef = useRef(client);
   clientRef.current = client;
 
   const reconnectClient = useCallback(() => {
     const old = clientRef.current;
-    const next = new ConvexReactClient(url);
+    const next = openClient(url);
+    syncMonitor.record('client', 'replaced with a new one');
     clientRef.current = next;
     setClient(next);
-    // Close the previous socket asynchronously after swapping so React transitions cleanly.
+    // Free the browser's one-handshake-per-host slot right away, or the new socket
+    // would wait behind a stuck one. Convex's own close() can't cancel a handshake.
+    old.sockets.abort('client replaced');
+    // Close the previous client after swapping so React transitions cleanly.
     window.setTimeout(() => {
-      void old.close().catch(() => {});
+      void old.convex.close().catch(() => {});
     }, 100);
   }, [url]);
 
+  useEffect(() => {
+    let last = '';
+    const report = () => {
+      const s = client.convex.connectionState();
+      const line = `${s.isWebSocketConnected ? 'connected' : 'not connected'}, ever connected: ${s.hasEverConnected}, retries: ${s.connectionRetries}`;
+      if (line !== last) syncMonitor.record('convex', line);
+      last = line;
+    };
+    report();
+    return client.convex.subscribeToConnectionState(report);
+  }, [client]);
+
   // Cleanly close the WebSocket on page unload (avoids zombie sockets across reloads)
-  // and reconnect cleanly when restored from bfcache or when network returns online.
+  // and reconnect cleanly when restored from bfcache.
   useEffect(() => {
     const handlePageHide = (e: PageTransitionEvent) => {
       if (!e.persisted) {
-        void clientRef.current.close().catch(() => {});
+        clientRef.current.sockets.abort('page closed');
+        void clientRef.current.convex.close().catch(() => {});
       }
     };
     const handlePageShow = (e: PageTransitionEvent) => {
@@ -64,7 +92,7 @@ const ConvexRoot: React.FC<{ url: string }> = ({ url }) => {
   }, [reconnectClient]);
 
   return (
-    <ConvexProvider client={client}>
+    <ConvexProvider client={client.convex}>
       <ConvexWorkspaceProvider onReconnectClient={reconnectClient}>
         <App />
       </ConvexWorkspaceProvider>

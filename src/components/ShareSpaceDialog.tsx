@@ -18,7 +18,7 @@ const mStopSharingSpace = makeFunctionReference<'mutation'>('sharing:stopSharing
 export const InviteJoinBanner: React.FC<{
   token: string;
   sessionToken: string;
-  onJoined: (spaceId: string) => void;
+  onJoined: (spaceId: string) => void | Promise<void>;
   onDismiss: () => void;
   onToast: ShowToast;
 }> = ({ token, sessionToken, onJoined, onDismiss, onToast }) => {
@@ -34,9 +34,12 @@ export const InviteJoinBanner: React.FC<{
     try {
       const res = await acceptMut({ sessionToken, token });
       onToast(lang === 'id' ? 'Berhasil bergabung ke ruang bersama!' : 'Joined shared space!');
-      onJoined(res.spaceId);
+      await onJoined(res.spaceId);
     } catch (err) {
-      const msg = friendlyError(err, lang === 'id' ? 'Tautan undangan ini sudah kedaluwarsa atau dimatikan.' : 'This invite link is expired or has been turned off.');
+      const deadLink = tr('share.deadLink');
+      const raw = friendlyError(err, deadLink);
+      // The server only speaks English; this is the one answer people are likely to meet here.
+      const msg = raw.includes('expired or has been turned off') ? deadLink : raw;
       setJoinError(msg);
       onToast(msg);
     } finally {

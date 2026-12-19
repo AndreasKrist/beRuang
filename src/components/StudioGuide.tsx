@@ -3,6 +3,8 @@ import React from 'react';
 import { ArrowUpRight, GripVertical, X } from 'lucide-react';
 import type { ViewMode } from '../types/workspace';
 import { useT } from '../i18n/translations';
+import { copyText } from '../utils/clipboard';
+import { syncMonitor } from '../utils/syncMonitor';
 import { BrandMark } from './BrandMark';
 import { ViewIcon } from './ViewIcon';
 
@@ -37,6 +39,28 @@ export function StudioTip({ view, onGuide }: { view: ViewMode; onGuide: () => vo
         <X size={16} />
       </button>
     </aside>
+  );
+}
+
+function SyncDiagnostics() {
+  const tr = useT();
+  const [copied, setCopied] = React.useState(false);
+  React.useSyncExternalStore(syncMonitor.subscribe, syncMonitor.getVersion);
+  const report = syncMonitor.summary();
+  return (
+    <section className="guide-sync" aria-labelledby="guide-sync-title">
+      <header>
+        <h3 id="guide-sync-title">{tr('guide.syncTitle')}</h3>
+        <button
+          type="button"
+          className="btn btn--secondary btn--sm"
+          onClick={() => void copyText(report, 'ok', (message) => setCopied(message === 'ok'))}
+        >
+          {copied ? tr('guide.syncCopied') : tr('guide.syncCopy')}
+        </button>
+      </header>
+      <pre tabIndex={0}>{report}</pre>
+    </section>
   );
 }
 
@@ -88,6 +112,7 @@ export function StudioGuide({ view, onChoose, onClose }: GuideProps) {
         <p className="guide-extra">
           <strong>{tr('guide.goodToKnow')}</strong> {isTouch ? tr('guide.extraTouch') : tr('guide.extraDesktop')}
         </p>
+        {syncMonitor.debug && <SyncDiagnostics />}
       </div>
     </StudioDialog>
   );

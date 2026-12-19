@@ -12,6 +12,13 @@ import {
   mutateConvexOverHttp,
   queryConvexOverHttp,
 } from '../utils/convexHttpFallback';
+import {
+  RETRY_ATTEMPTS,
+  RETRY_WINDOW_MS,
+  isSyncInTrouble,
+  syncGraceMs,
+  syncMonitor,
+} from '../utils/syncMonitor';
 import { friendlyError } from '../utils/friendlyError';
 import { mergeLegacyToThoughts, thoughtHeadline } from '../utils/thoughtsMigration';
 import { extractInlineTags, extractWikiLinkTitles } from '../utils/wikiLinks';
@@ -323,6 +330,8 @@ export interface WorkspaceActions {
   reconnectFailed: boolean;
   savingCount: number;
   refreshWorkspace: () => void;
+  /** Fetches the workspace over HTTPS when live sync is down; resolves at once when it is up. */
+  pullIfNotLive: () => Promise<void>;
   lastError: string | null;
   clearError: () => void;
   unsavedCount: number;
@@ -949,6 +958,7 @@ export const LocalWorkspaceProvider: React.FC<{
       reconnectFailed: false,
       savingCount: 0,
       refreshWorkspace: () => {},
+      pullIfNotLive: async () => {},
       lastError: null,
       clearError: () => {},
       unsavedCount: 0,
@@ -1049,59 +1059,14 @@ export const ConvexWorkspaceProvider: React.FC<{
   const [refreshTick, setRefreshTick] = useState(0);
   const [savingCount, setSavingCount] = useState(0);
   const [failedWrites, setFailedWrites] = useState<Array<{ id: string; run: () => Promise<void> }>>([]);
-  const [bannerGraceElapsed, setBannerGraceElapsed] = useState(false);
+  const [syncTrouble, setSyncTrouble] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [reconnectFailed, setReconnectFailed] = useState(false);
   const reconnectTimerRef = useRef<number | null>(null);
-  const autoReconnectCountRef = useRef(0);
 
   const authStatus = useQuery(qGetAuthStatus, {
     sessionToken: sessionToken || undefined,
   }) as { authenticated: boolean; user: AuthUser | null } | undefined;
-
-  // Reset auto-reconnect backoff whenever WebSocket connects cleanly.
-  useEffect(() => {
-    if (isWsConnected) {
-      autoReconnectCountRef.current = 0;
-    }
-  }, [isWsConnected]);
-
-  // Give initial reload/connect a 6s grace window before surfacing the yellow reconnecting banner,
-  // so normal 1-4s WebSocket handshakes on reload never flash or stick the banner.
-  useEffect(() => {
-    setBannerGraceElapsed(false);
-    const timer = window.setTimeout(() => setBannerGraceElapsed(true), 6000);
-    return () => window.clearTimeout(timer);
-  }, [sessionToken]);
-
-  // Reconnect cleanly whenever the browser regains network connectivity.
-  useEffect(() => {
-    const onOnline = () => {
-      if (!wsConnectedRef.current && onReconnectClient) {
-        autoReconnectCountRef.current = 0;
-        onReconnectClient();
-      }
-    };
-    window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
-  }, [onReconnectClient]);
-
-  // If WebSocket fails to connect while online, reset the ConvexReactClient up to 3 times with backoff.
-  useEffect(() => {
-    if (!sessionToken || isWsConnected || !onReconnectClient) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-    const attempt = autoReconnectCountRef.current;
-    if (attempt >= 3) return;
-    const delays = [10_000, 25_000, 45_000];
-    const timer = window.setTimeout(() => {
-      if (wsConnectedRef.current) return;
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      autoReconnectCountRef.current += 1;
-      console.warn(`[beRuang] WebSocket still disconnected; auto-reconnecting client (attempt ${autoReconnectCountRef.current}/3).`);
-      onReconnectClient();
-    }, delays[attempt]);
-    return () => window.clearTimeout(timer);
-  }, [sessionToken, isWsConnected, onReconnectClient, refreshTick]);
 
   // Fetch authoritative auth+plan over HTTPS whenever WS auth is unavailable.
   const fetchAuthOverHttp = useCallback(async (token: string) => {
@@ -1159,10 +1124,13 @@ export const ConvexWorkspaceProvider: React.FC<{
 
   const fetchWorkspaceOverHttp = useCallback(async (token: string) => {
     if (!token) return;
+    const liveBefore = remoteRef.current;
     const res = await queryConvexOverHttp<(WorkspaceState & { skippedCount?: number }) | null>(
       'workspace:getWorkspace',
       { sessionToken: token }
     );
+    // Live data that landed while this was in flight is newer, so it wins.
+    if (wsConnectedRef.current && remoteRef.current !== undefined && remoteRef.current !== liveBefore) return;
     if (res.ok && res.value) {
       setHttpWorkspaceFallback(res.value);
     } else {
@@ -1170,18 +1138,15 @@ export const ConvexWorkspaceProvider: React.FC<{
     }
   }, []);
 
+  // Every live update replaces whatever was fetched or patched over HTTPS. Keyed on `remote`
+  // alone: while the socket is down the last live copy stays put and HTTPS is the newer one.
+  useEffect(() => {
+    if (remote !== undefined) setHttpWorkspaceFallback(null);
+  }, [remote]);
+
   // If live WebSocket workspace query stalls, fetch over plain HTTPS immediately (if auth already fell back) or after 4.5s.
   useEffect(() => {
-    if (remote !== undefined) {
-      setHttpWorkspaceFallback(null);
-      setIsReconnecting(false);
-      setReconnectFailed(false);
-      if (reconnectTimerRef.current) {
-        window.clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = null;
-      }
-      return;
-    }
+    if (remote !== undefined) return;
     if (!isAuthenticated || !sessionToken) {
       setHttpWorkspaceFallback(null);
       return;
@@ -1203,37 +1168,85 @@ export const ConvexWorkspaceProvider: React.FC<{
     };
   }, [isAuthenticated, sessionToken, remote, httpAuthFallback, refreshTick, fetchWorkspaceOverHttp]);
 
+  const socketFailures = React.useSyncExternalStore(syncMonitor.subscribe, syncMonitor.getFailures);
+  const isLive = isWsConnected && remote !== undefined;
+  const isLiveRef = useRef(isLive);
+  isLiveRef.current = isLive;
+
+  // Only speak up after a fair wait, and clear the moment live sync is back.
+  const downSinceRef = useRef(Date.now());
+  useEffect(() => {
+    downSinceRef.current = Date.now();
+    setSyncTrouble(false);
+    if (!isLive) return;
+    setIsReconnecting(false);
+    setReconnectFailed(false);
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+  }, [isLive, sessionToken]);
+  useEffect(() => {
+    if (isLive) {
+      syncMonitor.recordBanner(false, 'live');
+      return;
+    }
+    if (syncTrouble || !isAuthenticated) return;
+    const check = () => {
+      const downForMs = Date.now() - downSinceRef.current;
+      if (!isSyncInTrouble({ live: false, downForMs, failures: socketFailures })) return;
+      setSyncTrouble(true);
+      syncMonitor.recordBanner(
+        true,
+        `down ${downForMs}ms, ${socketFailures} failed attempts, ${wsConnectedRef.current ? 'socket open but no data' : 'socket not open'}`
+      );
+      // The last live copy may be old by now; refresh it over HTTPS.
+      if (remoteRef.current !== undefined) void fetchWorkspaceOverHttp(sessionToken);
+    };
+    const timer = window.setTimeout(
+      check,
+      Math.max(0, syncGraceMs(socketFailures) - (Date.now() - downSinceRef.current))
+    );
+    return () => window.clearTimeout(timer);
+  }, [isLive, isAuthenticated, syncTrouble, socketFailures, sessionToken, fetchWorkspaceOverHttp]);
+
   useEffect(() => {
     return () => {
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
     };
   }, []);
 
+  const endRetry = useCallback(() => {
+    if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+    reconnectTimerRef.current = null;
+    setIsReconnecting(false);
+    setReconnectFailed(!isLiveRef.current);
+  }, []);
+
+  const retryFailuresRef = useRef(0);
   const refreshWorkspace = useCallback(() => {
-    autoReconnectCountRef.current = 0;
+    syncMonitor.record('retry', 'Retry now pressed');
     setIsReconnecting(true);
     setReconnectFailed(false);
-    if (reconnectTimerRef.current) {
-      window.clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = null;
-    }
-    // Always construct a fresh ConvexReactClient when live data hasn't arrived — even if the old
-    // socket thought it was half-open — so Retry now genuinely establishes a new WebSocket.
-    if (remoteRef.current === undefined && onReconnectClient) {
-      onReconnectClient();
-    }
+    retryFailuresRef.current = syncMonitor.getFailures();
+    onReconnectClient?.();
     setRefreshTick((n) => n + 1);
     if (sessionToken) {
       void fetchAuthOverHttp(sessionToken);
       void fetchWorkspaceOverHttp(sessionToken);
     }
-    reconnectTimerRef.current = window.setTimeout(() => {
-      setIsReconnecting(false);
-      if (remoteRef.current === undefined) {
-        setReconnectFailed(true);
-      }
-    }, 6500);
-  }, [onReconnectClient, sessionToken, fetchAuthOverHttp, fetchWorkspaceOverHttp]);
+    if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+    reconnectTimerRef.current = window.setTimeout(endRetry, RETRY_WINDOW_MS);
+  }, [onReconnectClient, sessionToken, fetchAuthOverHttp, fetchWorkspaceOverHttp, endRetry]);
+
+  const pullIfNotLive = useCallback(async () => {
+    if (!isLiveRef.current) await fetchWorkspaceOverHttp(sessionToken);
+  }, [fetchWorkspaceOverHttp, sessionToken]);
+
+  // Blocked networks refuse each attempt at once; no need to say "Reconnecting…" for the full wait.
+  useEffect(() => {
+    if (isReconnecting && socketFailures - retryFailuresRef.current >= RETRY_ATTEMPTS) endRetry();
+  }, [isReconnecting, socketFailures, endRetry]);
 
   const registerWithEmailMut = useMutation(mRegisterWithEmail);
   const loginWithEmailMut = useMutation(mLoginWithEmail);
@@ -1280,8 +1293,9 @@ export const ConvexWorkspaceProvider: React.FC<{
   const patchHttpWorkspace = useCallback(
     (updater: (prev: WorkspaceState & { skippedCount?: number }) => WorkspaceState & { skippedCount?: number }) => {
       setHttpWorkspaceFallback((prev) => {
-        if (!prev) return prev;
-        return updater(prev);
+        // With the socket down, start from the last live copy so the change shows at once.
+        const base = prev ?? (wsConnectedRef.current ? null : remoteRef.current ?? null);
+        return base ? updater(base) : prev;
       });
     },
     []
@@ -1547,19 +1561,14 @@ export const ConvexWorkspaceProvider: React.FC<{
     return snap && snap.spaces.length > 0 ? snap : null;
   }, [isAuthenticated, remote, httpWorkspaceFallback, authUserId]);
 
-  const effectiveRemote = remote ?? httpWorkspaceFallback ?? cachedSnapshot ?? null;
-  const connectionHealth: 'live' | 'http' | 'cached' = remote
+  const effectiveRemote = httpWorkspaceFallback ?? remote ?? cachedSnapshot ?? null;
+  const showReconnectBanner = isAuthenticated && !isLive && syncTrouble;
+  // Follows the banner, so the sidebar never reports trouble during a normal connect.
+  const connectionHealth: 'live' | 'http' | 'cached' = !showReconnectBanner
     ? 'live'
-    : httpWorkspaceFallback
-      ? 'http'
-      : cachedSnapshot
-        ? 'cached'
-        : 'live';
-  const showReconnectBanner = Boolean(
-    isAuthenticated &&
-      remote === undefined &&
-      (bannerGraceElapsed || httpWorkspaceFallback !== null)
-  );
+    : !httpWorkspaceFallback && !remote && cachedSnapshot
+      ? 'cached'
+      : 'http';
 
   const state: WorkspaceState = useMemo(
     () =>
@@ -1588,7 +1597,7 @@ export const ConvexWorkspaceProvider: React.FC<{
 
   // Keep a lightweight per-user cached copy on this device so read-only view & "Download my data" work even offline or stalled.
   useEffect(() => {
-    const authoritative = remote ?? httpWorkspaceFallback;
+    const authoritative = httpWorkspaceFallback ?? remote;
     if (!authoritative) return;
     const { skippedCount: _skip, ...clean } = authoritative;
     writeCachedSnapshot(authUserId, clean);
@@ -1610,10 +1619,8 @@ export const ConvexWorkspaceProvider: React.FC<{
     };
     const onOnline = () => {
       retryFailedWrites();
-      if (!wsConnectedRef.current && onReconnectClient) {
-        autoReconnectCountRef.current = 0;
-        onReconnectClient();
-      }
+      // Convex reconnects by itself here, unless it is stuck in an old handshake.
+      syncMonitor.abortStuckHandshakes();
     };
     window.addEventListener('pagehide', edits.flush);
     window.addEventListener('online', onOnline);
@@ -1624,7 +1631,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       document.removeEventListener('visibilitychange', onVisChange);
       edits.flush();
     };
-  }, [edits, retryFailedWrites, onReconnectClient]);
+  }, [edits, retryFailedWrites]);
 
   const addSpace = useCallback(
     (name: string, accent: AccentColor, motif: SpaceMotif): Space => {
@@ -2474,7 +2481,7 @@ export const ConvexWorkspaceProvider: React.FC<{
     return edits.failedCount + failedWrites.length;
   }, [edits, editVersion, failedWrites.length]);
   const retryUnsaved = useCallback(() => retryFailedWrites(), [retryFailedWrites]);
-  const skippedCount = remote?.skippedCount ?? httpWorkspaceFallback?.skippedCount ?? 0;
+  const skippedCount = (httpWorkspaceFallback ?? remote)?.skippedCount ?? 0;
 
   const base = useMemo<WorkspaceBase>(
     () => ({
@@ -2487,6 +2494,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       reconnectFailed,
       savingCount,
       refreshWorkspace,
+      pullIfNotLive,
       lastError,
       clearError,
       unsavedCount,
@@ -2537,6 +2545,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       reconnectFailed,
       savingCount,
       refreshWorkspace,
+      pullIfNotLive,
       lastError,
       clearError,
       unsavedCount,

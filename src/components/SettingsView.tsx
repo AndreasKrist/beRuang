@@ -33,7 +33,7 @@ import {
   setSavedImageQuality,
   type ImageQualityPreset,
 } from '../utils/imageCompress';
-import { formatBytes, formatStorageCap, usageRatio } from '../utils/planLimits';
+import { formatBytes, formatSavings, formatStorageCap, usageRatio } from '../utils/planLimits';
 import { friendlyError } from '../utils/friendlyError';
 import { mutateConvexOverHttp, queryConvexOverHttp } from '../utils/convexHttpFallback';
 import type { ShowToast } from '../types/workspace';
@@ -412,8 +412,7 @@ const ConvexImagesManager: React.FC<{
           {compressionStats.anyCompressed && compressionStats.totalBefore > compressionStats.totalAfter
             ? tr('settings.compressionAllSummary', {
                 count: compressionStats.count,
-                before: formatBytes(compressionStats.totalBefore),
-                after: formatBytes(compressionStats.totalAfter),
+                ...formatSavings(compressionStats.totalBefore, compressionStats.totalAfter),
               })
             : tr('settings.compressionKeptAll', {
                 count: compressionStats.count,
@@ -437,7 +436,7 @@ const ConvexImagesManager: React.FC<{
                 <strong>{friendlyImageLabel(row, titleByStorageId, tr('board.photoTitle'))}</strong>
                 <span>
                   {row.originalSizeBytes && row.originalSizeBytes > row.sizeBytes
-                    ? `${formatBytes(row.originalSizeBytes)} → ${formatBytes(row.sizeBytes)}`
+                    ? Object.values(formatSavings(row.originalSizeBytes, row.sizeBytes)).join(' → ')
                     : row.originalSizeBytes && row.originalSizeBytes <= row.sizeBytes
                       ? `${formatBytes(row.sizeBytes)} · ${tr('settings.keptOriginalSmall')}`
                       : formatBytes(row.sizeBytes)}

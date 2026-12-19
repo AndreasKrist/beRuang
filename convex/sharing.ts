@@ -2,7 +2,7 @@ import { mutation, query } from './_generated/server';
 import { ConvexError, v } from 'convex/values';
 import { requireSessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
-import { isInviteUsable } from './sharingRules';
+import { isInviteUsable, needsNewInviteToken } from './sharingRules';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -82,8 +82,7 @@ export const createOrToggleInvite = mutation({
     const nextExpires = days === 0 ? 0 : now + days * DAY_MS;
 
     if (existing) {
-      const expired = existing.expiresAt > 0 && existing.expiresAt <= now;
-      const nextToken = active && expired ? makeInviteToken() : existing.token;
+      const nextToken = active && needsNewInviteToken(existing, now) ? makeInviteToken() : existing.token;
       await ctx.db.patch(existing._id, {
         token: nextToken,
         active,
@@ -123,6 +122,14 @@ export const acceptSpaceInvite = mutation({
     if (!isInviteUsable(invite, Date.now()) || !invite) {
       throw new ConvexError('This invite link is expired or has been turned off.');
     }
+
+    const space = await ctx.db
+      .query('spaces')
+      .withIndex('by_owner_clientId', (q) =>
+        q.eq('ownerId', invite.spaceOwnerId).eq('clientId', invite.spaceClientId)
+      )
+      .first();
+    if (!space) throw new ConvexError('This invite link is expired or has been turned off.');
 
     if (invite.spaceOwnerId === user.userId) {
       return { spaceId: invite.spaceClientId, alreadyOwner: true };

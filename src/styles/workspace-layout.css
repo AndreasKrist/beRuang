@@ -28,11 +28,13 @@
 @media (min-width: 961px) {
   .view-switcher[data-home]::before { display: none; }
 }
-@media (min-width: 1025px) and (max-width: 1180px) {
+@media (min-width: 961px) and (max-width: 1180px) {
   .studio-topbar { padding-inline: 12px; }
   .topbar-capture-btn span { display: none; }
   .topbar-capture-btn { width: 36px; padding: 0; }
   .view-switcher { margin-right: 12px; }
+}
+@media (min-width: 1025px) and (max-width: 1180px) {
   .notes-layout { grid-template-columns: clamp(300px, 34vw, 380px) minmax(0, 1fr); }
 }
 :root[data-theme="dark"] .view-switcher::before { background: var(--color-marigold); }

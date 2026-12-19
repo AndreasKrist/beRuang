@@ -297,10 +297,10 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               type="button"
               className="pin-auto-palette__dot"
               style={{ backgroundColor: hex }}
-              title={`Copy ${hex}`}
-              aria-label={`Copy ${hex}`}
+              title={tr('aria.copyColor', { hex })}
+              aria-label={tr('aria.copyColor', { hex })}
               onClick={() => {
-                void copyText(hex, `Copied ${hex}`, onToast);
+                void copyText(hex, tr('board.copiedColor', { hex }), onToast);
               }}
             />
           ))}
@@ -316,10 +316,10 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 type="button"
                 className="masonry-swatch-bar"
                 style={{ backgroundColor: hex }}
-                title={`Copy ${hex}`}
-                aria-label={`Copy ${hex}`}
+                title={tr('aria.copyColor', { hex })}
+                aria-label={tr('aria.copyColor', { hex })}
                 onClick={() => {
-                  void copyText(hex, `Copied ${hex}`, onToast);
+                  void copyText(hex, tr('board.copiedColor', { hex }), onToast);
                 }}
               />
             ))}
@@ -331,7 +331,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 type="button"
                 className="masonry-hex-chip"
                 onClick={() => {
-                  void copyText(hex, `Copied ${hex}`, onToast);
+                  void copyText(hex, tr('board.copiedColor', { hex }), onToast);
                 }}
               >
                 {hex.toUpperCase()}
@@ -811,7 +811,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                             type="button"
                             className="masonry-hex-chip"
                             onClick={() => {
-                              void copyText(hex, `Copied ${hex}`, onToast);
+                              void copyText(hex, tr('board.copiedColor', { hex }), onToast);
                             }}
                           >
                             <span className="palette-chip-dot" style={{ backgroundColor: hex }} />
@@ -829,7 +829,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                     <label key={i}>
                       <ColorPicker
                         value={hex}
-                        aria-label={`Color ${i + 1}`}
+                        aria-label={tr('aria.colorNumber', { number: i + 1 })}
                         onChange={next => updateCanvasItem({
                           ...lightboxItem, swatches: all.map((c, n) => (n === i ? next : c)),
                         })}

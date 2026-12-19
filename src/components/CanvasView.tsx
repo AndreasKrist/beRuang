@@ -40,7 +40,7 @@ import { notePreview } from '../utils/noteBlocks';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
 import { extractInlineTags, extractWikiLinkTitles, stripWikiBrackets } from '../utils/wikiLinks';
 import { useWorkspace } from '../store/WorkspaceContext';
-import { clampZoom, compactStroke, dragBox, pinchView, spotNear, worldCoordinate } from '../utils/canvasGeometry';
+import { clampZoom, compactStroke, dragBox, linkWire, pinchView, spotNear, worldCoordinate } from '../utils/canvasGeometry';
 import { groupTodos } from '../utils/dueDates';
 import { readUrl, safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
 import { useAddThings, usePaste } from '../utils/useAddThings';
@@ -264,6 +264,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     [state.todos, spaceId]
   );
 
+  const wireLabel = (conn: { label?: string }) =>
+    !conn.label || conn.label === 'linked' ? tr('map.linkedChip') : conn.label;
+
   const canvasConnections = useMemo(() => {
     const itemIds = new Set(spaceItems.map((i) => i.id));
     const thoughtToCardId = new Map<string, string>();
@@ -286,6 +289,38 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     }
     return out;
   }, [state.connections, spaceItems]);
+
+  // `height` is only a minimum: photos and long text draw taller cards. Links need the real size.
+  const [drawnHeights, setDrawnHeights] = useState<Record<string, number>>({});
+  const linkedIds = useMemo(
+    () => [...new Set(canvasConnections.flatMap((c) => [c.fromId, c.toId]))].sort().join('|'),
+    [canvasConnections]
+  );
+  React.useLayoutEffect(() => {
+    if (!linkedIds || typeof ResizeObserver === 'undefined') return;
+    const idByElement = new Map<Element, string>();
+    const observer = new ResizeObserver((entries) => {
+      setDrawnHeights((prev) => {
+        const changed = entries
+          .map(({ target }) => [idByElement.get(target) ?? '', (target as HTMLElement).offsetHeight] as const)
+          .filter(([id, height]) => height > 0 && prev[id] !== height);
+        return changed.length ? { ...prev, ...Object.fromEntries(changed) } : prev;
+      });
+    });
+    for (const id of linkedIds.split('|')) {
+      const card = document.getElementById(`item-${id}`);
+      if (!card) continue;
+      idByElement.set(card, id);
+      observer.observe(card);
+    }
+    return () => observer.disconnect();
+  }, [linkedIds]);
+  const drawnBox = (item: CanvasItem) => ({
+    x: item.x,
+    y: item.y,
+    width: item.width,
+    height: Math.max(item.height, drawnHeights[item.id] ?? 0),
+  });
 
   const screenToWorld = useCallback((clientX: number, clientY: number): [number, number] => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -946,12 +981,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               const from = spaceItems.find((i) => i.id === conn.fromId);
               const to = spaceItems.find((i) => i.id === conn.toId);
               if (!from || !to) return null;
-              const x1 = from.x + from.width / 2;
-              const y1 = from.y + from.height / 2;
-              const x2 = to.x + to.width / 2;
-              const y2 = to.y + to.height / 2;
-              const cx = (x1 + x2) / 2;
-              const cy = (y1 + y2) / 2 - 28;
+              const { x1, y1, cx, cy, x2, y2 } = linkWire(drawnBox(from), drawnBox(to), wireLabel(conn));
               const path = `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`;
 
               return (
@@ -1179,16 +1209,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                               type="button"
                               className="swatch-chip__color"
                               style={{ backgroundColor: hex }}
-                              title={`Copy ${hex}`}
-                              aria-label={`Copy color ${hex}`}
+                              title={tr('aria.copyColor', { hex })}
+                              aria-label={tr('aria.copyColor', { hex })}
                               onClick={() => {
-                                void copyText(hex, `Copied ${hex}`, onToast);
+                                void copyText(hex, tr('board.copiedColor', { hex }), onToast);
                               }}
                             />
                             <label className="swatch-chip__code">
                               <ColorPicker
                                 value={hex}
-                                aria-label={`Edit swatch ${idx + 1}`}
+                                aria-label={tr('aria.editColor', { number: idx + 1 })}
                                 onChange={next => handleSwatchEdit(item, idx, next)}
                               />
                               <span>{hex.toUpperCase()}</span>
@@ -1478,25 +1508,19 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               const from = spaceItems.find((i) => i.id === conn.fromId);
               const to = spaceItems.find((i) => i.id === conn.toId);
               if (!from || !to) return null;
-              const x1 = from.x + from.width / 2;
-              const y1 = from.y + from.height / 2;
-              const x2 = to.x + to.width / 2;
-              const y2 = to.y + to.height / 2;
-              const cx = (x1 + x2) / 2;
-              const cy = (y1 + y2) / 2 - 28;
-              const labelX = (x1 + 2 * cx + x2) / 4;
-              const labelY = (y1 + 2 * cy + y2) / 4;
+              const label = wireLabel(conn);
+              const { chip } = linkWire(drawnBox(from), drawnBox(to), label);
 
               return (
                 <foreignObject
                   key={`lbl-${conn.id}`}
-                  x={labelX - 56}
-                  y={labelY - 14}
-                  width="112"
-                  height="28"
+                  x={chip.x}
+                  y={chip.y}
+                  width={chip.width}
+                  height={chip.height}
                 >
                   <div className="canvas-wire-chip">
-                    <span>{!conn.label || conn.label === 'linked' ? tr('map.linkedChip') : conn.label}</span>
+                    <span>{label}</span>
                     <button
                       type="button"
                       aria-label={tr('aria.removeLink')}

@@ -115,6 +115,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return picked;
   }, [allThoughts, state.connections, pinnedId, excludedIds, todayStr]);
 
+  // A thought saved today is too fresh to dig up, but the place is not empty either.
+  const hasOwnThoughts = allThoughts.some((t) => !t.isFromSharedSpace);
   const waitingThought = useMemo(() => pickWaitingThought(allThoughts), [allThoughts]);
   const todayTasks = useMemo(() => pickTodayTasks(state.todos), [state.todos]);
   const latestThoughts = useMemo(
@@ -386,7 +388,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               )}
             </>
           ) : (
-            <BearPrompt mood="curious" size={50} line={tr('bear.emptyHome')}>
+            <BearPrompt mood="curious" size={50} line={tr(hasOwnThoughts ? 'bear.freshHome' : 'bear.emptyHome')}>
               <button type="button" className="btn btn--primary btn--sm" onClick={onQuickCapture} style={{ alignSelf: 'flex-start', marginTop: 6 }}>
                 <Plus size={15} />
                 <span>{tr('home.writeFirst')}</span>

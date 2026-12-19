@@ -45,6 +45,19 @@ export function isInviteUsable(invite: SpaceInviteRecord | null | undefined, now
 }
 
 /**
+ * People in a shared space may edit and move each other's photos, but only photos that are
+ * already in that space. Any other photo must be their own.
+ */
+export function canUsePhoto(input: { fileOwnerId: string; userId: string; alreadyInSpace: boolean }): boolean {
+  return input.fileOwnerId === input.userId || input.alreadyInSpace;
+}
+
+/** A link that was turned off or ran out never comes back: sharing again makes a new one. */
+export function needsNewInviteToken(invite: SpaceInviteRecord, now = Date.now()): boolean {
+  return !isInviteUsable(invite, now);
+}
+
+/**
  * Detects whether a concurrent edit from another user happened since the caller last loaded this item.
  */
 export function hasConcurrentEditConflict(

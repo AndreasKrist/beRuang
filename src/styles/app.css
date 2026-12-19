@@ -451,6 +451,28 @@
   border-top: 1px solid var(--color-line);
 }
 
+.guide-sync {
+  margin-top: 14px;
+}
+
+.guide-sync header {
+  position: static;
+  justify-content: space-between;
+}
+
+.guide-sync pre {
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: var(--color-panel);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 640px) {
   .studio-tip {
     padding: 6px 8px 6px 14px;
@@ -3046,9 +3068,7 @@
 
 .offline-banner > span {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
 }
 
 .offline-banner > svg,
