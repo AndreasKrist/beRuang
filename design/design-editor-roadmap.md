@@ -6,7 +6,7 @@ Panduan jangka panjang untuk editor desain ala Figma di dalam beRuang, dari fond
 
 **✅ berarti fondasinya jalan, bukan berarti sudah mentok.** Ide untuk mengembangkan fitur yang sudah ada, referensi dari Figma, dan peta kodenya ada di [design-editor-improvements.md](./design-editor-improvements.md).
 
-Terakhir diupdate: 2026-12-19. Sudah live di production, dari branch `feature/design-editor` (belum digabung ke `master`).
+Terakhir diupdate: 2026-12-19. Sudah live di production, dari branch `feature/design-editor` dan sudah digabung ke `master`.
 
 ## Status
 
