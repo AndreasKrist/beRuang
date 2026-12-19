@@ -235,6 +235,27 @@ describe('recall shared-space isolation', () => {
 });
 
 describe('recall respects AI off', () => {
+  test('Bear AI is on by default for someone who never touched the switch', async () => {
+    const t = convexTest(schema, modules);
+    const token = `fresh-session-token-${'y'.repeat(40)}`;
+    const tokenHash = await sha256Hex(token);
+    const userId = await t.run(async (ctx) => {
+      const id = await ctx.db.insert('users', { email: 'fresh@recall.test', name: 'fresh', createdAt: Date.now() });
+      await ctx.db.insert('sessions', { tokenHash, userId: id, createdAt: Date.now(), expiresAt: Date.now() + DAY });
+      return String(id);
+    });
+    const ai = await t.query(api.aiRecap.getAiRecapState, { sessionToken: token });
+    expect(ai.userEnabled).toBe(true);
+    await makeThought(t, userId, 'space-a', 'th-fresh', aliceNote);
+    geminiReply = questionPerNote;
+    const gen = await t.action(api.recall.generateRecallCards, { sessionToken: token, today: today() });
+    expect(gen).toMatchObject({ ok: true, created: 1 });
+
+    // Turning it off is respected.
+    await t.mutation(api.aiRecap.setUserAiRecapEnabled, { sessionToken: token, enabled: false });
+    expect((await t.query(api.aiRecap.getAiRecapState, { sessionToken: token })).userEnabled).toBe(false);
+  });
+
   test('Bear AI off: nothing is generated or sent; existing questions can still be reviewed', async () => {
     const t = convexTest(schema, modules);
     const carol = await makeUser(t, 'carol', { ai: false });

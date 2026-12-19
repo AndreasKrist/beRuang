@@ -7,6 +7,7 @@ import {
   buildRecapPrompt,
   getIsoWeekKey,
   getMonthKey,
+  isBearAiOn,
   selectPrivateThoughtsForRecap,
   validateRecapOutput,
   type SanitizedThoughtForAi,
@@ -105,7 +106,7 @@ export const getAiRecapState = query({
         .collect(),
     ]);
 
-    const userEnabled = Boolean(userDoc?.aiRecapEnabled);
+    const userEnabled = isBearAiOn(userDoc);
     const matchingRecaps = language
       ? recaps.filter((r) => r.language === language)
       : recaps;
@@ -135,7 +136,7 @@ export const getAiRecapState = query({
   },
 });
 
-/** Per-user on/off switch for AI features (off by default). */
+/** Per-user on/off switch for AI features (on by default; only an explicit off turns it off). */
 export const setUserAiRecapEnabled = mutation({
   args: {
     sessionToken: v.string(),
@@ -233,7 +234,7 @@ export const getAdminAiUsage = query({
         name: u.name,
         email: u.email,
         role: u.role ?? 'user',
-        aiEnabled: Boolean(u.aiRecapEnabled),
+        aiEnabled: isBearAiOn(u),
         monthCalls: 0,
         monthTokens: 0,
         allTimeCalls: 0,
@@ -430,7 +431,7 @@ export const prepareRecapInput = internalMutation({
     if (!flags.master || !flags.recap) {
       return { ok: false, reason: 'Weekly AI recap is currently turned off by the studio owner.' };
     }
-    if (!userDoc?.aiRecapEnabled) {
+    if (!isBearAiOn(userDoc)) {
       return { ok: false, reason: 'Turn on AI features in Settings first.' };
     }
 
@@ -521,7 +522,7 @@ export const prepareInteractiveInput = internalMutation({
         reason: 'This AI feature is currently turned off by the studio owner.',
       };
     }
-    if (!userDoc?.aiRecapEnabled) {
+    if (!isBearAiOn(userDoc)) {
       return {
         ok: false,
         userId: user.userId,

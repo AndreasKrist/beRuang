@@ -5,7 +5,7 @@ import { ConvexError, v } from 'convex/values';
 import { requireSessionUser, type SessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
 import { callGemini, readAiFeatureFlags } from './aiRecap';
-import { getMonthKey } from './aiRecapHelpers';
+import { getMonthKey, isBearAiOn } from './aiRecapHelpers';
 import { checkAiPromptGuard, looksLikeCode } from './aiGuard';
 import {
   RECALL_DAILY_CAP,
@@ -48,7 +48,7 @@ function resolveToday(today: string | undefined): string {
 async function readRecallAccess(ctx: Ctx, user: SessionUser) {
   const [flags, userDoc] = await Promise.all([readAiFeatureFlags(ctx), ctx.db.get(user.userDocId)]);
   const enabled = userDoc?.recallEnabled !== false;
-  const bearAiOn = Boolean(userDoc?.aiRecapEnabled);
+  const bearAiOn = isBearAiOn(userDoc);
   const studioOn = flags.master && flags.recall;
   return { enabled, bearAiOn, studioOn, canGenerate: enabled && bearAiOn && studioOn };
 }

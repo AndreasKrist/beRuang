@@ -21,6 +21,11 @@ export interface SanitizedThoughtForAi {
 
 export type RecapLanguage = 'en' | 'id';
 
+/** Bear AI is ON by default: only an explicit "off" in Settings turns it off. */
+export function isBearAiOn(user: { aiRecapEnabled?: boolean } | null | undefined): boolean {
+  return Boolean(user) && user!.aiRecapEnabled !== false;
+}
+
 /** Removes any accidental internal IDs (e.g. "di ID th-mxt083by-0pqgw", "note-abc123") or item numbers from prose. */
 export function stripInternalIdsFromText(text: string): string {
   return text

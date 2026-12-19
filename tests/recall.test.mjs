@@ -359,3 +359,12 @@ test('recall: review saves through the resilient (HTTPS fallback) hooks, and wor
   assert.match(ws, /markRecallSourceEdited\(ctx, targetOwnerId, 'thought', args\.id\)/);
   assert.match(ws, /markRecallSourceEdited\(ctx, targetOwnerId, 'canvas_item', args\.id\)/);
 });
+
+test('Bear AI is on by default: only an explicit off turns it off', async () => {
+  const { isBearAiOn } = await import('../convex/aiRecapHelpers.ts');
+  assert.equal(isBearAiOn({}), true);
+  assert.equal(isBearAiOn({ aiRecapEnabled: undefined }), true);
+  assert.equal(isBearAiOn({ aiRecapEnabled: true }), true);
+  assert.equal(isBearAiOn({ aiRecapEnabled: false }), false);
+  assert.equal(isBearAiOn(null), false);
+});
