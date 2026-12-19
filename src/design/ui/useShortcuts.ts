@@ -11,7 +11,7 @@ interface Extra {
 }
 
 const TOOLS: Record<string, Tool> = {
-  v: 'select', h: 'hand', f: 'frame', r: 'rectangle', o: 'ellipse', l: 'line', t: 'text',
+  v: 'select', h: 'hand', f: 'frame', r: 'rectangle', o: 'ellipse', l: 'line', t: 'text', p: 'pen',
 };
 
 /** Fields keep their own keys; so does anything inside an open dialog or menu. */
@@ -31,6 +31,8 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
 
       if (ctrl) {
         if (key === 'z') return on(() => (e.shiftKey ? editor.redo() : editor.undo()));
+        if (key === 'e') return on(actions.flatten);
+        if (e.altKey && key === 'm') return on(actions.mask);
         if (key === 'f') return on(extra.find);
         if (key === 'y') return on(() => editor.redo());
         if (key === 'a') return on(actions.selectAll);
@@ -50,6 +52,10 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
         if (e.code === 'Minus') return on(() => editor.zoomBy(0.8));
         if (key === '0') return on(() => editor.zoomTo(1));
         return;
+      }
+      if (e.altKey && e.shiftKey && actions.canCombine) {
+        const op = ({ KeyU: 'union', KeyS: 'subtract', KeyI: 'intersect', KeyE: 'exclude' } as const)[e.code as 'KeyU'];
+        if (op) return on(() => actions.combineShapes(op));
       }
       if (e.altKey) {
         const to = ({ KeyA: 'left', KeyH: 'center', KeyD: 'right', KeyW: 'top', KeyV: 'middle', KeyS: 'bottom' } as const)[e.code as 'KeyA'];
@@ -109,7 +115,7 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
       const text = e.clipboardData?.getData('text/plain') ?? '';
       const clip = ActionsClass.readClip(text);
       if (clip) actions.paste(clip);
-      else if (text.trim()) actions.pasteText(text.trim().slice(0, 20_000));
+      else if (text.trim()) actions.pasteText(text.trim().slice(0, /<svg/i.test(text) ? 2_000_000 : 20_000));
     };
     document.addEventListener('keydown', onKey);
     document.addEventListener('copy', onCopy);

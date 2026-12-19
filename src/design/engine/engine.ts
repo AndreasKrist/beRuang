@@ -5,11 +5,16 @@ import type {
 import wasmUrl from 'canvaskit-wasm/bin/canvaskit.wasm?url';
 import { childrenOf, hasChildren, worldBounds, worldMatrix } from '../model/document';
 import { intersects, localMatrix, multiply, polygonPoints, transformRect, type Matrix } from '../model/geometry';
-import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, ImagePaint, Paint, Rect } from '../model/types';
+import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, ImagePaint, Paint, Rect, VectorPath, VectorShape } from '../model/types';
+import { fromPathText, isStraight, localPaths, segmentsOf } from '../model/vector';
+import type { CombineShapes } from '../model/commands';
+import { writePdf, type PdfPage } from '../model/pdf';
+import { toSvg, type TextLine } from '../model/svgExport';
 import { FALLBACK_FONT, fetchFont, findFont, fontAlias, hasItalic } from './fonts';
 
 export interface Camera { x: number; y: number; zoom: number }
-export type ExportFormat = 'png' | 'jpg' | 'webp';
+export type ExportFormat = 'png' | 'jpg' | 'webp' | 'svg' | 'pdf';
+type PictureFormat = 'png' | 'jpg' | 'webp';
 export const MAX_EXPORT_SIDE = 8192;
 
 let loading: Promise<CanvasKit> | null = null;
@@ -38,7 +43,7 @@ export function overflowOf(n: DesignNode): number {
 }
 
 interface CachedText { node: DesignNode; fontsReady: number; paragraph: Paragraph }
-interface CachedPath { key: string; path: Path }
+interface CachedPath { key: string; path: Path; shape?: VectorShape }
 
 /** Draws design documents with Skia. Holds no document state, only caches keyed by layer. */
 export class Engine {
@@ -240,15 +245,16 @@ export class Engine {
   private pathFor(n: DesignNode): Path {
     const key = `${n.type},${n.width},${n.height},${n.radius},${n.sides},${n.starRatio}`;
     const old = this.paths.get(n.id);
-    if (old?.key === key) return old.path;
+    if (old?.key === key && old.shape === n.vector) return old.path;
     old?.path.delete();
     const path = this.makePath(n);
-    this.paths.set(n.id, { key, path });
+    this.paths.set(n.id, { key, path, shape: n.vector });
     return path;
   }
 
   private makePath(n: DesignNode): Path {
     const { ck } = this;
+    if (n.type === 'vector') return this.tracePaths(localPaths(n), !!n.vector!.evenOdd);
     const b = new ck.PathBuilder();
     const box = ck.LTRBRect(0, 0, n.width, n.height);
     if (n.type === 'ellipse') b.addOval(box);
@@ -260,6 +266,42 @@ export class Engine {
     } else b.addRect(box);
     return b.detachAndDelete();
   }
+
+  private tracePaths(paths: VectorPath[], evenOdd: boolean): Path {
+    const { ck } = this;
+    const b = new ck.PathBuilder();
+    for (const path of paths) {
+      if (path.points.length < 2) continue;
+      b.moveTo(path.points[0].x, path.points[0].y);
+      segmentsOf(path).forEach(([, c1, c2, to], i) => {
+        if (isStraight(path.points[i], path.points[(i + 1) % path.points.length])) b.lineTo(to.x, to.y);
+        else b.cubicTo(c1.x, c1.y, c2.x, c2.y, to.x, to.y);
+      });
+      if (path.closed) b.close();
+    }
+    b.setFillType(evenOdd ? ck.FillType.EvenOdd : ck.FillType.Winding);
+    return b.detachAndDelete();
+  }
+
+  /** Merges outlines with Skia's path arithmetic. `shapes` run back to front. */
+  combine: CombineShapes = (shapes, op) => {
+    const { ck } = this;
+    const how = { union: ck.PathOp.Union, subtract: ck.PathOp.Difference, intersect: ck.PathOp.Intersect, exclude: ck.PathOp.XOR }[op];
+    let out: Path | null = null;
+    for (const s of shapes) {
+      const next = this.tracePaths(s.paths, s.evenOdd);
+      if (!out) { out = next; continue; }
+      const merged: Path | null = ck.Path.MakeFromOp(out, next, how);
+      out.delete();
+      next.delete();
+      if (!merged) return null;
+      out = merged;
+    }
+    if (!out) return null;
+    const result = { paths: fromPathText(out.toSVGString()), evenOdd: out.getFillType() === ck.FillType.EvenOdd };
+    out.delete();
+    return result;
+  };
 
   private gradient(p: GradientPaint, w: number, h: number): Shader {
     const { ck } = this;
@@ -327,7 +369,9 @@ export class Engine {
     const { ck } = this;
     const strokes = visiblePaints(n.strokes).filter((p) => p.type !== 'image');
     if (!strokes.length || n.strokeWidth <= 0) return;
-    const center = n.strokeAlign === 'center' || n.type === 'line';
+    // An open line has no inside, so its stroke can only sit on it.
+    const open = n.type === 'line' || !!n.vector?.paths.some((p) => !p.closed);
+    const center = n.strokeAlign === 'center' || open;
     c.save();
     if (!center) c.clipPath(path, n.strokeAlign === 'inside' ? ck.ClipOp.Intersect : ck.ClipOp.Difference, true);
     const dash = n.strokeDash > 0 ? ck.PathEffect.MakeDash([n.strokeDash, n.strokeDash]) : null;
@@ -335,7 +379,8 @@ export class Engine {
       this.withPaint(p, n, (paint) => {
         paint.setStyle(ck.PaintStyle.Stroke);
         paint.setStrokeWidth(center ? n.strokeWidth : n.strokeWidth * 2);
-        paint.setStrokeJoin(ck.StrokeJoin.Miter);
+        paint.setStrokeJoin(n.type === 'vector' ? ck.StrokeJoin.Round : ck.StrokeJoin.Miter);
+        if (n.type === 'vector') paint.setStrokeCap(ck.StrokeCap.Round);
         if (dash) paint.setPathEffect(dash);
         c.drawPath(path, paint);
         if (n.type !== 'line') return;
@@ -477,12 +522,41 @@ export class Engine {
     if (kids.length) {
       c.save();
       if (n.clip && path) c.clipPath(path, ck.ClipOp.Intersect, true);
-      for (const k of kids) this.drawNode(c, doc, k, world, view, skip);
+      this.drawList(c, doc, kids, world, view, skip);
       c.restore();
     }
     if (path) this.drawStrokes(c, n, path);
     for (; layers > 0; layers--) c.restore();
     c.restore();
+  }
+
+  /** Draws layers back to front. A mask hides whatever comes after it, up to the next mask. */
+  private drawList(c: Canvas, doc: DesignDocument, list: DesignNode[], parent: Matrix, view: Rect | null, skip: string | null): void {
+    if (!list.some((n) => n.mask && n.visible)) {
+      for (const n of list) this.drawNode(c, doc, n, parent, view, skip);
+      return;
+    }
+    const { ck } = this;
+    const keep = new ck.Paint();
+    keep.setBlendMode(ck.BlendMode.DstIn);
+    let mask: DesignNode | null = null;
+    const close = () => {
+      if (!mask) return;
+      c.saveLayer(keep);
+      this.drawNode(c, doc, mask, parent, null, null);
+      c.restore();
+      c.restore();
+      mask = null;
+    };
+    for (const n of list) {
+      if (n.mask && n.visible) {
+        close();
+        mask = n;
+        c.saveLayer();
+      } else this.drawNode(c, doc, n, parent, view, skip);
+    }
+    close();
+    keep.delete();
   }
 
   drawPage(c: Canvas, doc: DesignDocument, pageId: string, camera: Camera, width: number, height: number, dpr: number, skip: string | null): void {
@@ -493,7 +567,7 @@ export class Engine {
     c.scale(s, s);
     c.translate(-camera.x, -camera.y);
     const view = { x: camera.x, y: camera.y, width: width / camera.zoom, height: height / camera.zoom };
-    for (const n of childrenOf(doc.nodes, pageId)) this.drawNode(c, doc, n, [1, 0, 0, 1, 0, 0], view, skip);
+    this.drawList(c, doc, childrenOf(doc.nodes, pageId), [1, 0, 0, 1, 0, 0], view, skip);
     c.restore();
   }
 
@@ -515,7 +589,46 @@ export class Engine {
     return { x: b.x - o, y: b.y - o, width: b.width + o * 2, height: b.height + o * 2 };
   }
 
-  async exportNode(doc: DesignDocument, id: string, scale: number, format: ExportFormat): Promise<Blob> {
+  /** Where each line of a text layer sits, for formats that can't wrap text themselves. */
+  private linesOf = (n: DesignNode): TextLine[] => {
+    const paragraph = this.textFor(n);
+    const top = this.textTop(n, paragraph);
+    const text = n.text ?? '';
+    return paragraph.getLineMetrics().map((l) => ({
+      text: text.slice(l.startIndex, l.endExcludingWhitespaces), x: l.left, baseline: top + l.baseline,
+    })).filter((l) => l.text);
+  };
+
+  async exportSvg(doc: DesignDocument, id: string): Promise<Blob> {
+    await this.ready(doc);
+    const pictures = new Map<string, string>();
+    for (const image of Object.values(doc.images)) {
+      if (!Object.values(doc.nodes).some((n) => n.fills.some((p) => p.type === 'image' && p.imageId === image.id))) continue;
+      const blob = await this.loadImage(image.id).catch(() => null);
+      if (blob) pictures.set(image.id, await toDataUrl(blob));
+    }
+    return new Blob([toSvg(doc, id, this.exportBounds(doc, id), {
+      lines: this.linesOf, imageBox,
+      image: (imageId) => (pictures.has(imageId) ? { href: pictures.get(imageId)!, width: doc.images[imageId].width, height: doc.images[imageId].height } : null),
+    })], { type: 'image/svg+xml' });
+  }
+
+  /** One page per layer, as a picture at twice its size. A design pixel is 1/96 inch, as on the web. */
+  async exportPdf(doc: DesignDocument, ids: string[]): Promise<Blob> {
+    const pages: PdfPage[] = [];
+    for (const id of ids) {
+      const b = this.exportBounds(doc, id);
+      const scale = Math.min(3, MAX_EXPORT_SIDE / Math.max(b.width, b.height));
+      const jpeg = await this.exportNode(doc, id, scale, 'jpg');
+      pages.push({
+        jpeg: new Uint8Array(await jpeg.arrayBuffer()), width: b.width * 0.75, height: b.height * 0.75,
+        pixelWidth: Math.max(1, Math.round(b.width * scale)), pixelHeight: Math.max(1, Math.round(b.height * scale)),
+      });
+    }
+    return new Blob([writePdf(pages)], { type: 'application/pdf' });
+  }
+
+  async exportNode(doc: DesignDocument, id: string, scale: number, format: PictureFormat): Promise<Blob> {
     await this.ready(doc);
     const { ck } = this;
     const b = this.exportBounds(doc, id);
@@ -545,6 +658,13 @@ export class Engine {
     }
   }
 }
+
+const toDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result));
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(blob);
+});
 
 /** Skia is built with PNG only, so the browser writes the other formats. */
 async function reencode(png: Blob, format: 'jpg' | 'webp'): Promise<Blob> {

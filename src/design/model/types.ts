@@ -7,7 +7,7 @@
  */
 export const SCHEMA_VERSION = 1;
 
-export type NodeType = 'frame' | 'group' | 'rectangle' | 'ellipse' | 'polygon' | 'line' | 'text';
+export type NodeType = 'frame' | 'group' | 'rectangle' | 'ellipse' | 'polygon' | 'line' | 'text' | 'vector';
 export type BlendMode =
   | 'normal' | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten'
   | 'color-dodge' | 'color-burn' | 'hard-light' | 'soft-light' | 'difference' | 'exclusion';
@@ -135,12 +135,27 @@ export interface DesignNode {
   /** Lines only. */
   arrowStart?: boolean;
   arrowEnd?: boolean;
+  /** Vectors only. */
+  vector?: VectorShape;
+  /** Only lets the layers above it, in the same frame or group, show where this one is. */
+  mask?: boolean;
   /** Text only. */
   text?: string;
   textStyle?: TextStyle;
   /** Named text style this layer follows. */
   textStyleId?: string;
   textResize?: 'auto-width' | 'auto-height' | 'fixed';
+}
+
+/** A point of a drawn shape. The curve handles are offsets from the point. */
+export interface VectorPoint { x: number; y: number; in?: Point; out?: Point }
+export interface VectorPath { closed: boolean; points: VectorPoint[] }
+export interface VectorShape {
+  /** Size the points were drawn at; the layer's own size stretches them. */
+  width: number;
+  height: number;
+  paths: VectorPath[];
+  evenOdd?: boolean;
 }
 
 export interface DesignPage { id: string; name: string; order: string; background: string }

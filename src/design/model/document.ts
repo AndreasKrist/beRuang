@@ -24,7 +24,7 @@ export const DEFAULT_TEXT: TextStyle = {
 };
 
 const BASE_NAMES: Record<NodeType, string> = {
-  frame: 'Frame', group: 'Group', rectangle: 'Rectangle', ellipse: 'Ellipse', polygon: 'Polygon', line: 'Line', text: 'Text',
+  frame: 'Frame', group: 'Group', rectangle: 'Rectangle', ellipse: 'Ellipse', polygon: 'Polygon', line: 'Line', text: 'Text', vector: 'Vector',
 };
 
 export type NodeProps = Partial<Omit<DesignNode, 'textStyle'>> & { textStyle?: Partial<TextStyle>; parentId: string; order: string };
@@ -167,6 +167,7 @@ export function parseDocument(input: unknown): DesignDocument {
     if (!Array.isArray(node.effects)) node.effects = [];
     if (!Array.isArray(node.radius) || node.radius.length !== 4) node.radius = [0, 0, 0, 0];
     if (n.type === 'text') node.textStyle = { ...DEFAULT_TEXT, ...n.textStyle };
+    if (n.type === 'vector' && !(n.vector?.width && n.vector.height && Array.isArray(n.vector.paths))) continue;
     nodes[id] = node;
   }
   // Keep only layers that can be reached from a page (drops orphans and loops).

@@ -1,5 +1,6 @@
 import { ancestorsOf, childrenOf, hasChildren, worldBounds, type Nodes } from './document.ts';
 import { applyTo, containsRect, intersects, invert, localMatrix, polygonPoints } from './geometry.ts';
+import { touchesVector } from './vector.ts';
 import type { DesignNode, Point, Rect } from './types.ts';
 
 function inPolygon(points: Point[], p: Point): boolean {
@@ -18,6 +19,7 @@ function touches(n: DesignNode, p: Point, slop: number): boolean {
   const stroked = n.strokes.some((s) => s.visible);
   if (n.type === 'line') return within(Math.max(slop, n.strokeWidth / 2));
   if (n.type === 'text' || n.type === 'frame') return within(0);
+  if (n.type === 'vector') return within(Math.max(slop, n.strokeWidth)) && touchesVector(n, p, stroked ? Math.max(slop, n.strokeWidth / 2) : 0, n.fills.some((f) => f.visible));
   const reach = stroked && n.strokeAlign !== 'inside' ? n.strokeWidth : 0;
   if (!within(reach + slop)) return false;
   // An outline without a fill is only solid along its edge.
@@ -37,9 +39,13 @@ function touches(n: DesignNode, p: Point, slop: number): boolean {
 export function hitPath(nodes: Nodes, pageId: string, point: Point, slop = 0, skip?: Set<string>): string[] | null {
   const visit = (parentId: string, p: Point): string[] | null => {
     const kids = childrenOf(nodes, parentId);
+    const masked = kids.some((k) => k.mask);
     for (let i = kids.length - 1; i >= 0; i--) {
       const n = kids[i];
       if (!n.visible || n.locked || skip?.has(n.id)) continue;
+      // Nothing can be clicked where a mask hides it.
+      const mask = masked && !n.mask ? kids.slice(0, i).reverse().find((k) => k.mask && k.visible) : undefined;
+      if (mask && !touches(mask, applyTo(invert(localMatrix(mask)), p), 0)) continue;
       const local = applyTo(invert(localMatrix(n)), p);
       const own = n.type !== 'group' && touches(n, local, slop);
       if (hasChildren(n) && (own || !n.clip)) {

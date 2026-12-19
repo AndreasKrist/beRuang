@@ -4,6 +4,8 @@ import { columnsOf } from '../model/snap';
 import { childrenOf, pageOf, worldBounds, worldMatrix } from '../model/document';
 import { applyTo, corners, multiply, round, type Matrix } from '../model/geometry';
 import type { Point, Rect } from '../model/types';
+import type { PenView } from './pen';
+import { segmentsOf } from '../model/vector';
 import { cameraMatrix, selectionBox, type Overlay } from './pointer';
 
 const ACCENT = '#2653F5';
@@ -32,7 +34,7 @@ function badge(c: CanvasRenderingContext2D, text: string, x: number, y: number, 
 }
 
 /** Selection, handles, guides and frame names. Drawn apart from the design so hovering never repaints it. */
-export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay: Overlay, dpr: number, gesture: boolean): void {
+export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay: Overlay, dpr: number, gesture: boolean, penView: PenView | null): void {
   const { doc, pageId, selection, hover, camera, viewport, editingText, panelsHidden, tool } = editor.state;
   const { nodes } = doc;
   const cam = cameraMatrix(camera);
@@ -95,7 +97,8 @@ export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay
     c.stroke();
   }
 
-  const box = selectionBox(editor);
+  const pen = penView;
+  const box = editor.state.editingVector || pen ? null : selectionBox(editor);
   if (box && !(gesture && overlay.marquee === null && overlay.guides.length > 0 && selection.length > 20)) {
     c.lineWidth = 1;
     for (const id of selection) {
@@ -156,6 +159,8 @@ export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay
     badge(c, `${round(g.to - g.from)}`, (a.x + b.x) / 2, (a.y + b.y) / 2 - 9, GUIDE);
   }
 
+  if (pen) drawPen(c, pen, cam);
+
   if (overlay.marquee) {
     const r = screen(overlay.marquee);
     c.fillStyle = 'rgba(38,83,245,0.1)';
@@ -163,6 +168,53 @@ export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay
     c.fillRect(r.x, r.y, r.width, r.height);
     c.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, r.width, r.height);
   }
+}
+
+function drawPen(c: CanvasRenderingContext2D, pen: PenView, cam: Matrix): void {
+  const at = (p: Point) => applyTo(cam, p);
+  const curve = (a: Point, b: Point, d: Point, e: Point) => {
+    const [p, q, r, s] = [a, b, d, e].map(at);
+    c.moveTo(p.x, p.y);
+    c.bezierCurveTo(q.x, q.y, r.x, r.y, s.x, s.y);
+  };
+  c.strokeStyle = ACCENT;
+  c.lineWidth = 1;
+  c.beginPath();
+  for (const path of pen.paths) for (const s of segmentsOf(path)) curve(...s);
+  c.stroke();
+  if (pen.next) {
+    const { from, to } = pen.next;
+    c.globalAlpha = 0.5;
+    c.beginPath();
+    curve(from, from.out ? { x: from.x + from.out.x, y: from.y + from.out.y } : from, to, to);
+    c.stroke();
+    c.globalAlpha = 1;
+  }
+  pen.paths.forEach((path, pi) => path.points.forEach((p, i) => {
+    const on = pen.selected?.path === pi && pen.selected.index === i;
+    const a = at(p);
+    if (on) {
+      for (const h of [p.in, p.out]) {
+        if (!h) continue;
+        const b = at({ x: p.x + h.x, y: p.y + h.y });
+        c.beginPath();
+        c.moveTo(a.x, a.y);
+        c.lineTo(b.x, b.y);
+        c.stroke();
+        c.beginPath();
+        c.arc(b.x, b.y, 3.5, 0, Math.PI * 2);
+        c.fillStyle = '#FFFFFF';
+        c.fill();
+        c.stroke();
+      }
+    }
+    const size = pen.closing && i === 0 ? 6 : 4;
+    c.beginPath();
+    if (p.in || p.out) c.arc(a.x, a.y, size, 0, Math.PI * 2); else c.rect(a.x - size + 0.5, a.y - size + 0.5, size * 2 - 1, size * 2 - 1);
+    c.fillStyle = on ? ACCENT : '#FFFFFF';
+    c.fill();
+    c.stroke();
+  }));
 }
 
 function line(c: CanvasRenderingContext2D, a: Point, b: Point): void {

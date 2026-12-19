@@ -1,11 +1,11 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { Camera } from './engine/engine';
-import { copyNodes, type Clip } from './model/commands';
+import { copyNodes, type Clip, type CombineShapes } from './model/commands';
 import { Edit, pageOf, sortedPages, worldBounds, type TextMeasure } from './model/document';
 import { unionRects } from './model/geometry';
 import type { DesignDocument, Rect } from './model/types';
 
-export type Tool = 'select' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text';
+export type Tool = 'select' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen';
 
 interface Snapshot { doc: DesignDocument; selection: string[]; pageId: string }
 
@@ -19,6 +19,8 @@ export interface EditorState {
   /** Size of the canvas on screen, in CSS pixels. */
   viewport: { width: number; height: number };
   editingText: string | null;
+  /** Shape whose points are being edited. */
+  editingVector: string | null;
   /** True while a pointer gesture is changing the document. */
   busy: boolean;
   panelsHidden: boolean;
@@ -35,6 +37,7 @@ const MAX_ZOOM = 64;
 export class Editor {
   readonly store: StoreApi<EditorState>;
   measure?: TextMeasure;
+  combine?: CombineShapes;
   private past: Snapshot[] = [];
   private future: Snapshot[] = [];
   private merge: { key: string; at: number } | null = null;
@@ -44,7 +47,7 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, busy: false, panelsHidden: false, canUndo: false, canRedo: false,
+      editingText: null, editingVector: null, busy: false, panelsHidden: false, canUndo: false, canRedo: false,
     }));
   }
 
@@ -66,7 +69,9 @@ export class Editor {
     const next = (selection ?? this.state.selection).filter((id) => doc.nodes[id]);
     const pageId = doc.pages[this.state.pageId] ? this.state.pageId : sortedPages(doc)[0].id;
     const same = next.length === this.state.selection.length && next.every((id, i) => id === this.state.selection[i]);
-    this.set({ doc, pageId, ...(same ? {} : { selection: next }) });
+    const { editingVector } = this.state;
+    const stale = !!editingVector && !doc.nodes[editingVector]?.vector;
+    this.set({ doc, pageId, ...(same ? {} : { selection: next }), ...(stale ? { editingVector: null } : {}) });
   }
 
   private remember(snapshot: Snapshot): void {
@@ -131,7 +136,7 @@ export class Editor {
     if (!target) return;
     to.push(this.snapshot());
     this.merge = null;
-    this.set({ ...target, editingText: null, hover: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
+    this.set({ ...target, editingText: null, editingVector: target.doc.nodes[this.state.editingVector ?? '']?.vector ? this.state.editingVector : null, hover: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
   }
 
   /** Re-measures text after a font arrives. Not an undo step: the person didn't change anything. */
@@ -156,13 +161,17 @@ export class Editor {
 
   select(ids: string[]): void {
     this.merge = null;
-    this.set({ selection: ids.filter((id, i) => this.state.doc.nodes[id] && ids.indexOf(id) === i) });
+    const { editingVector } = this.state;
+    this.set({
+      selection: ids.filter((id, i) => this.state.doc.nodes[id] && ids.indexOf(id) === i),
+      ...(editingVector && !ids.includes(editingVector) ? { editingVector: null } : {}),
+    });
   }
 
   openPage(pageId: string): void {
     if (pageId === this.state.pageId) return;
     this.commit();
-    this.set({ pageId, selection: [], hover: null, editingText: null });
+    this.set({ pageId, selection: [], hover: null, editingText: null, editingVector: null });
     this.zoomToFit();
   }
 

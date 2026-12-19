@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, ChevronDown, Circle, Download, Frame, Hand, Image as ImageIcon, Minus, MousePointer2, MoveRight, Redo2, Square, Star, Triangle, Type, Undo2,
+  ArrowLeft, ChevronDown, Circle, Download, Frame, Hand, Image as ImageIcon, Minus, MousePointer2, MoveRight, PenTool, Redo2, Square, Star, Triangle, Type, Undo2,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
 import { Editor, type Tool } from '../editorStore';
 import { Engine, type ExportFormat } from '../engine/engine';
+import { readSvg } from '../engine/svgImport';
 import { drawPicture } from '../engine/picture';
 import type { DesignDocument, DesignImage, Point } from '../model/types';
 import { useSay, type StringKey } from '../strings';
@@ -36,7 +37,7 @@ interface Props { doc: DesignDocument; status: SaveStatus; host: DesignHost; foc
 const TOOLBAR: { tool: Tool; icon: typeof Square; key: string }[] = [
   { tool: 'select', icon: MousePointer2, key: 'V' }, { tool: 'hand', icon: Hand, key: 'H' }, { tool: 'frame', icon: Frame, key: 'F' },
   { tool: 'rectangle', icon: Square, key: 'R' }, { tool: 'ellipse', icon: Circle, key: 'O' }, { tool: 'polygon', icon: Triangle, key: '' },
-  { tool: 'star', icon: Star, key: '' }, { tool: 'line', icon: Minus, key: 'L' }, { tool: 'arrow', icon: MoveRight, key: 'Shift+L' }, { tool: 'text', icon: Type, key: 'T' },
+  { tool: 'star', icon: Star, key: '' }, { tool: 'line', icon: Minus, key: 'L' }, { tool: 'arrow', icon: MoveRight, key: 'Shift+L' }, { tool: 'pen', icon: PenTool, key: 'P' }, { tool: 'text', icon: Type, key: 'T' },
 ];
 
 export function DesignEditor({ doc, status, host, focusNode }: Props) {
@@ -74,12 +75,14 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       if (gone) { e.dispose(); return; }
       made = e;
       editor.measure = e.measureText;
+      editor.combine = e.combine;
       setEngine(e);
       hostRef.current.onReady?.({ editor, engine: e });
     }).catch(() => { if (!gone) setFailed(true); });
     return () => {
       gone = true;
       editor.measure = undefined;
+      editor.combine = undefined;
       setEngine(null);
       made?.dispose();
     };
@@ -101,6 +104,12 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const addFiles = useCallback(async (files: File[], at?: Point) => {
     const images: DesignImage[] = [];
     for (const file of files) {
+      if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
+        const drawing = file.size < 5_000_000 ? readSvg(await file.text()) : null;
+        if (drawing) actions.addDrawing(drawing, file.name.replace(/\.svg$/i, '').slice(0, 80) || 'SVG', at);
+        else hostRef.current.onNotice(say('imageFailed', { name: file.name }));
+        continue;
+      }
       const image = await hostRef.current.addImage(file).catch(() => null);
       if (image) images.push(image);
       else hostRef.current.onNotice(say('imageFailed', { name: file.name }));
@@ -156,6 +165,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       'line',
       { label: say('groupIt'), keys: 'Ctrl+G', disabled: none, run: actions.group },
       { label: say('frameIt'), keys: 'Ctrl+Alt+G', disabled: none, run: actions.frame },
+      { label: say('mask'), keys: 'Ctrl+Alt+M', disabled: none, run: actions.mask },
+      { label: say('flatten'), keys: 'Ctrl+E', disabled: none, run: actions.flatten },
       { label: say('addLayout'), keys: 'Shift+A', disabled: none, run: actions.autoLayout },
       { label: say('ungroup'), keys: 'Ctrl+Shift+G', disabled: none || !actions.canUngroup, run: actions.ungroup },
       'line',
@@ -301,12 +312,16 @@ function ExportSection({ actions, engine, host }: { actions: Actions; engine: En
   };
   const download = () => run(async () => {
     const { doc } = editor.state;
+    if (format === 'pdf') {
+      saveFile(await engine.exportPdf(doc, selection), `${fileName(selection.length > 1 ? doc.name : layerName(doc.nodes[selection[0]]))}.pdf`);
+      return;
+    }
     const used = new Map<string, number>();
     for (const id of selection) {
-      const base = fileName(layerName(doc.nodes[id])) + (scale === '1' ? '' : `@${scale}x`);
+      const base = fileName(layerName(doc.nodes[id])) + (scale === '1' || format === 'svg' ? '' : `@${scale}x`);
       const n = (used.get(base) ?? 0) + 1;
       used.set(base, n);
-      saveFile(await engine.exportNode(doc, id, Number(scale), format), `${base}${n > 1 ? ` ${n}` : ''}.${format}`);
+      saveFile(format === 'svg' ? await engine.exportSvg(doc, id) : await engine.exportNode(doc, id, Number(scale), format), `${base}${n > 1 ? ` ${n}` : ''}.${format}`);
     }
   }, 'exportFailed');
   const place = (kind: 'live' | 'image') => run(async () => {
@@ -324,12 +339,13 @@ function ExportSection({ actions, engine, host }: { actions: Actions; engine: En
     <>
       <Section title={say('export')}>
         <div className="de-grid">
-          <SelectField label={say('exportScale')} value={scale} onChange={setScale} options={['0.5', '1', '2', '3', '4'].map((v) => ({ value: v, label: `${v}x` }))} />
-          <SelectField<ExportFormat> label={say('exportFormat')} value={format} onChange={setFormat} options={[{ value: 'png', label: 'PNG' }, { value: 'jpg', label: 'JPG' }, { value: 'webp', label: 'WebP' }]} />
+          {format !== 'svg' && format !== 'pdf' && <SelectField label={say('exportScale')} value={scale} onChange={setScale} options={['0.5', '1', '2', '3', '4'].map((v) => ({ value: v, label: `${v}x` }))} />}
+          <SelectField<ExportFormat> label={say('exportFormat')} value={format} onChange={setFormat} options={[{ value: 'png', label: 'PNG' }, { value: 'jpg', label: 'JPG' }, { value: 'webp', label: 'WebP' }, { value: 'svg', label: 'SVG' }, { value: 'pdf', label: 'PDF' }]} />
         </div>
+        {(format === 'svg' || format === 'pdf') && <p className="de-hint">{say(format === 'svg' ? 'svgHint' : 'pdfHint')}</p>}
         <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={busy} onClick={() => void download()}>
           <Download size={15} />
-          <span>{selection.length > 1 ? say('downloadMany', { count: selection.length }) : say('download', { name: nodes[selection[0]] ? layerName(nodes[selection[0]]) : '' })}</span>
+          <span>{selection.length > 1 && format !== 'pdf' ? say('downloadMany', { count: selection.length }) : say('download', { name: nodes[selection[0]] ? layerName(nodes[selection[0]]) : '' })}</span>
         </button>
       </Section>
       {host.toCanvas && (

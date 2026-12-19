@@ -11,7 +11,7 @@ import type { DesignNode } from './types.ts';
 
 /** What may differ inside an instance. Position and structure always follow the component. */
 const LOOKS = [
-  'text', 'textStyle', 'textStyleId', 'fills', 'strokes', 'strokeWidth', 'strokeAlign', 'strokeDash', 'effects', 'radius', 'opacity', 'blendMode', 'visible',
+  'text', 'textStyle', 'textStyleId', 'fills', 'strokes', 'strokeWidth', 'strokeAlign', 'strokeDash', 'effects', 'radius', 'opacity', 'blendMode', 'visible', 'vector',
 ] as const satisfies readonly (keyof DesignNode)[];
 /** The instance itself can also be sized. */
 const SIZE = ['width', 'height', 'sizeX', 'sizeY', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'mode'] as const satisfies readonly (keyof DesignNode)[];

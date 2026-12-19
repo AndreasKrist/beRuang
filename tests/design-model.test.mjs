@@ -8,6 +8,9 @@ import { cutParts } from '../src/design/model/parts.ts';
 import { tables } from '../src/design/words.ts';
 import * as style from '../src/design/model/styles.ts';
 import * as variants from '../src/design/model/variants.ts';
+import * as vec from '../src/design/model/vector.ts';
+import { toSvg } from '../src/design/model/svgExport.ts';
+import { writePdf } from '../src/design/model/pdf.ts';
 import * as comp from '../src/design/model/components.ts';
 import * as cmd from '../src/design/model/commands.ts';
 
@@ -513,4 +516,88 @@ test('Minimum and maximum sizes are respected when sharing room', () => {
   assert.deepEqual([a, b, c].map((id) => s.nodes[id].width), [50, 70, 180]);
   s.run((e) => { e.patch(f, { sizeX: 'hug', minWidth: 400 }); for (const id of [a, b, c]) e.patch(id, { sizeX: undefined, minWidth: undefined }); });
   assert.equal(s.nodes[f].width, 400);
+});
+
+test('SVG path text survives a round trip, with every command', () => {
+  const back = (d) => vec.toPathText(vec.fromPathText(d));
+  assert.equal(back('M0 0L10 0L10 10Z'), 'M0 0L10 0L10 10Z');
+  assert.equal(back('m1 1h9v9h-9z'), 'M1 1L10 1L10 10L1 10Z');
+  assert.equal(back('M0,0 10,0 10,10 0,0Z'), 'M0 0L10 0L10 10Z', 'a repeated start is not a point');
+  assert.equal(back('M0 0C0 5 5 10 10 10S20 15 20 20'), 'M0 0C0 5 5 10 10 10C15 10 20 15 20 20');
+  assert.equal(back('M0 0Q15 0 15 15t0 15'), 'M0 0C10 0 15 5 15 15C15 25 10 30 0 30'.replace('C15 25 10 30 0 30', 'C15 25 15 30 15 30'));
+  assert.equal(vec.fromPathText('M0 0L5 5 M9 9 L1 nope').length, 1);
+  const [circle] = vec.fromPathText('M0 5a5 5 0 1010 0a5 5 0 10-10 0z');
+  const b = vec.boundsOfPaths([circle]);
+  sameRect(b, { x: 0, y: 0, width: 10, height: 10 });
+});
+
+test('A drawn shape keeps its place when points move, also when rotated', () => {
+  const s = setup();
+  const { shape } = vec.shapeFrom([{ closed: true, points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }] }]);
+  const id = s.add('vector', { x: 10, y: 20, width: 200, height: 50, vector: shape, rotation: 30 });
+  const at = (i) => { const p = vec.localPaths(s.nodes[id])[0].points[i]; const m = worldMatrix(s.nodes, id); return [m[0] * p.x + m[2] * p.y + m[4], m[1] * p.x + m[3] * p.y + m[5]]; };
+  const before = [at(0), at(1)];
+  const paths = structuredClone(vec.localPaths(s.nodes[id]));
+  paths[0].points[2] = { x: 260, y: 90 };
+  s.run((e) => cmd.setPaths(e, id, paths));
+  [at(0), at(1)].forEach((p, i) => p.forEach((v, j) => near(v, before[i][j])));
+  assert.deepEqual([s.nodes[id].width, s.nodes[id].height], [260, 90]);
+  assert.deepEqual(hitPath(s.nodes, s.page, { x: at(1)[0] - 20, y: at(1)[1] + 5 }), [id]);
+});
+
+test('Adding a point on a curve does not change its shape', () => {
+  const path = { closed: false, points: [{ x: 0, y: 0, out: { x: 0, y: 40 } }, { x: 100, y: 0, in: { x: 0, y: 40 } }] };
+  const split = vec.splitAt(path, 0, 0.3);
+  assert.equal(split.points.length, 3);
+  const a = vec.boundsOfPaths([path]);
+  const b = vec.boundsOfPaths([split]);
+  sameRect(a, b);
+  const near0 = vec.nearestOn([split], vec.pointOn(vec.segmentsOf(path)[0], 0.65));
+  assert.ok(near0.distance < 1);
+  const smooth = vec.toggleSmooth({ closed: true, points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }] }, 1);
+  assert.ok(smooth.points[1].in && smooth.points[1].out);
+  assert.equal(vec.toggleSmooth(smooth, 1).points[1].in, undefined);
+});
+
+test('Shapes turn into points, combine, and mask what is above them', () => {
+  const s = setup();
+  const a = s.add('ellipse', { x: 0, y: 0, width: 100, height: 60 });
+  s.run((e) => cmd.toVector(e, a));
+  assert.equal(s.nodes[a].type, 'vector');
+  sameRect(worldBounds(s.nodes, a), { x: 0, y: 0, width: 100, height: 60 });
+  const b = s.add('rectangle', { x: 50, y: 0, width: 100, height: 60 });
+  const fake = (shapes) => ({ paths: shapes.flatMap((x) => x.paths), evenOdd: false });
+  const made = s.run((e) => cmd.combineShapes(e, [a, b], 'union', fake));
+  assert.deepEqual([Object.keys(s.nodes), s.nodes[made].name], [[made], 'Union']);
+  sameRect(worldBounds(s.nodes, made), { x: 0, y: 0, width: 150, height: 60 });
+  const photo = s.add('rectangle', { x: 0, y: 0, width: 300, height: 300 });
+  s.run((e) => cmd.maskWith(e, [made, photo]));
+  assert.ok(s.nodes[made].mask);
+  assert.ok(hitPath(s.nodes, s.page, { x: 120, y: 30 }).includes(photo));
+  assert.equal(hitPath(s.nodes, s.page, { x: 250, y: 250 }), null, 'hidden by the mask');
+});
+
+test('SVG export writes plain, safe markup', () => {
+  const s = setup();
+  const f = s.add('frame', { x: 50, y: 50, width: 200, height: 100 });
+  s.add('text', { parentId: f, text: '<b>&', x: 10 });
+  s.add('rectangle', { parentId: f, width: 40, height: 40, radius: [4, 4, 4, 4], rotation: 10, strokes: [{ id: 's', type: 'solid', color: '#FF0000', opacity: 1, visible: true }], strokeAlign: 'outside' });
+  s.add('ellipse', { parentId: f, fills: [{ id: 'g', type: 'linear', angle: 90, opacity: 1, visible: true, stops: [{ offset: 0, color: '#000000' }, { offset: 1, color: '#FFFFFF80' }] }] });
+  const svg = toSvg(s.doc, f, { x: 50, y: 50, width: 200, height: 100 }, { lines: (n) => [{ text: n.text, x: 0, baseline: 20 }], image: () => null, imageBox: () => null });
+  assert.match(svg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="200" height="100" viewBox="0 0 200 100">/);
+  assert.match(svg, /&lt;b&gt;&amp;/);
+  assert.match(svg, /<linearGradient[^>]+x1="0" y1="50" x2="100" y2="50"/);
+  assert.match(svg, /rx="4"/);
+  assert.doesNotMatch(svg, /NaN|undefined/);
+});
+
+test('PDF export points at the right places in the file', () => {
+  const page = { jpeg: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), pixelWidth: 2, pixelHeight: 2, width: 100, height: 50 };
+  const bytes = writePdf([page, page]);
+  const text = Buffer.from(bytes).toString('latin1');
+  const start = Number(/startxref\n(\d+)/.exec(text)[1]);
+  assert.equal(text.slice(start, start + 4), 'xref');
+  const offsets = [...text.slice(start).matchAll(/(\d{10}) 00000 n/g)].map((m) => Number(m[1]));
+  offsets.forEach((o, i) => assert.ok(text.startsWith(`${i + 1} 0 obj`, o)));
+  assert.match(text, /\/Count 2/);
 });

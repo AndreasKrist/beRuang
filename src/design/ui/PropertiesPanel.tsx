@@ -55,6 +55,14 @@ export function PropertiesPanel({ actions, onPickImage, children }: Props) {
       <h2 className="de-props__title">{title}</h2>
       <ComponentRow actions={actions} say={say} />
       <VariantSettings actions={actions} />
+      {actions.canCombine && (
+        <div className="de-align" role="group" aria-label={say('combine')}>
+          <IconButton label={say('union')} hint="Alt+Shift+U" onClick={() => actions.combineShapes('union')}><CombineIcon op="union" /></IconButton>
+          <IconButton label={say('subtract')} hint="Alt+Shift+S" onClick={() => actions.combineShapes('subtract')}><CombineIcon op="subtract" /></IconButton>
+          <IconButton label={say('intersect')} hint="Alt+Shift+I" onClick={() => actions.combineShapes('intersect')}><CombineIcon op="intersect" /></IconButton>
+          <IconButton label={say('exclude')} hint="Alt+Shift+E" onClick={() => actions.combineShapes('exclude')}><CombineIcon op="exclude" /></IconButton>
+        </div>
+      )}
       <AlignRow actions={actions} count={nodes.length} inFrame={!!nodeMap[nodes[0].parentId]} say={say} />
       <Layout
         actions={actions} nodes={nodes} say={say}
@@ -571,5 +579,19 @@ function Effects({ actions, nodes, say }: Part) {
         </Popover>
       )}
     </Section>
+  );
+}
+
+/** Two overlapping squares; the filled part is what stays. */
+function CombineIcon({ op }: { op: 'union' | 'subtract' | 'intersect' | 'exclude' }) {
+  const back = 'M2 2h8v8H2z';
+  const front = 'M6 6h8v8H6z';
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
+      {op === 'union' && <path d="M2 2h8v4h4v8H6v-4H2z" fill="currentColor" />}
+      {op === 'subtract' && <><path d="M2 2h8v4H6v4H2z" fill="currentColor" /><path d={front} strokeDasharray="2 1.5" /></>}
+      {op === 'intersect' && <><path d={back} /><path d={front} /><path d="M6 6h4v4H6z" fill="currentColor" /></>}
+      {op === 'exclude' && <path d={`${back}${front}`} fill="currentColor" fillRule="evenodd" />}
+    </svg>
   );
 }

@@ -1,8 +1,10 @@
 import type { Editor, Tool } from '../editorStore';
 import type { Camera } from '../engine/engine';
 import { dropBefore, duplicate, isInFlow, moveBy, reparent, resizeLocal, resizeMany, rotateBy } from '../model/commands';
+import { isInsideInstance } from '../model/components';
 import { childrenOf, createNode, newId, worldBounds, worldMatrix, worldRotation, type Edit } from '../model/document';
 import { applyTo, corners, invert, multiply, normalizeAngle, rectFrom, transformRect, unionRects, type Matrix } from '../model/geometry';
+import { PenTool } from './pen';
 import { frameAt, hitPath, homeOf, marqueePick, pickFrom } from '../model/hit';
 import { columnsOf, guidesFor, snapEdges, snapMove, type Gap, type Guide } from '../model/snap';
 import type { DesignNode, NodeType, Point, Rect } from '../model/types';
@@ -80,7 +82,7 @@ export function handleCursor(h: Handle, rotation: number): string {
 }
 
 export interface Pointer { x: number; y: number; shift: boolean; alt: boolean; ctrl: boolean }
-interface Gesture { move: (p: Pointer) => void; end: (p: Pointer, moved: boolean) => void; cancel?: () => void }
+export interface Gesture { move: (p: Pointer) => void; end: (p: Pointer, moved: boolean) => void; cancel?: () => void }
 
 const SHAPES: Partial<Record<Tool, NodeType>> = {
   frame: 'frame', rectangle: 'rectangle', ellipse: 'ellipse', polygon: 'polygon', star: 'polygon', line: 'line', arrow: 'line', text: 'text',
@@ -90,6 +92,7 @@ const SHAPES: Partial<Record<Tool, NodeType>> = {
 export class PointerTools {
   overlay = emptyOverlay();
   space = false;
+  readonly pen: PenTool;
   private gesture: Gesture | null = null;
   private down: Pointer = { x: 0, y: 0, shift: false, alt: false, ctrl: false };
   private last: Pointer = this.down;
@@ -100,6 +103,7 @@ export class PointerTools {
   constructor(editor: Editor, redraw: () => void) {
     this.editor = editor;
     this.redraw = redraw;
+    this.pen = new PenTool(editor, (p) => this.toPage(p));
   }
 
   get active(): boolean { return !!this.gesture; }
@@ -132,13 +136,14 @@ export class PointerTools {
     if (this.space || tool === 'hand') return this.gesture ? 'grabbing' : 'grab';
     if (tool === 'text') return 'text';
     if (tool !== 'select') return 'crosshair';
-    const box = editingText ? null : selectionBox(this.editor);
+    const box = editingText || this.editor.state.editingVector ? null : selectionBox(this.editor);
     const handle = box && handleAt(box, camera, p, touch);
     return handle ? handleCursor(handle, box.rotation) : 'default';
   }
 
   hover(p: Pointer): void {
     const { tool, hover } = this.editor.state;
+    if (tool === 'pen') this.pen.hover(p);
     const id = tool === 'select' && !this.space ? this.pick(p) : null;
     this.overlay.measure = p.alt;
     if (id !== hover) this.editor.set({ hover: id });
@@ -150,9 +155,15 @@ export class PointerTools {
     this.moved = false;
     const { tool, camera, editingText } = this.editor.state;
     if (options.pan || this.space || tool === 'hand') this.gesture = this.panning();
+    else if (tool === 'pen') this.gesture = this.pen.startPoint(p);
     else if (tool === 'text') this.gesture = this.drawing(p, 'text');
     else if (tool !== 'select') this.gesture = this.drawing(p, tool);
     else {
+      const point = this.editor.state.editingVector ? this.pen.startEdit(p, !!options.double) : null;
+      if (point === 'done') { this.redraw(); return; }
+      if (point) { this.gesture = point; this.redraw(); return; }
+      // A click away from the line is done with editing it.
+      if (this.editor.state.editingVector) this.editor.set({ editingVector: null });
       const box = editingText ? null : selectionBox(this.editor);
       const handle = box && !options.double ? handleAt(box, camera, p, options.touch) : null;
       if (handle?.kind === 'rotate') this.gesture = this.rotating(p, box!);
@@ -220,6 +231,7 @@ export class PointerTools {
     const editText = doc.nodes[id].type === 'text' && (selection.includes(id) || id === path[path.length - 1]);
     this.editor.select([id]);
     if (editText) this.editor.set({ editingText: id });
+    else if (doc.nodes[id].type === 'vector' && selection.includes(id) && !isInsideInstance(doc.nodes, id)) this.editor.set({ editingVector: id });
   }
 
   private selecting(p: Pointer): Gesture {

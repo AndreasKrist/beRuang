@@ -1,11 +1,12 @@
 import type { Editor, Tool } from './editorStore';
 import {
-  addLayout, align, createComponents, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type Clip,
+  addLayout, align, canCombine, combineShapes, createComponents, maskWith, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
-import { addInstance, componentAbove, detach, instanceRoot, resetOverrides } from './model/components';
+import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetOverrides } from './model/components';
 import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix } from './model/document';
 import { addVariant, combineVariants } from './model/variants';
 import { applyTo, intersects, invert, unionRects } from './model/geometry';
+import { placeSvg, readSvg, type SvgDrawing } from './engine/svgImport';
 import { frameAt } from './model/hit';
 import type { DesignImage, DesignNode, Point } from './model/types';
 
@@ -25,7 +26,23 @@ export class Actions {
   get has(): boolean { return this.s.selection.length > 0; }
   private withSelection(run: (ids: string[]) => void): void { if (this.has) run(this.s.selection); }
 
-  setTool = (tool: Tool) => this.editor.set({ tool, editingText: null });
+  setTool = (tool: Tool) => this.editor.set({ tool, editingText: null, editingVector: null });
+
+  combineShapes = (op: BooleanOp) => this.withSelection((ids) => {
+    const { combine } = this.editor;
+    if (!combine) return;
+    this.editor.edit((e) => {
+      const made = combineShapes(e, ids, op, combine);
+      return made ? [made] : undefined;
+    });
+  });
+  flatten = () => this.withSelection((ids) => {
+    if (canCombine(this.s.doc.nodes, ids)) this.combineShapes('union');
+    else this.editor.edit((e) => ids.forEach((id) => toVector(e, id)));
+  });
+  mask = () => this.withSelection((ids) => this.editor.edit((e) => maskWith(e, ids)));
+  get canCombine(): boolean { return canCombine(this.s.doc.nodes, this.s.selection); }
+
 
   delete = () => this.withSelection((ids) => this.editor.edit((e) => { removeAll(e, ids); return []; }));
 
@@ -154,6 +171,7 @@ export class Actions {
     const { doc } = this.s;
     const [only] = ids;
     if (ids.length === 1 && doc.nodes[only].type === 'text') { this.editor.set({ editingText: only }); return; }
+    if (ids.length === 1 && doc.nodes[only].type === 'vector' && !isInsideInstance(doc.nodes, only)) { this.editor.set({ editingVector: only }); return; }
     const kids = ids.flatMap((id) => childrenOf(doc.nodes, id)).map((n) => n.id);
     if (kids.length) this.editor.select(kids);
   });
@@ -225,6 +243,10 @@ export class Actions {
   }
 
   pasteText(text: string): void {
+    if (/^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text)) {
+      const drawing = readSvg(text);
+      if (drawing) { this.addDrawing(drawing, 'SVG'); return; }
+    }
     const at = this.center();
     const parentId = this.pasteParent();
     const { nodes } = this.s.doc;
@@ -262,6 +284,14 @@ export class Actions {
       }
       return ids;
     });
+  }
+
+  addDrawing(drawing: SvgDrawing, name: string, at?: Point): void {
+    const point = at ?? this.center();
+    const { doc, pageId } = this.s;
+    const parentId = at ? frameAt(doc.nodes, pageId, at) : this.pasteParent();
+    const local = applyTo(invert(worldMatrix(doc.nodes, parentId)), point);
+    this.editor.edit((e) => [placeSvg(e, drawing, name, parentId, Math.round(local.x - drawing.width / 2), Math.round(local.y - drawing.height / 2))]);
   }
 
   addFrame(name: string, width: number, height: number): void {

@@ -47,7 +47,7 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
         sceneDirty = false;
         screen.draw((c) => engine.drawPage(c, s.doc, s.pageId, s.camera, s.viewport.width, s.viewport.height, dpr, s.editingText));
       }
-      drawOverlay(pen, editor, tools.overlay, dpr, tools.active);
+      drawOverlay(pen, editor, tools.overlay, dpr, tools.active, tools.pen.view());
     };
 
     const resize = () => {
@@ -73,6 +73,8 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
     };
     let swept = editor.state.doc;
     const stop = editor.store.subscribe((s, old) => {
+      // Picking another tool leaves the path as it is.
+      if (old.tool === 'pen' && s.tool !== 'pen' && tools.pen.drawing) tools.pen.leave();
       if (s.doc !== old.doc || s.camera !== old.camera || s.pageId !== old.pageId || s.editingText !== old.editingText) sceneDirty = true;
       if (s.doc.nodes !== swept.nodes && !s.busy) { engine.sweep(s.doc); swept = s.doc; }
       schedule();
@@ -194,6 +196,15 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
       if (e.key === 'Escape' && down && tools.active) {
         e.stopImmediatePropagation();
         tools.cancel();
+      }
+      // Keys that belong to the path being drawn or edited come before the layer shortcuts.
+      if (down && !isTyping(e.target) && !document.querySelector('dialog[open], [role=menu]')) {
+        const drawing = editor.state.tool === 'pen';
+        const editing = !!editor.state.editingVector;
+        const take = () => { e.preventDefault(); e.stopImmediatePropagation(); schedule(); };
+        if ((e.key === 'Escape' || e.key === 'Enter') && drawing) { take(); tools.pen.finish(); }
+        else if ((e.key === 'Escape' || e.key === 'Enter') && editing) { take(); editor.set({ editingVector: null }); }
+        else if ((e.key === 'Delete' || e.key === 'Backspace') && editing) { take(); tools.pen.deletePoint(); }
       }
       if (e.key === 'Alt' && el.matches(':hover')) e.preventDefault(); // Or Windows focuses the browser menu.
       if (['Shift', 'Alt', 'Control', 'Meta'].includes(e.key)) tools.modifiers({ shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey });

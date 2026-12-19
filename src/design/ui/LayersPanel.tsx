@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronRight, Circle, Component, Diamond, Eye, EyeOff, Frame, Group, Image as ImageIcon, Lock, LockOpen, Minus, MoveRight, Plus, Search, Square, Star, Triangle, Type,
+  ChevronDown, ChevronRight, Circle, Component, Diamond, Eye, EyeOff, Frame, Group, Image as ImageIcon, Lock, LockOpen, Minus, MoveRight, Plus, Search, Spline, Square, Star, Triangle, Type,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
@@ -15,7 +15,7 @@ const ROW = 28;
 
 export function NodeIcon({ node }: { node: DesignNode }) {
   const Icon = node.component ? Component : node.instanceOf ? Diamond : node.type === 'frame' ? Frame : node.type === 'group' ? Group : node.type === 'text' ? Type : node.type === 'ellipse' ? Circle
-    : node.type === 'line' ? (node.arrowEnd || node.arrowStart ? MoveRight : Minus)
+    : node.type === 'vector' ? Spline : node.type === 'line' ? (node.arrowEnd || node.arrowStart ? MoveRight : Minus)
       : node.type === 'polygon' ? ((node.starRatio ?? 1) < 1 ? Star : Triangle)
         : node.fills.some((f) => f.type === 'image') ? ImageIcon : Square;
   return <Icon size={14} aria-hidden="true" />;
@@ -165,7 +165,7 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
                 <div
                   key={node.id} id={`de-row-${node.id}`} role="treeitem" aria-level={depth + 1} aria-selected={picked}
                   aria-expanded={full ? open : undefined}
-                  className="de-row" data-hover={hover === node.id || undefined} data-faded={faded || undefined} data-component={node.component || !!instanceRoot(nodes, node.id) || undefined}
+                  className="de-row" data-hover={hover === node.id || undefined} data-faded={faded || undefined} data-mask={node.mask || undefined} data-component={node.component || !!instanceRoot(nodes, node.id) || undefined}
                   data-drop={drop?.id === node.id ? drop.where : undefined}
                   style={{ top: (first + i) * ROW, paddingLeft: 6 + depth * 14 }}
                   draggable={renaming !== node.id}

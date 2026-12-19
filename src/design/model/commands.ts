@@ -1,12 +1,13 @@
 import {
-  ancestorsOf, childrenOf, createNode, hasChildren, newId, topLevel, worldBounds, worldMatrix, worldRotation,
+  ancestorsOf, childrenOf, createNode, hasChildren, newId, placeLocalBox, topLevel, worldBounds, worldMatrix, worldRotation,
   type Edit, type Nodes,
 } from './document.ts';
 import { applyTo, applyVector, invert, multiply, normalizeAngle, round, unionRects } from './geometry.ts';
 import { componentAbove, detach, instanceRoot, isInsideInstance, linkCopies, makeComponent } from './components.ts';
 import { DEFAULT_LAYOUT, inFlow, keepTextSize, scaleAlong, stretch } from './layout.ts';
 import { orderBetween, ordersBetween } from './order.ts';
-import type { AutoLayout, DesignImage, DesignNode, Point, Rect } from './types.ts';
+import { outlineOf, shapeFrom, transformPaths } from './vector.ts';
+import type { AutoLayout, DesignImage, DesignNode, Point, Rect, VectorPath } from './types.ts';
 
 /* Every function here takes an Edit and changes it. Ids are trusted to exist on the same page. */
 
@@ -357,4 +358,67 @@ export function createComponents(edit: Edit, ids: string[]): string[] {
     makeComponent(edit, frame);
     return frame;
   });
+}
+
+/** Replaces the points of a drawn shape, given in the layer's own space. The layer moves and grows to fit them. */
+export function setPaths(edit: Edit, id: string, paths: VectorPath[], evenOdd = edit.nodes[id].vector?.evenOdd): void {
+  const { shape, box } = shapeFrom(paths, evenOdd);
+  placeLocalBox(edit, id, box);
+  edit.patch(id, { vector: shape, sizeX: undefined, sizeY: undefined });
+}
+
+/** Turns a basic shape into a drawn one, so its points can be edited. */
+export function toVector(edit: Edit, id: string): boolean {
+  const n = edit.nodes[id];
+  const outline = n.type === 'frame' ? null : outlineOf(n);
+  if (!outline || isInsideInstance(edit.nodes, id)) return n.type === 'vector';
+  if (n.type === 'vector') return true;
+  // Keep the layer's box even where the outline doesn't reach it, like a triangle's.
+  edit.patch(id, { type: 'vector', radius: [0, 0, 0, 0], sides: undefined, starRatio: undefined });
+  setPaths(edit, id, outline.paths, outline.evenOdd);
+  return true;
+}
+
+export type BooleanOp = 'union' | 'subtract' | 'intersect' | 'exclude';
+/** Combines outlines given as page-space paths, back to front. */
+export type CombineShapes = (shapes: { paths: VectorPath[]; evenOdd: boolean }[], op: BooleanOp) => { paths: VectorPath[]; evenOdd: boolean } | null;
+
+export const canCombine = (nodes: Nodes, ids: string[]): boolean => {
+  const items = topLevel(nodes, ids);
+  return items.length > 1 && items.every((id) => ['rectangle', 'ellipse', 'polygon', 'vector'].includes(nodes[id].type) && !isInsideInstance(nodes, id));
+};
+
+/** Merges shapes into one drawn shape that looks like the one at the back. Returns its id. */
+export function combineShapes(edit: Edit, ids: string[], op: BooleanOp, combine: CombineShapes): string | null {
+  const items = topLevel(edit.nodes, ids);
+  if (!canCombine(edit.nodes, ids)) return null;
+  const result = combine(items.map((id) => {
+    const o = outlineOf(edit.nodes[id])!;
+    return { paths: transformPaths(o.paths, worldMatrix(edit.nodes, id)), evenOdd: o.evenOdd };
+  }), op);
+  if (!result?.paths.length) return null;
+  const back = edit.nodes[items[0]];
+  const front = edit.nodes[items.at(-1)!];
+  const { parentId } = back;
+  const { radius: _r, sides: _s, starRatio: _q, vector: _v, id: _i, type: _t, source: _f, overrides: _o, ...look } = back;
+  const order = front.parentId === parentId ? front.order : back.order;
+  const names = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
+  const made = edit.insert(createNode('vector', { ...look, parentId, order, name: names[op], x: 0, y: 0, width: 1, height: 1, rotation: 0, textStyle: undefined }));
+  setPaths(edit, made.id, transformPaths(result.paths, invert(worldMatrix(edit.nodes, parentId))), result.evenOdd);
+  items.forEach((id) => edit.remove(id));
+  return made.id;
+}
+
+/** The backmost layer becomes a mask for the others, in a group of their own. A single layer is switched on or off. */
+export function maskWith(edit: Edit, ids: string[]): string[] {
+  const items = topLevel(edit.nodes, ids).filter((id) => !isInsideInstance(edit.nodes, id));
+  if (!items.length) return ids;
+  if (items.length === 1) {
+    edit.patch(items[0], { mask: edit.nodes[items[0]].mask ? undefined : true });
+    return items;
+  }
+  const group = wrap(edit, items, 'group')!;
+  edit.patch(items[0], { mask: true });
+  edit.patch(group, { name: 'Mask' });
+  return [group];
 }
