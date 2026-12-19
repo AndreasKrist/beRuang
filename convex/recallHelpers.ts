@@ -251,7 +251,7 @@ export function selectRecallCandidates(
     sharedSpaceIds: Set<string>;
   },
   currentUserId: string,
-  opts: { now: number; limit?: number; looksLikeCode?: (text: string) => boolean }
+  opts: { now: number; limit?: number; looksLikeCode?: (text: string) => boolean; explicit?: boolean }
 ): RecallCandidate[] {
   const limit = opts.limit ?? RECALL_NOTES_PER_BATCH;
   const isCode = opts.looksLikeCode ?? (() => false);
@@ -264,7 +264,7 @@ export function selectRecallCandidates(
   const out: RecallCandidate[] = [];
   for (const t of input.thoughts) {
     if (t.addedByUserId && t.addedByUserId !== currentUserId) continue;
-    if (opts.now - t.createdAt < RECALL_SOURCE_MIN_AGE_MS) continue;
+    if (!opts.explicit && opts.now - t.createdAt < RECALL_SOURCE_MIN_AGE_MS) continue;
     const text = thoughtRecallText(t);
     if (!text || isCode(text)) continue;
     const hash = hashRecallText(text);
@@ -273,7 +273,7 @@ export function selectRecallCandidates(
   }
   for (const c of input.canvasItems) {
     if (input.sharedSpaceIds.has(c.spaceId)) continue;
-    if (opts.now - c.updatedAt < RECALL_SOURCE_MIN_AGE_MS) continue;
+    if (!opts.explicit && opts.now - c.updatedAt < RECALL_SOURCE_MIN_AGE_MS) continue;
     const text = canvasRecallText(c);
     if (!text || isCode(text)) continue;
     const hash = hashRecallText(text);

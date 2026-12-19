@@ -9,4 +9,6 @@ crons.interval(
   internal.auth.runSecurityCleanup
 );
 
+crons.daily('expire-bear-batches', { hourUTC: 2, minuteUTC: 10 }, internal.bear.expire, {});
+
 export default crons;

@@ -258,8 +258,8 @@ const AiRecapSettingsPanel: React.FC<{
           </strong>
           <span>
             {lang === 'id'
-              ? 'Hanya teks pikiranmu sendiri yang dikirim ke Google Gemini (tanpa foto, email, atau catatan teman dari ruang bersama). AI dijaga khusus untuk berpikir & menulis paragraf — bukan untuk ngoding.'
-              : 'Sends only the text of your own thoughts to Google Gemini (no photos, no email, no friends’ thoughts from shared spaces). Guarded for thinking & paragraphs — no code generation.'}
+              ? 'Google Gemini memproses permintaanmu dan teks dari catatan atau kartu pribadimu. Foto dan catatan teman tidak dikirim. Tinjau dan konfirmasi setiap perubahan di obrolan.'
+              : 'Google Gemini processes your requests and text from your own notes and private Board cards. Photos and friends’ notes stay out. Review and confirm each change in chat.'}
           </span>
           {!data.globalEnabled && (
             <em className="settings-ai-off-note">

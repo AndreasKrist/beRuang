@@ -5,12 +5,17 @@ import { makeFunctionReference } from 'convex/server';
 import { BearAvatar } from './BearMascot';
 import { BearStreamText, BearTypingDots } from './BearTypingEffect';
 import { useLanguage } from '../i18n/translations';
-import { friendlyError } from '../utils/friendlyError';
+import { BearBatch, bearError, type Batch } from './BearBatch';
+import type { BearResult, ReviewFilter } from '../../convex/bearTools';
+import { dayKey } from '../utils/dueDates';
+import { RecallReview } from './RecallReview';
 import { useResilientAction, useResilientQuery } from '../utils/useResilientConvex';
-import type { ShowToast } from '../types/workspace';
+import type { EntityKind, ShowToast } from '../types/workspace';
 
 const qGetAiRecapState = makeFunctionReference<'query'>('aiRecap:getAiRecapState');
 const aAskBearChat = makeFunctionReference<'action'>('aiRecap:askBearChat');
+
+const qUndo = makeFunctionReference<'query'>('bear:undoHistory');
 
 const MAX_CHARS = 600;
 
@@ -19,19 +24,27 @@ interface ChatTurn {
   role: 'user' | 'model';
   text: string;
   blocked?: boolean;
+  batch?: Batch;
+  status?: 'pending' | 'done' | 'undone' | 'cancelled';
+  links?: BearResult['links'];
+  review?: ReviewFilter;
   /** True while the streaming reveal animation is still typing out. */
   streaming?: boolean;
 }
 
 interface BearChatLauncherProps {
   sessionToken: string;
+  current: string;
+  selected?: string;
+  onChanged: () => Promise<void>;
+  onOpenItem: (kind: EntityKind, id: string, space?: string) => void;
   onSaveThought: (text: string) => void;
   onToast: ShowToast;
 }
 
 export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
   sessionToken,
-  onSaveThought,
+  onSaveThought, current, selected, onOpenItem, onChanged,
   onToast,
 }) => {
   const [lang] = useLanguage();
@@ -44,7 +57,7 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
     'aiRecap:getAiRecapState',
     sessionToken ? { sessionToken } : 'skip'
   );
-  const askBearAct = useResilientAction<{ ok: boolean; reply?: string; blocked?: boolean; message?: string }>(
+  const askBearAct = useResilientAction<BearResult>(
     aAskBearChat,
     'aiRecap:askBearChat'
   );
@@ -53,37 +66,48 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
   const [messages, setMessages] = useState<ChatTurn[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [review, setReview] = useState<ReviewFilter>();
+  const [showHistory, setShowHistory] = useState(false);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const active = state?.globalEnabled && state.userEnabled && state.features?.chat;
+  const { data: past } = useResilientQuery<Batch[]>(qUndo, 'bear:undoHistory',
+    open && active && showHistory ? { sessionToken } : 'skip');
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, busy]);
+  }, [messages, busy, open]);
 
   // Completely hidden if Master AI, Ask Bear feature, or user opt-in is OFF
   if (!state || !state.globalEnabled || !(state.features?.chat ?? true) || !state.userEnabled) {
     return null;
   }
 
-  const starters =
-    lang === 'id'
-      ? [
-          'Apa benang merah dari pikiran-pikiranku belakangan ini?',
-          'Bantu rapikan ideku jadi satu paragraf yang tenang.',
-          'Ide mana dari catatanku yang menarik buat disambungkan?',
-        ]
-      : [
-          'What themes keep coming up in my recent thoughts?',
-          'Help me turn a messy idea into one clean paragraph.',
-          'Which of my recent thoughts would be interesting to connect?',
-        ];
+  const id = lang === 'id';
+  const starters = id ? [
+    'Ubah catatan hari ini jadi tugas',
+    'Kuis aku tentang ruang ini',
+    'Beri tag #desain pada catatan tentang Dieter Rams',
+  ] : [
+    'Turn today’s notes into tasks',
+    'Quiz me on this space',
+    'Tag my Dieter Rams notes #design',
+  ];
+  const openItem = (kind: EntityKind, item: string, space?: string) => {
+    setOpen(false);
+    setReview(undefined);
+    onOpenItem(kind, item, space);
+  };
+  const batchProps = { sessionToken, onChanged, openItem, review: setReview, onBusy: setChanging, disabled: changing || busy };
 
   const sendMessage = async (rawText: string) => {
     const text = rawText.trim();
-    if (!text || busy) return;
+    if (!text || busy || changing) return;
     if (text.length > MAX_CHARS) {
-      onToast(`Keep it under ${MAX_CHARS} characters.`);
+      onToast(bearError('guard', lang));
       return;
     }
 
@@ -93,7 +117,7 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
       text,
     };
     const historyToSend = messages
-      .filter((m) => !m.blocked)
+      .filter((m) => !m.blocked && !m.batch && m.text)
       .slice(-6)
       .map((m) => ({ role: m.role, text: m.text }));
 
@@ -106,31 +130,18 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
         sessionToken,
         message: text,
         history: historyToSend,
+        today: dayKey(), offset: new Date().getTimezoneOffset(), current, selected, language: lang,
       });
 
-      if (res.ok && res.reply) {
-        setMessages((prev) => [
-          ...prev,
-          { id: `m-${Date.now()}`, role: 'model', text: res.reply!, streaming: true },
-        ]);
-      } else {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `m-${Date.now()}`,
-            role: 'model',
-            text:
-              res.message ||
-              (lang === 'id'
-                ? 'Maaf, aku lagi nggak bisa menjawab sekarang.'
-                : 'Sorry, I could not answer right now.'),
-            blocked: Boolean(res.blocked),
-            streaming: true,
-          },
-        ]);
-      }
-    } catch (err) {
-      onToast(friendlyError(err, 'Could not reach Bear AI right now.'));
+      const answer = res.ok ? res.reply ?? (res.review ? (id ? 'Sesi Ingat lagi siap.' : 'Recall is ready.') : '')
+        : bearError(res.error ?? 'network', lang);
+      setMessages(prev => [...prev, {
+        id: 'm-' + Date.now(), role: 'model', text: answer, blocked: !res.ok, streaming: !!answer && !res.batch,
+        batch: res.batch, links: res.links, review: res.review,
+      }]);
+      if (res.review) setReview(res.review);
+    } catch {
+      onToast(bearError('network', lang));
     } finally {
       setBusy(false);
     }
@@ -149,6 +160,8 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
         <span>{lang === 'id' ? 'Tanya Beruang' : 'Ask Bear'}</span>
       </button>
 
+      {review && open && <RecallReview sessionToken={sessionToken} today={dayKey()} filter={review}
+        onClose={() => setReview(undefined)} onOpenItem={openItem} onToast={onToast} />}
       <StudioDialog open={open}
         className="bear-chat-dialog"
         aria-label={lang === 'id' ? 'Tanya Beruang' : 'Ask the Bear'}
@@ -171,8 +184,8 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
                 </strong>
                 <span>
                   {lang === 'id'
-                    ? 'Teman mikir & nulis paragraf dari catatanmu sendiri (tanpa ngoding).'
-                    : 'Your calm thinking partner for ideas & paragraphs (no coding dumps).'}
+                    ? 'Tinjau setiap perubahan sebelum disimpan.'
+                    : 'Review every change before it’s saved.'}
                 </span>
               </div>
             </div>
@@ -183,7 +196,8 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
                   className="icon-btn"
                   title={lang === 'id' ? 'Mulai obrolan baru' : 'Clear chat'}
                   aria-label={lang === 'id' ? 'Mulai obrolan baru' : 'Clear chat'}
-                  onClick={() => setMessages([])}
+                  disabled={busy || changing}
+                  onClick={() => { setMessages([]); setShowHistory(false); }}
                 >
                   <Trash2 size={16} />
                 </button>
@@ -205,8 +219,8 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
                 <BearAvatar mood="curious" size={56} />
                 <p>
                   {lang === 'id'
-                    ? 'Hai! Mau ngobrolin ide apa hari ini? Aku baca pikiran pribadimu sebagai konteks — nggak pernah nyentuh ruang bersama atau foto.'
-                    : 'Hi! What’s on your mind today? I use only your own private text thoughts for context — never shared spaces or photos.'}
+                    ? 'Cari catatan, buat tugas, atau mulai kuis. Sebutkan nama ruang untuk mengedit ruang bersama.'
+                    : 'Find notes, make tasks, or start a quiz. Name a shared space to edit it.'}
                 </p>
                 <div className="bear-chat-starters">
                   {starters.map((s) => (
@@ -220,6 +234,14 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
                     </button>
                   ))}
                 </div>
+                <button type="button" className="bear-chat-save-btn" onClick={() => setShowHistory(!showHistory)}
+                  aria-expanded={showHistory}>{id ? 'Perubahan terakhir' : 'Recent changes'}</button>
+                {showHistory && past && <div className="bear-history">
+                  {!past.length && <p>{id ? 'Belum ada perubahan.' : 'No changes yet.'}</p>}
+                  {past.filter(batch => !hidden.includes(batch.id)).map(batch =>
+                    <BearBatch key={batch.id} {...batchProps} batch={batch} status="done"
+                      onStatus={() => setHidden(prev => [...prev, batch.id])}/>)}
+                </div>}
               </div>
             ) : (
               messages.map((m) => (
@@ -229,7 +251,7 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
                 >
                   {m.role === 'model' && <BearAvatar mood={m.blocked ? 'curious' : 'happy'} size={24} />}
                   <div className="bear-chat-bubble">
-                    {m.role === 'model' ? (
+                    {m.role === 'model' ? m.text && (
                       <BearStreamText
                         text={m.text}
                         animate={Boolean(m.streaming)}
@@ -249,7 +271,13 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
                     ) : (
                       <p>{m.text}</p>
                     )}
-                    {m.role === 'model' && !m.blocked && !m.streaming && (
+                    {m.batch && <BearBatch {...batchProps} batch={m.batch} status={m.status ?? 'pending'}
+                      onStatus={status => setMessages(prev => prev.map(t => t.id === m.id ? { ...t, status } : t))} />}
+                    {m.links?.map(l => <button className="bear-item-link" key={l.kind + l.id} type="button"
+                      onClick={() => openItem(l.kind, l.id, l.spaceId)}>{l.label} ↗</button>)}
+                    {m.review && <button type="button" className="bear-chat-save-btn" onClick={() => setReview(m.review)}>
+                      {id ? 'Mulai Ingat lagi' : 'Start Recall'}</button>}
+                    {m.role === 'model' && m.text && !m.batch && !m.review && !m.blocked && !m.streaming && (
                       <button
                         type="button"
                         className="bear-chat-save-btn"
@@ -286,11 +314,12 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
             <textarea
               className="bear-chat-input"
               rows={2}
+              aria-label={id ? 'Pesan untuk Beruang' : 'Message Bear'}
               maxLength={MAX_CHARS}
               placeholder={
                 lang === 'id'
-                  ? 'Tanya ide, minta rangkum, atau tulis paragraf…'
-                  : 'Ask about your thoughts, brainstorm, or draft a paragraph…'
+                  ? 'Tanya catatan atau minta bantuan…'
+                  : 'Ask about your notes or request a change…'
               }
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -308,7 +337,7 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
               <button
                 type="submit"
                 className="btn btn--primary btn--sm"
-                disabled={busy || draft.trim().length < 2}
+                disabled={busy || changing || draft.trim().length < 2}
               >
                 <Send size={13} />
                 <span>{lang === 'id' ? 'Kirim' : 'Send'}</span>

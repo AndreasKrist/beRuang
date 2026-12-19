@@ -1,5 +1,5 @@
-import { action, mutation, query, type MutationCtx } from './_generated/server';
-import type { Id } from './_generated/dataModel';
+import { action, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
+import type { Doc, Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
 import { requireSessionUser, type SessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
@@ -14,7 +14,7 @@ import { deleteRecallForSource, deleteRecallForSpace, markRecallSourceEdited } f
 
 const ALLOWED_IMAGE_MIME = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
 
-async function enforceWorkspaceWriteLimit(ctx: MutationCtx, user: SessionUser): Promise<void> {
+export async function enforceWorkspaceWriteLimit(ctx: MutationCtx, user: SessionUser): Promise<void> {
   if (user.isTestAccount) {
     await enforceRateLimit(
       ctx,
@@ -161,7 +161,7 @@ function assertFinite(n: number, min: number, max: number, label: string): numbe
  * either their own space (`ownerId === userId`) or a single space explicitly
  * shared with them via an active `spaceMembers` row.
  */
-async function resolveWritableSpaceOwner(
+export async function resolveWritableSpaceOwner(
   ctx: MutationCtx,
   userId: string,
   spaceId: string
@@ -251,6 +251,47 @@ async function findWritableDoc<T extends { spaceId: string }>(
   return null;
 }
 
+export async function readWorkspaceRows(ctx: QueryCtx, userId: string) {
+  const [spaces, thoughts, notes, todos, canvasItems, drawings, commonplace, connections, memberships] = await Promise.all([
+    ctx.db.query('spaces').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+    ctx.db.query('thoughts').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+    ctx.db.query('notes').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+    ctx.db.query('todos').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+    ctx.db.query('canvasItems').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+    ctx.db.query('drawings').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+    ctx.db.query('commonplace').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+    ctx.db.query('connections').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+    ctx.db.query('spaceMembers').withIndex('by_memberUserId', (q) => q.eq('memberUserId', userId)).collect(),
+  ]);
+
+  // Also include ONLY the specific spaces explicitly shared with this user (never any other spaces of the owner).
+  const sharedSpaceIds = new Set<string>();
+  for (const m of memberships) {
+    const sp = await ctx.db
+      .query('spaces')
+      .withIndex('by_owner_clientId', (q) =>
+        q.eq('ownerId', m.spaceOwnerId).eq('clientId', m.spaceClientId)
+      )
+      .first();
+    if (!sp) continue;
+    sharedSpaceIds.add(sp.clientId);
+    spaces.push(sp);
+    const [sThoughts, sTodos, sCards, sDrawings, sConns] = await Promise.all([
+      ctx.db.query('thoughts').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('spaceId', sp.clientId)).collect(),
+      ctx.db.query('todos').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('spaceId', sp.clientId)).collect(),
+      ctx.db.query('canvasItems').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('spaceId', sp.clientId)).collect(),
+      ctx.db.query('drawings').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('spaceId', sp.clientId)).collect(),
+      ctx.db.query('connections').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('spaceId', sp.clientId)).collect(),
+    ]);
+    thoughts.push(...sThoughts);
+    todos.push(...sTodos);
+    canvasItems.push(...sCards);
+    drawings.push(...sDrawings);
+    connections.push(...sConns);
+  }
+  return { spaces, thoughts, notes, todos, canvasItems, drawings, commonplace, connections, memberships, sharedSpaceIds };
+}
+
 export const getWorkspace = query({
   args: { sessionToken: v.optional(v.string()) },
   handler: async (ctx, { sessionToken }) => {
@@ -263,43 +304,8 @@ export const getWorkspace = query({
 
     const { userId } = user;
 
-    const [spaces, thoughts, notes, todos, canvasItems, drawings, commonplace, connections, memberships] = await Promise.all([
-      ctx.db.query('spaces').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
-      ctx.db.query('thoughts').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
-      ctx.db.query('notes').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
-      ctx.db.query('todos').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
-      ctx.db.query('canvasItems').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
-      ctx.db.query('drawings').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
-      ctx.db.query('commonplace').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
-      ctx.db.query('connections').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
-      ctx.db.query('spaceMembers').withIndex('by_memberUserId', (q) => q.eq('memberUserId', userId)).collect(),
-    ]);
-
-    // Also include ONLY the specific spaces explicitly shared with this user (never any other spaces of the owner).
-    const sharedSpaceIds = new Set<string>();
-    for (const m of memberships) {
-      const sp = await ctx.db
-        .query('spaces')
-        .withIndex('by_owner_clientId', (q) =>
-          q.eq('ownerId', m.spaceOwnerId).eq('clientId', m.spaceClientId)
-        )
-        .first();
-      if (!sp) continue;
-      sharedSpaceIds.add(sp.clientId);
-      spaces.push(sp);
-      const [sThoughts, sTodos, sCards, sDrawings, sConns] = await Promise.all([
-        ctx.db.query('thoughts').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('spaceId', sp.clientId)).collect(),
-        ctx.db.query('todos').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('spaceId', sp.clientId)).collect(),
-        ctx.db.query('canvasItems').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('spaceId', sp.clientId)).collect(),
-        ctx.db.query('drawings').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('spaceId', sp.clientId)).collect(),
-        ctx.db.query('connections').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('spaceId', sp.clientId)).collect(),
-      ]);
-      thoughts.push(...sThoughts);
-      todos.push(...sTodos);
-      canvasItems.push(...sCards);
-      drawings.push(...sDrawings);
-      connections.push(...sConns);
-    }
+    const { spaces, thoughts, notes, todos, canvasItems, drawings, commonplace, connections, memberships, sharedSpaceIds } =
+      await readWorkspaceRows(ctx, userId);
 
     let skippedCount = 0;
 
@@ -1003,7 +1009,7 @@ export const upsertCanvasItem = mutation({
     };
 
     if (existing) {
-      await ctx.db.patch(existing._id, payload);
+      await patchWorkspaceNote(ctx, existing, payload);
       await markRecallSourceEdited(ctx, targetOwnerId, 'canvas_item', args.id);
     } else {
       const current = await ctx.db
@@ -1455,6 +1461,35 @@ export const deleteUserFile = mutation({
   },
 });
 
+// Shared by editor saves and confirmed, permission-checked partial edits.
+// Keep questions with their source on moves, without touching review history.
+export async function patchWorkspaceNote(
+  ctx: MutationCtx,
+  existing: Doc<'thoughts'> | Doc<'canvasItems'>,
+  patch: { spaceId: string; updatedAt: number; tags?: string[]; body?: string }
+) {
+  const { ownerId, clientId } = existing;
+  if (!ownerId) throw new ConvexError('Space not found.');
+  if (patch.spaceId !== existing.spaceId) {
+    const sourceType = 'body' in existing ? 'thought' : 'canvas_item';
+    const storageIds = 'body' in existing
+      ? (existing.attachments ?? []).map(a => a.storageId)
+      : [existing.storageId];
+    for (const storageId of storageIds) {
+      if (!storageId) continue;
+      const file = await ctx.db.query('userFiles').withIndex('by_storageId', q => q.eq('storageId', storageId)).first();
+      if (file && !canUsePhoto({ fileOwnerId: file.ownerId, userId: ownerId,
+        alreadyInSpace: await isPhotoInSpace(ctx, ownerId, patch.spaceId, clientId, storageId) })) {
+        throw new ConvexError('That photo belongs to another account.');
+      }
+    }
+    const cards = await ctx.db.query('recallCards').withIndex('by_owner_source', q =>
+      q.eq('ownerId', ownerId).eq('sourceType', sourceType).eq('sourceId', clientId)).collect();
+    for (const card of cards) await ctx.db.patch('recallCards', card._id, { spaceId: patch.spaceId });
+  }
+  await ctx.db.patch(existing._id, patch);
+}
+
 /** Create or update a Thought (unified Note + Quote + Source + Attachments + Follow-ups). */
 export const upsertThought = mutation({
   args: {
@@ -1621,7 +1656,7 @@ export const upsertThought = mutation({
     };
 
     if (existing) {
-      await ctx.db.patch(existing._id, payload);
+      await patchWorkspaceNote(ctx, existing, payload);
       await markRecallSourceEdited(ctx, targetOwnerId, 'thought', args.id);
     } else {
       const current = await ctx.db

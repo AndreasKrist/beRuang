@@ -43,6 +43,7 @@ const GRADES: Array<{ grade: Grade; key: '1' | '2' | '3'; label: 'recall.gradeFo
 ];
 
 interface RecallReviewProps {
+  filter?: { spaceId?: string; topic?: string; sourceId?: string };
   sessionToken: string;
   today: string;
   onClose: () => void;
@@ -50,12 +51,12 @@ interface RecallReviewProps {
   onToast: ShowToast;
 }
 
-export const RecallReview: React.FC<RecallReviewProps> = ({ sessionToken, today, onClose, onOpenItem, onToast }) => {
+export const RecallReview: React.FC<RecallReviewProps> = ({ sessionToken, today, filter, onClose, onOpenItem, onToast }) => {
   const tr = useT();
   const { data, error, refetch } = useResilientQuery<RecallSessionData>(
     qGetRecallSession,
     'recall:getRecallSession',
-    { sessionToken, today }
+    { sessionToken, today, ...filter }
   );
   const gradeMut = useResilientMutation<GradeResult>(mGrade, 'recall:gradeRecallCard');
   const skipMut = useResilientMutation(mSkip, 'recall:skipRecallCard');

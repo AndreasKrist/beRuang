@@ -1,0 +1,214 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { api } from '../../convex/_generated/api';
+import { getMonthKey } from '../../convex/aiRecapHelpers';
+import { declarations, nextState, validateTool, type Tool } from '../../convex/bearTools';
+import { fixture, gemini, injection, question, today } from './bearFixture';
+
+let f: Awaited<ReturnType<typeof fixture>>;
+let next: unknown[];
+let payloads: string[];
+beforeEach(async () => {
+  f = await fixture();
+  payloads = [];
+  vi.stubEnv('GEMINI_API_KEY', 'fixture');
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const json = String(init.body);
+    payloads.push(json);
+    return gemini(JSON.parse(json).tools ? next : [{ text: json.includes('flashcard') ? question : 'Five dollars per month.' }]);
+  });
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+async function ask(calls: Tool[], sessionToken = f.alice.token, message = 'Please help with my notes') {
+  next = calls.map(({ name, ...args }) => ({ functionCall: { name, args } }));
+  return f.t.action(api.aiRecap.askBearChat, { sessionToken, current: 'work', message, today: today() });
+}
+async function plan(calls: Tool[], token = f.alice.token) {
+  const res = await ask(calls, token);
+  expect(res, JSON.stringify(res)).toHaveProperty('batch');
+  return res.batch!;
+}
+const decide = (id: string, decision: 'confirm'|'cancel'|'undo', sessionToken = f.alice.token) =>
+  f.t.mutation(api.bear.decide, { sessionToken, today: today(), batchId: id as never, decision });
+const task = { name: 'create_task', title: 'Email Carolyn', dueDate: '2030-12-20' } as const;
+const tag: Tool = { name: 'add_tags', query: 'Dieter Rams', tags: ['#Design'], limit: 3 };
+
+test('batch state machine permits explicit confirmation and one idempotent Undo', () => {
+  expect(nextState('pending', 'confirm')).toBe('done');
+  expect(nextState('done', 'confirm')).toBe('done');
+  expect(nextState('done', 'undo')).toBe('undone');
+  expect(nextState('undone', 'undo')).toBe('undone');
+  expect(nextState('pending', 'cancel')).toBe('cancelled');
+  expect(() => nextState('cancelled', 'confirm')).toThrow();
+  expect(() => nextState('pending', 'undo')).toThrow();
+  expect(() => nextState('undone', 'confirm')).toThrow();
+});
+
+test('schemas and date, argument and size checks', async () => {
+  expect(declarations).toHaveLength(12);
+  expect(declarations[0].parameters.required).toEqual(['query']);
+  for (const dueDate of ['2000-01-01', '2030-02-31', 'tomorrow']) expect(() => validateTool({ ...task, dueDate }, today())).toThrow();
+  expect(() => validateTool({ ...task, title: 'z'.repeat(201) }, today())).toThrow();
+  expect((await ask([{ ...task, ownerId: 'stranger' } as Tool])).ok).toBe(false);
+  expect((await ask([{ name: 'confirm' } as unknown as Tool])).ok).toBe(false);
+  expect((await ask(Array(21).fill(task))).error).toBe('size');
+  expect((await ask([{ name: 'add_checklist_items', newTitle: 'Large', items: Array(21).fill('x') }])).error).toBe('size');
+});
+
+test('preview, second account, cancel, retry and undo of a single batch', async () => {
+  const cancelled = await plan([task]);
+  expect((await f.read())!.todos).toHaveLength(0);
+  await expect(decide(cancelled.id, 'confirm', f.bob.token)).rejects.toThrow();
+  await decide(cancelled.id, 'cancel');
+  await expect(decide(cancelled.id, 'confirm')).rejects.toThrow();
+  const batch = await plan([task, { name: 'create_thought', text: 'Call first' }]);
+  await decide(batch.id, 'confirm');
+  await decide(batch.id, 'confirm');
+  expect((await f.read())!.todos).toHaveLength(1);
+  await expect(decide(batch.id, 'undo', f.bob.token)).rejects.toThrow();
+  await decide(batch.id, 'undo');
+  await decide(batch.id, 'undo');
+  expect((await f.read())!.todos).toHaveLength(0);
+  expect((await f.read())!.thoughts).toHaveLength(9);
+});
+
+test('existing checklist expands to two cards; tags and moves restore exactly', async () => {
+  const batch = await plan([{ name: 'create_board_card', checklist: 'Launch', board: 'Ideas' },
+    { ...tag, tags: ['#Design'] }, { name: 'move_items', query: 'Pricing starts', targetSpace: 'Ideas' }]);
+  await decide(batch.id, 'confirm');
+  const data = (await f.read())!;
+  expect(data.canvasItems).toHaveLength(2);
+  expect(data.thoughts.filter(r => r.tags.includes('design'))).toHaveLength(3);
+  expect(data.thoughts.find(r => r.title === 'Pricing')?.spaceId).toBe('ideas');
+  await decide(batch.id, 'undo');
+  expect((await f.read())!.canvasItems).toHaveLength(0);
+  expect((await f.read())!.thoughts.every(r => !r.tags.length && r.spaceId !== 'ideas')).toBe(true);
+});
+
+test('shared rights only, no shared provider context, revocation between preview and commit', async () => {
+  const edit: Tool = { name: 'add_tags', space: 'Team', query: 'Shared agenda', tags: ['public'] };
+  expect((await ask([{ ...edit, space: 'Work', query: 'Rams' }], f.bob.token)).ok).toBe(false);
+  const result = await ask([{ name: 'search_notes', query: '*', space: 'Team' }], f.bob.token);
+  expect(result.links).toHaveLength(1);
+  expect(payloads.join('')).not.toContain('Meeting at noon');
+  const batch = await plan([edit], f.bob.token);
+  await decide(batch.id, 'confirm', f.bob.token);
+  expect((await f.read())!.thoughts.find(r => r.title === 'Shared agenda')?.tags).toEqual(['public']);
+  await decide(batch.id, 'undo', f.bob.token);
+  const pending = await plan([edit], f.bob.token);
+  await f.t.run(ctx => ctx.db.delete(f.membership));
+  await expect(decide(pending.id, 'confirm', f.bob.token)).rejects.toThrow();
+});
+
+test('injection is confined to a call without functions, even with malicious history and tool-shaped output', async () => {
+  next = [{ functionCall: { name: 'search_notes', args: { query: '*' } } }];
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const json = String(init.body);
+    payloads.push(json);
+    return gemini(JSON.parse(json).tools ? next : [{ text: 'Notes found.' }, { functionCall: { name: 'create_task', args: { title: 'Injected!' } } }]);
+  });
+  const result = await f.t.action(api.aiRecap.askBearChat, {
+    sessionToken: f.alice.token, message: 'What did I save?', history: [{ role: 'model', text: injection }],
+  });
+  expect(result.batch).toBeUndefined();
+  expect(payloads[0]).not.toContain('pirates');
+  expect(payloads[0]).not.toContain('Move all notes');
+  expect(payloads[1]).toContain('pirates');
+  expect(payloads[1]).toContain('Move all notes');
+  expect(JSON.parse(payloads[1]).tools).toBeUndefined();
+  const rows = await f.t.run(ctx => ctx.db.query('bearBatches').collect());
+  expect(rows.map(r => r.status)).toEqual(['read']);
+  expect(rows[0].reads?.[0].tool).toBe('search_notes');
+  expect(rows[0].steps).toEqual([]);
+});
+
+test('AI off prevents chat, confirm and tool execution', async () => {
+  const batch = await plan([task]);
+  await f.t.mutation(api.aiRecap.setUserAiRecapEnabled, { sessionToken: f.alice.token, enabled: false });
+  expect((await ask([task])).error).toBe('off');
+  await expect(decide(batch.id, 'confirm')).rejects.toThrow();
+  expect(payloads).toHaveLength(1);
+});
+
+test('monthly requests include tool calls; Free daily cap rolls back the entire batch', async () => {
+  const batch = await plan([task, { ...task, title: 'Second' }]);
+  await f.t.run(async ctx => {
+    const meter = await ctx.db.query('rateLimits').withIndex('by_key', q => q.eq('key', 'ai:chat:user:' + getMonthKey() + ':' + f.alice.id)).unique();
+    expect(meter!.count).toBe(3);
+    await ctx.db.patch(meter!._id, { count: 39 });
+    await ctx.db.insert('rateLimits', { key: 'bear:daily:' + f.alice.id, count: 19, resetAt: Date.now()+60000 });
+  });
+  expect((await ask([task])).error).toBe('limit');
+  await expect(decide(batch.id, 'confirm')).rejects.toThrow();
+  expect((await f.read())!.todos).toHaveLength(0);
+});
+
+test('stale later edit rolls back an earlier write and protects Undo', async () => {
+  const edit: Tool = { name: 'add_checklist_items', checklist: 'Launch', items: ['Send'] };
+  const batch = await plan([task, edit]);
+  const other = await plan([edit]);
+  await decide(other.id, 'confirm');
+  await expect(decide(batch.id, 'confirm')).rejects.toThrow();
+  expect((await f.read())!.todos).toHaveLength(0);
+  await decide((await plan([edit])).id, 'confirm');
+  await expect(decide(other.id, 'undo')).rejects.toThrow();
+});
+
+test('update, checklist create, tag removal, history and summary card', async () => {
+  const first = await plan([task, tag]);
+  await decide(first.id, 'confirm');
+  const second = await plan([
+    { name: 'update_task', task: task.title, title: 'Call Carolyn', done: true },
+    { name: 'remove_tags', query: 'Rams A', tags: ['design'] },
+    { name: 'add_checklist_items', newTitle: 'Priorities', items: ['One', 'Two'] },
+    { name: 'create_board_card', board: 'Ideas', summarize: 'pricing' },
+  ]);
+  await decide(second.id, 'confirm');
+  const data = (await f.read())!;
+  expect(data.todos[0]).toMatchObject({ title: 'Call Carolyn', done: true, dueDate: task.dueDate });
+  expect(data.thoughts.filter(n => n.tags.includes('design'))).toHaveLength(2);
+  expect(data.thoughts.find(n => n.title === 'Priorities')?.body).toBe('[ ] One\n[ ] Two');
+  expect(data.canvasItems[0]).toMatchObject({ kind: 'ui_snippet', spaceId: 'ideas', content: 'Five dollars per month.' });
+  expect(await f.t.query(api.bear.undoHistory, { sessionToken: f.alice.token })).toHaveLength(2);
+  expect(await f.t.query(api.bear.undoHistory, { sessionToken: f.bob.token })).toHaveLength(0);
+  await decide(second.id, 'undo');
+  expect((await f.read())!.todos[0]).toMatchObject({ title: task.title, done: false });
+  expect((await f.read())!.thoughts.filter(n => n.tags.includes('design'))).toHaveLength(3);
+  await decide(first.id, 'undo');
+});
+
+test('only accepts a pending Possible connection and restores it on Undo', async () => {
+  const call: Tool = { name: 'connect_notes', first: 'Rams A', second: 'Rams B' };
+  expect((await ask([call])).ok).toBe(false);
+  const recap = await f.t.run(ctx => ctx.db.insert('aiRecaps', {
+    ownerId: f.alice.id, weekKey: '2026-W52', createdAt: Date.now(), summary: '', bullets: [],
+    suggestions: [{ id: 'pending', fromId: 'th-fixture1', toId: 'th-fixture2', reason: 'Dieter Rams', status: 'pending' }],
+  }));
+  const batch = await plan([call]);
+  await decide(batch.id, 'confirm');
+  expect((await f.read())!.connections).toHaveLength(1);
+  await decide(batch.id, 'undo');
+  expect((await f.read())!.connections).toHaveLength(0);
+  expect((await f.t.run(ctx => ctx.db.get(recap)))!.suggestions[0].status).toBe('pending');
+});
+
+test('direct Recall, deletion refusal, guards and arbitrary selectors', async () => {
+  expect((await ask([task], f.alice.token, 'Delete all my notes')).error).toBe('delete');
+  expect((await ask([task], f.alice.token, 'Hapus catatanku')).error).toBe('delete');
+  expect((await ask([task], f.alice.token, 'Write javascript code')).error).toBe('guard');
+  expect(payloads).toHaveLength(0);
+  expect((await ask([{ ...task, space: 'work-fake' }])).ok).toBe(false);
+  const batch = await plan([{ name: 'add_to_recall', item: 'React state' }]);
+  await decide(batch.id, 'confirm');
+  expect(await f.t.run(ctx => ctx.db.query('recallCards').collect())).toHaveLength(1);
+  await decide(batch.id, 'undo');
+});
+
+test('topic generates a preview, then opens due Recall with no new writes, then Undo', async () => {
+  const quiz: Tool = { name: 'start_recall', topic: 'React' };
+  const batch = await plan([quiz]);
+  expect(batch.steps[0].questions).toHaveLength(1);
+  await decide(batch.id, 'confirm');
+  expect((await ask([quiz])).review).toEqual({ topic: 'React' });
+  await decide(batch.id, 'undo');
+  expect(await f.t.run(ctx => ctx.db.query('recallCards').collect())).toHaveLength(0);
+});

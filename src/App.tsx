@@ -1326,6 +1326,16 @@ export const App: React.FC = () => {
           )}
           {syncMode === 'convex' && auth.sessionToken && activeSpace && (
             <BearChatLauncher
+              key={auth.user?.id}
+              current={activeSpace.id}
+              selected={viewMode === 'thoughts' && !homeOpen ? selectedNoteId ?? undefined : undefined}
+              onOpenItem={(kind, id, space) => {
+                openItem(kind, id, space);
+                if (kind === 'canvas_item' && state.canvasItems.some(c => c.id === id && c.kind === 'ui_snippet')) {
+                  setViewMode('moodboard');
+                }
+              }}
+              onChanged={pullIfNotLive}
               sessionToken={auth.sessionToken}
               onSaveThought={(text) => {
                 addThought(activeSpace.id, { body: text });
@@ -1494,6 +1504,8 @@ export const App: React.FC = () => {
               )}
               {viewMode === 'moodboard' && (
                 <MoodboardView
+                  key={jump}
+                  initialCardId={canvasTarget}
                   spaceId={activeSpace.id}
                   onJumpToCanvas={handleShowCard}
                   onToast={showToast}

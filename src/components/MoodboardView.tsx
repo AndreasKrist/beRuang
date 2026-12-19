@@ -45,6 +45,7 @@ import { LinkPreviewCard } from './LinkPreviewCard';
 import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
 
 interface MoodboardViewProps {
+  initialCardId?: string | null;
   spaceId: string;
   onJumpToCanvas: (cardId: string) => void;
   onToast: ShowToast;
@@ -65,7 +66,7 @@ const BOARD_KINDS = new Set([
 ]);
 
 export const MoodboardView: React.FC<MoodboardViewProps> = ({
-  spaceId,
+  spaceId, initialCardId,
   onJumpToCanvas,
   onToast,
 }) => {
@@ -83,7 +84,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   const [linkUrl, setLinkUrl] = useState('');
   const [tagDraft, setTagDraft] = useState('');
 
-  const [lightboxId, setLightboxId] = useState<string | null>(null);
+  const [lightboxId, setLightboxId] = useState<string | null>(initialCardId ?? null);
   const [extractedPalette, setExtractedPalette] = useState<string[]>([]);
 
   useEffect(() => {

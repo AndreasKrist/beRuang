@@ -1,5 +1,6 @@
 node_modules/
 dist/
+/artifacts/bear-actions/
 .env.local
 .wrangler/
 *.log

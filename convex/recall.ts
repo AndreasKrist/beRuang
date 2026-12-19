@@ -68,7 +68,7 @@ async function checkCardSource(
   ctx: Ctx,
   userId: string,
   card: Doc<'recallCards'>
-): Promise<{ label: string } | null> {
+): Promise<{ label: string; text: string } | null> {
   if (card.sourceType === 'thought') {
     const t = await ctx.db
       .query('thoughts')
@@ -79,7 +79,7 @@ async function checkCardSource(
     const text = thoughtRecallText({ id: t.clientId, ...t, title: t.title ?? undefined });
     if (!text || hashRecallText(text) !== card.sourceHash) return null;
     const label = (t.title?.trim() || t.body.trim().split(/\r?\n/)[0] || t.sourceTitle || '').replace(/\[\[([^\]]+)\]\]/g, '$1');
-    return { label: label.slice(0, 80) };
+    return { label: label.slice(0, 80), text };
   }
   const c = await ctx.db
     .query('canvasItems')
@@ -88,7 +88,7 @@ async function checkCardSource(
   if (!c) return null;
   const text = canvasRecallText({ id: c.clientId, spaceId: c.spaceId, kind: c.kind, title: c.title, content: c.content, metaJson: c.metaJson, updatedAt: c.updatedAt });
   if (!text || hashRecallText(text) !== card.sourceHash) return null;
-  return { label: (c.title.trim() || c.content.trim().split(/\r?\n/)[0] || '').slice(0, 80) };
+  return { label: (c.title.trim() || c.content.trim().split(/\r?\n/)[0] || '').slice(0, 80), text };
 }
 
 async function countReviewsToday(ctx: Ctx, userId: string, today: string) {
@@ -165,22 +165,27 @@ export const getRecallState = query({
 
 /** Today's questions (at most what's left of the daily cap), oldest due first. */
 export const getRecallSession = query({
-  args: { sessionToken: v.string(), today: v.optional(v.string()) },
-  handler: async (ctx, { sessionToken, today }) => {
+  args: {
+    sessionToken: v.string(), today: v.optional(v.string()),
+    spaceId: v.optional(v.string()), topic: v.optional(v.string()), sourceId: v.optional(v.string()),
+  },
+  handler: async (ctx, { sessionToken, today, spaceId, topic, sourceId }) => {
     const user = await requireSessionUser(ctx, sessionToken);
     const day = resolveToday(today);
     const access = await readRecallAccess(ctx, user);
     if (!access.enabled) return { cards: [], reviewedToday: 0, dailyCap: RECALL_DAILY_CAP };
     const reviews = await countReviewsToday(ctx, user.userId, day);
     const remaining = Math.max(0, RECALL_DAILY_CAP - reviews.length);
-    const due = await dueCards(ctx, user.userId, day, 30);
+    const due = await dueCards(ctx, user.userId, day, spaceId || topic || sourceId ? RECALL_MAX_ACTIVE_CARDS : 30);
 
     const spaceNames = new Map<string, string>();
     const cards = [];
     for (const card of due) {
       if (cards.length >= remaining) break;
+      if ((spaceId && spaceId !== card.spaceId) || (sourceId && sourceId !== card.sourceId)) continue;
       const src = await checkCardSource(ctx, user.userId, card);
       if (!src) continue;
+      if (topic && ![src.label, card.question, card.answer, src.text].join(' ').toLowerCase().includes(topic.toLowerCase())) continue;
       if (!spaceNames.has(card.spaceId)) {
         const space = await ctx.db
           .query('spaces')
@@ -311,10 +316,10 @@ export const setRecallEnabled = mutation({
 // ---------------------------------------------------------------------------
 
 export const prepareRecallGeneration = internalMutation({
-  args: { sessionToken: v.string(), today: v.string() },
+  args: { sessionToken: v.string(), today: v.string(), requested: v.optional(v.object({ id: v.string(), type: vSourceType })) },
   handler: async (
     ctx,
-    { sessionToken, today }
+    { sessionToken, today, requested }
   ): Promise<
     | { ok: false; reason: string }
     | {
@@ -339,7 +344,7 @@ export const prepareRecallGeneration = internalMutation({
 
     const items = selectRecallCandidates(
       {
-        thoughts: thoughts.map((t) => ({
+        thoughts: thoughts.filter(t => !requested || (requested.type === 'thought' && t.clientId === requested.id)).map((t) => ({
           id: t.clientId,
           spaceId: t.spaceId,
           title: t.title,
@@ -351,7 +356,7 @@ export const prepareRecallGeneration = internalMutation({
           createdAt: t.createdAt,
           updatedAt: t.updatedAt,
         })),
-        canvasItems: canvasItems.map((c) => ({
+        canvasItems: canvasItems.filter(c => !requested || (requested.type === 'canvas_item' && c.clientId === requested.id)).map((c) => ({
           id: c.clientId,
           spaceId: c.spaceId,
           kind: c.kind,
@@ -369,7 +374,7 @@ export const prepareRecallGeneration = internalMutation({
         sharedSpaceIds: new Set(sharedRows.map((m) => m.spaceClientId)),
       },
       user.userId,
-      { now: Date.now(), looksLikeCode }
+      { now: Date.now(), looksLikeCode, explicit: !!requested }
     );
     // Nothing new to ask about: spend no AI budget at all.
     if (!items.length) return { ok: false, reason: 'nothing' };
@@ -395,6 +400,7 @@ export const saveRecallCards = internalMutation({
   args: {
     ownerId: v.string(),
     today: v.string(),
+    preserveStale: v.optional(v.boolean()),
     sources: v.array(
       v.object({ sourceType: vSourceType, sourceId: v.string(), spaceId: v.string(), hash: v.string() })
     ),
@@ -402,7 +408,7 @@ export const saveRecallCards = internalMutation({
       v.object({ sourceIndex: v.number(), question: v.string(), answer: v.string(), language: vLang })
     ),
   },
-  handler: async (ctx, { ownerId, today, sources, cards }) => {
+  handler: async (ctx, { ownerId, today, sources, cards, preserveStale }) => {
     const now = Date.now();
     let created = 0;
     for (let i = 0; i < sources.length; i++) {
@@ -416,7 +422,7 @@ export const saveRecallCards = internalMutation({
         .withIndex('by_owner_source', (q) => q.eq('ownerId', ownerId).eq('sourceType', src.sourceType).eq('sourceId', src.sourceId))
         .collect();
       for (const old of existing) {
-        if (old.status === 'stale') await deleteCardAndReviews(ctx, old._id);
+        if (old.status === 'stale' && !preserveStale) await deleteCardAndReviews(ctx, old._id);
       }
 
       const mine = cards.filter((c) => c.sourceIndex === i);
@@ -563,7 +569,8 @@ export async function markRecallSourceEdited(
   ctx: MutationCtx,
   ownerId: string,
   sourceType: RecallSourceType,
-  sourceId: string
+  sourceId: string,
+  preserveDeleted = false
 ): Promise<void> {
   const cards = await ctx.db
     .query('recallCards')
@@ -580,7 +587,7 @@ export async function markRecallSourceEdited(
     }
     if (card.status === 'active') {
       await ctx.db.patch(card._id, { status: 'stale', updatedAt: now });
-    } else if (card.status === 'deleted') {
+    } else if (!preserveDeleted && card.status === 'deleted') {
       // The note changed, so an old "don't ask again" no longer matches anything.
       await deleteCardAndReviews(ctx, card._id);
     }
