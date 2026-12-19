@@ -222,6 +222,8 @@ export class DesignSaver {
   private cloudTimer = 0;
   private waitingSince = 0;
   private changed = false;
+  /** Version the cloud has. */
+  private sent: DesignDocument | null = null;
   /** Last save sent without hearing back; the cloud may have it after all. */
   private lastTry: string | undefined;
   private copy: { id: string; name: string; from: string } | null = null;
@@ -306,17 +308,24 @@ export class DesignSaver {
     this.waitingSince = 0;
     await this.base();
     if (!navigator.onLine) { await this.writeLocal(true); this.setStatus('offline'); return; }
+    let imageError: unknown = null;
     try {
       for (const id of usedImages(this.doc)) {
         const image = this.doc.images[id];
         if (!image || image.storageId) continue;
         const blob = await localImages.get(id);
         if (!blob) continue;
-        const storageId = await cloud.uploadImage(blob);
-        this.markImage(id, storageId);
+        try {
+          this.markImage(id, await cloud.uploadImage(blob));
+        } catch (e) {
+          // A full plan or a bad connection shouldn't keep the rest of the design from being saved.
+          imageError = e;
+          break;
+        }
       }
-      this.changed = false;
       const { doc } = this;
+      if (imageError && doc === this.sent) throw imageError;
+      this.changed = false;
       const used = usedImages(doc);
       const saveId = newId();
       const previousSaveId = this.lastTry;
@@ -329,6 +338,8 @@ export class DesignSaver {
       if (result.ok) {
         this.revision = result.revision;
         this.lastTry = undefined;
+        this.sent = doc;
+        if (imageError) throw imageError;
         for (const image of Object.values(this.doc.images)) {
           // Uploaded, but cleaned up before a save could claim it: send it again.
           if (image.storageId && result.missing.includes(image.storageId) && await localImages.get(image.id)) {

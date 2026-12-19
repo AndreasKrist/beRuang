@@ -41,3 +41,7 @@ work.
 - Every Convex query/mutation in `convex/workspace.ts` must verify auth via `requireSessionUser` and scope queries strictly by `ownerId` indexes (`by_ownerId`, `by_owner_clientId`, `by_owner_spaceId`, `by_storageId`).
 - Keep `public/_headers` (CSP + security headers) and `public/_redirects` (`/privacy`, `/terms`, SPA fallback) intact.
 - Never commit `.env.local` or Google `client_secret_*.json` files. `.env.production` only holds public `VITE_*` values.
+
+### Design Editor (`src/design/`)
+- Status and what to build next: `design/design-editor-roadmap.md`. Update its marks whenever a feature changes.
+- How finished features could still grow, ideas from Figma, a code map and the rules to keep: `design/design-editor-improvements.md`. Read it when asked to improve or extend the editor. It is background knowledge, not approved work.

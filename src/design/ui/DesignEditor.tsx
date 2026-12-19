@@ -324,6 +324,11 @@ function ExportSection({ actions, engine, host }: { actions: Actions; engine: En
       saveFile(format === 'svg' ? await engine.exportSvg(doc, id) : await engine.exportNode(doc, id, Number(scale), format), `${base}${n > 1 ? ` ${n}` : ''}.${format}`);
     }
   }, 'exportFailed');
+  const copyCode = (kind: 'brief' | 'page') => run(async () => {
+    const text = await engine.exportCode(editor.state.doc, selection[0], kind);
+    await navigator.clipboard.writeText(text);
+    host.onNotice(say('copied'));
+  }, 'copyFailed');
   const place = (kind: 'live' | 'image') => run(async () => {
     const { doc } = editor.state;
     for (const id of selection) {
@@ -348,6 +353,15 @@ function ExportSection({ actions, engine, host }: { actions: Actions; engine: En
           <span>{selection.length > 1 && format !== 'pdf' ? say('downloadMany', { count: selection.length }) : say('download', { name: nodes[selection[0]] ? layerName(nodes[selection[0]]) : '' })}</span>
         </button>
       </Section>
+      {selection.length === 1 && (
+        <Section title={say('code')}>
+          <div className="de-grid">
+            <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void copyCode('brief')}>{say('copyForAi')}</button>
+            <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void copyCode('page')}>{say('copyHtml')}</button>
+          </div>
+          <p className="de-hint">{say('codeHint')}</p>
+        </Section>
+      )}
       {host.toCanvas && (
         <Section title={say('toCanvas')}>
           <div className="de-grid">

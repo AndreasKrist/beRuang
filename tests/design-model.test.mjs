@@ -10,6 +10,7 @@ import * as style from '../src/design/model/styles.ts';
 import * as variants from '../src/design/model/variants.ts';
 import * as vec from '../src/design/model/vector.ts';
 import { toSvg } from '../src/design/model/svgExport.ts';
+import { toBrief, toCode, toPage } from '../src/design/model/codeExport.ts';
 import { writePdf } from '../src/design/model/pdf.ts';
 import * as comp from '../src/design/model/components.ts';
 import * as cmd from '../src/design/model/commands.ts';
@@ -600,4 +601,28 @@ test('PDF export points at the right places in the file', () => {
   const offsets = [...text.slice(start).matchAll(/(\d{10}) 00000 n/g)].map((m) => Number(m[1]));
   offsets.forEach((o, i) => assert.ok(text.startsWith(`${i + 1} 0 obj`, o)));
   assert.match(text, /\/Count 2/);
+});
+
+test('Code export turns auto layout into flexbox and named colors into variables', () => {
+  const s = setup();
+  const brand = s.run((e) => style.addColor(e, 'Brand Blue', '#2653F5'));
+  const dark = s.run((e) => style.addMode(e, 'Dark'));
+  s.run((e) => style.patchColor(e, brand, { mode: dark, value: '#688AFF' }));
+  const f = s.add('frame', { name: 'Card', width: 300, height: 80, layout: layout({ justify: 'between', align: 'center' }), sizeY: 'hug', fills: linked(brand) });
+  s.add('text', { parentId: f, name: 'Card', text: '<Halo>', sizeX: 'fill' });
+  s.add('rectangle', { parentId: f, name: 'Foto', absolute: true, x: 5, width: 20, constraints: { h: 'right', v: 'top' } });
+  s.add('polygon', { parentId: f, name: 'Foto' });
+  const help = { lines: () => [], image: () => null, imageBox: () => null };
+  const code = toCode(s.doc, f, help);
+  assert.match(code.css, /:root \{\n  --brand-blue: #2653f5;/);
+  assert.match(code.css, /\[data-mode="dark"\] \{\n  --brand-blue: #688aff;/);
+  assert.match(code.css, /\.card \{[^}]*width: 300px;[^}]*background: var\(--brand-blue\);[^}]*display: flex;[^}]*gap: 10px;[^}]*padding: 5px 6px 7px 8px;[^}]*justify-content: space-between;[^}]*align-items: center;/);
+  assert.doesNotMatch(/\.card \{[^}]*/.exec(code.css)[0], /height/, 'a hugging side has no size');
+  assert.match(code.css, /\.card-2 \{[^}]*flex: 1 1 0;/);
+  assert.match(code.css, /\.foto \{[^}]*position: absolute;[^}]*right: 275px;/);
+  assert.match(code.html, /<p class="card-2">&lt;Halo&gt;<\/p>/);
+  assert.match(code.html, /class="foto-2"><svg/);
+  assert.equal(toCode(s.doc, f, help).css, code.css, 'the same design gives the same code');
+  assert.match(toBrief(s.doc, f, code), /\| Brand Blue \| #2653F5 \| #688AFF \|/);
+  assert.match(toPage(s.doc, f, code), /family=Inter:wght@400&amp;display=swap/);
 });

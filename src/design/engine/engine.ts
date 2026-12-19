@@ -9,7 +9,8 @@ import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, Imag
 import { fromPathText, isStraight, localPaths, segmentsOf } from '../model/vector';
 import type { CombineShapes } from '../model/commands';
 import { writePdf, type PdfPage } from '../model/pdf';
-import { toSvg, type TextLine } from '../model/svgExport';
+import { toBrief, toCode, toPage } from '../model/codeExport';
+import { toSvg, type SvgHelp, type TextLine } from '../model/svgExport';
 import { FALLBACK_FONT, fetchFont, findFont, fontAlias, hasItalic } from './fonts';
 
 export interface Camera { x: number; y: number; zoom: number }
@@ -599,7 +600,16 @@ export class Engine {
     })).filter((l) => l.text);
   };
 
+  async exportCode(doc: DesignDocument, id: string, kind: 'page' | 'brief'): Promise<string> {
+    const code = toCode(doc, id, await this.svgHelp(doc));
+    return kind === 'page' ? toPage(doc, id, code) : toBrief(doc, id, code);
+  }
+
   async exportSvg(doc: DesignDocument, id: string): Promise<Blob> {
+    return new Blob([toSvg(doc, id, this.exportBounds(doc, id), await this.svgHelp(doc))], { type: 'image/svg+xml' });
+  }
+
+  private async svgHelp(doc: DesignDocument): Promise<SvgHelp> {
     await this.ready(doc);
     const pictures = new Map<string, string>();
     for (const image of Object.values(doc.images)) {
@@ -607,10 +617,10 @@ export class Engine {
       const blob = await this.loadImage(image.id).catch(() => null);
       if (blob) pictures.set(image.id, await toDataUrl(blob));
     }
-    return new Blob([toSvg(doc, id, this.exportBounds(doc, id), {
+    return {
       lines: this.linesOf, imageBox,
       image: (imageId) => (pictures.has(imageId) ? { href: pictures.get(imageId)!, width: doc.images[imageId].width, height: doc.images[imageId].height } : null),
-    })], { type: 'image/svg+xml' });
+    };
   }
 
   /** One page per layer, as a picture at twice its size. A design pixel is 1/96 inch, as on the web. */

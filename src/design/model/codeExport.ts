@@ -1,4 +1,4 @@
-import { childrenOf, worldMatrix } from './document.ts';
+import { childrenOf } from './document.ts';
 import { inFlow } from './layout.ts';
 import { colorIn, firstMode, sorted } from './styles.ts';
 import { toSvg, type SvgHelp } from './svgExport.ts';
@@ -254,6 +254,3 @@ export function toBrief(doc: DesignDocument, id: string, code: CodeExport): stri
   parts.push('## HTML', `\`\`\`html\n${code.html}\n\`\`\``, '## CSS', `\`\`\`css\n${code.css}\n\`\`\``);
   return `${parts.join('\n\n')}\n`;
 }
-
-/** Page matrix of a layer; kept here so callers can line a render up with the code. */
-export const placeOf = (doc: DesignDocument, id: string) => worldMatrix(doc.nodes, id);

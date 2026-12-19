@@ -2,7 +2,9 @@
 
 Panduan jangka panjang untuk editor desain ala Figma di dalam beRuang, dari fondasi sampai AI. Isinya sengaja general. Detail teknis diputuskan waktu fiturnya dikerjakan.
 
-**Fokus sekarang:** dites langsung oleh designer, lalu lanjut Fase 2 (variants, styles, variables).
+**Fokus sekarang:** dites langsung oleh designer, lalu melengkapi sisa Fase 2 dan 3.
+
+**✅ berarti fondasinya jalan, bukan berarti sudah mentok.** Ide untuk mengembangkan fitur yang sudah ada, referensi dari Figma, dan peta kodenya ada di [design-editor-improvements.md](./design-editor-improvements.md).
 
 Terakhir diupdate: 2026-12-19. Semua masih di branch `feature/design-editor` dan backend dev, belum rilis ke production.
 
@@ -115,18 +117,18 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 **Selesai kalau:** orang bisa membangun UI satu aplikasi dengan komponen yang dipakai ulang.
 
 - ✅ 2.01 Auto layout: arah, gap, padding, perataan, wrap
-- 🟡 2.02 Ukuran fixed, hug, dan fill, termasuk min/max: _min/max belum ada_
+- ✅ 2.02 Ukuran fixed, hug, dan fill, termasuk min/max
 - ✅ 2.03 Posisi absolute di dalam auto layout
-- ⬜ 2.04 Layout grid dan ruler/guides
+- 🟡 2.04 Layout grid dan ruler/guides: _grid kolom sudah; ruler dan garis bantu belum_
 - ✅ 2.05 Komponen dan instance
 - 🧪 2.06 Override di instance, reset, dan detach: _detach sudah dicoba; tombol reset baru lewat tes otomatis_
-- ⬜ 2.07 Variants dan component properties
+- 🟡 2.07 Variants dan component properties: _varian dan propertinya sudah; properti boolean dan teks belum_
 - ⬜ 2.08 Slots (isi komponen yang bisa diganti)
-- ⬜ 2.09 Styles warna, teks, dan efek
-- ⬜ 2.10 Variables / design tokens
-- ⬜ 2.11 Mode variables, misalnya light/dark
+- 🟡 2.09 Styles warna, teks, dan efek: _warna dan teks sudah; efek belum_
+- 🟡 2.10 Variables / design tokens: _baru warna; angka dan teks belum_
+- ✅ 2.11 Mode variables, misalnya light/dark
 - ⬜ 2.12 Library yang dipakai lintas file
-- ⬜ 2.13 Cari dan ganti layer, font, atau warna
+- 🟡 2.13 Cari dan ganti layer, font, atau warna: _cari layer, ganti teks, dan pilih warna/font yang sama sudah; ganti font dan warna sekaligus belum_
 - 🧪 2.14 Taruh komponen live di canvas space: _memakai jalur kartu live yang sama dengan frame, belum dicoba khusus komponen_
 - ⬜ 2.15 Starter kit komponen UI
 
@@ -136,17 +138,17 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 
 **Selesai kalau:** designer bisa membuat logo, ikon, dan poster tanpa pindah aplikasi.
 
-- ⬜ 3.01 Pen tool dan edit titik/kurva
+- ✅ 3.01 Pen tool dan edit titik/kurva
 - ⬜ 3.02 Pencil / gambar bebas
-- ⬜ 3.03 Boolean: gabung, potong, iris, exclude
-- ⬜ 3.04 Masking
+- ✅ 3.03 Boolean: gabung, potong, iris, exclude
+- ✅ 3.04 Masking
 - 🧪 3.05 Blend mode: _12 mode tersedia, baru Multiply yang dicek_
-- ⬜ 3.06 Outline stroke, flatten, dan ubah teks jadi path
+- 🟡 3.06 Outline stroke, flatten, dan ubah teks jadi path: _flatten bentuk sudah; teks jadi path dan outline stroke belum_
 - ⬜ 3.07 Teks mengikuti path
 - ⬜ 3.08 Tipografi lanjutan: OpenType dan variable font
 - ⬜ 3.09 Upload font sendiri
-- ⬜ 3.10 Import dan export SVG
-- 🟡 3.11 Export PDF dan WebP: _WebP sudah, PDF belum_
+- 🟡 3.10 Import dan export SVG: _teks dan gambar di dalam SVG belum ikut masuk_
+- 🟡 3.11 Export PDF dan WebP: _WebP sudah; PDF masih berisi gambar, belum vector_
 - ⬜ 3.12 Penyesuaian gambar: exposure, kontras, saturasi
 - ⬜ 3.13 Pattern, texture, dan noise
 - ⬜ 3.14 Warna OkLCH dan Display P3
@@ -176,10 +178,10 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 
 - ⬜ 5.01 Mode inspect: ukuran, jarak, warna, font
 - ⬜ 5.02 Copy CSS
-- ⬜ 5.03 Export HTML/CSS dan Tailwind tanpa AI
+- 🟡 5.03 Export HTML/CSS dan Tailwind tanpa AI: _HTML/CSS sudah; Tailwind belum_
 - ⬜ 5.04 Export React, termasuk komponen dan props
 - ⬜ 5.05 Export design tokens
-- ⬜ 5.06 Copy for AI: struktur desain + token + screenshot
+- 🟡 5.06 Copy for AI: struktur desain + token + screenshot: _struktur, warna, font, dan kode sudah; screenshot belum ikut_
 - ⬜ 5.07 MCP server baca: daftar file, struktur, token, screenshot
 - ⬜ 5.08 MCP mengirim desain besar per bagian, supaya tidak boros token
 - ⬜ 5.09 MCP server tulis, dengan izin dan undo
