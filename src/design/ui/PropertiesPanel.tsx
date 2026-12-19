@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignCenterHorizontal, AlignLeft, AlignRight, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignHorizontalSpaceBetween, AlignStartHorizontal,
-  AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, Eye, EyeOff, FoldVertical,
+  AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, Columns3, Eye, EyeOff, FoldVertical,
   Italic, Minus, MoveHorizontal, MoveVertical, Plus, RotateCw, Scan, Spline, Square, Strikethrough, Triangle, Type, Underline, WrapText,
 } from 'lucide-react';
 import { useStore } from 'zustand';
@@ -10,9 +10,11 @@ import { FONTS, findFont, hasItalic } from '../engine/fonts';
 import { isInFlow, setSize } from '../model/commands';
 import { newId } from '../model/document';
 import { normalizeAngle } from '../model/geometry';
-import type { AutoLayout, BlendMode, DesignNode, Effect, HConstraint, Paint, Sizing, StrokeAlign, TextStyle, VConstraint } from '../model/types';
+import { sorted } from '../model/styles';
+import type { AutoLayout, BlendMode, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, StrokeAlign, TextStyle, VConstraint } from '../model/types';
 import { useSay, type Say, type StringKey } from '../strings';
-import { focusCanvas, IconButton, MIXED, NumberField, Popover, Section, SelectField, shared, type Maybe } from './controls';
+import { focusCanvas, IconButton, MIXED, NumberField, Popover, readNumber, Section, SelectField, shared, type Maybe } from './controls';
+import { ColorStylePicker, FileStyles, LinkedColor, TextStylePicker, VariantSettings } from './StylesPanel';
 import { ColorArea, HexField, newSolid, paintBackground, PaintEditor, useUsedColors } from './PaintEditor';
 
 interface Props { actions: Actions; onPickImage: (use: (imageId: string) => void) => void; children?: React.ReactNode }
@@ -35,6 +37,7 @@ export function PropertiesPanel({ actions, onPickImage, children }: Props) {
     return (
       <div className="de-props">
         {!nodes.length && <PageSettings actions={actions} />}
+        {tool !== 'frame' && <FileStyles actions={actions} />}
         <Section title={say('framePresets')}>
           <ul className="de-presets">
             {PRESETS.map(([key, w, h]) => (
@@ -51,6 +54,7 @@ export function PropertiesPanel({ actions, onPickImage, children }: Props) {
     <div className="de-props">
       <h2 className="de-props__title">{title}</h2>
       <ComponentRow actions={actions} say={say} />
+      <VariantSettings actions={actions} />
       <AlignRow actions={actions} count={nodes.length} inFrame={!!nodeMap[nodes[0].parentId]} say={say} />
       <Layout
         actions={actions} nodes={nodes} say={say}
@@ -58,6 +62,7 @@ export function PropertiesPanel({ actions, onPickImage, children }: Props) {
         flows={all((n) => isInFlow(nodeMap, n.id))} inLayout={all((n) => !!nodeMap[n.parentId]?.layout)}
       />
       {all((n) => n.type === 'frame') && <AutoLayoutSettings actions={actions} nodes={nodes} say={say} />}
+      {all((n) => n.type === 'frame') && <FrameExtras actions={actions} nodes={nodes} say={say} />}
       {all((n) => n.type === 'text') && <TextSettings actions={actions} nodes={nodes} say={say} />}
       <Appearance actions={actions} nodes={nodes} say={say} />
       {all((n) => n.type !== 'group' && n.type !== 'line') && (
@@ -75,13 +80,15 @@ export function PropertiesPanel({ actions, onPickImage, children }: Props) {
 }
 
 const nodeKind = (n: DesignNode): StringKey =>
-  (n.component ? 'component' : n.instanceOf ? 'instance' : n.type === 'polygon' && (n.starRatio ?? 1) < 1 ? 'star' : n.type === 'line' && (n.arrowEnd || n.arrowStart) ? 'arrow' : n.type);
+  (n.variantSet ? 'variantSet' : n.component ? 'component' : n.instanceOf ? 'instance' : n.type === 'polygon' && (n.starRatio ?? 1) < 1 ? 'star' : n.type === 'line' && (n.arrowEnd || n.arrowStart) ? 'arrow' : n.type);
 
 function ComponentRow({ actions, say }: { actions: Actions; say: Say }) {
-  const { main, changed, instances } = actions.components;
-  if (!main && !changed && !instances) return null;
+  const { main, changed, instances, isMain, canCombine } = actions.components;
+  if (!main && !changed && !instances && !isMain && !canCombine) return null;
   return (
     <div className="de-component-row">
+      {isMain && <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.addVariant(say('variant'))}>{say('addVariant')}</button>}
+      {canCombine && <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.combineVariants(say('variant'))}>{say('combineVariants')}</button>}
       {main && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.goToMain}>{say('goToMain')}</button>}
       {changed && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.resetChanges}>{say('resetChanges')}</button>}
       {instances && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.detachInstances}>{say('detach')}</button>}
@@ -168,6 +175,7 @@ function Layout({ actions, nodes, say, inFrame, flows, inLayout }: Part & { inFr
             onChange={(textResize) => actions.patch({ textResize })} />
         )}
       </div>
+      {(flows || nodes.every((n) => n.layout)) && <Limits actions={actions} nodes={nodes} say={say} />}
       {inLayout && (
         <label className="de-check">
           <input type="checkbox" checked={shared(nodes, (n) => !!n.absolute) === true} onChange={(e) => actions.patch({ absolute: e.target.checked || undefined })} />
@@ -186,6 +194,66 @@ function Layout({ actions, nodes, say, inFrame, flows, inLayout }: Part & { inFr
         </fieldset>
       )}
     </Section>
+  );
+}
+
+/** Smallest and largest size inside auto layout. An empty field means no limit. */
+function Limits({ actions, nodes, say }: Part) {
+  const keys = ['minWidth', 'maxWidth', 'minHeight', 'maxHeight'] as const;
+  const [open, setOpen] = useState(false);
+  const any = nodes.some((n) => keys.some((k) => n[k] !== undefined));
+  if (!open && !any) return <button type="button" className="de-link" onClick={() => setOpen(true)}>{say('addLimits')}</button>;
+  return (
+    <div className="de-grid">
+      {keys.map((key) => {
+        const value = shared(nodes, (n) => n[key]);
+        return (
+          <label key={key} className="de-field" title={say(key)}>
+            <span className="de-field__icon">{key.endsWith('Width') ? <MoveHorizontal size={13} /> : <MoveVertical size={13} />}</span>
+            <input key={String(value)} type="text" inputMode="decimal" aria-label={say(key)} placeholder={value === MIXED ? say('mixed') : say(key)} defaultValue={value === MIXED ? '' : value ?? ''}
+              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+              onBlur={(e) => {
+                const text = e.currentTarget.value.trim();
+                const next = text ? readNumber(text, null) : null;
+                if (text && next === null) { e.currentTarget.value = value === MIXED ? '' : String(value ?? ''); return; }
+                if (!text && value === MIXED) return;
+                const size = next === null ? undefined : Math.max(1, next);
+                if (size !== value) actions.patch({ [key]: size });
+              }} />
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Mode and column grid of a frame. */
+function FrameExtras({ actions, nodes, say }: Part) {
+  const modes = sorted(useStore(actions.editor.store, (s) => s.doc.styles.modes));
+  const mixed = say('mixed');
+  const grids = nodes.filter((n) => n.grid);
+  const setGrid = (change: Partial<ColumnGrid>, key: string) => actions.patch((n) => (n.grid ? { grid: { ...n.grid, ...change } } : {}), key);
+  return (
+    <>
+      {modes.length > 1 && (
+        <Section title={say('mode')}>
+          <SelectField label={say('mode')} value={shared(nodes, (n) => n.mode ?? '-')} mixedLabel={mixed}
+            options={[{ value: '-', label: say('modeAuto') }, ...modes.map((m) => ({ value: m.id, label: m.name }))]}
+            onChange={(mode) => actions.patch({ mode: mode === '-' ? undefined : mode })} />
+        </Section>
+      )}
+      <Section title={say('grid')} action={grids.length
+        ? <IconButton label={say('removeGrid')} onClick={() => actions.patch({ grid: undefined })}><Minus size={15} /></IconButton>
+        : <IconButton label={say('addGrid')} onClick={() => actions.patch((n) => ({ grid: n.width < 700 ? { columns: 4, gutter: 16, margin: 16 } : { columns: 12, gutter: 24, margin: 80 } }))}><Plus size={15} /></IconButton>}>
+        {grids.length > 0 && (
+          <div className="de-grid de-grid--three">
+            <NumberField label={say('columns')} icon={<Columns3 size={13} />} min={1} max={48} places={0} value={shared(grids, (n) => n.grid!.columns)} mixedLabel={mixed} onChange={(columns) => setGrid({ columns }, 'columns')} />
+            <NumberField label={say('gutter')} icon={<AlignHorizontalSpaceAround size={13} />} min={0} max={500} value={shared(grids, (n) => n.grid!.gutter)} mixedLabel={mixed} onChange={(gutter) => setGrid({ gutter }, 'gutter')} />
+            <NumberField label={say('margin')} icon={<MoveHorizontal size={13} />} min={0} max={2000} value={shared(grids, (n) => n.grid!.margin)} mixedLabel={mixed} onChange={(margin) => setGrid({ margin }, 'margin')} />
+          </div>
+        )}
+      </Section>
+    </>
   );
 }
 
@@ -326,7 +394,9 @@ function TextSettings({ actions, nodes, say }: Part) {
     const next = { ...n.textStyle!, ...change };
     const font = findFont(next.fontFamily);
     if (font) next.fontWeight = Math.min(font.max, Math.max(font.min, next.fontWeight));
-    return { textStyle: next };
+    // Alignment and underline are the layer's own; anything else steps away from the text style.
+    const own = Object.keys(change).every((k) => k === 'align' || k === 'verticalAlign' || k === 'decoration');
+    return own ? { textStyle: next } : { textStyle: next, textStyleId: undefined };
   }, key);
   const read = <K extends keyof TextStyle>(key: K): Maybe<TextStyle[K]> => shared(nodes, (n) => n.textStyle![key]);
   const family = read('fontFamily');
@@ -338,6 +408,7 @@ function TextSettings({ actions, nodes, say }: Part) {
   const decoration = read('decoration');
   return (
     <Section title={say('text')}>
+      <TextStylePicker actions={actions} nodes={nodes} />
       <SelectField label={say('font')} value={family} mixedLabel={mixed} options={FONTS.map((f) => ({ value: f.name, label: f.name }))} onChange={(fontFamily) => set({ fontFamily })} />
       <div className="de-grid">
         <SelectField label={say('weight')} value={weight === MIXED ? MIXED : String(weight)} mixedLabel={mixed}
@@ -396,7 +467,9 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
             onClick={(e) => setOpen(open?.index === i ? null : { index: i, anchor: e.currentTarget })}
           />
           {p.type === 'solid'
-            ? <HexField value={p.color} label={say('hex')} onChange={(color) => set(list.map((q, j) => (j === i ? { ...p, color } : q)))} />
+            ? (p.style
+              ? <LinkedColor actions={actions} paint={p} onUnlink={() => set(list.map((q, j) => (j === i ? { ...p, style: undefined } : q)))} />
+              : <HexField value={p.color} label={say('hex')} onChange={(color) => set(list.map((q, j) => (j === i ? { ...p, color } : q)))} />)
             : <span className="de-paint-name">{p.type === 'image' ? images[p.imageId]?.name ?? names.image : names[p.type]}</span>}
           <NumberField label={say('opacity')} icon="%" min={0} max={100} places={0} value={p.opacity * 100} mixedLabel=""
             onChange={(v) => set(list.map((q, j) => (j === i ? { ...q, opacity: v / 100 } : q)), `o${i}`)} />
@@ -415,6 +488,7 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
             onPickImage={() => onPickImage((imageId) => set(list.map((q, j) => (j === open.index
               ? { id: q.id, visible: q.visible, opacity: q.opacity, type: 'image', imageId, fit: 'fill', zoom: 1, panX: 0, panY: 0 } : q))))}
           />
+          {current.type === 'solid' && <ColorStylePicker actions={actions} paint={current} onChange={(p) => set(list.map((q, j) => (j === open.index ? p : q)), 'name-color')} />}
         </Popover>
       )}
     </Section>

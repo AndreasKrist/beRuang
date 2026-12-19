@@ -3,7 +3,8 @@ import {
   addLayout, align, createComponents, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type Clip,
 } from './model/commands';
 import { addInstance, componentAbove, detach, instanceRoot, resetOverrides } from './model/components';
-import { childrenOf, createNode, hasChildren, newId, topLevel, worldBounds, worldMatrix } from './model/document';
+import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix } from './model/document';
+import { addVariant, combineVariants } from './model/variants';
 import { applyTo, intersects, invert, unionRects } from './model/geometry';
 import { frameAt } from './model/hit';
 import type { DesignImage, DesignNode, Point } from './model/types';
@@ -43,11 +44,47 @@ export class Actions {
   align = (to: AlignTo) => this.withSelection((ids) => this.editor.edit((e) => align(e, ids, to)));
   distribute = (axis: 'x' | 'y') => this.withSelection((ids) => this.editor.edit((e) => distribute(e, ids, axis)));
   makeComponents = () => this.withSelection((ids) => this.editor.edit((e) => createComponents(e, ids)));
+  addVariant = (property: string) => this.withSelection((ids) => this.editor.edit((e) => {
+    const made = addVariant(e, ids[0], property);
+    return made ? [made] : undefined;
+  }));
+  combineVariants = (property: string) => this.withSelection((ids) => this.editor.edit((e) => {
+    const set = combineVariants(e, ids, property);
+    return set ? [set] : undefined;
+  }));
+
+  /** Every layer on the page that shares the first fill, or the font, of the selected one. */
+  selectSame = (what: 'fill' | 'font') => this.withSelection(([id]) => {
+    const { doc, pageId } = this.s;
+    const key = (n: DesignNode) => {
+      if (what === 'font') return n.textStyle && `${n.textStyle.fontFamily} ${n.textStyle.fontSize} ${n.textStyle.fontWeight}`;
+      const p = [...n.fills].reverse().find((f) => f.visible);
+      return p?.type === 'solid' ? p.style ?? p.color : undefined;
+    };
+    const wanted = key(doc.nodes[id]);
+    if (!wanted) return;
+    this.editor.select(Object.values(doc.nodes).filter((n) => key(n) === wanted && n.visible && pageOf(doc.nodes, n.id) === pageId).map((n) => n.id));
+  });
+
+  /** Swaps words in text layers of the whole file. Returns how many layers changed. */
+  replaceText = (find: string, by: string): number => {
+    if (!find) return 0;
+    const pattern = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    let count = 0;
+    this.editor.edit((e) => {
+      for (const n of Object.values(e.nodes)) {
+        const text = n.text?.replace(pattern, () => by);
+        if (text !== undefined && text !== n.text) { e.patch(n.id, { text }); count++; }
+      }
+    });
+    return count;
+  };
+
   detachInstances = () => this.withSelection((ids) => this.editor.edit((e) => detach(e, ids)));
   resetChanges = () => this.withSelection((ids) => this.editor.edit((e) => resetOverrides(e, ids)));
 
   /** What the component commands can do with the selection. */
-  get components(): { canMake: boolean; instances: boolean; changed: boolean; main: string | null } {
+  get components(): { canMake: boolean; canCombine: boolean; isMain: boolean; instances: boolean; changed: boolean; main: string | null } {
     const { doc: { nodes }, selection } = this.s;
     const some = selection.length > 0;
     const top = selection.length === 1 ? instanceRoot(nodes, selection[0]) : null;
@@ -55,6 +92,8 @@ export class Actions {
     const changed = (id: string): boolean => !!nodes[id].overrides?.length || childrenOf(nodes, id).some((k) => changed(k.id));
     return {
       canMake: some && selection.every((id) => !instanceRoot(nodes, id) && !componentAbove(nodes, id)),
+      canCombine: selection.length > 1 && selection.every((id) => nodes[id].component && !nodes[nodes[id].parentId]?.variantSet),
+      isMain: selection.length === 1 && !!nodes[selection[0]].component,
       instances: some && selection.every((id) => !!nodes[id].instanceOf && instanceRoot(nodes, id) === id),
       changed: some && selection.every((id) => !!instanceRoot(nodes, id)) && selection.some(changed),
       main: main && nodes[main] ? main : null,

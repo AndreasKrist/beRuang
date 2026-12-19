@@ -6,6 +6,8 @@ import { frameAt, hitPath, marqueePick, pickFrom } from '../src/design/model/hit
 import { snapMove } from '../src/design/model/snap.ts';
 import { cutParts } from '../src/design/model/parts.ts';
 import { tables } from '../src/design/words.ts';
+import * as style from '../src/design/model/styles.ts';
+import * as variants from '../src/design/model/variants.ts';
 import * as comp from '../src/design/model/components.ts';
 import * as cmd from '../src/design/model/commands.ts';
 
@@ -425,4 +427,90 @@ test('Making a component from loose layers', () => {
   const [c] = s.run((e) => cmd.createComponents(e, [group]));
   assert.deepEqual([s.nodes[c].component, s.nodes[c].type, s.nodes[group]], [true, 'frame', undefined]);
   assert.deepEqual(childrenOf(s.nodes, c).map((n) => n.id), ids);
+});
+
+const linked = (id, color = '#000000') => [{ id: 'p', type: 'solid', color, opacity: 1, visible: true, style: id }];
+
+test('Named colors reach every layer, per mode, and leave the color behind when removed', () => {
+  const s = setup();
+  const brand = s.run((e) => style.addColor(e, 'Brand', '#112233'));
+  const dark = s.run((e) => style.addMode(e, 'Dark'));
+  s.run((e) => style.patchColor(e, brand, { mode: dark, value: '#FFFFFF' }));
+  const frame = s.add('frame', { mode: dark });
+  const inside = s.add('rectangle', { parentId: frame, fills: linked(brand) });
+  const outside = s.add('rectangle', { fills: linked(brand) });
+  const color = (id) => s.nodes[id].fills[0].color;
+  assert.deepEqual([color(inside), color(outside)], ['#FFFFFF', '#112233']);
+  s.run((e) => cmd.reparent(e, [inside], s.page));
+  assert.equal(color(inside), '#112233');
+  s.run((e) => style.patchColor(e, brand, { mode: 'base', value: '#445566' }));
+  assert.deepEqual([color(inside), color(outside)], ['#445566', '#445566']);
+  s.run((e) => cmd.reparent(e, [inside], frame));
+  s.run((e) => e.patch(frame, { mode: undefined }));
+  assert.equal(color(inside), '#445566');
+  s.run((e) => style.removeMode(e, 'base'));
+  assert.equal(color(inside), '#FFFFFF', 'the next mode takes over');
+  s.run((e) => style.removeColor(e, brand));
+  assert.deepEqual([color(inside), s.nodes[inside].fills[0].style], ['#FFFFFF', undefined]);
+  assert.deepEqual(parseDocument(JSON.parse(JSON.stringify(packDocument(s.doc)))), JSON.parse(JSON.stringify(s.doc)));
+});
+
+test('Instances show named colors in their own mode without counting it as a change', () => {
+  const s = setup();
+  const brand = s.run((e) => style.addColor(e, 'Brand', '#111111'));
+  const dark = s.run((e) => style.addMode(e, 'Dark'));
+  s.run((e) => style.patchColor(e, brand, { mode: dark, value: '#EEEEEE' }));
+  const main = s.add('frame', { component: true, fills: linked(brand) });
+  const night = s.add('frame', { mode: dark });
+  const instance = s.run((e) => comp.addInstance(e, main, night, 0, 0));
+  s.run((e) => e.patch(main, { opacity: 0.9 }));
+  assert.deepEqual([s.nodes[instance].fills[0].color, s.nodes[instance].opacity, s.nodes[instance].overrides], ['#EEEEEE', 0.9, undefined]);
+  assert.equal(s.nodes[main].fills[0].color, '#111111');
+});
+
+test('Text styles update their layers and their size', () => {
+  const s = setup();
+  const measure = (n) => ({ width: n.text.length * n.textStyle.fontSize, height: n.textStyle.fontSize });
+  const run = (fn) => s.run(fn, measure);
+  const id = run((e) => e.insert(createNode('text', { parentId: s.page, order: 'V', text: 'ab', textStyle: { fontSize: 10, align: 'right' } })).id);
+  const title = run((e) => style.addTextStyle(e, 'Title', { ...style.lookOf(e.nodes[id]), fontSize: 30 }));
+  run((e) => e.patch(id, { textStyleId: title }));
+  assert.deepEqual([s.nodes[id].width, s.nodes[id].textStyle.fontSize, s.nodes[id].textStyle.align], [60, 30, 'right']);
+  run((e) => style.patchTextStyle(e, title, { look: { ...s.doc.styles.texts[title].look, fontSize: 50 } }));
+  assert.equal(s.nodes[id].width, 100);
+  run((e) => style.removeTextStyle(e, title));
+  assert.deepEqual([s.nodes[id].textStyleId, s.nodes[id].width], [undefined, 100]);
+});
+
+test('Switching variants keeps changes on layers with the same name', () => {
+  const { s, main, label, instance, copyOf } = withButton();
+  const big = s.run((e) => variants.addVariant(e, main, 'Size'));
+  const set = variants.setOf(s.nodes, main);
+  assert.ok(set && s.nodes[big].component && s.nodes[set].variantSet);
+  s.run((e) => { variants.setVariantValue(e, main, 'Size', 'Small'); variants.setVariantValue(e, big, 'Size', 'Large'); });
+  assert.deepEqual(variants.propertiesOf(s.nodes, set), [{ name: 'Size', values: ['Small', 'Large'] }]);
+  const bigLabel = childrenOf(s.nodes, big)[0].id;
+  s.run((e) => { cmd.setSize(e, big, { width: 240 }); e.patch(bigLabel, { opacity: 0.7 }); });
+  assert.equal(s.nodes[main].width, 120, 'versions are independent');
+  s.run((e) => e.patch(copyOf(label).id, { text: 'Buy' }));
+  s.run((e) => variants.swapInstance(e, instance, variants.findVariant(s.nodes, main, 'Size', 'Large')));
+  const now = childrenOf(s.nodes, instance);
+  assert.deepEqual([s.nodes[instance].width, now.length, now[0].text, now[0].opacity, now[0].source], [240, 1, 'Buy', 0.7, bigLabel]);
+  s.run((e) => variants.addProperty(e, set, 'State', 'Default'));
+  s.run((e) => variants.renameProperty(e, set, 'State', 'Mood'));
+  assert.deepEqual(s.nodes[big].variant, { Size: 'Large', Mood: 'Default' });
+  s.run((e) => variants.removeProperty(e, set, 'Mood'));
+  s.run((e) => variants.removeProperty(e, set, 'Size'));
+  assert.deepEqual(s.nodes[big].variant, { Size: 'Large' }, 'the last property stays');
+});
+
+test('Minimum and maximum sizes are respected when sharing room', () => {
+  const s = setup();
+  const f = s.add('frame', { width: 300, height: 50, layout: layout({ padding: [0, 0, 0, 0], gap: 0 }) });
+  const a = s.add('rectangle', { parentId: f, sizeX: 'fill', maxWidth: 50 });
+  const b = s.add('rectangle', { parentId: f, sizeX: 'fill' });
+  const c = s.add('rectangle', { parentId: f, sizeX: 'fill', minWidth: 180 });
+  assert.deepEqual([a, b, c].map((id) => s.nodes[id].width), [50, 70, 180]);
+  s.run((e) => { e.patch(f, { sizeX: 'hug', minWidth: 400 }); for (const id of [a, b, c]) e.patch(id, { sizeX: undefined, minWidth: undefined }); });
+  assert.equal(s.nodes[f].width, 400);
 });

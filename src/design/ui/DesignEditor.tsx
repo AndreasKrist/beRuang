@@ -49,6 +49,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [menu, setMenu] = useState<Point | null>(null);
   const [zoomMenu, setZoomMenu] = useState<Point | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [finding, setFinding] = useState(false);
   const [renamingFile, setRenamingFile] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const useImage = useRef<((imageId: string) => void) | null>(null);
@@ -112,6 +113,11 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     picker.current?.click();
   }, []);
 
+  const find = useCallback(() => {
+    editor.set({ panelsHidden: false });
+    setFinding(true);
+  }, [editor]);
+
   const rename = useCallback(() => {
     const [id] = editor.state.selection;
     if (!id) return;
@@ -119,7 +125,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     setRenaming(id);
   }, [editor]);
 
-  const extra = useMemo(() => ({ pickImage: () => pickImage(), addFiles: (files: File[]) => void addFiles(files), rename }), [pickImage, addFiles, rename]);
+  const extra = useMemo(() => ({ pickImage: () => pickImage(), addFiles: (files: File[]) => void addFiles(files), rename, find }), [pickImage, addFiles, rename, find]);
   useShortcuts(actions, extra);
 
   const statusText = say(({
@@ -133,7 +139,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   };
   const menuItems = (): MenuItem[] => {
     const none = !actions.has;
-    const { canMake, instances, changed, main } = actions.components;
+    const { canMake, canCombine, isMain, instances, changed, main } = actions.components;
     return [
       { label: say('copy'), keys: 'Ctrl+C', disabled: none, run: () => copyOut(false) },
       { label: say('cut'), keys: 'Ctrl+X', disabled: none, run: () => copyOut(true) },
@@ -154,6 +160,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { label: say('ungroup'), keys: 'Ctrl+Shift+G', disabled: none || !actions.canUngroup, run: actions.ungroup },
       'line',
       { label: say('makeComponent'), keys: 'Ctrl+Alt+K', disabled: !canMake, run: actions.makeComponents },
+      ...(isMain ? [{ label: say('addVariant'), run: () => actions.addVariant(say('variant')) }] : []),
+      ...(canCombine ? [{ label: say('combineVariants'), run: () => actions.combineVariants(say('variant')) }] : []),
       ...(main ? [{ label: say('goToMain'), run: actions.goToMain }] : []),
       ...(changed ? [{ label: say('resetChanges'), run: actions.resetChanges }] : []),
       ...(instances ? [{ label: say('detach'), keys: 'Ctrl+Alt+B', run: actions.detachInstances }] : []),
@@ -163,6 +171,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { label: say('backward'), keys: 'Ctrl+[', disabled: none, run: () => actions.arrange('backward') },
       { label: say('toBack'), keys: '[', disabled: none, run: () => actions.arrange('back') },
       'line',
+      { label: say('sameFill'), disabled: none, run: () => actions.selectSame('fill') },
+      { label: say('sameFont'), disabled: none, run: () => actions.selectSame('font') },
       { label: say('rename'), keys: 'F2', disabled: none, run: rename },
       { label: `${say('hide')} / ${say('show')}`, keys: 'Ctrl+Shift+H', disabled: none, run: actions.toggleHidden },
       { label: `${say('lock')} / ${say('unlock')}`, keys: 'Ctrl+Shift+L', disabled: none, run: actions.toggleLocked },
@@ -184,7 +194,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               <p role="status" data-status={status}>{statusText}</p>
             </div>
           </header>
-          <LayersPanel actions={actions} renaming={renaming} onRenaming={setRenaming} onMenu={(x, y) => setMenu({ x, y })} />
+          <LayersPanel actions={actions} renaming={renaming} onRenaming={setRenaming} finding={finding} onFinding={setFinding} onMenu={(x, y) => setMenu({ x, y })} />
         </aside>
       )}
 

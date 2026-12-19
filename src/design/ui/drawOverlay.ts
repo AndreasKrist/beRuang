@@ -1,6 +1,7 @@
 import type { Editor } from '../editorStore';
 import { instanceRoot } from '../model/components';
-import { childrenOf, worldBounds, worldMatrix } from '../model/document';
+import { columnsOf } from '../model/snap';
+import { childrenOf, pageOf, worldBounds, worldMatrix } from '../model/document';
 import { applyTo, corners, multiply, round, type Matrix } from '../model/geometry';
 import type { Point, Rect } from '../model/types';
 import { cameraMatrix, selectionBox, type Overlay } from './pointer';
@@ -67,6 +68,17 @@ export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay
       c.fillText(name, Math.round(b.x), Math.round(b.y) - 7);
       overlay.labels.push({ id: n.id, rect: { x: b.x, y: b.y - 21, width: c.measureText(name).width + 4, height: 19 } });
     }
+  }
+
+  // Column grids
+  for (const n of Object.values(nodes)) {
+    if (!n.grid || !n.visible || pageOf(nodes, n.id) !== pageId) continue;
+    const m = multiply(cam, worldMatrix(nodes, n.id));
+    c.save();
+    c.transform(...m);
+    c.fillStyle = 'rgba(236,61,150,0.09)';
+    for (const r of columnsOf(n)) c.fillRect(r.x, 0, r.width, n.height);
+    c.restore();
   }
 
   c.lineJoin = 'miter';

@@ -57,9 +57,9 @@ const swatch = (p: Paint): string => {
 };
 export const paintBackground = swatch;
 
-interface ColorProps { color: string; opacity: number; used: string[]; onChange: (color: string, opacity: number) => void }
+interface ColorProps { color: string; opacity: number; used: string[]; solidOnly?: boolean; onChange: (color: string, opacity: number) => void }
 
-export function ColorArea({ color, opacity, used, onChange }: ColorProps) {
+export function ColorArea({ color, opacity, used, solidOnly, onChange }: ColorProps) {
   const say = useSay();
   // Hue is lost in grays and black, so remember it while this stays open.
   const [memory, setMemory] = useState<Hsv>(() => hexToHsv(color));
@@ -101,15 +101,15 @@ export function ColorArea({ color, opacity, used, onChange }: ColorProps) {
         )}
         <div className="de-sliders">
           <input className="de-hue" type="range" min={0} max={360} value={hsv.h} aria-label={say('hue')} onChange={(e) => set({ ...hsv, h: Number(e.target.value) })} />
-          <input
+          {!solidOnly && <input
             className="de-alpha" type="range" min={0} max={100} value={Math.round(opacity * 100)} aria-label={say('opacity')}
             style={{ '--c': color } as React.CSSProperties} onChange={(e) => onChange(color, Number(e.target.value) / 100)}
-          />
+          />}
         </div>
       </div>
       <div className="de-color__row">
         <HexField value={color} label={say('hex')} onChange={(hex) => onChange(hex, opacity)} />
-        <NumberField label={say('opacity')} icon="%" value={Math.round(opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange(color, v / 100)} />
+        {!solidOnly && <NumberField label={say('opacity')} icon="%" value={Math.round(opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange(color, v / 100)} />}
       </div>
       {used.length > 0 && (
         <div className="de-used">
@@ -167,7 +167,7 @@ export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage }
         {types.map((t) => <button key={t.value} type="button" aria-pressed={paint.type === t.value} onClick={() => switchTo(t.value)}>{t.label}</button>)}
       </div>
       {paint.type === 'solid' && (
-        <ColorArea color={paint.color} opacity={paint.opacity} used={used} onChange={(c, opacity) => onChange({ ...paint, color: c, opacity })} />
+        <ColorArea color={paint.color} opacity={paint.opacity} used={used} onChange={(c, opacity) => onChange({ ...paint, color: c, opacity, style: c === paint.color ? paint.style : undefined })} />
       )}
       {(paint.type === 'linear' || paint.type === 'radial') && (
         <GradientEditor paint={paint} active={Math.min(active, paint.stops.length - 1)} onActive={setActive} used={used} onChange={onChange} />

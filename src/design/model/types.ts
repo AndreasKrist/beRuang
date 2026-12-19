@@ -17,7 +17,8 @@ export type ImageFit = 'fill' | 'fit' | 'stretch';
 
 interface PaintBase { id: string; visible: boolean; opacity: number }
 /** Colors are #RRGGBB; transparency is always the separate `opacity`. Stops may be #RRGGBBAA. */
-export interface SolidPaint extends PaintBase { type: 'solid'; color: string }
+/** `style` links to a named color; `color` always holds the value to draw. */
+export interface SolidPaint extends PaintBase { type: 'solid'; color: string; style?: string }
 export interface GradientPaint extends PaintBase { type: 'linear' | 'radial'; angle: number; stops: GradientStop[] }
 /** `zoom`, `panX` and `panY` crop a filled image: pan runs from -1 to 1, 0 is centered. */
 export interface ImagePaint extends PaintBase {
@@ -59,6 +60,20 @@ export interface AutoLayout {
   wrap: boolean;
 }
 
+export type TextLook = Pick<TextStyle, 'fontFamily' | 'fontWeight' | 'fontSize' | 'lineHeight' | 'letterSpacing' | 'italic'>;
+
+export interface StyleMode { id: string; name: string; order: string }
+export interface ColorStyle { id: string; name: string; order: string; values: Record<string, string> }
+export interface NamedTextStyle { id: string; name: string; order: string; look: TextLook }
+export interface DesignStyles {
+  modes: Record<string, StyleMode>;
+  colors: Record<string, ColorStyle>;
+  texts: Record<string, NamedTextStyle>;
+}
+
+/** Columns to line things up with. Only a guide, never exported. */
+export interface ColumnGrid { columns: number; gutter: number; margin: number }
+
 export interface DesignNode {
   id: string;
   type: NodeType;
@@ -93,10 +108,21 @@ export interface DesignNode {
   /** `hug` is for frames with auto layout, `fill` for layers inside one. Missing means fixed. */
   sizeX?: Sizing;
   sizeY?: Sizing;
+  minWidth?: number;
+  maxWidth?: number;
+  minHeight?: number;
+  maxHeight?: number;
+  grid?: ColumnGrid;
+  /** Frames only: shows named colors in this mode. */
+  mode?: string;
   /** Stays out of the parent's auto layout. */
   absolute?: boolean;
   /** This frame is a component. */
   component?: boolean;
+  /** This frame holds versions of one component. */
+  variantSet?: boolean;
+  /** Components in such a frame: which version this is. */
+  variant?: Record<string, string>;
   /** This frame is a copy that follows the component with this id. */
   instanceOf?: string;
   /** Inside an instance: the layer of the component this one follows. */
@@ -112,6 +138,8 @@ export interface DesignNode {
   /** Text only. */
   text?: string;
   textStyle?: TextStyle;
+  /** Named text style this layer follows. */
+  textStyleId?: string;
   textResize?: 'auto-width' | 'auto-height' | 'fixed';
 }
 
@@ -133,6 +161,7 @@ export interface DesignDocument {
   pages: Record<string, DesignPage>;
   nodes: Record<string, DesignNode>;
   images: Record<string, DesignImage>;
+  styles: DesignStyles;
 }
 
 export interface Point { x: number; y: number }

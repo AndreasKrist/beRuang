@@ -2,9 +2,9 @@ import type { Editor, Tool } from '../editorStore';
 import type { Camera } from '../engine/engine';
 import { dropBefore, duplicate, isInFlow, moveBy, reparent, resizeLocal, resizeMany, rotateBy } from '../model/commands';
 import { childrenOf, createNode, newId, worldBounds, worldMatrix, worldRotation, type Edit } from '../model/document';
-import { applyTo, corners, invert, multiply, normalizeAngle, rectFrom, unionRects, type Matrix } from '../model/geometry';
+import { applyTo, corners, invert, multiply, normalizeAngle, rectFrom, transformRect, unionRects, type Matrix } from '../model/geometry';
 import { frameAt, hitPath, homeOf, marqueePick, pickFrom } from '../model/hit';
-import { guidesFor, snapEdges, snapMove, type Gap, type Guide } from '../model/snap';
+import { columnsOf, guidesFor, snapEdges, snapMove, type Gap, type Guide } from '../model/snap';
 import type { DesignNode, NodeType, Point, Rect } from '../model/types';
 
 /** Passing things drawn over the design while a gesture runs. */
@@ -287,7 +287,10 @@ export class PointerTools {
       .filter((n) => n.visible && !moving.has(n.id))
       .map((n) => whole(worldBounds(nodes, n.id)))
       .filter((b) => b.x < view.x + view.width && b.y < view.y + view.height && b.x + b.width > view.x && b.y + b.height > view.y);
-    return nodes[parentId] ? [whole(worldBounds(nodes, parentId)), ...list] : list;
+    const parent = nodes[parentId];
+    if (!parent) return list;
+    const m = worldMatrix(nodes, parentId);
+    return [whole(worldBounds(nodes, parentId)), ...columnsOf(parent).map((r) => whole(transformRect(m, r))), ...list];
   }
 
   private moving(p: Pointer): Gesture {

@@ -153,6 +153,32 @@
 .de-presets button:hover { background: var(--color-panel); }
 .de-presets small { font-size: var(--de-text); color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
 
+/* Named colors, text styles, variants */
+.de-modes { display: flex; align-items: center; gap: 5px; color: var(--color-ink-muted); }
+.de-modes > span { flex: none; width: 46px; }
+.de-style-row[data-modes] .de-chip { width: 46px; }
+.de-modes > span:has(input) { width: 90px; }
+.de-style-row { display: flex; align-items: center; gap: 5px; min-height: 28px; }
+.de-style-row small, .de-prop small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--de-text); color: var(--color-ink-muted); }
+.de-linked { display: flex; align-items: center; flex: 1; min-width: 0; height: var(--de-control); padding-left: 8px; border: 1px solid var(--color-line); border-radius: 6px; }
+.de-linked > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.de-linked .de-icon { width: 22px; height: 22px; }
+.de-used__head { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
+.de-popover > .de-used { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--color-line); }
+.de-chip[aria-pressed=true] { box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-accent); }
+.de-prop { display: grid; grid-template-columns: 80px minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.de-prop > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.de-link { justify-self: start; padding: 2px 0; font-size: var(--de-text); color: var(--color-accent-ink); }
+.de-link:hover { text-decoration: underline; }
+.de-grid--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.de-with-button:empty { display: none; }
+.de-with-button > .de-select, .de-with-button > .de-hex { flex: 1; min-width: 0; }
+.de-find { display: grid; gap: 6px; padding: 2px 10px 8px; border-bottom: 1px solid var(--color-line); }
+.de-find ul { max-height: 30vh; margin: 0 -4px; padding: 0; overflow-y: auto; list-style: none; }
+.de-find li button { display: flex; align-items: center; gap: 6px; }
+.de-find li svg { flex: none; color: var(--color-ink-subtle); }
+.de-find li span { overflow: hidden; text-overflow: ellipsis; }
+
 /* Floating */
 .de-popover {
   --de-text: 0.75rem; --de-control: 28px;

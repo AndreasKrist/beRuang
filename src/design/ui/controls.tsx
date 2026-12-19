@@ -204,20 +204,26 @@ export function Popover({ anchor, label, onClose, children }: {
       const t = e.target as Node;
       if (!ref.current?.contains(t) && !anchor?.contains(t)) close.current();
     };
+    // Caught before anything else: focus may have been on a button that just disappeared.
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close.current();
+      anchor?.focus();
+    };
     window.addEventListener('pointerdown', away, true);
-    return () => window.removeEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      window.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('keydown', escape, true);
+    };
   }, [anchor]);
 
   return createPortal(
     <div
       ref={ref} className="de-popover" role="dialog" aria-label={label} tabIndex={-1}
       style={{ left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? undefined : 'hidden' }}
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape') return;
-        e.stopPropagation();
-        onClose();
-        anchor?.focus();
-      }}
     >
       {children}
     </div>,

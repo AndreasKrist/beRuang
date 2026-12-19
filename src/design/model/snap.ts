@@ -1,4 +1,4 @@
-import type { Rect } from './types.ts';
+import type { DesignNode, Rect } from './types.ts';
 
 /** A line to draw on the page: at x (vertical) or y (horizontal), from `from` to `to` on the other axis. */
 export interface Guide { axis: 'x' | 'y'; at: number; from: number; to: number }
@@ -112,4 +112,12 @@ export function snapEdges(x: number | null, y: number | null, targets: Rect[], r
 
 export function guidesFor(box: Rect, targets: Rect[]): Guide[] {
   return [...findGuides(box, targets, 'x'), ...findGuides(box, targets, 'y')];
+}
+
+/** The columns of a frame's grid, in its own space. */
+export function columnsOf(n: DesignNode): Rect[] {
+  if (!n.grid) return [];
+  const { columns, gutter, margin } = n.grid;
+  const width = (n.width - margin * 2 - gutter * (columns - 1)) / columns;
+  return width > 0 ? Array.from({ length: columns }, (_, i) => ({ x: margin + i * (width + gutter), y: 0, width, height: n.height })) : [];
 }

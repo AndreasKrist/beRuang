@@ -83,8 +83,33 @@ function linesOf(l: AutoLayout, kids: DesignNode[], room: number): DesignNode[][
   return lines;
 }
 
+const limit = (n: DesignNode, a: Axis, size: number): number => {
+  const [min, max] = a === 'x' ? [n.minWidth, n.maxWidth] : [n.minHeight, n.maxHeight];
+  return Math.max(min ?? 1, Math.min(max ?? Infinity, size));
+};
+
 /** The size a node wants along one axis. For heights, widths must already be settled. */
-function wanted(edit: Edit, id: string, a: Axis): number {
+const wanted = (edit: Edit, id: string, a: Axis): number => limit(edit.nodes[id], a, ownSize(edit, id, a));
+
+/** Divides the room between layers that fill it; one that hits its limit leaves more, or less, for the rest. */
+function shareOut(fills: DesignNode[], a: Axis, room: number): Map<string, number> {
+  const out = new Map<string, number>();
+  let open = fills;
+  let left = room;
+  while (open.length) {
+    const each = Math.max(1, left / open.length);
+    const capped = open.filter((n) => limit(n, a, each) !== each);
+    if (!capped.length) { open.forEach((n) => out.set(n.id, each)); break; }
+    // Settle only one kind of limit at a time, as CSS does, or they could cancel out.
+    const over = capped.reduce((s, n) => s + limit(n, a, each) - each, 0);
+    const now = capped.filter((n) => (over >= 0 ? limit(n, a, each) > each : limit(n, a, each) < each));
+    for (const n of now) { out.set(n.id, limit(n, a, each)); left -= limit(n, a, each); }
+    open = open.filter((n) => !out.has(n.id));
+  }
+  return out;
+}
+
+function ownSize(edit: Edit, id: string, a: Axis): number {
   const n = edit.nodes[id];
   if (n.type === 'text' && edit.measure) {
     if (a === 'x' && n.textResize === 'auto-width') return edit.measure(n)?.width ?? n.width;
@@ -121,14 +146,15 @@ function assign(edit: Edit, id: string, a: Axis, size: number): void {
     const lines = linesOf(l, kids, edit.nodes[id].width - paddingAlong(l, 'x'));
     for (const line of lines) {
       const room = lines.length === 1 ? inner : Math.max(...line.map((k) => wanted(edit, k.id, a)));
-      for (const k of line) assign(edit, k.id, a, sizingOf(k, a) === 'fill' ? Math.max(1, room) : wanted(edit, k.id, a));
+      for (const k of line) assign(edit, k.id, a, sizingOf(k, a) === 'fill' ? limit(k, a, room) : wanted(edit, k.id, a));
     }
     return;
   }
   const fills = l.wrap ? [] : kids.filter((k) => sizingOf(k, a) === 'fill');
   const want = new Map(kids.filter((k) => !fills.includes(k)).map((k) => [k.id, wanted(edit, k.id, a)]));
   const left = inner - l.gap * (kids.length - 1) - [...want.values()].reduce((s, v) => s + v, 0);
-  for (const k of kids) assign(edit, k.id, a, want.get(k.id) ?? Math.max(1, left / fills.length));
+  const shares = shareOut(fills, a, left);
+  for (const k of kids) assign(edit, k.id, a, want.get(k.id) ?? shares.get(k.id)!);
 }
 
 function place(edit: Edit, id: string): void {

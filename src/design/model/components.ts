@@ -11,13 +11,13 @@ import type { DesignNode } from './types.ts';
 
 /** What may differ inside an instance. Position and structure always follow the component. */
 const LOOKS = [
-  'text', 'textStyle', 'fills', 'strokes', 'strokeWidth', 'strokeAlign', 'strokeDash', 'effects', 'radius', 'opacity', 'blendMode', 'visible',
+  'text', 'textStyle', 'textStyleId', 'fills', 'strokes', 'strokeWidth', 'strokeAlign', 'strokeDash', 'effects', 'radius', 'opacity', 'blendMode', 'visible',
 ] as const satisfies readonly (keyof DesignNode)[];
 /** The instance itself can also be sized. */
-const SIZE = ['width', 'height', 'sizeX', 'sizeY'] as const satisfies readonly (keyof DesignNode)[];
+const SIZE = ['width', 'height', 'sizeX', 'sizeY', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'mode'] as const satisfies readonly (keyof DesignNode)[];
 /** Belongs to the instance itself, wherever it stands. */
 const OWN = new Set<keyof DesignNode>([
-  'id', 'parentId', 'order', 'x', 'y', 'rotation', 'name', 'constraints', 'locked', 'absolute', 'component', 'instanceOf', 'source', 'overrides',
+  'id', 'parentId', 'order', 'x', 'y', 'rotation', 'name', 'constraints', 'locked', 'absolute', 'component', 'variant', 'instanceOf', 'source', 'overrides',
 ]);
 
 /** The outermost instance a layer is part of, if any. Instances inside instances follow the outer one. */

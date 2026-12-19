@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronRight, Circle, Component, Diamond, Eye, EyeOff, Frame, Group, Image as ImageIcon, Lock, LockOpen, Minus, MoveRight, Plus, Square, Star, Triangle, Type,
+  ChevronDown, ChevronRight, Circle, Component, Diamond, Eye, EyeOff, Frame, Group, Image as ImageIcon, Lock, LockOpen, Minus, MoveRight, Plus, Search, Square, Star, Triangle, Type,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
 import { addPage, removePage, reparent } from '../model/commands';
 import { instanceRoot } from '../model/components';
-import { ancestorsOf, childrenOf, hasChildren, sortedPages } from '../model/document';
+import { ancestorsOf, childrenOf, hasChildren, pageOf, sortedPages } from '../model/document';
 import type { DesignNode } from '../model/types';
 import { useSay } from '../strings';
 import { EditableName, focusCanvas, IconButton, Menu } from './controls';
@@ -28,10 +28,12 @@ interface Props {
   actions: Actions;
   renaming: string | null;
   onRenaming: (id: string | null) => void;
+  finding: boolean;
+  onFinding: (on: boolean) => void;
   onMenu: (x: number, y: number) => void;
 }
 
-export function LayersPanel({ actions, renaming, onRenaming, onMenu }: Props) {
+export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding, onMenu }: Props) {
   const say = useSay();
   const { editor } = actions;
   const { store } = editor;
@@ -144,7 +146,11 @@ export function LayersPanel({ actions, renaming, onRenaming, onMenu }: Props) {
       <Pages actions={actions} />
       <Components actions={actions} />
       <div className="de-layers">
-        <header><h3 id="de-layers-title">{say('layers')}</h3></header>
+        <header>
+          <h3 id="de-layers-title">{say('layers')}</h3>
+          <IconButton label={say('find')} hint="Ctrl+F" on={finding} onClick={() => onFinding(!finding)}><Search size={14} /></IconButton>
+        </header>
+        {finding && <Find actions={actions} onClose={() => onFinding(false)} />}
         <div
           ref={list} className="de-tree" role="tree" aria-labelledby="de-layers-title" aria-multiselectable="true" tabIndex={0}
           aria-activedescendant={at >= 0 ? `de-row-${last}` : undefined}
@@ -268,7 +274,9 @@ function Pages({ actions }: { actions: Actions }) {
 function Components({ actions }: { actions: Actions }) {
   const say = useSay();
   const nodes = useStore(actions.editor.store, (s) => s.doc.nodes);
-  const all = useMemo(() => Object.values(nodes).filter((n) => n.component).sort((a, b) => a.name.localeCompare(b.name)), [nodes]);
+  // A set of versions is one entry; which version is picked after placing it.
+  const all = useMemo(() => Object.values(nodes)
+    .filter((n) => n.variantSet ? childrenOf(nodes, n.id).length > 0 : n.component && !nodes[n.parentId]?.variantSet).sort((a, b) => a.name.localeCompare(b.name)), [nodes]);
   if (!all.length) return null;
   return (
     <div className="de-pages de-components">
@@ -276,12 +284,50 @@ function Components({ actions }: { actions: Actions }) {
       <ul>
         {all.map((n) => (
           <li key={n.id} className="de-page">
-            <button type="button" title={say('insertComponent', { name: n.name })} onClick={() => { actions.insertInstance(n.id); focusCanvas(); }}>
+            <button type="button" title={say('insertComponent', { name: n.name })} onClick={() => { actions.insertInstance(n.variantSet ? childrenOf(nodes, n.id)[0].id : n.id); focusCanvas(); }}>
               <Component size={13} aria-hidden="true" /><span>{n.name}</span>
             </button>
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+const MOST = 60;
+
+/** Finds layers by name or words on every page, and swaps words in text. */
+function Find({ actions, onClose }: { actions: Actions; onClose: () => void }) {
+  const say = useSay();
+  const nodes = useStore(actions.editor.store, (s) => s.doc.nodes);
+  const pages = useStore(actions.editor.store, (s) => s.doc.pages);
+  const [query, setQuery] = useState('');
+  const [by, setBy] = useState('');
+  const [done, setDone] = useState<number | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const words = query.trim().toLowerCase();
+  const found = useMemo(() => (words ? Object.values(nodes).filter((n) => n.name.toLowerCase().includes(words) || n.text?.toLowerCase().includes(words)) : []), [nodes, words]);
+  const inText = found.some((n) => n.text?.toLowerCase().includes(words));
+  return (
+    <div className="de-find" role="search" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); focusCanvas(); } }}>
+      <input ref={field} className="de-hex" type="search" autoFocus aria-label={say('find')} placeholder={say('findHint')} value={query} onChange={(e) => { setQuery(e.target.value); setDone(null); }}
+        onKeyDown={(e) => { if (e.key === 'Enter' && found[0]) actions.editor.reveal(found[0].id); }} />
+      {inText && (
+        <div className="de-with-button">
+          <input className="de-hex" type="text" aria-label={say('replaceWith')} placeholder={say('replaceWith')} value={by} onChange={(e) => setBy(e.target.value)} />
+          <button type="button" className="btn btn--secondary btn--sm" onClick={() => { setDone(actions.replaceText(query.trim(), by)); field.current?.focus(); }}>{say('replaceAll')}</button>
+        </div>
+      )}
+      <p className="de-hint" role="status">{done !== null ? say('replaced', { count: done }) : words ? say('foundCount', { count: found.length }) : ''}</p>
+      {found.length > 0 && (
+        <ul>
+          {found.slice(0, MOST).map((n) => (
+            <li key={n.id} className="de-page">
+              <button type="button" title={pages[pageOf(nodes, n.id)]?.name} onClick={() => actions.editor.reveal(n.id)}><NodeIcon node={n} /><span>{layerName(n)}</span></button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

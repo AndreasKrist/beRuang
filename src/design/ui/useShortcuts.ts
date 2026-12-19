@@ -7,6 +7,7 @@ interface Extra {
   pickImage: () => void;
   addFiles: (files: File[]) => void;
   rename: () => void;
+  find: () => void;
 }
 
 const TOOLS: Record<string, Tool> = {
@@ -30,6 +31,7 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
 
       if (ctrl) {
         if (key === 'z') return on(() => (e.shiftKey ? editor.redo() : editor.undo()));
+        if (key === 'f') return on(extra.find);
         if (key === 'y') return on(() => editor.redo());
         if (key === 'a') return on(actions.selectAll);
         if (key === 'd') return on(actions.duplicate);
