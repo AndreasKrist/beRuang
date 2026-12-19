@@ -260,7 +260,7 @@ Supaya fokus, hal ini di luar rencana: backend/CMS builder, hosting website, dan
 
 ## Pelajaran dari riset
 
-Dari dokumen riset `tus.md` (Desember 2026). Klaim di dalamnya belum dicek ulang ke sumber asli.
+Dari [dokumen riset](./research/design-tools-2026-12.md) (Desember 2026), hanya sebagai referensi. Klaim di dalamnya belum dicek ulang ke sumber asli.
 
 | Tool | Yang ditiru | Yang dihindari |
 |---|---|---|
