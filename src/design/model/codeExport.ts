@@ -2,7 +2,8 @@ import { childrenOf } from './document.ts';
 import { inFlow } from './layout.ts';
 import { colorIn, firstMode, sorted } from './styles.ts';
 import { toSvg, type SvgHelp } from './svgExport.ts';
-import type { DesignDocument, DesignNode, Paint } from './types.ts';
+import { piecesOf, styleWith } from './richText.ts';
+import type { DesignDocument, DesignNode, Paint, TextRunLook } from './types.ts';
 
 /*
  * Turns a layer into HTML and CSS by fixed rules, without AI: the same design always gives the
@@ -69,9 +70,9 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
   const background = (p: Paint, alone: boolean): string => {
     if (p.type === 'solid') return alone ? color(p) : `linear-gradient(${color(p)}, ${color(p)})`;
     if (p.type === 'image') {
-      const spot = (pan: number) => `${Math.round((pan * -50 + 50) * 10) / 10}%`;
+      const spot = (pan: number, flipped?: boolean) => `${Math.round((pan * (flipped ? -50 : 50) + 50) * 10) / 10}%`;
       const size = p.fit === 'stretch' ? '100% 100%' : p.fit === 'fit' ? 'contain' : 'cover';
-      return `url("${fileOf(p.imageId)}") ${p.fit === 'fill' ? `${spot(p.panX)} ${spot(p.panY)}` : 'center'} / ${size} no-repeat`;
+      return `url("${fileOf(p.imageId)}") ${p.fit === 'fill' ? `${spot(p.panX, p.flipX)} ${spot(p.panY, p.flipY)}` : 'center'} / ${size} no-repeat`;
     }
     const stops = [...p.stops].sort((a, b) => a.offset - b.offset).map((s) => `${withAlpha(s.color, p.opacity)} ${Math.round(s.offset * 1000) / 10}%`).join(', ');
     return p.type === 'linear' ? `linear-gradient(${p.angle}deg, ${stops})` : `radial-gradient(closest-side, ${stops})`;
@@ -108,7 +109,11 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       if (v === 'top-bottom') out.push(`bottom: ${px(bottom)}`); else if (ownHeight) out.push(`height: ${px(n.height)}`);
     }
     for (const [key, name] of [['minWidth', 'min-width'], ['maxWidth', 'max-width'], ['minHeight', 'min-height'], ['maxHeight', 'max-height']] as const) if (n[key]) out.push(`${name}: ${px(n[key]!)}`);
-    if (n.rotation && !root) out.push(`transform: rotate(${n.rotation}deg)`);
+    const turns = n.rotation && !root ? [`rotate(${n.rotation}deg)`] : [];
+    // CSS can't mirror a background, only a whole element.
+    const picture = childrenOf(nodes, n.id).length ? undefined : n.fills.find((p) => p.type === 'image' && p.visible);
+    if (picture?.type === 'image' && (picture.flipX || picture.flipY)) turns.push(`scale(${picture.flipX ? -1 : 1}, ${picture.flipY ? -1 : 1})`);
+    if (turns.length) out.push(`transform: ${turns.join(' ')}`);
     if (n.opacity < 1) out.push(`opacity: ${Math.round(n.opacity * 100) / 100}`);
     if (n.blendMode !== 'normal') out.push(`mix-blend-mode: ${n.blendMode}`);
     return out;
@@ -134,6 +139,20 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
   const blurOf = (n: DesignNode): string[] => {
     const blur = n.effects.reduce((sum, e) => (e.visible && e.type === 'layer-blur' ? sum + e.blur / 2 : sum), 0);
     return blur ? [`filter: blur(${px(blur)})`] : [];
+  };
+
+  const runCss = (n: DesignNode, look: TextRunLook): string[] => {
+    const s = styleWith(n.textStyle!, look);
+    const out: string[] = [];
+    if (look.fontFamily || look.fontWeight) fonts.set(s.fontFamily, (fonts.get(s.fontFamily) ?? new Set<number>()).add(s.fontWeight));
+    if (look.fontFamily) out.push(`font-family: "${look.fontFamily}", sans-serif`);
+    if (look.fontWeight) out.push(`font-weight: ${look.fontWeight}`);
+    if (look.fontSize) out.push(`font-size: ${px(look.fontSize)}`);
+    if (look.italic !== undefined) out.push(`font-style: ${look.italic ? 'italic' : 'normal'}`);
+    if (look.letterSpacing !== undefined) out.push(`letter-spacing: ${px(look.letterSpacing)}`);
+    if (look.decoration && look.decoration !== 'none') out.push(`text-decoration: ${look.decoration}`);
+    if (look.color) out.push(`color: ${look.color.toLowerCase()}`);
+    return out;
   };
 
   const words = (n: DesignNode): string[] => {
@@ -175,7 +194,15 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     const rule = (extra: string[]) => rules.push(`.${name} {\n${[...css, ...extra].map((l) => `  ${l};`).join('\n')}\n}`);
     if (n.type === 'text') {
       rule(words(n));
-      return `${pad}<p class="${name}">${esc(n.text ?? '')}</p>`;
+      const inside = piecesOf(n).map((p) => {
+        const words = esc((n.text ?? '').slice(p.start, p.end));
+        const look = runCss(n, p.look);
+        if (!look.length) return words;
+        const part = className({ ...n, name: `${name}-part` });
+        rules.push(`.${part} {\n${look.map((l) => `  ${l};`).join('\n')}\n}`);
+        return `<span class="${part}">${words}</span>`;
+      }).join('');
+      return `${pad}<p class="${name}">${inside}</p>`;
     }
     if (needsDrawing(n)) {
       rule([]);

@@ -86,7 +86,7 @@ export function NumberField({ label, icon, value, onChange, min = -1e6, max = 1e
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') { commit(); e.currentTarget.blur(); }
+          if (e.key === 'Enter') { e.preventDefault(); commit(); e.currentTarget.blur(); }
           if (e.key === 'Escape') { setDraft(null); const el = e.currentTarget; requestAnimationFrame(() => el.blur()); }
           if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && value !== MIXED) {
             e.preventDefault();

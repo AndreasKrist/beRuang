@@ -6,6 +6,7 @@ import { applyTo, applyVector, invert, multiply, normalizeAngle, round, unionRec
 import { componentAbove, detach, instanceRoot, isInsideInstance, linkCopies, makeComponent } from './components.ts';
 import { DEFAULT_LAYOUT, inFlow, keepTextSize, scaleAlong, stretch } from './layout.ts';
 import { orderBetween, ordersBetween } from './order.ts';
+import { moveRuns } from './richText.ts';
 import { outlineOf, shapeFrom, transformPaths } from './vector.ts';
 import type { AutoLayout, DesignImage, DesignNode, Point, Rect, VectorPath } from './types.ts';
 
@@ -61,6 +62,9 @@ export function resizeLocal(edit: Edit, id: string, box: Rect): void {
 export function setSize(edit: Edit, id: string, size: { width?: number; height?: number }): void {
   const n = edit.nodes[id];
   const line = n.type === 'line';
+  if (n.lockRatio && !line && n.width && n.height && (size.width === undefined) !== (size.height === undefined)) {
+    size = size.width !== undefined ? { width: size.width, height: (n.height * size.width) / n.width } : { width: (n.width * size.height!) / n.height, height: size.height };
+  }
   resizeLocal(edit, id, {
     x: 0, y: 0, width: Math.max(1, size.width ?? n.width), height: line ? 0 : Math.max(1, size.height ?? n.height),
   });
@@ -421,4 +425,29 @@ export function maskWith(edit: Edit, ids: string[]): string[] {
   edit.patch(items[0], { mask: true });
   edit.patch(group, { name: 'Mask' });
   return [group];
+}
+
+/** Changes the words of a text layer and keeps its looks on the right ones. */
+export function setText(edit: Edit, id: string, text: string, caret?: number): void {
+  const n = edit.nodes[id];
+  edit.patch(id, { text, runs: moveRuns(n.text ?? '', text, n.runs, caret) });
+}
+
+/** Swaps a text layer for its outlines, one shape per color. Returns the new layer. */
+export function replaceWithShapes(edit: Edit, id: string, shapes: { color?: string; paths: VectorPath[] }[]): string | null {
+  const n = edit.nodes[id];
+  if (!n || !shapes.length || isInsideInstance(edit.nodes, id)) return null;
+  const siblings = edit.children(n.parentId);
+  const orders = ordersBetween(n.order, siblings[siblings.findIndex((k) => k.id === id) + 1]?.order ?? null, shapes.length);
+  const { text, textStyle: _s, textResize: _r, textStyleId: _i, runs: _u, id: _id, type: _t, ...look } = n;
+  const made = shapes.map((shape, i) => {
+    const v = edit.insert(createNode('vector', {
+      ...look, order: orders[i], name: (n.name === 'Text' ? text?.trim().slice(0, 60) : n.name) || 'Text', strokeAlign: 'center',
+      fills: shape.color ? [{ id: newId(), type: 'solid', color: shape.color, opacity: 1, visible: true }] : n.fills,
+    }));
+    setPaths(edit, v.id, shape.paths);
+    return v.id;
+  });
+  edit.remove(id);
+  return made.length > 1 ? wrap(edit, made, 'group') : made[0];
 }

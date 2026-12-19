@@ -1,12 +1,9 @@
-import React, { useEffect, useLayoutEffect, useRef } from 'react';
-import { useStore } from 'zustand';
+import React, { useEffect, useRef } from 'react';
 import type { Editor } from '../editorStore';
 import { Screen, type Engine } from '../engine/engine';
-import { fontAlias, hasItalic } from '../engine/fonts';
-import { worldMatrix } from '../model/document';
-import { multiply } from '../model/geometry';
 import { drawOverlay } from './drawOverlay';
-import { cameraMatrix, PointerTools, type Pointer } from './pointer';
+import { PointerTools, type Pointer } from './pointer';
+import { TextBox } from './TextBox';
 
 interface Props {
   editor: Editor;
@@ -45,9 +42,9 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
       const dpr = window.devicePixelRatio || 1;
       if (sceneDirty) {
         sceneDirty = false;
-        screen.draw((c) => engine.drawPage(c, s.doc, s.pageId, s.camera, s.viewport.width, s.viewport.height, dpr, s.editingText));
+        screen.draw((c) => engine.drawPage(c, s.doc, s.pageId, s.camera, s.viewport.width, s.viewport.height, dpr, s.editingText, s.editingCrop));
       }
-      drawOverlay(pen, editor, tools.overlay, dpr, tools.active, tools.pen.view());
+      drawOverlay(pen, editor, tools.overlay, dpr, tools.active, tools.pen.view(), tools.crop.view());
     };
 
     const resize = () => {
@@ -75,7 +72,7 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
     const stop = editor.store.subscribe((s, old) => {
       // Picking another tool leaves the path as it is.
       if (old.tool === 'pen' && s.tool !== 'pen' && tools.pen.drawing) tools.pen.leave();
-      if (s.doc !== old.doc || s.camera !== old.camera || s.pageId !== old.pageId || s.editingText !== old.editingText) sceneDirty = true;
+      if (s.doc !== old.doc || s.camera !== old.camera || s.pageId !== old.pageId || s.editingText !== old.editingText || s.editingCrop !== old.editingCrop) sceneDirty = true;
       if (s.doc.nodes !== swept.nodes && !s.busy) { engine.sweep(s.doc); swept = s.doc; }
       schedule();
     });
@@ -97,6 +94,8 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
       // Leaves any field in the panels, which also saves what was typed there.
       if (document.activeElement instanceof HTMLElement && document.activeElement !== el) document.activeElement.blur();
       el.focus({ preventScroll: true });
+      // Focus may have been in a panel, where leaving the text box goes unnoticed.
+      if (editor.state.editingText) editor.set({ editingText: null });
       if (e.button === 2) {
         const id = tools.pick(p);
         if (id && !editor.state.selection.includes(id)) editor.select([id]);
@@ -201,6 +200,7 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
       if (down && !isTyping(e.target) && !document.querySelector('dialog[open], [role=menu]')) {
         const drawing = editor.state.tool === 'pen';
         const editing = !!editor.state.editingVector;
+        if ((e.key === 'Escape' || e.key === 'Enter') && editor.state.editingCrop && !tools.active) { e.preventDefault(); e.stopImmediatePropagation(); editor.set({ editingCrop: null }); return; }
         const take = () => { e.preventDefault(); e.stopImmediatePropagation(); schedule(); };
         if ((e.key === 'Escape' || e.key === 'Enter') && drawing) { take(); tools.pen.finish(); }
         else if ((e.key === 'Escape' || e.key === 'Enter') && editing) { take(); editor.set({ editingVector: null }); }
@@ -251,66 +251,5 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
     <div ref={host} className="de-canvas" tabIndex={0} role="application" aria-label={label}>
       <TextBox editor={editor} />
     </div>
-  );
-}
-
-/** A real text field laid exactly over the layer being typed in, so the cursor, selection and IME just work. */
-function TextBox({ editor }: { editor: Editor }) {
-  const id = useStore(editor.store, (s) => s.editingText);
-  const node = useStore(editor.store, (s) => (s.editingText ? s.doc.nodes[s.editingText] : undefined));
-  const nodes = useStore(editor.store, (s) => s.doc.nodes);
-  const camera = useStore(editor.store, (s) => s.camera);
-  const ref = useRef<HTMLTextAreaElement>(null);
-
-  useLayoutEffect(() => {
-    if (!id) return;
-    const el = ref.current;
-    el?.focus({ preventScroll: true });
-    el?.select();
-    return () => {
-      const n = editor.state.doc.nodes[id];
-      if (n && !n.text?.trim()) editor.edit((e) => { e.remove(id); return []; });
-    };
-  }, [id, editor]);
-
-  if (!id || !node?.textStyle) return null;
-  const s = node.textStyle;
-  const m = multiply(cameraMatrix(camera), worldMatrix(nodes, id));
-  const fill = node.fills.find((f) => f.visible);
-  const single = node.textResize === 'auto-width';
-  const lines = (node.height / (s.fontSize * s.lineHeight)) || 1;
-  const free = single ? 0 : Math.max(0, node.height - Math.round(lines) * s.fontSize * s.lineHeight);
-  // Room for the caret and the next letter before the layer has been measured again.
-  const extra = single ? s.fontSize : 0;
-  const shift = { left: 0, center: extra / 2, right: extra }[s.align];
-  return (
-    <textarea
-      ref={ref}
-      className="de-textbox"
-      aria-label={node.name}
-      value={node.text}
-      spellCheck={false}
-      wrap={single ? 'off' : 'soft'}
-      style={{
-        transform: `matrix(${m.join(',')}) translate(${-shift}px, ${free * { top: 0, middle: 0.5, bottom: 1 }[s.verticalAlign]}px)`,
-        width: node.width + extra, height: Math.max(node.height, s.fontSize * s.lineHeight),
-        fontFamily: `"${fontAlias(s.fontFamily, s.italic && hasItalic(s.fontFamily))}", "${fontAlias('Inter', false)}", sans-serif`,
-        fontWeight: s.fontWeight, fontSize: s.fontSize, lineHeight: s.lineHeight, letterSpacing: s.letterSpacing,
-        textAlign: s.align, textDecoration: s.decoration, whiteSpace: single ? 'pre' : 'pre-wrap',
-        color: fill?.type === 'solid' ? fill.color : '#16161A',
-      }}
-      onChange={(e) => {
-        const text = e.target.value;
-        editor.edit((edit) => edit.patch(id, { text }), `text:${id}`);
-      }}
-      onBlur={() => editor.set({ editingText: null })}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
-          e.preventDefault();
-          (e.currentTarget.closest('.de-canvas') as HTMLElement | null)?.focus();
-        }
-      }}
-    />
   );
 }

@@ -27,12 +27,12 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 | No | Sekarang | Bisa dikembangkan jadi | Dampak |
 |---|---|---|---|
 | 1.05 | 15 font, huruf Latin | Pratinjau font di daftar, pencarian, font terakhir dipakai, seluruh Google Fonts, emoji, aksara lain | 🔥 |
-| 1.10 | Resize, Shift menjaga proporsi | **Kunci rasio** di panel, scale tool (K) yang ikut membesarkan teks, stroke, dan efek | 🔥 |
-| 1.12 | Putar bebas dan per 15° | **Putar 90°, balik horizontal/vertikal**, pindahkan titik putar | 🔥 |
+| 1.10 | Resize, kunci rasio | **Scale tool** (K) yang ikut membesarkan teks, stroke, dan efek | 🔥 |
+| 1.12 | Putar bebas, 90°, dan balik. Teks yang dibalik tetap terbaca, isi instance tidak ikut dibalik | Pindahkan titik putar, efek cermin untuk teks | 💭 |
 | 1.13 | Snapping ke tepi, tengah, dan jarak sama | Atur kekuatan, matikan/nyalakan, ubah jarak langsung dengan menarik celahnya | 👍 |
 | 1.18 | Kotak, elips, poligon, bintang, garis, panah | **Busur/pie/donat** dari elips, radius di poligon dan bintang, smooth corner, jenis kepala panah | 👍 |
-| 1.19 | Satu gaya per layer teks | **Beberapa gaya dalam satu teks**, link, daftar bernomor/bullet, huruf besar/kecil, jarak paragraf, potong dengan "…" | 🔥 |
-| 1.20 | Crop lewat slider | Crop langsung di canvas, mode tile, putar gambar di dalam frame | 🔥 |
+| 1.43 | Gaya berbeda per kata. Warna kata belum bisa memakai warna bernama, tinggi baris masih satu per layer | Warna bernama per kata, link, daftar bernomor/bullet, huruf besar/kecil, jarak paragraf, potong dengan "…" | 🔥 |
+| 1.20 | Crop langsung di canvas untuk gambar tanpa isi lain di dalamnya | Crop gambar latar sebuah frame, mode tile, putar gambar di dalam frame | 🔥 |
 | 1.15 | Salin dan tempel layer | Salin sebagai PNG/SVG, tempel gaya saja (Ctrl+Alt+C/V), tempel menggantikan layer | 👍 |
 
 ### Tampilan layer
@@ -71,7 +71,7 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 |---|---|---|---|
 | 3.01 | Titik dan handle satu per satu | Pilih banyak titik, potong path, sambung dua path, tekuk garis langsung | 🔥 |
 | 3.03 | Boolean langsung menyatukan bentuk | **Boolean yang tetap bisa diedit** (bentuk asal tidak hilang) | 🔥 |
-| 3.06 | Flatten untuk bentuk | **Teks jadi path**, stroke jadi bentuk | 🔥 |
+| 3.06 | Flatten dan teks jadi path (satu bentuk per warna, garis bawah tidak ikut) | **Stroke jadi bentuk**, satu bentuk per huruf | 👍 |
 | 3.10 | SVG masuk sebagai bentuk, teks dan gambar dilewati | Baca teks, gambar, mask, ujung garis, dan efek; export SVG dengan teks jadi path | 👍 |
 | 3.11 | PDF berisi gambar | **PDF vector** dengan teks yang bisa dipilih, lalu bleed dan CMYK | 👍 |
 | 1.34 | Export sekali jalan | Simpan pengaturan export per layer, export semua sekaligus dalam ZIP, pratinjau dan ukuran file | 👍 |
@@ -106,7 +106,7 @@ Diambil dari screenshot Figma yang dikirim pemilik proyek pada 2026-12-19. **Ref
 | **Tombol Share dan Play** di kanan atas | Dua hal yang paling sering dicari setelah desain jadi | Share link dan presentasi | 4.07, 6.04 |
 | **Ikon AI di sudut layer terpilih** | AI dekat dengan benda yang sedang dikerjakan | Bear muncul di layer terpilih, hasilnya dikonfirmasi dulu | 7.09 |
 | **Baris aksi di judul panel:** komponen, mask, boolean | Aksi penting tidak tersembunyi di klik kanan | Pindahkan aksi yang sama ke judul panel kanan | 1.27 |
-| **Putar 90°, balik, dan kunci rasio** | Dipakai terus oleh graphic designer | Tombol kecil di bagian Posisi dan Ukuran | 1.10, 1.12 |
+| **Putar 90°, balik, dan kunci rasio** | Dipakai terus oleh graphic designer | Sudah ada di bagian Posisi | 1.44 |
 | **Komentar** di toolbar | Masukan menempel di tempatnya | Komentar yang bisa dihubungkan ke todo beRuang | 6.05 |
 
 ## Ide khas beRuang
@@ -129,6 +129,8 @@ Hal yang tidak dikejar tool lain, jadi nilainya paling besar untuk produk ini:
 | Jalur edit, undo, dan perbaikan file rusak | `src/design/model/document.ts` (kelas `Edit`), `src/design/editorStore.ts` |
 | Perintah (geser, resize, grup, boolean, mask) | `src/design/model/commands.ts` |
 | Auto layout, komponen, varian, style, vector | `layout.ts`, `components.ts`, `variants.ts`, `styles.ts`, `vector.ts` di folder yang sama |
+| Gaya per kata, crop, balik | `richText.ts`, `crop.ts`, `flip.ts` di folder yang sama |
+| Kotak teks dan crop di canvas, bentuk huruf | `src/design/ui/TextBox.tsx`, `src/design/ui/crop.ts`, `src/design/engine/glyphs.ts` |
 | Export SVG, PDF, dan kode | `svgExport.ts`, `pdf.ts`, `codeExport.ts` di folder yang sama |
 | Menggambar dengan CanvasKit | `src/design/engine/engine.ts` |
 | Mouse, pena, dan garis bantu | `src/design/ui/pointer.ts`, `pen.ts`, `drawOverlay.ts` |

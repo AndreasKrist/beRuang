@@ -1,9 +1,11 @@
 import type { Editor, Tool } from './editorStore';
 import {
-  addLayout, align, canCombine, combineShapes, createComponents, maskWith, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
+  addLayout, align, canCombine, combineShapes, createComponents, maskWith, replaceWithShapes, setText, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
 import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetOverrides } from './model/components';
 import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix } from './model/document';
+import { imageOf } from './model/crop';
+import { flip, quarterTurn, type FlipAxis } from './model/flip';
 import { addVariant, combineVariants } from './model/variants';
 import { applyTo, intersects, invert, unionRects } from './model/geometry';
 import { placeSvg, readSvg, type SvgDrawing } from './engine/svgImport';
@@ -26,7 +28,7 @@ export class Actions {
   get has(): boolean { return this.s.selection.length > 0; }
   private withSelection(run: (ids: string[]) => void): void { if (this.has) run(this.s.selection); }
 
-  setTool = (tool: Tool) => this.editor.set({ tool, editingText: null, editingVector: null });
+  setTool = (tool: Tool) => this.editor.set({ tool, editingText: null, editingVector: null, editingCrop: null });
 
   combineShapes = (op: BooleanOp) => this.withSelection((ids) => {
     const { combine } = this.editor;
@@ -40,6 +42,27 @@ export class Actions {
     if (canCombine(this.s.doc.nodes, ids)) this.combineShapes('union');
     else this.editor.edit((e) => ids.forEach((id) => toVector(e, id)));
   });
+  flip = (axis: FlipAxis) => this.withSelection((ids) => this.editor.edit((e) => flip(e, ids, axis)));
+  quarterTurn = () => this.withSelection((ids) => this.editor.edit((e) => quarterTurn(e, ids)));
+  get isText(): boolean { return this.has && this.s.selection.every((id) => this.s.doc.nodes[id].type === 'text'); }
+
+  /** Turns text into shapes. Resolves to false when a font couldn't be read. */
+  outlineText = async (): Promise<boolean> => {
+    const { outline } = this.editor;
+    const { doc, selection } = this.s;
+    if (!outline) return false;
+    const done = new Map<string, NonNullable<Awaited<ReturnType<typeof outline>>>>();
+    for (const id of selection) {
+      const n = doc.nodes[id];
+      const shapes = n?.type === 'text' ? await outline(n) : null;
+      if (!shapes?.length) return false;
+      done.set(id, shapes);
+    }
+    // Fonts take a moment to load; don't turn old words into shapes.
+    if (selection.some((id) => this.s.doc.nodes[id] !== doc.nodes[id])) return false;
+    this.editor.edit((e) => [...done].flatMap(([id, shapes]) => replaceWithShapes(e, id, shapes) ?? []));
+    return true;
+  };
   mask = () => this.withSelection((ids) => this.editor.edit((e) => maskWith(e, ids)));
   get canCombine(): boolean { return canCombine(this.s.doc.nodes, this.s.selection); }
 
@@ -91,7 +114,7 @@ export class Actions {
     this.editor.edit((e) => {
       for (const n of Object.values(e.nodes)) {
         const text = n.text?.replace(pattern, () => by);
-        if (text !== undefined && text !== n.text) { e.patch(n.id, { text }); count++; }
+        if (text !== undefined && text !== n.text) { setText(e, n.id, text); count++; }
       }
     });
     return count;
@@ -171,6 +194,7 @@ export class Actions {
     const { doc } = this.s;
     const [only] = ids;
     if (ids.length === 1 && doc.nodes[only].type === 'text') { this.editor.set({ editingText: only }); return; }
+    if (ids.length === 1 && imageOf(doc.nodes[only]) && !childrenOf(doc.nodes, only).length) { this.editor.set({ editingCrop: only }); return; }
     if (ids.length === 1 && doc.nodes[only].type === 'vector' && !isInsideInstance(doc.nodes, only)) { this.editor.set({ editingVector: only }); return; }
     const kids = ids.flatMap((id) => childrenOf(doc.nodes, id)).map((n) => n.id);
     if (kids.length) this.editor.select(kids);
@@ -276,7 +300,7 @@ export class Actions {
         const height = Math.max(1, Math.round(image.height * scale));
         e.images = { ...e.images, [image.id]: image };
         ids.push(e.insert(createNode('rectangle', {
-          parentId, order: e.topOrder(parentId), name: image.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Image',
+          lockRatio: true, parentId, order: e.topOrder(parentId), name: image.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Image',
           x: Math.round(x - width / 2), y: Math.round(middle.y - height / 2), width, height,
           fills: [{ id: newId(), type: 'image', imageId: image.id, fit: 'fill', zoom: 1, panX: 0, panY: 0, opacity: 1, visible: true }],
         })).id);

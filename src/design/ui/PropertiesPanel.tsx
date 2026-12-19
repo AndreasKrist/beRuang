@@ -1,8 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignCenterHorizontal, AlignLeft, AlignRight, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignHorizontalSpaceBetween, AlignStartHorizontal,
-  AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, Columns3, Eye, EyeOff, FoldVertical,
-  Italic, Minus, MoveHorizontal, MoveVertical, Plus, RotateCw, Scan, Spline, Square, Strikethrough, Triangle, Type, Underline, WrapText,
+  AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, Columns3, Eye, EyeOff, FlipHorizontal2, FlipVertical2, FoldVertical,
+  Italic, Minus, MoveHorizontal, MoveVertical, Plus, Proportions, RotateCw, RotateCwSquare, Scan, Spline, Square, Strikethrough, Triangle, Type, Underline, WrapText,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
@@ -10,8 +10,10 @@ import { FONTS, findFont, hasItalic } from '../engine/fonts';
 import { isInFlow, setSize } from '../model/commands';
 import { newId } from '../model/document';
 import { normalizeAngle } from '../model/geometry';
+import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
 import { sorted } from '../model/styles';
-import type { AutoLayout, BlendMode, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, StrokeAlign, TextStyle, VConstraint } from '../model/types';
+import { applyLook, pickedRange } from './TextBox';
+import type { AutoLayout, BlendMode, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, SolidPaint, StrokeAlign, TextStyle, VConstraint } from '../model/types';
 import { useSay, type Say, type StringKey } from '../strings';
 import { focusCanvas, IconButton, MIXED, NumberField, Popover, readNumber, Section, SelectField, shared, type Maybe } from './controls';
 import { ColorStylePicker, FileStyles, LinkedColor, TextStylePicker, VariantSettings } from './StylesPanel';
@@ -177,6 +179,14 @@ function Layout({ actions, nodes, say, inFrame, flows, inLayout }: Part & { inFr
         ))}
         <NumberField label={say('rotation')} icon={<RotateCw size={12} />} unit="°" value={shared(nodes, (n) => n.rotation)} mixedLabel={mixed}
           onChange={(r) => actions.patch({ rotation: normalizeAngle(r) }, 'rotation')} />
+        <div className="de-buttons">
+          <div role="group" aria-label={say('turnAndFlip')}>
+            <IconButton label={say('quarterTurn')} onClick={actions.quarterTurn}><RotateCwSquare size={15} /></IconButton>
+            <IconButton label={say('flipX')} hint="Shift+H" onClick={() => actions.flip('x')}><FlipHorizontal2 size={15} /></IconButton>
+            <IconButton label={say('flipY')} hint="Shift+V" onClick={() => actions.flip('y')}><FlipVertical2 size={15} /></IconButton>
+            {!line && <IconButton label={say('lockRatio')} on={nodes.every((n) => n.lockRatio)} onClick={() => { const on = !nodes.every((n) => n.lockRatio); actions.patch({ lockRatio: on || undefined }); }}><Proportions size={15} /></IconButton>}
+          </div>
+        </div>
         {text && (
           <SelectField label={say('size')} value={shared(nodes, (n) => n.textResize!)} mixedLabel={mixed}
             options={[{ value: 'auto-width', label: say('autoWidth') }, { value: 'auto-height', label: say('autoHeight') }, { value: 'fixed', label: say('fixedSize') }]}
@@ -398,15 +408,38 @@ const percent = (v: Maybe<number>): Maybe<number> => (v === MIXED ? MIXED : v * 
 
 function TextSettings({ actions, nodes, say }: Part) {
   const mixed = say('mixed');
-  const set = (change: Partial<TextStyle>, key?: string) => actions.patch((n) => {
-    const next = { ...n.textStyle!, ...change };
-    const font = findFont(next.fontFamily);
-    if (font) next.fontWeight = Math.min(font.max, Math.max(font.min, next.fontWeight));
-    // Alignment and underline are the layer's own; anything else steps away from the text style.
-    const own = Object.keys(change).every((k) => k === 'align' || k === 'verticalAlign' || k === 'decoration');
-    return own ? { textStyle: next } : { textStyle: next, textStyleId: undefined };
-  }, key);
-  const read = <K extends keyof TextStyle>(key: K): Maybe<TextStyle[K]> => shared(nodes, (n) => n.textStyle![key]);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const used = useUsedColors(actions.editor);
+  const { editor } = actions;
+  // While some words are selected, everything that can differ between words applies to just them.
+  const range = useStore(editor.store, (st) => st.textRange);
+  const editing = useStore(editor.store, (st) => st.editingText);
+  const picked = nodes.length === 1 && editing === nodes[0].id && range ? pickedRange(editor, nodes[0].id) : null;
+  const looks = picked && looksIn(nodes[0], picked.start, picked.end);
+  const fitWeight = (style: TextStyle) => {
+    const f = findFont(style.fontFamily);
+    return f ? Math.min(f.max, Math.max(f.min, style.fontWeight)) : style.fontWeight;
+  };
+  const set = (change: Partial<TextStyle>, key?: string) => {
+    if (picked && Object.keys(change).every(isRunKey)) {
+      const full = { ...styleWith(nodes[0].textStyle!, looks![0]), ...change };
+      applyLook(editor, nodes[0].id, change.fontFamily ? { ...change, fontWeight: fitWeight(full) } : change, key);
+      return;
+    }
+    actions.patch((n) => {
+      const next = { ...n.textStyle!, ...change };
+      next.fontWeight = fitWeight(next);
+      // Alignment and underline are the layer's own; anything else steps away from the text style.
+      const own = Object.keys(change).every((k) => k === 'align' || k === 'verticalAlign' || k === 'decoration');
+      return { textStyle: next, runs: withoutKeys(n, Object.keys(change)), ...(own ? {} : { textStyleId: undefined }) };
+    }, key);
+  };
+  const read = <K extends keyof TextStyle>(key: K): Maybe<TextStyle[K]> => (looks && isRunKey(key)
+    ? shared(looks, (l) => styleWith(nodes[0].textStyle!, l)[key])
+    // A layer with several looks has no single value to show.
+    : shared(isRunKey(key) ? nodes.flatMap((n) => piecesOf(n).map((p) => styleWith(n.textStyle!, p.look))) : nodes.map((n) => n.textStyle!), (st) => st[key]));
+  const base = nodes[0].fills.filter((f) => f.visible);
+  const runColor = looks && base.length === 1 && base[0].type === 'solid' ? shared(looks, (l) => l.color ?? (base[0] as SolidPaint).color) : null;
   const family = read('fontFamily');
   const font = family === MIXED ? undefined : findFont(family);
   const weights = [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000].filter((w) => !font || (w >= font.min && w <= font.max));
@@ -416,7 +449,23 @@ function TextSettings({ actions, nodes, say }: Part) {
   const decoration = read('decoration');
   return (
     <Section title={say('text')}>
-      <TextStylePicker actions={actions} nodes={nodes} />
+      {picked ? (
+        <>
+          <p className="de-hint">{say('pickedWords', { count: picked.end - picked.start })}</p>
+          {runColor !== null && (
+            <div className="de-paint-row">
+              <button type="button" className="de-chip" aria-label={say('wordColor')} aria-expanded={!!anchor} style={{ background: runColor === MIXED ? 'conic-gradient(red, yellow, lime, aqua, blue, magenta, red)' : runColor }}
+                onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} />
+              <HexField value={runColor === MIXED ? '' : runColor} label={say('wordColor')} onChange={(color) => applyLook(editor, nodes[0].id, { color })} />
+            </div>
+          )}
+          {anchor && runColor !== null && (
+            <Popover anchor={anchor} label={say('wordColor')} onClose={() => setAnchor(null)}>
+              <ColorArea color={runColor === MIXED ? '#16161A' : runColor} opacity={1} used={used} solidOnly onChange={(color) => applyLook(editor, nodes[0].id, { color }, 'word-color')} />
+            </Popover>
+          )}
+        </>
+      ) : <TextStylePicker actions={actions} nodes={nodes} />}
       <SelectField label={say('font')} value={family} mixedLabel={mixed} options={FONTS.map((f) => ({ value: f.name, label: f.name }))} onChange={(fontFamily) => set({ fontFamily })} />
       <div className="de-grid">
         <SelectField label={say('weight')} value={weight === MIXED ? MIXED : String(weight)} mixedLabel={mixed}
@@ -456,7 +505,12 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
   const list = nodes[0][field];
   const same = nodes.every((n) => samePaints(n[field], list));
   const images = useStore(actions.editor.store, (s) => s.doc.images);
-  const set = (next: Paint[], key?: string) => actions.patch({ [field]: next }, key && `${field}${key}`);
+  const topColor = (paints: Paint[]) => { const p = [...paints].reverse().find((q) => q.visible); return p?.type === 'solid' ? p.color : p?.type; };
+  const set = (next: Paint[], key?: string) => actions.patch((n) => ({
+    [field]: next,
+    // A new color for the layer is meant for all of its words.
+    ...(field === 'fills' && n.runs && topColor(next) !== topColor(n.fills) ? { runs: withoutKeys(n, ['color']) } : {}),
+  }), key && `${field}${key}`);
   const ids = nodes.map((n) => n.id).join();
   const shownFor = useRef(ids);
   if (shownFor.current !== ids) { shownFor.current = ids; if (open) setOpen(null); }

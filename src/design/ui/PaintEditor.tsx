@@ -44,7 +44,7 @@ export function HexField({ value, label, onChange }: { value: string; label: str
     <input
       className="de-hex" type="text" aria-label={label} autoComplete="off" spellCheck={false} maxLength={7} value={draft ?? value.slice(1, 7)}
       onFocus={(e) => e.currentTarget.select()} onChange={(e) => setDraft(e.target.value)} onBlur={commit}
-      onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } }}
     />
   );
 }
@@ -178,7 +178,8 @@ export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage }
           <SelectField label={say('fit')} value={paint.fit} onChange={(fit) => onChange({ ...paint, fit })} options={[
             { value: 'fill', label: say('fitFill') }, { value: 'fit', label: say('fitFit') }, { value: 'stretch', label: say('fitStretch') },
           ]} />
-          {paint.fit === 'fill' && ([['cropZoom', 'zoom', 1, 5], ['cropX', 'panX', -1, 1], ['cropY', 'panY', -1, 1]] as const).map(([name, key, min, max]) => (
+          <p className="de-hint">{say('cropHint')}</p>
+          {paint.fit === 'fill' && ([['cropZoom', 'zoom', 1, 10], ['cropX', 'panX', -1, 1], ['cropY', 'panY', -1, 1]] as const).map(([name, key, min, max]) => (
             <label key={key} className="de-range">
               <span>{say(name)}</span>
               <input type="range" min={min} max={max} step={0.01} value={paint[key]} onChange={(e) => onChange({ ...paint, [key]: Number(e.target.value) })} />

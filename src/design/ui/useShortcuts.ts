@@ -8,6 +8,7 @@ interface Extra {
   addFiles: (files: File[]) => void;
   rename: () => void;
   find: () => void;
+  outlineText: () => void;
 }
 
 const TOOLS: Record<string, Tool> = {
@@ -31,7 +32,7 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
 
       if (ctrl) {
         if (key === 'z') return on(() => (e.shiftKey ? editor.redo() : editor.undo()));
-        if (key === 'e') return on(actions.flatten);
+        if (key === 'e') return on(actions.isText ? extra.outlineText : actions.flatten);
         if (e.altKey && key === 'm') return on(actions.mask);
         if (key === 'f') return on(extra.find);
         if (key === 'y') return on(() => editor.redo());
@@ -68,6 +69,8 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
         if (e.code === 'Digit2') return on(() => editor.zoomToSelection());
         if (key === 'l') return on(() => actions.setTool('arrow'));
         if (key === 'a') return on(actions.autoLayout);
+        if (key === 'h') return on(() => actions.flip('x'));
+        if (key === 'v') return on(() => actions.flip('y'));
       }
       const step = e.shiftKey ? 10 : 1;
       const arrows: Record<string, [number, number]> = {

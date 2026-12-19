@@ -5,8 +5,10 @@ import type {
 import wasmUrl from 'canvaskit-wasm/bin/canvaskit.wasm?url';
 import { childrenOf, hasChildren, worldBounds, worldMatrix } from '../model/document';
 import { intersects, localMatrix, multiply, polygonPoints, transformRect, type Matrix } from '../model/geometry';
-import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, ImagePaint, Paint, Rect, VectorPath, VectorShape } from '../model/types';
-import { fromPathText, isStraight, localPaths, segmentsOf } from '../model/vector';
+import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, ImagePaint, Paint, Rect, TextRunLook, TextStyle, VectorPath, VectorShape } from '../model/types';
+import { imageBox, imageOf } from '../model/crop';
+import { piecesOf, styleWith } from '../model/richText';
+import { fromPathText, isStraight, localPaths, segmentsOf, transformPaths } from '../model/vector';
 import type { CombineShapes } from '../model/commands';
 import { writePdf, type PdfPage } from '../model/pdf';
 import { toBrief, toCode, toPage } from '../model/codeExport';
@@ -27,6 +29,7 @@ function loadCanvasKit(): Promise<CanvasKit> {
   return loading;
 }
 
+const aliasOf = (s: TextStyle): string => fontAlias(s.fontFamily, s.italic && hasItalic(s.fontFamily));
 const visiblePaints = (paints: Paint[]): Paint[] => paints.filter((p) => p.visible && p.opacity > 0);
 const toMat3 = (m: Matrix): number[] => [m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1];
 
@@ -115,8 +118,11 @@ export class Engine {
       let waiting = false;
       for (const n of Object.values(doc.nodes)) {
         if (n.textStyle) {
-          this.familyFor(n);
-          waiting ||= this.fonts.get(fontAlias(n.textStyle.fontFamily, this.italic(n))) === 'loading';
+          for (const p of piecesOf(n)) {
+            const style = styleWith(n.textStyle, p.look);
+            this.familyFor(style);
+            waiting ||= this.fonts.get(aliasOf(style)) === 'loading';
+          }
         }
         for (const p of n.fills) {
           if (p.type !== 'image') continue;
@@ -129,14 +135,10 @@ export class Engine {
     for (let i = 0; i < 200 && pending(); i++) await new Promise((r) => setTimeout(r, 50));
   }
 
-  private italic(n: DesignNode): boolean {
-    return !!n.textStyle?.italic && hasItalic(n.textStyle.fontFamily);
-  }
-
-  private familyFor(n: DesignNode): string[] {
-    const alias = fontAlias(n.textStyle!.fontFamily, this.italic(n));
+  private familyFor(style: TextStyle): string[] {
+    const alias = aliasOf(style);
     const state = this.fonts.get(alias);
-    if (!state) void this.ensureFont(n.textStyle!.fontFamily, this.italic(n));
+    if (!state) void this.ensureFont(style.fontFamily, style.italic && hasItalic(style.fontFamily));
     const fallback = fontAlias(FALLBACK_FONT, false);
     return [...(state === 'ready' ? [alias, `${alias} Ext`] : []), fallback, `${fallback} Ext`];
   }
@@ -176,34 +178,41 @@ export class Engine {
 
   private buildParagraph(n: DesignNode, paint?: SkPaint): Paragraph {
     const { ck } = this;
-    const s = n.textStyle!;
+    const base = n.textStyle!;
     const fill = visiblePaints(n.fills);
-    const color = fill.length === 1 && fill[0].type === 'solid' ? ck.Color4f(...rgb(fill[0].color), fill[0].opacity) : ck.BLACK;
-    const style = {
-      color,
-      fontFamilies: this.familyFor(n),
-      fontSize: Math.max(1, s.fontSize),
-      heightMultiplier: s.lineHeight,
-      halfLeading: true,
-      letterSpacing: s.letterSpacing,
-      fontVariations: [{ axis: 'wght', value: s.fontWeight }],
-      decoration: s.decoration === 'underline' ? ck.UnderlineDecoration : s.decoration === 'line-through' ? ck.LineThroughDecoration : ck.NoDecoration,
-      decorationColor: color,
-      decorationThickness: 1,
+    const solid = fill.length === 1 && fill[0].type === 'solid' ? fill[0] : null;
+    const styleOf = (look: TextRunLook) => {
+      const s = styleWith(base, look);
+      const color = solid ? ck.Color4f(...rgb(look.color ?? solid.color), solid.opacity) : ck.BLACK;
+      return {
+        color,
+        fontFamilies: this.familyFor(s),
+        fontSize: Math.max(1, s.fontSize),
+        heightMultiplier: s.lineHeight,
+        halfLeading: true,
+        letterSpacing: s.letterSpacing,
+        fontVariations: [{ axis: 'wght', value: s.fontWeight }],
+        decoration: s.decoration === 'underline' ? ck.UnderlineDecoration : s.decoration === 'line-through' ? ck.LineThroughDecoration : ck.NoDecoration,
+        decorationColor: color,
+        decorationThickness: 1,
+      };
     };
     const builder = ck.ParagraphBuilder.MakeFromFontProvider(new ck.ParagraphStyle({
-      textStyle: style,
-      textAlign: { left: ck.TextAlign.Left, center: ck.TextAlign.Center, right: ck.TextAlign.Right }[s.align],
+      textStyle: styleOf({}),
+      textAlign: { left: ck.TextAlign.Left, center: ck.TextAlign.Center, right: ck.TextAlign.Right }[base.align],
     }), this.provider);
-    if (paint) {
-      const none = new ck.Paint();
-      none.setAlphaf(0);
-      builder.pushPaintStyle(new ck.TextStyle(style), paint, none);
-      none.delete();
+    const none = new ck.Paint();
+    none.setAlphaf(0);
+    const text = n.text ?? '';
+    for (const p of piecesOf(n)) {
+      if (paint) builder.pushPaintStyle(new ck.TextStyle(styleOf(p.look)), paint, none);
+      else builder.pushStyle(new ck.TextStyle(styleOf(p.look)));
+      // A trailing empty line only gets its height when something is on it.
+      const words = text.slice(p.start, p.end);
+      builder.addText(p.end === text.length && (!text || text.endsWith('\n')) ? `${words}\u200b` : words);
+      builder.pop();
     }
-    // A trailing empty line only gets its height when something is on it.
-    const text = n.text || '\u200b';
-    builder.addText(text.endsWith('\n') ? `${text}\u200b` : text);
+    none.delete();
     const paragraph = builder.build();
     builder.delete();
     return paragraph;
@@ -221,7 +230,7 @@ export class Engine {
   private textFor(n: DesignNode): Paragraph {
     const old = this.texts.get(n.id);
     if (old && old.fontsReady === this.fontsReady && (old.node === n || (
-      old.node.text === n.text && old.node.textStyle === n.textStyle && old.node.fills === n.fills &&
+      old.node.text === n.text && old.node.runs === n.runs && old.node.textStyle === n.textStyle && old.node.fills === n.fills &&
       old.node.textResize === n.textResize && (n.textResize === 'auto-width' || old.node.width === n.width)
     ))) return old.paragraph;
     old?.paragraph.delete();
@@ -346,10 +355,16 @@ export class Engine {
     } else {
       paint.setAlphaf(p.opacity);
       const r = imageBox(p, image.width(), image.height(), n.width, n.height);
+      c.save();
+      if (p.flipX || p.flipY) {
+        c.translate(p.flipX ? r.x * 2 + r.width : 0, p.flipY ? r.y * 2 + r.height : 0);
+        c.scale(p.flipX ? -1 : 1, p.flipY ? -1 : 1);
+      }
       c.drawImageRectOptions(
         image, ck.LTRBRect(0, 0, image.width(), image.height()), ck.XYWHRect(r.x, r.y, r.width, r.height),
         ck.FilterMode.Linear, ck.MipmapMode.Linear, paint,
       );
+      c.restore();
     }
     paint.delete();
   }
@@ -560,7 +575,7 @@ export class Engine {
     keep.delete();
   }
 
-  drawPage(c: Canvas, doc: DesignDocument, pageId: string, camera: Camera, width: number, height: number, dpr: number, skip: string | null): void {
+  drawPage(c: Canvas, doc: DesignDocument, pageId: string, camera: Camera, width: number, height: number, dpr: number, skip: string | null, crop: string | null = null): void {
     const page = doc.pages[pageId];
     c.clear(this.ck.Color4f(...rgb(page?.background ?? '#E7E5E1'), 1));
     c.save();
@@ -569,6 +584,22 @@ export class Engine {
     c.translate(-camera.x, -camera.y);
     const view = { x: camera.x, y: camera.y, width: width / camera.zoom, height: height / camera.zoom };
     this.drawList(c, doc, childrenOf(doc.nodes, pageId), [1, 0, 0, 1, 0, 0], view, skip);
+    if (crop && doc.nodes[crop]) this.drawCropped(c, doc, doc.nodes[crop]);
+    c.restore();
+  }
+
+  /** While cropping: the whole picture, faint, with the part that stays on top of everything. */
+  private drawCropped(c: Canvas, doc: DesignDocument, n: DesignNode): void {
+    const paint = imageOf(n);
+    if (!paint) return;
+    const parent = worldMatrix(doc.nodes, n.parentId);
+    c.save();
+    c.concat(toMat3(parent));
+    c.save();
+    c.concat(toMat3(localMatrix(n)));
+    this.drawImage(c, { ...paint, opacity: paint.opacity * 0.35 }, n);
+    c.restore();
+    this.drawNode(c, doc, n, parent, null, null);
     c.restore();
   }
 
@@ -595,10 +626,55 @@ export class Engine {
     const paragraph = this.textFor(n);
     const top = this.textTop(n, paragraph);
     const text = n.text ?? '';
-    return paragraph.getLineMetrics().map((l) => ({
-      text: text.slice(l.startIndex, l.endExcludingWhitespaces), x: l.left, baseline: top + l.baseline,
+    const metrics = paragraph.getLineMetrics();
+    // Skia paints on these rounded baselines, which can be most of a pixel away from the ones in the metrics.
+    const shaped = paragraph.getShapedLines();
+    return metrics.map((l, i) => ({
+      text: text.slice(l.startIndex, l.endExcludingWhitespaces), start: l.startIndex, x: l.left,
+      baseline: top + (shaped.length === metrics.length ? shaped[i].baseline : l.baseline),
     })).filter((l) => l.text);
   };
+
+  /** The outlines of a text layer in its own space, one entry per color. Null when a font can't be read. */
+  async outlineText(n: DesignNode): Promise<{ color?: string; paths: VectorPath[] }[] | null> {
+    const pieces = piecesOf(n);
+    for (let i = 0; i < 100 && pieces.some((p) => { const s = styleWith(n.textStyle!, p.look); this.familyFor(s); return this.fonts.get(aliasOf(s)) === 'loading'; }); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const { openGlyphs } = await import('./glyphs');
+    const text = n.text ?? '';
+    const paragraph = this.textFor(n);
+    const top = this.textTop(n, paragraph);
+    // Skia counts bytes here, strings count UTF-16 units.
+    const unitAt: number[] = [];
+    const encoder = new TextEncoder();
+    for (let i = 0; i < text.length;) {
+      const ch = String.fromCodePoint(text.codePointAt(i)!);
+      for (let k = encoder.encode(ch).length; k > 0; k--) unitAt.push(i);
+      i += ch.length;
+    }
+    // Use these positions as they are: Skia really paints on the rounded baseline, not the one in the line metrics.
+    const lines = paragraph.getShapedLines().flatMap((l) => l.runs.map((r) => ({
+      size: r.size, glyphs: Array.from(r.glyphs), positions: Array.from(r.positions), offsets: Array.from(r.offsets),
+    })));
+    const byColor = new Map<string, { color?: string; paths: VectorPath[] }>();
+    for (const run of lines) {
+      for (let i = 0; i < run.glyphs.length; i++) {
+        const unit = unitAt[run.offsets[i]];
+        if (unit === undefined) continue;
+        const look = pieces.find((p) => unit >= p.start && unit < p.end)?.look ?? {};
+        const style = styleWith(n.textStyle!, look);
+        const outline = await openGlyphs(style, text.codePointAt(unit)!, run.glyphs[i]);
+        if (!outline) return null;
+        const key = look.color ?? '';
+        const entry = byColor.get(key) ?? { color: look.color, paths: [] };
+        byColor.set(key, entry);
+        const k = run.size / outline.unitsPerEm;
+        entry.paths.push(...transformPaths(outline.paths, [k, 0, 0, -k, run.positions[i * 2], run.positions[i * 2 + 1] + top]));
+      }
+    }
+    return [...byColor.values()].filter((e) => e.paths.length);
+  }
 
   async exportCode(doc: DesignDocument, id: string, kind: 'page' | 'brief'): Promise<string> {
     const code = toCode(doc, id, await this.svgHelp(doc));
@@ -688,18 +764,6 @@ async function reencode(png: Blob, format: 'jpg' | 'webp'): Promise<Blob> {
   const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, type, 0.92));
   if (!blob || blob.type !== type) throw new Error('export-failed');
   return blob;
-}
-
-/** Where an image lands inside a w x h box. */
-export function imageBox(p: ImagePaint, iw: number, ih: number, w: number, h: number): Rect {
-  if (p.fit === 'stretch') return { x: 0, y: 0, width: w, height: h };
-  const ratio = p.fit === 'fit' ? Math.min(w / iw, h / ih) : Math.max(w / iw, h / ih) * p.zoom;
-  const width = iw * ratio;
-  const height = ih * ratio;
-  const pan = p.fit === 'fill';
-  return {
-    x: ((w - width) / 2) * (1 + (pan ? p.panX : 0)), y: ((h - height) / 2) * (1 + (pan ? p.panY : 0)), width, height,
-  };
 }
 
 function rgb(hex: string): [number, number, number] {

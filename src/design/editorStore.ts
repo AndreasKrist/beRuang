@@ -1,9 +1,10 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { Camera } from './engine/engine';
 import { copyNodes, type Clip, type CombineShapes } from './model/commands';
+import { imageOf } from './model/crop';
 import { Edit, pageOf, sortedPages, worldBounds, type TextMeasure } from './model/document';
 import { unionRects } from './model/geometry';
-import type { DesignDocument, Rect } from './model/types';
+import type { DesignDocument, DesignNode, Rect, VectorPath } from './model/types';
 
 export type Tool = 'select' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen';
 
@@ -21,6 +22,10 @@ export interface EditorState {
   editingText: string | null;
   /** Shape whose points are being edited. */
   editingVector: string | null;
+  /** Layer whose picture is being cropped. */
+  editingCrop: string | null;
+  /** Selected words in the text being edited. */
+  textRange: { start: number; end: number } | null;
   /** True while a pointer gesture is changing the document. */
   busy: boolean;
   panelsHidden: boolean;
@@ -38,6 +43,7 @@ export class Editor {
   readonly store: StoreApi<EditorState>;
   measure?: TextMeasure;
   combine?: CombineShapes;
+  outline?: (n: DesignNode) => Promise<{ color?: string; paths: VectorPath[] }[] | null>;
   private past: Snapshot[] = [];
   private future: Snapshot[] = [];
   private merge: { key: string; at: number } | null = null;
@@ -47,7 +53,7 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, busy: false, panelsHidden: false, canUndo: false, canRedo: false,
+      editingText: null, editingVector: null, editingCrop: null, textRange: null, busy: false, panelsHidden: false, canUndo: false, canRedo: false,
     }));
   }
 
@@ -71,7 +77,7 @@ export class Editor {
     const same = next.length === this.state.selection.length && next.every((id, i) => id === this.state.selection[i]);
     const { editingVector } = this.state;
     const stale = !!editingVector && !doc.nodes[editingVector]?.vector;
-    this.set({ doc, pageId, ...(same ? {} : { selection: next }), ...(stale ? { editingVector: null } : {}) });
+    this.set({ doc, pageId, ...(same ? {} : { selection: next }), ...(stale ? { editingVector: null } : {}), ...(this.state.editingCrop && !doc.nodes[this.state.editingCrop] ? { editingCrop: null } : {}) });
   }
 
   private remember(snapshot: Snapshot): void {
@@ -136,7 +142,10 @@ export class Editor {
     if (!target) return;
     to.push(this.snapshot());
     this.merge = null;
-    this.set({ ...target, editingText: null, editingVector: target.doc.nodes[this.state.editingVector ?? '']?.vector ? this.state.editingVector : null, hover: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
+    const { editingText, editingCrop } = this.state;
+    this.set({
+      ...target, editingText: editingText && target.doc.nodes[editingText] ? editingText : null,
+      editingCrop: editingCrop && imageOf(target.doc.nodes[editingCrop]) ? editingCrop : null, editingVector: target.doc.nodes[this.state.editingVector ?? '']?.vector ? this.state.editingVector : null, hover: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
   }
 
   /** Re-measures text after a font arrives. Not an undo step: the person didn't change anything. */
@@ -165,13 +174,14 @@ export class Editor {
     this.set({
       selection: ids.filter((id, i) => this.state.doc.nodes[id] && ids.indexOf(id) === i),
       ...(editingVector && !ids.includes(editingVector) ? { editingVector: null } : {}),
+      ...(this.state.editingCrop && !ids.includes(this.state.editingCrop) ? { editingCrop: null } : {}),
     });
   }
 
   openPage(pageId: string): void {
     if (pageId === this.state.pageId) return;
     this.commit();
-    this.set({ pageId, selection: [], hover: null, editingText: null, editingVector: null });
+    this.set({ pageId, selection: [], hover: null, editingText: null, editingVector: null, editingCrop: null });
     this.zoomToFit();
   }
 

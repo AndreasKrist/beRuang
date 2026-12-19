@@ -1,0 +1,247 @@
+import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useStore } from 'zustand';
+import type { Editor } from '../editorStore';
+import { fontAlias, hasItalic } from '../engine/fonts';
+import { setText } from '../model/commands';
+import { worldMatrix } from '../model/document';
+import { multiply } from '../model/geometry';
+import { looksIn, piecesOf, styleRange, styleWith } from '../model/richText';
+import type { DesignNode, TextRunLook, TextStyle } from '../model/types';
+import { cameraMatrix } from './pointer';
+
+const familyCss = (s: TextStyle): string =>
+  `"${fontAlias(s.fontFamily, s.italic && hasItalic(s.fontFamily))}", "${fontAlias('Inter', false)}", sans-serif`;
+
+/** Controls that may be used while text stays selected. */
+const PANELS = '.de-side--right, .de-popover';
+
+/** Text before a spot in the box, counted over its text only. */
+function offsetOf(root: HTMLElement, node: Node, offset: number): number {
+  const range = document.createRange();
+  range.selectNodeContents(root);
+  range.setEnd(node, offset);
+  return range.toString().length;
+}
+
+function spotAt(root: HTMLElement, offset: number): [Node, number] {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let left = offset;
+  let last: Node | null = null;
+  for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+    const length = t.textContent!.length;
+    if (left <= length) return [t, left];
+    left -= length;
+    last = t;
+  }
+  return last ? [last, last.textContent!.length] : [root, 0];
+}
+
+/**
+ * Real, editable text laid exactly over the layer being typed in, so the cursor, selection and
+ * IME just work. The document decides what it shows: every change is read out, stored, and
+ * written back as plain spans.
+ */
+export function TextBox({ editor }: { editor: Editor }) {
+  const id = useStore(editor.store, (s) => s.editingText);
+  return id ? <OpenTextBox key={id} id={id} editor={editor} /> : null;
+}
+
+function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
+  const node = useStore(editor.store, (s) => s.doc.nodes[id]) as DesignNode | undefined;
+  const nodes = useStore(editor.store, (s) => s.doc.nodes);
+  const camera = useStore(editor.store, (s) => s.camera);
+  const range = useStore(editor.store, (s) => s.textRange);
+  const ref = useRef<HTMLDivElement>(null);
+  const composing = useRef(false);
+  /** Where the cursor belongs after the box is written again. */
+  const caret = useRef<{ start: number; end: number } | null>(null);
+
+  const restore = useCallback(() => {
+    const el = ref.current;
+    const at = caret.current ?? editor.state.textRange;
+    if (!el || !at) return;
+    const [a, b] = [spotAt(el, at.start), spotAt(el, at.end)];
+    document.getSelection()?.setBaseAndExtent(a[0], a[1], b[0], b[1]);
+  }, [editor]);
+
+  useLayoutEffect(() => {
+    const length = editor.state.doc.nodes[id]?.text?.length ?? 0;
+    caret.current = { start: 0, end: length };
+    editor.set({ textRange: caret.current });
+    // Checked a moment later: React may take the box away and put it right back.
+    return () => queueMicrotask(() => {
+      if (editor.state.editingText === id) return;
+      if (!editor.state.editingText) editor.set({ textRange: null });
+      const n = editor.state.doc.nodes[id];
+      if (n && !n.text?.trim()) editor.edit((e) => { e.remove(id); return []; });
+    });
+  }, [id, editor]);
+
+  const away = !!range && range.start !== range.end;
+  const text = node?.text;
+  const runs = node?.runs;
+  const style = node?.textStyle;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !node?.textStyle || composing.current) return;
+    // Never take the focus back from here: the key that closed a field would be typed into the text.
+    const focused = el.contains(document.activeElement) || caret.current !== null;
+    const value = node.text ?? '';
+    const parts: Node[] = [];
+    for (const p of piecesOf(node)) {
+      // The browser hides a selection it doesn't own, so mark it while a panel is being used.
+      const cuts = !focused && range ? [p.start, range.start, range.end, p.end].filter((c) => c >= p.start && c <= p.end) : [p.start, p.end];
+      for (let i = 1; i < cuts.length; i++) {
+        if (cuts[i - 1] >= cuts[i] && value) continue;
+        const span = document.createElement('span');
+        const s = styleWith(node.textStyle, p.look);
+        if (p.look.fontFamily || p.look.italic !== undefined) span.style.fontFamily = familyCss(s);
+        if (p.look.fontWeight) span.style.fontWeight = String(s.fontWeight);
+        if (p.look.fontSize) span.style.fontSize = `${s.fontSize}px`;
+        if (p.look.letterSpacing !== undefined) span.style.letterSpacing = `${s.letterSpacing}px`;
+        if (p.look.decoration) span.style.textDecoration = s.decoration;
+        if (p.look.color) span.style.color = p.look.color;
+        if (!focused && range && cuts[i - 1] >= range.start && cuts[i] <= range.end) span.className = 'is-picked';
+        span.append(value.slice(cuts[i - 1], cuts[i]));
+        parts.push(span);
+      }
+    }
+    // A last empty line has no height of its own.
+    if (!value || value.endsWith('\n')) parts.push(document.createElement('br'));
+    el.replaceChildren(...parts);
+    if (focused) {
+      el.focus({ preventScroll: true });
+      restore();
+      caret.current = null;
+    }
+  }, [text, runs, style, range, restore]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const onSelect = () => {
+      const el = ref.current;
+      const s = document.getSelection();
+      if (!el || !s?.anchorNode || !s.focusNode || composing.current || !el.contains(s.anchorNode) || !el.contains(s.focusNode)) return;
+      const [a, b] = [offsetOf(el, s.anchorNode, s.anchorOffset), offsetOf(el, s.focusNode, s.focusOffset)];
+      const next = { start: Math.min(a, b), end: Math.max(a, b) };
+      const old = editor.state.textRange;
+      if (!old || old.start !== next.start || old.end !== next.end) editor.set({ textRange: next });
+    };
+    // Done with a field in the panel: carry on typing where the selection was.
+    const onLeave = (e: FocusEvent) => {
+      if (e.relatedTarget || !(e.target as HTMLElement).closest?.(PANELS)) return;
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body || !ref.current) return;
+        caret.current = editor.state.textRange;
+        ref.current.focus({ preventScroll: true });
+        restore();
+        caret.current = null;
+      });
+    };
+    document.addEventListener('selectionchange', onSelect);
+    document.addEventListener('focusout', onLeave);
+    return () => {
+      document.removeEventListener('selectionchange', onSelect);
+      document.removeEventListener('focusout', onLeave);
+    };
+  }, [editor, restore]);
+
+  if (!node?.textStyle) return null;
+
+  const write = (next: string, at: number) => {
+    caret.current = { start: at, end: at };
+    editor.edit((e) => setText(e, id, next, at), `text:${id}`);
+    editor.set({ textRange: { start: at, end: at } });
+  };
+  const type = (words: string) => {
+    const old = node.text ?? '';
+    const r = editor.state.textRange ?? { start: old.length, end: old.length };
+    write(old.slice(0, r.start) + words + old.slice(r.end), r.start + words.length);
+  };
+  /** Takes over whatever the browser just did to the box. */
+  const read = () => {
+    const el = ref.current!;
+    const s = document.getSelection();
+    const value = el.textContent ?? '';
+    write(value, s?.focusNode && el.contains(s.focusNode) ? offsetOf(el, s.focusNode, s.focusOffset) : value.length);
+  };
+
+  const s = node.textStyle;
+  const m = multiply(cameraMatrix(camera), worldMatrix(nodes, id));
+  const fill = node.fills.find((f) => f.visible);
+  const single = node.textResize === 'auto-width';
+  // Room for the caret and the next letter before the layer has been measured again.
+  const extra = single ? s.fontSize : 0;
+  const shift = { left: 0, center: extra / 2, right: extra }[s.align];
+  return (
+    <div
+      className="de-textbox" data-picked={away || undefined}
+      style={{
+        transform: `matrix(${m.join(',')}) translate(${-shift}px, 0)`, width: node.width + extra, height: node.height,
+        justifyContent: { top: 'flex-start', middle: 'center', bottom: 'flex-end' }[s.verticalAlign],
+      }}
+    >
+      <div
+        ref={ref} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" aria-label={node.name} spellCheck={false}
+        style={{
+          fontFamily: familyCss(s), fontWeight: s.fontWeight, fontSize: s.fontSize, lineHeight: s.lineHeight, letterSpacing: s.letterSpacing,
+          textAlign: s.align, textDecoration: s.decoration, whiteSpace: single ? 'pre' : 'pre-wrap', color: fill?.type === 'solid' ? fill.color : '#16161A',
+        }}
+        onInput={() => { if (!composing.current) read(); }}
+        onCompositionStart={() => { composing.current = true; }}
+        onCompositionEnd={() => { composing.current = false; read(); }}
+        onPaste={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          type(e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n').slice(0, 50_000));
+        }}
+        onDrop={(e) => e.preventDefault()}
+        onBlur={(e) => {
+          // Another window, or a control that works on the selected words: not done yet.
+          if (!document.hasFocus() || (e.relatedTarget as HTMLElement | null)?.closest(PANELS)) return;
+          editor.set({ editingText: null });
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.nativeEvent.isComposing) return;
+          const ctrl = e.ctrlKey || e.metaKey;
+          const key = e.key.toLowerCase();
+          const on = (run: () => void) => { e.preventDefault(); run(); };
+          if (key === 'escape' || (key === 'enter' && ctrl)) on(() => (e.currentTarget.closest('.de-canvas') as HTMLElement | null)?.focus());
+          else if (key === 'enter') on(() => type('\n'));
+          else if (key === 'tab') e.preventDefault();
+          else if (ctrl && key === 'z') on(() => { caret.current = editor.state.textRange; if (e.shiftKey) editor.redo(); else editor.undo(); });
+          else if (ctrl && key === 'y') on(() => { caret.current = editor.state.textRange; editor.redo(); });
+          else if (ctrl && key === 'b') on(() => toggleLook(editor, id, 'bold'));
+          else if (ctrl && key === 'i') on(() => toggleLook(editor, id, 'italic'));
+          else if (ctrl && key === 'u') on(() => toggleLook(editor, id, 'underline'));
+        }}
+      />
+    </div>
+  );
+}
+
+/** The stretch of text that style changes should apply to, or null for the whole layer. */
+export function pickedRange(editor: Editor, id: string): { start: number; end: number } | null {
+  const { editingText, textRange, doc } = editor.state;
+  const length = doc.nodes[id]?.text?.length ?? 0;
+  if (editingText !== id || !textRange || textRange.start === textRange.end) return null;
+  // Everything selected is the same as nothing in particular: style the layer itself.
+  return textRange.start === 0 && textRange.end >= length ? null : textRange;
+}
+
+/** Changes the look of the selected words, or of the whole layer. */
+export function applyLook(editor: Editor, id: string, look: TextRunLook, key?: string): void {
+  const r = pickedRange(editor, id);
+  if (!r) return;
+  editor.edit((e) => e.patch(id, { runs: styleRange(e.nodes[id], r.start, r.end, look) }), key && `${key}:${id}:${r.start}`);
+}
+
+function toggleLook(editor: Editor, id: string, what: 'bold' | 'italic' | 'underline'): void {
+  const n = editor.state.doc.nodes[id];
+  const r = pickedRange(editor, id) ?? { start: 0, end: n.text?.length ?? 0 };
+  if (!editor.state.textRange || editor.state.textRange.start === editor.state.textRange.end) return;
+  const looks = looksIn(n, r.start, r.end).map((l) => styleWith(n.textStyle!, l));
+  const change: TextRunLook = what === 'bold' ? { fontWeight: looks.every((l) => l.fontWeight >= 600) ? 400 : 700 }
+    : what === 'italic' ? { italic: !looks.every((l) => l.italic) } : { decoration: looks.every((l) => l.decoration === 'underline') ? 'none' : 'underline' };
+  editor.edit((e) => e.patch(id, { runs: styleRange(e.nodes[id], r.start, r.end, change) }));
+}

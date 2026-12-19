@@ -1,10 +1,11 @@
 import { childrenOf, worldMatrix } from './document.ts';
 import { localMatrix, multiply, type Matrix } from './geometry.ts';
-import type { DesignDocument, DesignNode, GradientPaint, Paint, Rect } from './types.ts';
+import { piecesOf } from './richText.ts';
+import type { DesignDocument, DesignNode, GradientPaint, Paint, Rect, TextRunLook } from './types.ts';
 import { outlineOf, toPathText } from './vector.ts';
 
 /** What only the drawing engine knows about a text layer: where each line ended up. */
-export interface TextLine { text: string; x: number; baseline: number }
+export interface TextLine { text: string; /** Where it begins in the layer's text. */ start: number; x: number; baseline: number }
 
 export interface SvgHelp {
   lines: (n: DesignNode) => TextLine[];
@@ -73,15 +74,27 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
     const data = help.image(p.imageId);
     if (!data) return '';
     const b = help.imageBox(p, data.width, data.height, n.width, n.height);
-    return `<g clip-path="url(#${clip(n)})"><image href="${data.href}" x="${num(b.x)}" y="${num(b.y)}" width="${num(b.width)}" height="${num(b.height)}" preserveAspectRatio="none"${p.opacity < 1 ? ` opacity="${num(p.opacity)}"` : ''}/></g>`;
+    const turn = p.flipX || p.flipY ? ` transform="translate(${num(p.flipX ? b.x * 2 + b.width : 0)} ${num(p.flipY ? b.y * 2 + b.height : 0)}) scale(${p.flipX ? -1 : 1} ${p.flipY ? -1 : 1})"` : '';
+    return `<g clip-path="url(#${clip(n)})"><image${turn} href="${data.href}" x="${num(b.x)}" y="${num(b.y)}" width="${num(b.width)}" height="${num(b.height)}" preserveAspectRatio="none"${p.opacity < 1 ? ` opacity="${num(p.opacity)}"` : ''}/></g>`;
   };
 
-  const words = (n: DesignNode, paint: string): string => {
+  const words = (n: DesignNode, paint: string, colored = false): string => {
     const s = n.textStyle!;
     const font = ` font-family="${esc(s.fontFamily)}, sans-serif" font-size="${num(s.fontSize)}" font-weight="${s.fontWeight}"`
       + (s.italic ? ' font-style="italic"' : '') + (s.letterSpacing ? ` letter-spacing="${num(s.letterSpacing)}"` : '')
       + (s.decoration !== 'none' ? ` text-decoration="${s.decoration}"` : '');
-    const spans = help.lines(n).map((l) => `<tspan x="${num(l.x)}" y="${num(l.baseline)}">${esc(l.text)}</tspan>`).join('');
+    const pieces = piecesOf(n);
+    const own = (look: TextRunLook): string => (look.fontFamily ? ` font-family="${esc(look.fontFamily)}, sans-serif"` : '') + (look.fontSize ? ` font-size="${num(look.fontSize)}"` : '')
+      + (look.fontWeight ? ` font-weight="${look.fontWeight}"` : '') + (look.italic !== undefined ? ` font-style="${look.italic ? 'italic' : 'normal'}"` : '')
+      + (look.letterSpacing !== undefined ? ` letter-spacing="${num(look.letterSpacing)}"` : '') + (look.decoration ? ` text-decoration="${look.decoration}"` : '')
+      + (look.color && colored ? ` fill="${look.color}"` : '');
+    const spans = help.lines(n).map((l) => pieces.map((p) => {
+      const from = Math.max(p.start, l.start);
+      const to = Math.min(p.end, l.start + l.text.length);
+      if (from >= to) return '';
+      // Only the first piece of a line is placed; the rest follow it.
+      return `<tspan${from === l.start ? ` x="${num(l.x)}" y="${num(l.baseline)}"` : ''}${own(p.look)}>${esc(l.text.slice(from - l.start, to - l.start))}</tspan>`;
+    }).join('')).join('');
     return `<text xml:space="preserve"${font}${paint}>${spans}</text>`;
   };
 
@@ -150,7 +163,7 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
     if (!n.visible || n.opacity <= 0) return '';
     const kids = childrenOf(nodes, n.id);
     let body = '';
-    if (n.type === 'text') body = visible(n.fills).filter((p) => p.type !== 'image').map((p) => words(n, ink(p, n, 'fill'))).join('');
+    if (n.type === 'text') body = visible(n.fills).filter((p) => p.type !== 'image').map((p, _i, all) => words(n, ink(p, n, 'fill'), all.length === 1 && p.type === 'solid')).join('');
     else if (n.type !== 'group' && n.type !== 'line') body = visible(n.fills).map((p) => (p.type === 'image' ? picture(p, n) : `${shape(n)}${ink(p, n, 'fill')}/>`)).join('');
     if (kids.length) {
       const inside = list(kids);

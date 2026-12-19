@@ -23,6 +23,7 @@ export interface GradientPaint extends PaintBase { type: 'linear' | 'radial'; an
 /** `zoom`, `panX` and `panY` crop a filled image: pan runs from -1 to 1, 0 is centered. */
 export interface ImagePaint extends PaintBase {
   type: 'image'; imageId: string; fit: ImageFit; zoom: number; panX: number; panY: number;
+  flipX?: boolean; flipY?: boolean;
 }
 export type Paint = SolidPaint | GradientPaint | ImagePaint;
 
@@ -62,6 +63,11 @@ export interface AutoLayout {
 
 export type TextLook = Pick<TextStyle, 'fontFamily' | 'fontWeight' | 'fontSize' | 'lineHeight' | 'letterSpacing' | 'italic'>;
 
+/** What can differ between stretches of one text layer. `color` replaces the layer's fill there. */
+export type TextRunLook = Partial<Pick<TextStyle, 'fontFamily' | 'fontWeight' | 'fontSize' | 'italic' | 'letterSpacing' | 'decoration'>> & { color?: string };
+/** From `start` up to, not including, `end`, counted like JavaScript strings. */
+export interface TextRun { start: number; end: number; look: TextRunLook }
+
 export interface StyleMode { id: string; name: string; order: string }
 export interface ColorStyle { id: string; name: string; order: string; values: Record<string, string> }
 export interface NamedTextStyle { id: string; name: string; order: string; look: TextLook }
@@ -87,6 +93,8 @@ export interface DesignNode {
   width: number;
   height: number;
   rotation: number;
+  /** Width and height keep their proportion when resized. */
+  lockRatio?: boolean;
   opacity: number;
   blendMode: BlendMode;
   visible: boolean;
@@ -142,6 +150,8 @@ export interface DesignNode {
   /** Text only. */
   text?: string;
   textStyle?: TextStyle;
+  /** Stretches that look different from `textStyle`. */
+  runs?: TextRun[];
   /** Named text style this layer follows. */
   textStyleId?: string;
   textResize?: 'auto-width' | 'auto-height' | 'fixed';

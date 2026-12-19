@@ -77,8 +77,8 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 ### Objek
 - ✅ 1.17 Frame + preset ukuran (mobile, desktop, sosial media, poster)
 - ✅ 1.18 Kotak, elips, garis, panah, poligon
-- 🟡 1.19 Teks: edit langsung di canvas, font, ukuran, berat, jarak, rata: _satu gaya per layer; belum bisa menebalkan sebagian kata_
-- 🟡 1.20 Gambar: upload, drag & drop, paste, crop, fit/fill: _crop lewat slider, belum langsung di canvas_
+- ✅ 1.19 Teks: edit langsung di canvas, font, ukuran, berat, jarak, rata
+- ✅ 1.20 Gambar: upload, drag & drop, paste, crop, fit/fill
 
 ### Tampilan layer
 - ✅ 1.21 Fill warna dan gradient, bisa lebih dari satu
@@ -109,6 +109,8 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🟡 1.40 Bahasa Indonesia & Inggris, plus aksesibilitas dasar panel: _bahasa sudah lengkap; panel bisa dipakai dengan keyboard, belum diuji dengan screen reader_
 - ⬜ 1.41 Desain ikut di backup/restore workspace
 - ⬜ 1.42 Desain di ruang bersama bisa dibuka anggota (sekarang hanya pemilik)
+- ✅ 1.43 Beberapa gaya dalam satu teks: font, ukuran, ketebalan, dan warna per kata
+- ✅ 1.44 Putar 90°, balik horizontal/vertikal, dan kunci rasio
 
 ---
 
@@ -143,7 +145,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 3.03 Boolean: gabung, potong, iris, exclude
 - ✅ 3.04 Masking
 - 🧪 3.05 Blend mode: _12 mode tersedia, baru Multiply yang dicek_
-- 🟡 3.06 Outline stroke, flatten, dan ubah teks jadi path: _flatten bentuk sudah; teks jadi path dan outline stroke belum_
+- 🟡 3.06 Outline stroke, flatten, dan ubah teks jadi path: _flatten dan teks jadi path sudah; outline stroke belum_
 - ⬜ 3.07 Teks mengikuti path
 - ⬜ 3.08 Tipografi lanjutan: OpenType dan variable font
 - ⬜ 3.09 Upload font sendiri

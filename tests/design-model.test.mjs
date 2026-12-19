@@ -8,6 +8,9 @@ import { cutParts } from '../src/design/model/parts.ts';
 import { tables } from '../src/design/words.ts';
 import * as style from '../src/design/model/styles.ts';
 import * as variants from '../src/design/model/variants.ts';
+import * as rich from '../src/design/model/richText.ts';
+import { cropTo, imageBox } from '../src/design/model/crop.ts';
+import { flip, quarterTurn } from '../src/design/model/flip.ts';
 import * as vec from '../src/design/model/vector.ts';
 import { toSvg } from '../src/design/model/svgExport.ts';
 import { toBrief, toCode, toPage } from '../src/design/model/codeExport.ts';
@@ -584,7 +587,7 @@ test('SVG export writes plain, safe markup', () => {
   s.add('text', { parentId: f, text: '<b>&', x: 10 });
   s.add('rectangle', { parentId: f, width: 40, height: 40, radius: [4, 4, 4, 4], rotation: 10, strokes: [{ id: 's', type: 'solid', color: '#FF0000', opacity: 1, visible: true }], strokeAlign: 'outside' });
   s.add('ellipse', { parentId: f, fills: [{ id: 'g', type: 'linear', angle: 90, opacity: 1, visible: true, stops: [{ offset: 0, color: '#000000' }, { offset: 1, color: '#FFFFFF80' }] }] });
-  const svg = toSvg(s.doc, f, { x: 50, y: 50, width: 200, height: 100 }, { lines: (n) => [{ text: n.text, x: 0, baseline: 20 }], image: () => null, imageBox: () => null });
+  const svg = toSvg(s.doc, f, { x: 50, y: 50, width: 200, height: 100 }, { lines: (n) => [{ text: n.text, start: 0, x: 0, baseline: 20 }], image: () => null, imageBox: () => null });
   assert.match(svg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="200" height="100" viewBox="0 0 200 100">/);
   assert.match(svg, /&lt;b&gt;&amp;/);
   assert.match(svg, /<linearGradient[^>]+x1="0" y1="50" x2="100" y2="50"/);
@@ -625,4 +628,89 @@ test('Code export turns auto layout into flexbox and named colors into variables
   assert.equal(toCode(s.doc, f, help).css, code.css, 'the same design gives the same code');
   assert.match(toBrief(s.doc, f, code), /\| Brand Blue \| #2653F5 \| #688AFF \|/);
   assert.match(toPage(s.doc, f, code), /family=Inter:wght@400&amp;display=swap/);
+});
+
+test('Looks on words are stored once, merged, and dropped when they match the layer', () => {
+  const s = setup();
+  const id = s.add('text', { text: 'satu dua tiga', textStyle: { fontWeight: 400 } });
+  const set = (a, b, look) => s.run((e) => e.patch(id, { runs: rich.styleRange(e.nodes[id], a, b, look) }));
+  set(5, 8, { fontWeight: 700 });
+  assert.deepEqual(s.nodes[id].runs, [{ start: 5, end: 8, look: { fontWeight: 700 } }]);
+  set(0, 5, { fontWeight: 700 });
+  assert.deepEqual(s.nodes[id].runs, [{ start: 0, end: 8, look: { fontWeight: 700 } }]);
+  set(2, 4, { color: '#FF0000' });
+  assert.deepEqual(rich.piecesOf(s.nodes[id]).map((p) => [p.start, p.end]), [[0, 2], [2, 4], [4, 8], [8, 13]]);
+  set(0, 13, { fontWeight: 400 });
+  assert.deepEqual(s.nodes[id].runs, [{ start: 2, end: 4, look: { color: '#FF0000' } }]);
+  assert.equal(rich.withoutKeys(s.nodes[id], ['color']), undefined);
+});
+
+test('Looks stay on their words while typing', () => {
+  const bold = (start, end) => [{ start, end, look: { fontWeight: 700 } }];
+  const move = (a, b, r, caret) => rich.moveRuns(a, b, r, caret);
+  assert.deepEqual(move('ab cd', 'ab Xcd', bold(3, 5), 4), bold(4, 6), 'typing before a word');
+  assert.deepEqual(move('ab cd', 'ab cdX', bold(3, 5), 6), bold(3, 6), 'typing on at its end');
+  assert.deepEqual(move('ab cd', 'ab cXd', bold(3, 5), 5), bold(3, 6));
+  assert.deepEqual(move('ab', 'Xab', bold(0, 2), 1), bold(0, 3), 'at the very start');
+  assert.deepEqual(move('ab cd ef', 'ab ef', bold(3, 5), 3), undefined, 'deleting the word');
+  assert.deepEqual(move('ab cd ef', 'ab X ef', bold(3, 5), 4), bold(3, 4), 'typing over the word');
+  assert.deepEqual(move('aaa', 'aaaa', bold(0, 1), 1), bold(0, 2), 'the caret tells doubled letters apart');
+  assert.deepEqual(move('aaa', 'aaaa', bold(0, 1), 4), bold(0, 1));
+});
+
+test('Cropping settings and picture position are two ways to say the same', () => {
+  const p = { type: 'image', fit: 'fill', zoom: 1.8, panX: -0.4, panY: 0.7 };
+  const box = imageBox(p, 400, 300, 200, 200);
+  const back = cropTo(box, 400, 300, 200, 200);
+  near(back.zoom, 1.8); near(back.panX, -0.4); near(back.panY, 0.7);
+  const small = cropTo({ x: 50, y: 50, width: 20, height: 15 }, 400, 300, 200, 200);
+  assert.deepEqual([small.zoom, small.panX], [1, -1].map((v, i) => (i ? small.panX : v)), 'never smaller than the frame');
+});
+
+test('Flipping twice gives back the same picture, also when turned and nested', () => {
+  const s = setup();
+  const f = s.add('frame', { x: 100, y: 50, width: 300, height: 200, rotation: 20 });
+  const a = s.add('rectangle', { parentId: f, x: 10, y: 20, width: 80, height: 40, rotation: 30, radius: [1, 2, 3, 4], constraints: { h: 'right', v: 'top' } });
+  s.add('line', { parentId: f, x: 100, y: 100, width: 90, rotation: 15, arrowEnd: true });
+  const corner = (id) => { const n = s.nodes[id]; const m = worldMatrix(s.nodes, id); return [[0, 0], [n.width, 0], [0, n.height]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]); };
+  const before = worldBounds(s.nodes, f);
+  const [p] = corner(a);
+  for (const axis of ['x', 'y']) {
+    const doc = JSON.stringify(Object.values(s.nodes).map((n) => [n.x, n.y, n.rotation, n.radius, n.constraints, !!n.arrowEnd].map((v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v))));
+    s.run((e) => flip(e, [f], axis));
+    sameRect(worldBounds(s.nodes, f), before);
+    if (axis === 'x') {
+      const mirrored = 2 * (before.x + before.width / 2) - p[0];
+      assert.ok(corner(a).some(([x, y]) => Math.abs(x - mirrored) < 0.05 && Math.abs(y - p[1]) < 0.05), 'the corner is where a mirror shows it');
+      assert.deepEqual([s.nodes[a].radius, s.nodes[a].constraints.h], [[2, 1, 4, 3], 'left']);
+    }
+    s.run((e) => flip(e, [f], axis));
+    assert.equal(JSON.stringify(Object.values(s.nodes).map((n) => [n.x, n.y, n.rotation, n.radius, n.constraints, !!n.arrowEnd].map((v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v)))), doc);
+  }
+  const t = s.add('polygon', { x: 0, y: 0, width: 100, height: 100 });
+  s.run((e) => flip(e, [t], 'y'));
+  assert.equal(hitPath(s.nodes, s.page, { x: 10, y: 10 })?.[0], t, 'the triangle now points down');
+  const r = s.add('rectangle', { x: 600, y: 0, width: 100, height: 40 });
+  s.run((e) => quarterTurn(e, [r]));
+  sameRect(worldBounds(s.nodes, r), { x: 630, y: -30, width: 40, height: 100 });
+});
+
+test('Locked proportions follow a typed size', () => {
+  const s = setup();
+  const id = s.add('rectangle', { width: 200, height: 100, lockRatio: true });
+  s.run((e) => cmd.setSize(e, id, { width: 300 }));
+  assert.equal(s.nodes[id].height, 150);
+  s.run((e) => cmd.setSize(e, id, { height: 50 }));
+  assert.equal(s.nodes[id].width, 100);
+});
+
+test('Several looks in one text survive SVG and code export', () => {
+  const s = setup();
+  const id = s.add('text', { text: 'ab cd', runs: [{ start: 3, end: 5, look: { fontWeight: 700, color: '#FF0000' } }] });
+  const help = { lines: () => [{ text: 'ab cd', start: 0, x: 0, baseline: 20 }], image: () => null, imageBox: () => null };
+  assert.match(toSvg(s.doc, id, { x: 0, y: 0, width: 100, height: 30 }, help), /<tspan x="0" y="20">ab <\/tspan><tspan font-weight="700" fill="#FF0000">cd<\/tspan>/);
+  const code = toCode(s.doc, id, help);
+  assert.match(code.html, /ab <span class="[a-z-]+">cd<\/span>/);
+  assert.match(code.css, /font-weight: 700;\n  color: #ff0000;/);
+  assert.deepEqual(code.fonts, ['Inter: 400, 700']);
 });

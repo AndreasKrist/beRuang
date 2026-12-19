@@ -27,12 +27,9 @@
 .de-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--color-focus); }
 .de-scene, .de-overlay { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .de-overlay { pointer-events: none; }
-.de-textbox {
-  position: absolute; left: 0; top: 0; max-width: none; margin: 0; padding: 0; border: 0; outline: none; resize: none;
-  overflow: hidden; background: transparent; transform-origin: 0 0; user-select: text; -webkit-user-select: text;
-  overflow-wrap: break-word; font-synthesis: none;
-}
-.de-textbox::selection { background: rgba(38, 83, 245, 0.28); color: inherit; }
+.de-textbox { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; overflow: visible; transform-origin: 0 0; }
+.de-textbox > div { flex: none; min-width: 1px; outline: none; cursor: text; overflow-wrap: break-word; font-synthesis: none; user-select: text; -webkit-user-select: text; }
+.de-textbox ::selection, .de-textbox .is-picked { background: rgba(38, 83, 245, 0.28); color: inherit; }
 .de-wait { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 24px; text-align: center; color: #16161A; font-size: var(--text-sm); }
 
 .de-toolbar {

@@ -34,7 +34,7 @@ function badge(c: CanvasRenderingContext2D, text: string, x: number, y: number, 
 }
 
 /** Selection, handles, guides and frame names. Drawn apart from the design so hovering never repaints it. */
-export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay: Overlay, dpr: number, gesture: boolean, penView: PenView | null): void {
+export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay: Overlay, dpr: number, gesture: boolean, penView: PenView | null, cropView: { image: Point[]; frame: Point[] } | null): void {
   const { doc, pageId, selection, hover, camera, viewport, editingText, panelsHidden, tool } = editor.state;
   const { nodes } = doc;
   const cam = cameraMatrix(camera);
@@ -90,7 +90,7 @@ export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay
     c.lineWidth = 2;
     c.stroke();
   }
-  if (hover && nodes[hover] && !selection.includes(hover) && !gesture) {
+  if (hover && !cropView && nodes[hover] && !selection.includes(hover) && !gesture) {
     trace(c, outline(hover));
     c.strokeStyle = tint(hover);
     c.lineWidth = 2;
@@ -98,7 +98,7 @@ export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay
   }
 
   const pen = penView;
-  const box = editor.state.editingVector || pen ? null : selectionBox(editor);
+  const box = editor.state.editingVector || pen || cropView ? null : selectionBox(editor);
   if (box && !(gesture && overlay.marquee === null && overlay.guides.length > 0 && selection.length > 20)) {
     c.lineWidth = 1;
     for (const id of selection) {
@@ -160,6 +160,20 @@ export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay
   }
 
   if (pen) drawPen(c, pen, cam);
+  if (cropView) {
+    const image = cropView.image.map((p) => applyTo(cam, p));
+    const frame = cropView.frame.map((p) => applyTo(cam, p));
+    c.strokeStyle = ACCENT;
+    c.lineWidth = 1;
+    trace(c, image);
+    c.stroke();
+    c.fillStyle = '#FFFFFF';
+    for (const p of image) { c.beginPath(); c.arc(p.x, p.y, 5, 0, Math.PI * 2); c.fill(); c.stroke(); }
+    c.lineWidth = 2;
+    trace(c, frame);
+    c.stroke();
+    for (const p of frame) { c.fillRect(p.x - 4, p.y - 4, 8, 8); c.strokeRect(p.x - 4, p.y - 4, 8, 8); }
+  }
 
   if (overlay.marquee) {
     const r = screen(overlay.marquee);

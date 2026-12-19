@@ -76,6 +76,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       made = e;
       editor.measure = e.measureText;
       editor.combine = e.combine;
+      editor.outline = (n) => e.outlineText(n);
       setEngine(e);
       hostRef.current.onReady?.({ editor, engine: e });
     }).catch(() => { if (!gone) setFailed(true); });
@@ -83,6 +84,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       gone = true;
       editor.measure = undefined;
       editor.combine = undefined;
+      editor.outline = undefined;
       setEngine(null);
       made?.dispose();
     };
@@ -122,6 +124,10 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     picker.current?.click();
   }, []);
 
+  const outlineText = useCallback(() => {
+    void actions.outlineText().catch(() => false).then((ok) => { if (!ok) hostRef.current.onNotice(say('outlineFailed')); });
+  }, [actions, say]);
+
   const find = useCallback(() => {
     editor.set({ panelsHidden: false });
     setFinding(true);
@@ -134,7 +140,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     setRenaming(id);
   }, [editor]);
 
-  const extra = useMemo(() => ({ pickImage: () => pickImage(), addFiles: (files: File[]) => void addFiles(files), rename, find }), [pickImage, addFiles, rename, find]);
+  const extra = useMemo(() => ({ pickImage: () => pickImage(), addFiles: (files: File[]) => void addFiles(files), rename, find, outlineText }), [pickImage, addFiles, rename, find, outlineText]);
   useShortcuts(actions, extra);
 
   const statusText = say(({
@@ -166,7 +172,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { label: say('groupIt'), keys: 'Ctrl+G', disabled: none, run: actions.group },
       { label: say('frameIt'), keys: 'Ctrl+Alt+G', disabled: none, run: actions.frame },
       { label: say('mask'), keys: 'Ctrl+Alt+M', disabled: none, run: actions.mask },
-      { label: say('flatten'), keys: 'Ctrl+E', disabled: none, run: actions.flatten },
+      actions.isText ? { label: say('outlineText'), keys: 'Ctrl+E', run: outlineText } : { label: say('flatten'), keys: 'Ctrl+E', disabled: none, run: actions.flatten },
+      { label: say('flipX'), keys: 'Shift+H', disabled: none, run: () => actions.flip('x') },
+      { label: say('flipY'), keys: 'Shift+V', disabled: none, run: () => actions.flip('y') },
       { label: say('addLayout'), keys: 'Shift+A', disabled: none, run: actions.autoLayout },
       { label: say('ungroup'), keys: 'Ctrl+Shift+G', disabled: none || !actions.canUngroup, run: actions.ungroup },
       'line',
@@ -239,7 +247,10 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       </main>
 
       {!hidden && (
-        <aside className="de-side de-side--right" aria-label={say('properties')}>
+        <aside className="de-side de-side--right" aria-label={say('properties')} onMouseDown={(e) => {
+          // Buttons shouldn't take the selection away from the words they style; fields have to.
+          if (editor.state.editingText && !(e.target as HTMLElement).closest('input, select')) e.preventDefault();
+        }}>
           <header className="de-zoom">
             <button type="button" aria-haspopup="menu" aria-label={`${say('zoom')} ${Math.round(zoom * 100)}%`} onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
