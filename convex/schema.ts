@@ -36,6 +36,8 @@ export default defineSchema({
     isTestAccount: v.optional(v.boolean()),
     onboardingDone: v.optional(v.boolean()),
     aiRecapEnabled: v.optional(v.boolean()),
+    /** Recall mode opt-out. Unset means on (still needs Bear AI on to make new questions). */
+    recallEnabled: v.optional(v.boolean()),
     role: v.optional(v.union(v.literal('user'), v.literal('admin'))),
     planId: v.optional(v.id('plans')),
     createdAt: v.number(),
@@ -319,7 +321,12 @@ export default defineSchema({
 
   aiUsageLogs: defineTable({
     ownerId: v.string(),
-    feature: v.union(v.literal('recap'), v.literal('find'), v.literal('bear_chat')),
+    feature: v.union(
+      v.literal('recap'),
+      v.literal('find'),
+      v.literal('bear_chat'),
+      v.literal('recall')
+    ),
     monthKey: v.string(),
     promptTokens: v.number(),
     outputTokens: v.number(),
@@ -332,6 +339,43 @@ export default defineSchema({
     .index('by_ownerId', ['ownerId'])
     .index('by_monthKey', ['monthKey'])
     .index('by_owner_month', ['ownerId', 'monthKey']),
+
+  /** Recall mode: short questions made from the user's OWN notes, scheduled with spaced repetition. */
+  recallCards: defineTable({
+    ownerId: v.string(),
+    spaceId: v.string(),
+    sourceType: v.union(v.literal('thought'), v.literal('canvas_item')),
+    sourceId: v.string(),
+    /** Hash of the source text when the question was made; a different hash means the note was edited. */
+    sourceHash: v.string(),
+    question: v.string(),
+    answer: v.string(),
+    language: v.union(v.literal('en'), v.literal('id')),
+    status: v.union(v.literal('active'), v.literal('stale'), v.literal('deleted')),
+    easeFactor: v.number(),
+    intervalDays: v.number(),
+    repetitions: v.number(),
+    /** Local calendar day (YYYY-MM-DD) the card is next due, same convention as task due dates. */
+    dueDay: v.string(),
+    lastReviewedAt: v.optional(v.number()),
+    lastGrade: v.optional(v.union(v.literal('forgot'), v.literal('hard'), v.literal('good'))),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index('by_owner_status_due', ['ownerId', 'status', 'dueDay'])
+    .index('by_owner_source', ['ownerId', 'sourceType', 'sourceId'])
+    .index('by_owner_space', ['ownerId', 'spaceId']),
+
+  /** One row per graded card; used for the daily cap and for testing. */
+  recallReviews: defineTable({
+    ownerId: v.string(),
+    cardId: v.id('recallCards'),
+    dayKey: v.string(),
+    grade: v.union(v.literal('forgot'), v.literal('hard'), v.literal('good')),
+    reviewedAt: v.number(),
+  })
+    .index('by_owner_day', ['ownerId', 'dayKey'])
+    .index('by_cardId', ['cardId']),
 
   connections: defineTable({
     ownerId: v.optional(v.string()),

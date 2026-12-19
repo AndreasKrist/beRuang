@@ -36,6 +36,9 @@ import {
 import { formatBytes, formatSavings, formatStorageCap, usageRatio } from '../utils/planLimits';
 import { friendlyError } from '../utils/friendlyError';
 import { mutateConvexOverHttp, queryConvexOverHttp } from '../utils/convexHttpFallback';
+import { dayKey } from '../utils/dueDates';
+import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
+import type { RecallStateData } from './RecallCard';
 import type { ShowToast } from '../types/workspace';
 
 interface UserFileRow {
@@ -54,6 +57,63 @@ const mDeleteUserFile = makeFunctionReference<'mutation'>('workspace:deleteUserF
 const qGetAiRecapState = makeFunctionReference<'query'>('aiRecap:getAiRecapState');
 const mSetUserAiRecapEnabled = makeFunctionReference<'mutation'>('aiRecap:setUserAiRecapEnabled');
 const mSetFeatureAiEnabled = makeFunctionReference<'mutation'>('aiRecap:setFeatureAiEnabled');
+const qGetRecallState = makeFunctionReference<'query'>('recall:getRecallState');
+const mSetRecallEnabled = makeFunctionReference<'mutation'>('recall:setRecallEnabled');
+
+/** Recall on/off. Recall counts as on only while Bear AI is on too. */
+const RecallSettingsRow: React.FC<{ sessionToken: string; bearAiOn: boolean; onToast: ShowToast }> = ({
+  sessionToken,
+  bearAiOn,
+  onToast,
+}) => {
+  const tr = useT();
+  const { data, refetch } = useResilientQuery<RecallStateData>(qGetRecallState, 'recall:getRecallState', {
+    sessionToken,
+    today: dayKey(),
+  });
+  const setEnabled = useResilientMutation(mSetRecallEnabled, 'recall:setRecallEnabled');
+  const [busy, setBusy] = useState(false);
+  const [optimistic, setOptimistic] = useState<boolean | null>(null);
+  const userWants = optimistic ?? data?.enabled ?? true;
+  const effectiveOn = bearAiOn && userWants;
+
+  const toggle = async () => {
+    const next = !userWants;
+    setBusy(true);
+    setOptimistic(next);
+    try {
+      await setEnabled({ sessionToken, enabled: next });
+      await refetch();
+      onToast(next ? tr('recall.turnedOn') : tr('recall.turnedOff'));
+    } catch (err) {
+      setOptimistic(null);
+      onToast(friendlyError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="settings-toggle-row">
+      <div className="settings-toggle-copy">
+        <strong>{tr('recall.settingsTitle')}</strong>
+        <span>{tr('recall.settingsDesc')}</span>
+        {!bearAiOn && <em className="settings-ai-off-note">{tr('recall.settingsNeedsAi')}</em>}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={effectiveOn}
+        aria-label={tr('recall.switchAria')}
+        disabled={busy || !bearAiOn || !data}
+        className={`ai-switch-btn ${effectiveOn ? 'is-on' : ''}`}
+        onClick={() => void toggle()}
+      >
+        <span>{effectiveOn ? tr('switch.on') : tr('switch.off')}</span>
+      </button>
+    </div>
+  );
+};
 
 const AiRecapSettingsPanel: React.FC<{
   sessionToken: string;
@@ -66,7 +126,7 @@ const AiRecapSettingsPanel: React.FC<{
   const liveData = useQuery(qGetAiRecapState, sessionToken ? { sessionToken } : 'skip') as
     | {
         globalEnabled: boolean;
-        features?: { recap: boolean; find: boolean; chat: boolean };
+        features?: { recap: boolean; find: boolean; chat: boolean; recall?: boolean };
         userEnabled: boolean;
       }
     | undefined;
@@ -125,7 +185,7 @@ const AiRecapSettingsPanel: React.FC<{
       </div>
     );
   }
-  const features = data.features ?? { recap: true, find: true, chat: true };
+  const features = { recall: true, ...(data.features ?? { recap: true, find: true, chat: true }) };
 
   const toggleUser = async () => {
     setBusy(true);
@@ -150,7 +210,7 @@ const AiRecapSettingsPanel: React.FC<{
   };
 
   const toggleFeature = async (
-    feature: 'master' | 'recap' | 'find' | 'chat',
+    feature: 'master' | 'recap' | 'find' | 'chat' | 'recall',
     next: boolean,
     label: string
   ) => {
@@ -222,6 +282,8 @@ const AiRecapSettingsPanel: React.FC<{
         </button>
       </div>
 
+      <RecallSettingsRow sessionToken={sessionToken} bearAiOn={data.userEnabled} onToast={onToast} />
+
       {isAdmin && (
         <div className="settings-admin-ai-group">
           {(
@@ -249,6 +311,12 @@ const AiRecapSettingsPanel: React.FC<{
                 title: 'Admin: Ask the Bear chatbot',
                 desc: 'Show or hide the Ask the Bear chat button.',
                 on: features.chat,
+              },
+              {
+                key: 'recall' as const,
+                title: 'Admin: Recall questions (Home)',
+                desc: 'Allow or stop making new Recall questions for all users.',
+                on: features.recall,
               },
             ] as const
           ).map((item) => (

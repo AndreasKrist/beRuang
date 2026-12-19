@@ -10,6 +10,7 @@ import {
   storageLimitError,
 } from './plansHelper';
 import { canUsePhoto, hasConcurrentEditConflict } from './sharingRules';
+import { deleteRecallForSource, deleteRecallForSpace, markRecallSourceEdited } from './recall';
 
 const ALLOWED_IMAGE_MIME = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
 
@@ -682,6 +683,7 @@ export const deleteSpace = mutation({
     for (const d of drawings) await ctx.db.delete(d._id);
     for (const cp of cpItems) await ctx.db.delete(cp._id);
     for (const c of conns) await ctx.db.delete(c._id);
+    await deleteRecallForSpace(ctx, userId, id);
   },
 });
 
@@ -1002,6 +1004,7 @@ export const upsertCanvasItem = mutation({
 
     if (existing) {
       await ctx.db.patch(existing._id, payload);
+      await markRecallSourceEdited(ctx, targetOwnerId, 'canvas_item', args.id);
     } else {
       const current = await ctx.db
         .query('canvasItems')
@@ -1044,6 +1047,7 @@ export const deleteCanvasItem = mutation({
       }
     }
     await ctx.db.delete(existing._id);
+    await deleteRecallForSource(ctx, found.targetOwnerId, 'canvas_item', id);
 
     const [fromConns, toConns] = await Promise.all([
       ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', found.targetOwnerId).eq('fromId', id)).collect(),
@@ -1618,6 +1622,7 @@ export const upsertThought = mutation({
 
     if (existing) {
       await ctx.db.patch(existing._id, payload);
+      await markRecallSourceEdited(ctx, targetOwnerId, 'thought', args.id);
     } else {
       const current = await ctx.db
         .query('thoughts')
@@ -1669,6 +1674,7 @@ export const deleteThought = mutation({
         }
       }
       await ctx.db.delete(existing._id);
+      await deleteRecallForSource(ctx, ownerForDelete, 'thought', id);
     }
 
     const [fromConns, toConns] = await Promise.all([

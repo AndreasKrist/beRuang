@@ -25,6 +25,7 @@ import { thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration
 import { extractInlineTags, extractWikiLinkTitles, stripWikiBrackets } from '../utils/wikiLinks';
 import { BearPrompt } from './BearMascot';
 import { AiRecapCard } from './AiRecapCard';
+import { RecallCard } from './RecallCard';
 
 interface HomeViewProps {
   onOpenItem: (kind: EntityKind, id: string, spaceId?: string) => void;
@@ -418,6 +419,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </button>
             </form>
           </article>
+        )}
+
+        {/* 1.4 Recall: a few questions a day from the user's own notes (hidden until there are any) */}
+        {syncMode === 'convex' && auth.sessionToken && (
+          <RecallCard sessionToken={auth.sessionToken} onOpenItem={onOpenItem} onToast={onToast} />
         )}
 
         {/* 1.5 Optional Weekly AI Recap (only visible when switched ON) */}

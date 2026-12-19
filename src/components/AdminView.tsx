@@ -226,7 +226,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   ) as
     | {
         monthKey: string;
-        features: { master: boolean; recap: boolean; find: boolean; chat: boolean };
+        features: { master: boolean; recap: boolean; find: boolean; chat: boolean; recall?: boolean };
         caps: {
           recapUserMonth: number;
           recapGlobalMonth: number;
@@ -242,8 +242,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
           allTimeCalls: number;
           allTimeTokens: number;
           allTimeBlocked: number;
-          monthByFeature: { recap: number; find: number; bear_chat: number };
-          allTimeByFeature: { recap: number; find: number; bear_chat: number };
+          monthByFeature: { recap: number; find: number; bear_chat: number; recall?: number };
+          allTimeByFeature: { recap: number; find: number; bear_chat: number; recall?: number };
         };
         perUser: Array<{
           userId: string;
@@ -256,7 +256,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           allTimeCalls: number;
           allTimeTokens: number;
           blockedCount: number;
-          byFeature: { recap: number; find: number; bear_chat: number };
+          byFeature: { recap: number; find: number; bear_chat: number; recall?: number };
           lastUsedAt: number | null;
         }>;
       }
@@ -1192,6 +1192,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           desc: `Guarded thinking chat (no code generation). Cap: ${aiUsage.caps.interactiveUserMonth}/user/mo.`,
                           on: aiUsage.features.chat,
                         },
+                        {
+                          key: 'recall' as const,
+                          title: 'Recall questions (Home)',
+                          desc: 'Makes a few questions a day from each user’s own notes. Cap: 2/day, 30/user/mo, 300 total.',
+                          on: aiUsage.features.recall ?? true,
+                        },
                       ] as const
                     ).map((item) => (
                       <div key={item.key} className="settings-toggle-row admin-ai-switch-card">
@@ -1234,7 +1240,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <strong>{aiUsage.totals.monthCalls.toLocaleString()}</strong>
                       <small>
                         Recap {aiUsage.totals.monthByFeature.recap} · Find {aiUsage.totals.monthByFeature.find} · Bear{' '}
-                        {aiUsage.totals.monthByFeature.bear_chat}
+                        {aiUsage.totals.monthByFeature.bear_chat} · Recall {aiUsage.totals.monthByFeature.recall ?? 0}
                       </small>
                     </div>
                     <div className="admin-ai-metric">
@@ -1265,7 +1271,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <th>Person</th>
                           <th>AI opt-in</th>
                           <th>This month</th>
-                          <th>Features (Recap / Find / Bear)</th>
+                          <th>Features (Recap / Find / Bear / Recall)</th>
                           <th>Blocked</th>
                           <th>All-time tokens</th>
                           <th>Last used</th>
@@ -1288,7 +1294,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               <div className="muted-hint">{u.monthTokens.toLocaleString()} tokens</div>
                             </td>
                             <td>
-                              {u.byFeature.recap} / {u.byFeature.find} / {u.byFeature.bear_chat}
+                              {u.byFeature.recap} / {u.byFeature.find} / {u.byFeature.bear_chat} / {u.byFeature.recall ?? 0}
                             </td>
                             <td>{u.blockedCount > 0 ? `${u.blockedCount} blocked` : '—'}</td>
                             <td>{u.allTimeTokens.toLocaleString()}</td>

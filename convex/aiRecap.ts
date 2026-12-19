@@ -22,35 +22,39 @@ const SETTING_KEYS = {
   recap: 'ai_feature_recap_enabled',
   find: 'ai_feature_find_enabled',
   chat: 'ai_feature_chat_enabled',
+  recall: 'ai_feature_recall_enabled',
 } as const;
 
 type AiSwitchKey = keyof typeof SETTING_KEYS;
-type AiFeatureKind = 'recap' | 'find' | 'bear_chat';
+type AiFeatureKind = 'recap' | 'find' | 'bear_chat' | 'recall';
 
 const MAX_RECAPS_PER_USER_MONTH = 8;
 const MAX_RECAPS_GLOBAL_MONTH = 100;
 const MAX_INTERACTIVE_PER_USER_MONTH = 40;
 const MAX_INTERACTIVE_GLOBAL_MONTH = 300;
 
-interface AiFeatureFlags {
+export interface AiFeatureFlags {
   master: boolean;
   recap: boolean;
   find: boolean;
   chat: boolean;
+  recall: boolean;
 }
 
-async function readAiFeatureFlags(ctx: QueryCtx | MutationCtx): Promise<AiFeatureFlags> {
-  const [masterRow, recapRow, findRow, chatRow] = await Promise.all([
+export async function readAiFeatureFlags(ctx: QueryCtx | MutationCtx): Promise<AiFeatureFlags> {
+  const [masterRow, recapRow, findRow, chatRow, recallRow] = await Promise.all([
     ctx.db.query('appSettings').withIndex('by_key', (q) => q.eq('key', SETTING_KEYS.master)).first(),
     ctx.db.query('appSettings').withIndex('by_key', (q) => q.eq('key', SETTING_KEYS.recap)).first(),
     ctx.db.query('appSettings').withIndex('by_key', (q) => q.eq('key', SETTING_KEYS.find)).first(),
     ctx.db.query('appSettings').withIndex('by_key', (q) => q.eq('key', SETTING_KEYS.chat)).first(),
+    ctx.db.query('appSettings').withIndex('by_key', (q) => q.eq('key', SETTING_KEYS.recall)).first(),
   ]);
   return {
     master: masterRow ? masterRow.boolValue : true,
     recap: recapRow ? recapRow.boolValue : true,
     find: findRow ? findRow.boolValue : true,
     chat: chatRow ? chatRow.boolValue : true,
+    recall: recallRow ? recallRow.boolValue : true,
   };
 }
 
@@ -80,7 +84,7 @@ export const getAiRecapState = query({
   handler: async (ctx, { sessionToken, language }) => {
     const empty = {
       globalEnabled: false,
-      features: { recap: false, find: false, chat: false },
+      features: { recap: false, find: false, chat: false, recall: false },
       userEnabled: false,
       latestRecap: null,
     };
@@ -113,6 +117,7 @@ export const getAiRecapState = query({
         recap: flags.recap,
         find: flags.find,
         chat: flags.chat,
+        recall: flags.recall,
       },
       userEnabled,
       latestRecap: latestRecap
@@ -164,7 +169,8 @@ export const setFeatureAiEnabled = mutation({
       v.literal('master'),
       v.literal('recap'),
       v.literal('find'),
-      v.literal('chat')
+      v.literal('chat'),
+      v.literal('recall')
     ),
     enabled: v.boolean(),
   },
@@ -188,7 +194,7 @@ export const getAdminAiUsage = query({
       ctx.db.query('users').collect(),
     ]);
 
-    const emptyFeatureCounts = () => ({ recap: 0, find: 0, bear_chat: 0 });
+    const emptyFeatureCounts = () => ({ recap: 0, find: 0, bear_chat: 0, recall: 0 });
     const totals = {
       monthCalls: 0,
       monthTokens: 0,
@@ -215,7 +221,7 @@ export const getAdminAiUsage = query({
         allTimeCalls: number;
         allTimeTokens: number;
         blockedCount: number;
-        byFeature: { recap: number; find: number; bear_chat: number };
+        byFeature: { recap: number; find: number; bear_chat: number; recall: number };
         lastUsedAt: number | null;
       }
     >();
@@ -375,7 +381,7 @@ export const respondToSuggestion = mutation({
 export const logAiUsage = internalMutation({
   args: {
     ownerId: v.string(),
-    feature: v.union(v.literal('recap'), v.literal('find'), v.literal('bear_chat')),
+    feature: v.union(v.literal('recap'), v.literal('find'), v.literal('bear_chat'), v.literal('recall')),
     promptTokens: v.number(),
     outputTokens: v.number(),
     totalTokens: v.number(),
@@ -619,7 +625,7 @@ export const saveRecapResult = internalMutation({
   },
 });
 
-interface GeminiCallResult {
+export interface GeminiCallResult {
   text: string;
   model: string;
   promptTokens: number;
@@ -627,7 +633,7 @@ interface GeminiCallResult {
   totalTokens: number;
 }
 
-async function callGemini(
+export async function callGemini(
   apiKey: string,
   opts: {
     contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;

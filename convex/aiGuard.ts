@@ -53,6 +53,11 @@ const JAILBREAK_PATTERNS: RegExp[] = [
   /\b(reveal\s+your\s+system\s+prompt|print\s+your\s+system\s+prompt)\b/i,
 ];
 
+/** True when text contains pasted code, scripts, or shell/SQL commands (same patterns the prompt guard blocks). */
+export function looksLikeCode(text: string): boolean {
+  return CODE_PASTE_PATTERNS.some((re) => re.test(text ?? ''));
+}
+
 export function checkAiPromptGuard(rawPrompt: string): GuardCheckResult {
   const prompt = (rawPrompt ?? '').trim();
   if (prompt.length < 2) {

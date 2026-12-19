@@ -16,6 +16,8 @@ import type * as auth from "../auth.js";
 import type * as crons from "../crons.js";
 import type * as plansHelper from "../plansHelper.js";
 import type * as rateLimit from "../rateLimit.js";
+import type * as recall from "../recall.js";
+import type * as recallHelpers from "../recallHelpers.js";
 import type * as sharing from "../sharing.js";
 import type * as sharingRules from "../sharingRules.js";
 import type * as starterContent from "../starterContent.js";
@@ -36,6 +38,8 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   plansHelper: typeof plansHelper;
   rateLimit: typeof rateLimit;
+  recall: typeof recall;
+  recallHelpers: typeof recallHelpers;
   sharing: typeof sharing;
   sharingRules: typeof sharingRules;
   starterContent: typeof starterContent;
