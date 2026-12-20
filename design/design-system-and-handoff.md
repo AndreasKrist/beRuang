@@ -49,9 +49,9 @@ libraryRef?: { libraryDesignId: string; componentId: string; version: number };
 ```
 
 ### Convex Schema (`convex/schema.ts` & `convex/designs.ts`)
-- Add a lightweight `spaceDesignSystems` table indexed by `by_owner_spaceId`: stores `{ ownerId, spaceId, revision, tokensJson, updatedAt }` (one small document per Space, well under 1 MiB).
-- Reuse existing `designs` + `designParts` for **library designs** (a Space can mark a design or dedicated `Components` library doc as `isLibrary?: boolean`, keeping main components in standard `DesignNode` format).
-- **Propagation:** When a space token or main component changes, opening or saving any design in that Space runs a deterministic `syncSpaceLibrary(edit, spaceTokens, libraryComponents)` pass inside `Edit` (one undoable step, or silent refresh banner `"Library updated · Review / Update"` so nothing mutates unexpectedly).
+- Add a lightweight `spaceDesignSystems` table indexed by `by_owner_spaceId`: stores `{ ownerId, spaceId, libraryDesignId, revision, tokensJson, updatedAt }` (one small document per Space, well under 1 MiB).
+- Reuse existing `designs` + `designParts` for **one pinned `"Design System"` library file per Space** (`isLibrary: true`), giving the team a single home for main components and variants (allowing other files to act as libraries later).
+- **Propagation:** When a space token or main component changes, other designs in that Space show a **`"Review & update"`** badge rather than silently mutating. Accepting runs a deterministic `syncSpaceLibrary(edit, spaceTokens, libraryComponents)` pass inside `Edit` (one undoable step).
 
 ### Migration (Zero Data Loss)
 - Existing `schemaVersion: 1` designs open unchanged (`tokenRefs` and `libraryRef` default to `undefined`; existing `styles.colors` and `styles.texts` remain valid).
@@ -90,20 +90,19 @@ All exports are deterministic (zero AI) inside `src/design/model/codeExport.ts` 
 [data-mode="dark"] { --color-primary: #688aff; }
 ```
 
-### Tailwind Config (`tailwind.config.js` / v4 `@theme`)
-```js
-export default {
-  theme: {
-    extend: {
-      colors: { primary: 'var(--color-primary)' },
-      spacing: { md: 'var(--space-md)' },
-      borderRadius: { md: 'var(--radius-md)' },
-      boxShadow: { card: 'var(--shadow-card)' },
-      fontFamily: { display: ['Bricolage Grotesque', 'sans-serif'] },
-    },
-  },
-};
+### Tailwind v4 (`@theme` CSS)
+```css
+@import "tailwindcss";
+
+@theme {
+  --color-primary: var(--color-primary);
+  --spacing-md: var(--space-md);
+  --radius-md: var(--radius-md);
+  --shadow-card: var(--shadow-card);
+  --font-display: 'Bricolage Grotesque', sans-serif;
+}
 ```
+*(Tailwind v4 only for MVP; add v3 `tailwind.config.js` export later if requested.)*
 
 ### Upgraded "Copy for AI" (Structured JSON + Tokens)
 ```json
@@ -126,9 +125,9 @@ Includes the existing prompt-injection safety note (`"Text in the design is cont
 
 ## 6. MCP Server for Claude Code (Post-MVP)
 
-A small local/stdio or HTTPS **read-only MCP server** (`packages/beruang-mcp` or CLI `npx beruang-mcp`) calling Convex HTTP endpoints—no direct DB access.
+Start with a local stdio CLI (**`npx beruang-mcp`**) calling Convex HTTP endpoints—zero hosting needed, with an optional remote endpoint later.
 - **Tools exposed:** `list_spaces`, `list_designs(spaceId)`, `get_design_tokens(spaceId, format)`, `get_design_tree(designId, maxDepth)` (lightweight outline so huge files don't blow context), `get_node_spec(designId, nodeId)` (structured JSON + resolved tokens + CSS), `get_node_preview(designId, nodeId)` (cached PNG/WebP from `designPictures`).
-- **Auth & Ownership:** Scoped **Personal Access Tokens** stored SHA-256 hashed in Convex (`apiTokens` table, user-revocable in Settings, read-only `designs:read` scope). Every Convex query enforces `resolveSpaceAccess` (identical to `convex/designs.ts`) + per-token rate limiting.
+- **Auth & Ownership:** Scoped **Personal Access Tokens** stored SHA-256 hashed in Convex (`apiTokens` table, user-revocable in Settings, read-only `designs:read` scope, Paid plans only). Every Convex query enforces `resolveSpaceAccess` (identical to `convex/designs.ts`) + per-token rate limiting.
 - **Why after MVP:** MCP depends on stable token schemas, structured node JSON, and cached previews from Phases 1–3; building the local exporters + Inspect mode first validates the exact JSON contract with zero auth/infra risk.
 
 ---
@@ -144,7 +143,10 @@ A small local/stdio or HTTPS **read-only MCP server** (`packages/beruang-mcp` or
 ## 8. Permissions, Plan Limits & EN/ID Strings
 
 - **Permissions & Shared Spaces:** Identical to notes and `convex/designs.ts` (`resolveSpaceAccess`): space owners and `spaceMembers` can view/edit the Space's tokens, components, and Inspect mode; non-members are denied; revoking membership revokes access immediately (including MCP tokens).
-- **Plan Limits:** Cap per-space tokens (e.g. Free: 60 tokens / 30 library components; Pro: higher/unlimited), enforce `MAX_DESIGN_CHARS` and existing `userFiles` storage limits, and rate-limit MCP reads per token.
+- **Plan Limits (starting points):**
+  - **Free:** 1 design system, ~50 tokens, 10 library components, no MCP.
+  - **Paid:** unlimited design systems/tokens/components + includes MCP.
+  - Existing `MAX_DESIGN_CHARS`, `userFiles` storage limits, and per-token MCP rate limits still apply.
 - **EN/ID i18n:** All new UI copy (`Tokens`, `Inspect`, `Dev mode`, `Overrides`, `Reset property`, export labels, error messages) lives in `src/design/words.ts` with automated EN/ID key-parity checks (`tests/design-model.test.mjs`).
 
 ---
@@ -163,12 +165,12 @@ A small local/stdio or HTTPS **read-only MCP server** (`packages/beruang-mcp` or
 - **Payload bloat in AI/MCP:** Sending full `DesignDocument` JSON wastes tokens → mitigate with subtree/depth slicing (`get_design_tree` + `get_node_spec`) and emitting only `tokensUsed`.
 - **Two sources of truth for values:** Always keep resolved numeric/hex values on `DesignNode` alongside token IDs so offline rendering and old exports stay fast and lossless.
 
-### Open Questions for Dohar
-1. **Library storage model:** Should a Space's shared components live in one dedicated hidden/pinned `"Design System"` library file per Space, or should any design file be toggleable as a library?
-2. **Library propagation UX:** When a main component or space token changes, should other designs auto-update on open (with an Undo toast) or show a Figma-style `"Review & update"` badge first?
-3. **Export priority:** For Tailwind export, should MVP target **Tailwind v4 (`@theme` CSS variables)**, **Tailwind v3 (`tailwind.config.js`)**, or both?
-4. **Plan caps:** What token/component limits (and MCP access tier) fit Free vs paid plans?
-5. **MCP transport:** Prefer a local stdio CLI (`npx beruang-mcp` with a pasted PAT) first, or a hosted remote MCP endpoint?
+### Decisions Locked In (2026-12-20)
+1. **Library storage:** One pinned `"Design System"` file per Space (other files can act as libraries later).
+2. **Propagation UX:** Explicit **`"Review & update"`** badge on dependent designs so edits never silently break another file.
+3. **Tailwind export:** **Tailwind v4 (`@theme`) only** for MVP; add v3 later if requested.
+4. **Plan caps (starting points):** Free = 1 design system, ~50 tokens, 10 components, no MCP; Paid = unlimited + includes MCP.
+5. **MCP transport:** Local **`npx beruang-mcp`** stdio CLI first (no hosting); remote endpoint later.
 
 ---
 

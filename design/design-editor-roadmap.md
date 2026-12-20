@@ -281,3 +281,4 @@ Dari [dokumen riset](./research/design-tools-2026-12.md) (Desember 2026), hanya 
 | 2026-12-19 | Dua perangkat bentrok: versi lokal jadi salinan | Tidak ada pekerjaan yang hilang |
 | 2026-12-19 | Isi instance disimpan sebagai layer biasa | Render, klik, dan export tidak perlu aturan khusus |
 | 2026-12-19 | Fondasi editor dulu, AI belakangan | AI butuh format dokumen dan sistem perintah yang matang |
+| 2026-12-20 | Design System per-space: 1 file `"Design System"` tersemat, update lewat badge `"Review & update"`, Tailwind v4 `@theme`, MCP CLI lokal `npx beruang-mcp` | Satu sumber kebenaran per space tanpa merusak layar lain diam-diam; detail di [design-system-and-handoff.md](./design-system-and-handoff.md) |
