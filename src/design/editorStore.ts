@@ -231,16 +231,25 @@ export class Editor {
   showRect(rect: Rect | null, maxZoom = 1): void {
     const { viewport: v } = this.state;
     if (!v.width || !v.height) return;
+    // Reserve space at the bottom for the floating toolbar so frames fit completely above it.
+    const bottomReserve = Math.min(76, Math.round(v.height * 0.16));
+    const usableH = Math.max(80, v.height - bottomReserve);
     if (!rect) {
-      this.set({ camera: { x: -v.width / 2, y: -v.height / 2, zoom: 1 } });
+      this.set({ camera: { x: -v.width / 2, y: -usableH / 2, zoom: 1 } });
       return;
     }
-    const room = 0.82;
+    const room = v.width <= 600 ? 0.86 : 0.82;
     const zoom = Math.min(
-      maxZoom, MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((v.width * room) / Math.max(1, rect.width), (v.height * room) / Math.max(1, rect.height))),
+      maxZoom,
+      MAX_ZOOM,
+      Math.max(MIN_ZOOM, Math.min((v.width * room) / Math.max(1, rect.width), (usableH * room) / Math.max(1, rect.height))),
     );
     this.set({
-      camera: { x: rect.x + rect.width / 2 - v.width / 2 / zoom, y: rect.y + rect.height / 2 - v.height / 2 / zoom, zoom },
+      camera: {
+        x: rect.x + rect.width / 2 - v.width / 2 / zoom,
+        y: rect.y + rect.height / 2 - usableH / 2 / zoom,
+        zoom,
+      },
     });
   }
 

@@ -5,7 +5,7 @@ import { addDaysToDayKey } from './recallHelpers';
 const str = v.string();
 const opt = v.optional(str);
 const where = { space: opt };
-const selection = { ...where, query: str, limit: v.optional(v.number()), kind: opt };
+const selection = { ...where, query: str, limit: v.optional(v.number()), kind: opt, target: opt };
 const tags = v.array(str);
 const task = { title: opt, dueDate: opt };
 export const tool = v.union(
@@ -33,11 +33,11 @@ const descriptions: Record<Tool['name'], string> = {
   update_task: 'Identify an existing task by its old title in task. Include only requested changes.',
   create_thought: 'Save a new text thought.',
   add_checklist_items: 'Append to checklist by title OR create using newTitle.',
-  create_board_card: 'board is the space name. Supply title and optional note OR checklist title (use * for this checklist) to convert all rows OR summarize with a topic to answer and save a summary.',
-  add_tags: 'Tag matching notes. Use limit for last N.',
-  remove_tags: 'Remove only the named tags from matching notes.',
-  move_items: 'Move matching items to targetSpace by name.',
-  start_recall: 'Quiz the user on topic or space.',
+  create_board_card: 'board is an OPTIONAL destination space name (omit for current space; NEVER put the checklist title in board). Supply title and optional note OR checklist title (use * for this checklist) to convert all rows OR summarize with a topic to answer and save a summary.',
+  add_tags: 'Tag matching notes. Use target="one" for a singular note ("my X note"), target="many" for multiple ("my X notes"). Use limit for last N.',
+  remove_tags: 'Remove only the named tags from matching notes. Use target="one" for one item or target="many" for multiple.',
+  move_items: 'Move matching items to targetSpace by name. Use target="one" for a singular request ("my X note"), target="many" for multiple.',
+  start_recall: 'Quiz or test the user on a topic or space (for "quiz me", "test me", "kuis aku", "tanya aku").',
   add_to_recall: 'Make questions from a single note identified by item title.',
   connect_notes: 'Accept an existing Possible connection between two note titles.',
 };
@@ -92,6 +92,7 @@ export function validateTool(call: Tool, today: string) {
     checkSize(call.limit);
   }
   if ('kind' in call && call.kind && !['thought', 'card', 'checklist', 'task'].includes(call.kind)) fail('invalid');
+  if ('target' in call && call.target && !['one', 'many'].includes(call.target)) fail('invalid');
   if ('tags' in call && call.tags) {
     checkSize(call.tags.length);
     call.tags = [...new Set(call.tags.map(t => {
@@ -119,7 +120,7 @@ export const step = v.object({
   before: opt, after: opt, previous: opt,
   source: v.optional(v.object({ owner: str, spaceId: str, id: str, hash: str })),
   second: opt, secondLabel: opt, secondSpace: opt, recap: v.optional(v.id('aiRecaps')), suggestion: opt,
-  connection: opt, sourceHash: opt,
+  connection: opt, sourceHash: opt, topic: opt,
   questions: v.optional(v.array(v.object({ question: str, answer: str, language: langValidator }))),
   cardIds: v.optional(v.array(v.id('recallCards'))),
 });
@@ -127,14 +128,77 @@ export type Step = Infer<typeof step>;
 
 export function preview(s: Step) {
   const { tool, kind, id, spaceId, space, shared, label, title, text, tags, items, dueDate, done,
-    fromName, second, secondLabel, secondSpace, questions } = s;
+    fromName, second, secondLabel, secondSpace, topic, questions } = s;
   return { tool, kind, id, spaceId, space, shared, label, title, text, tags, items, dueDate, done,
-    fromName, second, secondLabel, secondSpace, questions };
+    fromName, second, secondLabel, secondSpace, topic, questions };
 }
 
 export type ReviewFilter = { spaceId?: string; topic?: string; sourceId?: string };
 export type BearResult = {
-  ok: boolean; reply?: string; blocked?: boolean; error?: string; review?: ReviewFilter;
+  ok: boolean; reply?: string; blocked?: boolean; error?: string; errorDetail?: string; review?: ReviewFilter;
   batch?: { id: string; steps: ReturnType<typeof preview>[] };
   links?: { kind: Step['kind']; id: string; spaceId: string; label: string }[];
 };
+
+const ALLOWED_FIELDS: Record<Tool['name'], Set<string>> = Object.fromEntries(
+  tool.members.map(({ fields }) => [
+    fields.name.value,
+    new Set(Object.keys(fields).filter((k) => k !== 'name')),
+  ])
+) as Record<Tool['name'], Set<string>>;
+
+/**
+ * Cleans minor provider formatting quirks (null/empty optional fields, stringified integer limits,
+ * query->topic on start_recall, redundant title alongside checklist on create_board_card)
+ * while still rejecting unknown tool names or unexpected/spoofed keys like ownerId.
+ */
+export function sanitizeRawToolCall(
+  name: string,
+  rawArgs: Record<string, unknown> | undefined
+): Tool {
+  const allowed = ALLOWED_FIELDS[name as Tool['name']];
+  if (!allowed || (rawArgs && 'name' in rawArgs)) fail('invalid');
+  const out: Record<string, unknown> = { name };
+  const input = { ...(rawArgs ?? {}) };
+
+  // Common provider slips that are safe to normalize strictly within schema
+  if (name === 'start_recall' && input.topic === undefined && typeof input.query === 'string') {
+    input.topic = input.query;
+    delete input.query;
+  }
+  if (name === 'create_board_card' && typeof input.checklist === 'string' && input.checklist.trim()) {
+    delete input.title;
+    delete input.note;
+    if (typeof input.board === 'string') {
+      const b = input.board.trim().toLowerCase();
+      const c = input.checklist.trim().toLowerCase();
+      if (b === c || /\b(checklist|daftar|kartu|cards?)\b/i.test(b)) {
+        delete input.board;
+      }
+    }
+  }
+
+  for (const [k, rawVal] of Object.entries(input)) {
+    // Reject unknown/spoofed fields (e.g. ownerId) immediately
+    if (!allowed.has(k)) fail('invalid');
+    if (rawVal === null || rawVal === undefined) continue;
+    if (typeof rawVal === 'string') {
+      const trimmed = rawVal.trim();
+      if (!trimmed) continue;
+      if (k === 'limit') {
+        const n = Number(trimmed);
+        if (!Number.isInteger(n)) fail('invalid');
+        out[k] = n;
+        continue;
+      }
+      out[k] = trimmed;
+      continue;
+    }
+    if (k === 'limit' && typeof rawVal === 'number') {
+      out[k] = Number.isFinite(rawVal) ? Math.trunc(rawVal) === rawVal ? rawVal : fail('invalid') : fail('invalid');
+      continue;
+    }
+    out[k] = rawVal;
+  }
+  return out as Tool;
+}

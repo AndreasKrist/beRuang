@@ -124,4 +124,185 @@ describe('designs', () => {
     await t.mutation(api.workspace.deleteSpace, { sessionToken: ana.sessionToken, id: ana.spaceId });
     for (const table of ['designs', 'designParts', 'designPictures', 'userFiles'] as const) expect(await count(t, table)).toBe(0);
   });
+
+  test('syncs across two browser sessions of the same account and follows shared-space rules with instant revocation', async () => {
+    const t = convexTest(schema, modules);
+    const ana = await makeUser(t, 'ana');
+    const budi = await makeUser(t, 'budi');
+    const eve = await makeUser(t, 'eve');
+
+    // Second browser/device session for Ana
+    const anaBrowser2Token = `ana-browser-2-${'y'.repeat(40)}`;
+    const hash2 = await sha256Hex(anaBrowser2Token);
+    await t.run(async (ctx) => {
+      await ctx.db.insert('sessions', {
+        tokenHash: hash2, userId: ana.userId as Id<'users'>, createdAt: Date.now(), expiresAt: Date.now() + 86_400_000,
+      });
+    });
+
+    // Browser 1 creates & saves a design; Browser 2 lists & loads the exact same design
+    expect(await save(t, ana, { id: 'sync-1', parts: ['{"name":"Synced"}'] })).toMatchObject({ ok: true, revision: 1 });
+    const listB2 = await t.query(api.designs.list, { sessionToken: anaBrowser2Token, spaceId: ana.spaceId });
+    expect(listB2).toHaveLength(1);
+    expect(listB2[0].id).toBe('sync-1');
+    const loadedB2 = await t.query(api.designs.load, { sessionToken: anaBrowser2Token, id: 'sync-1' });
+    expect(loadedB2).toMatchObject({ revision: 1, parts: ['{"name":"Synced"}'] });
+
+    // Before sharing, Budi cannot read or edit Ana's design
+    expect(await t.query(api.designs.list, { sessionToken: budi.sessionToken, spaceId: ana.spaceId })).toEqual([]);
+    expect(await t.query(api.designs.load, { sessionToken: budi.sessionToken, id: 'sync-1' })).toBeNull();
+    await expect(save(t, budi, { id: 'sync-1', spaceId: ana.spaceId, base: 1, saveId: 'b1' })).rejects.toThrow('Space not found');
+
+    // Share Ana's space with Budi: Budi can list, load, edit, and create designs in that shared space
+    const membershipId = await t.run(async (ctx) =>
+      ctx.db.insert('spaceMembers', {
+        spaceOwnerId: ana.userId, spaceClientId: ana.spaceId, memberUserId: budi.userId,
+        memberName: 'Budi', memberEmail: 'budi@design.test', joinedAt: Date.now(),
+      })
+    );
+    expect(await t.query(api.designs.list, { sessionToken: budi.sessionToken, spaceId: ana.spaceId })).toHaveLength(1);
+    expect(await t.query(api.designs.load, { sessionToken: budi.sessionToken, id: 'sync-1' })).toMatchObject({ revision: 1 });
+    expect(await save(t, budi, { id: 'sync-1', spaceId: ana.spaceId, base: 1, saveId: 'b2', parts: ['{"name":"EditedByBudi"}'] }))
+      .toMatchObject({ ok: true, revision: 2 });
+    expect(await t.query(api.designs.load, { sessionToken: ana.sessionToken, id: 'sync-1' }))
+      .toMatchObject({ revision: 2, parts: ['{"name":"EditedByBudi"}'] });
+
+    // Eve (non-member) still cannot read or edit
+    expect(await t.query(api.designs.list, { sessionToken: eve.sessionToken, spaceId: ana.spaceId })).toEqual([]);
+    expect(await t.query(api.designs.load, { sessionToken: eve.sessionToken, id: 'sync-1' })).toBeNull();
+    await expect(save(t, eve, { id: 'sync-1', spaceId: ana.spaceId, base: 2, saveId: 'e1' })).rejects.toThrow('Space not found');
+
+    // Revoke Budi's membership -> immediate loss of read/write/delete access
+    await t.run(async (ctx) => ctx.db.delete(membershipId));
+    expect(await t.query(api.designs.list, { sessionToken: budi.sessionToken, spaceId: ana.spaceId })).toEqual([]);
+    expect(await t.query(api.designs.load, { sessionToken: budi.sessionToken, id: 'sync-1' })).toBeNull();
+    await expect(save(t, budi, { id: 'sync-1', spaceId: ana.spaceId, base: 2, saveId: 'b3' })).rejects.toThrow('Space not found');
+    await t.mutation(api.designs.remove, { sessionToken: budi.sessionToken, id: 'sync-1' });
+    expect(await t.query(api.designs.load, { sessionToken: ana.sessionToken, id: 'sync-1' })).toBeTruthy();
+  });
+
+  test('local-to-Convex migration and debounced save with retry work without data loss', async () => {
+    const t = convexTest(schema, modules);
+    const ana = await makeUser(t, 'ana');
+
+    // Stub minimal IndexedDB + navigator + window timers for DesignFiles & DesignSaver in Node/Vitest
+    const stores = new Map<string, Map<string, unknown>>([['designs', new Map()], ['images', new Map()]]);
+    const makeReq = <T,>(result: T, tx: { oncomplete?: () => void }) => {
+      const req = { result, onsuccess: null as (() => void) | null, onerror: null as (() => void) | null };
+      queueMicrotask(() => { req.onsuccess?.(); tx.oncomplete?.(); });
+      return req;
+    };
+    const fakeDb = {
+      onclose: null, onversionchange: null,
+      transaction: (storeName: string) => {
+        const map = stores.get(storeName)!;
+        const tx = { oncomplete: undefined as (() => void) | undefined, onerror: undefined, onabort: undefined };
+        const objStore = {
+          get: (k: string) => makeReq(map.get(k), tx),
+          put: (val: { id?: string } | unknown, key?: string) => {
+            const k = key ?? (val as { id: string }).id;
+            map.set(k, val);
+            return makeReq(k, tx);
+          },
+          delete: (k: string) => { map.delete(k); return makeReq(undefined, tx); },
+          index: () => ({
+            getAll: (owner: string) => makeReq([...map.values()].filter((v) => (v as { owner: string }).owner === owner), tx),
+          }),
+        };
+        return { ...tx, set oncomplete(fn: () => void) { tx.oncomplete = fn; }, objectStore: () => objStore };
+      },
+    };
+    const origIdb = globalThis.indexedDB;
+    const origWin = globalThis.window;
+    const origNav = globalThis.navigator;
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      value: {
+        open: () => {
+          const req = { result: fakeDb, onupgradeneeded: null as (() => void) | null, onsuccess: null as (() => void) | null, onerror: null, onblocked: null };
+          queueMicrotask(() => req.onsuccess?.());
+          return req;
+        },
+      },
+    });
+    if (typeof globalThis.window === 'undefined') {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { setTimeout: globalThis.setTimeout.bind(globalThis), clearTimeout: globalThis.clearTimeout.bind(globalThis) },
+      });
+    }
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+
+    try {
+      const { DesignFiles, DesignSaver } = await import('../../src/design/files');
+      const { createDocument } = await import('../../src/design/model/document');
+      const { cutParts } = await import('../../src/design/model/parts');
+
+      let failNextSave = false;
+      const cloud = {
+        list: (spaceId: string) => t.query(api.designs.list, { sessionToken: ana.sessionToken, spaceId }),
+        load: async (id: string) => {
+          const found = await t.query(api.designs.load, { sessionToken: ana.sessionToken, id });
+          return found && { spaceId: found.spaceId, revision: found.revision, doc: JSON.parse(found.parts.join('')) as unknown };
+        },
+        save: async ({ doc, ...rest }: { id: string; spaceId: string; name: string; doc: string; base: number; saveId: string; previousSaveId?: string; imageStorageIds: string[]; preview?: string }) => {
+          if (failNextSave) {
+            failNextSave = false;
+            throw new Error('Simulated network failure');
+          }
+          return t.mutation(api.designs.save, {
+            sessionToken: ana.sessionToken,
+            ...rest,
+            imageStorageIds: rest.imageStorageIds as Id<'_storage'>[],
+            parts: cutParts(doc),
+          });
+        },
+        remove: async (id: string) => { await t.mutation(api.designs.remove, { sessionToken: ana.sessionToken, id }); },
+        uploadImage: async () => { throw new Error('unused'); },
+        imageUrl: () => Promise.resolve(null),
+        savePictures: async () => {},
+        cardPicture: () => Promise.resolve(null),
+      };
+
+      // Seed a legacy local-only design (saved under owner='local' before Convex sync)
+      const legacyDoc = createDocument('Legacy Local Poster', undefined, 'Page 1');
+      stores.get('designs')!.set(legacyDoc.id, {
+        id: legacyDoc.id, owner: 'local', spaceId: ana.spaceId, name: legacyDoc.name,
+        updatedAt: Date.now() - 5000, doc: legacyDoc, preview: null, dirty: true, revision: 0,
+      });
+
+      const files = new DesignFiles(ana.userId, cloud);
+      const migrated = await files.sendUnsent(undefined, ana.spaceId);
+      expect(migrated).toBe(1);
+
+      // Verify it is now in Convex and shows onlyHere: false
+      const listed = await files.list(ana.spaceId);
+      expect(listed.designs).toHaveLength(1);
+      expect(listed.designs[0].id).toBe(legacyDoc.id);
+      expect(listed.designs[0].onlyHere).toBe(false);
+      expect(await t.query(api.designs.load, { sessionToken: ana.sessionToken, id: legacyDoc.id })).toBeTruthy();
+
+      // Test create() syncs immediately to Convex (not stuck as local-only)
+      const created = await files.create(ana.spaceId, 'Fresh Banner', 'Page 1');
+      const listedAfterCreate = await files.list(ana.spaceId);
+      const createdEntry = listedAfterCreate.designs.find((d) => d.id === created.id);
+      expect(createdEntry?.onlyHere).toBe(false);
+
+      // Test DesignSaver error -> retry() -> Saved
+      const saver = new DesignSaver(files, created, ana.spaceId);
+      failNextSave = true;
+      saver.change({ ...created, name: 'Updated Banner' });
+      await new Promise((r) => setTimeout(r, 850));
+      expect(saver.status.getState().status).toBe('failed');
+      saver.retry();
+      await new Promise((r) => setTimeout(r, 200));
+      expect(saver.status.getState().status).toBe('saved');
+      const remoteList = await t.query(api.designs.list, { sessionToken: ana.sessionToken, spaceId: ana.spaceId });
+      expect(remoteList.find((d) => d.id === created.id)?.name).toBe('Updated Banner');
+    } finally {
+      Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: origIdb });
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: origWin });
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav });
+    }
+  });
 });

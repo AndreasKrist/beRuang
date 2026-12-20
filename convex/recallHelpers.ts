@@ -178,7 +178,9 @@ export function thoughtRecallText(t: RecallThoughtSource): string | null {
     t.passage?.trim() ? `Quote: "${cleanNoteText(t.passage)}"` : '',
     t.sourceTitle?.trim()
       ? `Source: ${cleanNoteText(t.sourceTitle)}${t.sourceAuthor?.trim() ? ` by ${cleanNoteText(t.sourceAuthor)}` : ''}`
-      : '',
+      : t.sourceAuthor?.trim()
+        ? `Source: ${cleanNoteText(t.sourceAuthor)}`
+        : '',
   ].filter(Boolean);
   const text = parts.join('\n').slice(0, RECALL_MAX_SOURCE_CHARS);
   return meaningfulLength(text) >= RECALL_MIN_SOURCE_LETTERS ? text : null;

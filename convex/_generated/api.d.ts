@@ -15,6 +15,7 @@ import type * as aiRecapHelpers from "../aiRecapHelpers.js";
 import type * as auth from "../auth.js";
 import type * as bear from "../bear.js";
 import type * as bearChat from "../bearChat.js";
+import type * as bearMatching from "../bearMatching.js";
 import type * as bearTools from "../bearTools.js";
 import type * as crons from "../crons.js";
 import type * as designs from "../designs.js";
@@ -41,6 +42,7 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   bear: typeof bear;
   bearChat: typeof bearChat;
+  bearMatching: typeof bearMatching;
   bearTools: typeof bearTools;
   crons: typeof crons;
   designs: typeof designs;

@@ -226,3 +226,184 @@ test('topic generates a preview, then opens due Recall with no new writes, then 
   await decide(batch.id, 'undo');
   expect(await f.t.run(ctx => ctx.db.query('recallCards').collect())).toHaveLength(0);
 });
+
+test('singular request targets 1 note or asks one short question; unrelated notes are never included (EN & ID)', async () => {
+  await f.t.run(async (ctx) => {
+    await ctx.db.insert('thoughts', {
+      ownerId: f.alice.id, spaceId: 'work', clientId: 'th-jack',
+      title: 'Jack first tweet', body: 'just setting up my twttr',
+      tags: [], pinned: false, createdAt: Date.now() + 50, updatedAt: Date.now() + 50,
+    });
+    await ctx.db.insert('thoughts', {
+      ownerId: f.alice.id, spaceId: 'work', clientId: 'th-rams-wiki',
+      title: '[[Dieter Rams]]', body: 'Ten principles of good design by Dieter Rams.',
+      tags: [], pinned: false, createdAt: Date.now() + 60, updatedAt: Date.now() + 60,
+    });
+  });
+
+  // Singular request with exact title match "[[Dieter Rams]]" targets ONLY that 1 note (no Jack first tweet!)
+  const res = await ask(
+    [{ name: 'move_items', query: 'Dieter Rams', targetSpace: 'Ideas' }],
+    f.alice.token,
+    'Move my Dieter Rams note to Ideas'
+  );
+  expect(res.ok).toBe(true);
+  expect(res.batch?.steps).toHaveLength(1);
+  expect(res.batch?.steps[0].id).toBe('th-rams-wiki');
+  // Preview card renders plain title without raw [[...]]
+  expect(res.batch?.steps[0].label).toBe('Dieter Rams');
+
+  // Plural request tags genuine Dieter Rams notes only, never Jack first tweet
+  const plural = await ask(
+    [{ name: 'add_tags', query: 'Dieter Rams', tags: ['design'] }],
+    f.alice.token,
+    'Tag my Dieter Rams notes #design'
+  );
+  expect(plural.ok).toBe(true);
+  expect(plural.batch?.steps.map(s => s.id)).not.toContain('th-jack');
+  expect(plural.batch?.steps.length).toBeGreaterThanOrEqual(4);
+
+  // Ambiguous singular request (remove exact title note so Rams A/B/C tie) asks one short clarifying question in EN & ID
+  await f.t.run(async (ctx) => {
+    const exact = await ctx.db.query('thoughts').withIndex('by_owner_clientId', q => q.eq('ownerId', f.alice.id).eq('clientId', 'th-rams-wiki')).unique();
+    if (exact) await ctx.db.delete(exact._id);
+  });
+  const ambEn = await ask(
+    [{ name: 'move_items', query: 'Dieter Rams', targetSpace: 'Ideas' }],
+    f.alice.token,
+    'Move my Dieter Rams note to Ideas'
+  );
+  expect(ambEn.ok).toBe(true);
+  expect(ambEn.batch).toBeUndefined();
+  expect(ambEn.reply).toMatch(/Which note did you mean/i);
+  expect(ambEn.reply).not.toContain('Jack first tweet');
+
+  next = [{ functionCall: { name: 'move_items', args: { query: 'Dieter Rams', targetSpace: 'Ideas' } } }];
+  const ambId = await f.t.action(api.aiRecap.askBearChat, {
+    sessionToken: f.alice.token, current: 'work', language: 'id',
+    message: 'Pindahkan catatan Dieter Rams milikku ke Ideas', today: today(),
+  });
+  expect(ambId.ok).toBe(true);
+  expect(ambId.batch).toBeUndefined();
+  expect(ambId.reply).toMatch(/Catatan mana yang kamu maksud/i);
+});
+
+test('loose wording checklist conversion works across spaces and with "board" alias (EN & ID)', async () => {
+  await f.t.run(async (ctx) => {
+    await ctx.db.insert('thoughts', {
+      ownerId: f.alice.id, spaceId: 'ideas', clientId: 'th-packing',
+      title: 'Weekend Packing List', body: '[ ] Passport\n[ ] Camera\n[ ] Charger',
+      tags: ['travel'], pinned: false, createdAt: Date.now() + 10, updatedAt: Date.now() + 10,
+    });
+  });
+
+  // Loose wording "packing checklist" + redundant title + board: "board" from a different current space ("work")
+  const res = await ask(
+    [{ name: 'create_board_card', checklist: 'packing checklist', board: 'board', title: 'Packing' } as unknown as Tool],
+    f.alice.token,
+    'turn my packing checklist into board cards'
+  );
+  expect(res.ok, JSON.stringify(res)).toBe(true);
+  expect(res.batch?.steps).toHaveLength(3);
+  expect(res.batch?.steps.map(s => s.label)).toEqual(['Passport', 'Camera', 'Charger']);
+  expect(res.batch?.steps[0].spaceId).toBe('work');
+
+  // Even if Gemini puts "packing checklist" into `board` as well, it resolves cleanly to current space
+  const resDupBoard = await ask(
+    [{ name: 'create_board_card', checklist: 'packing checklist', board: 'packing checklist' } as unknown as Tool],
+    f.alice.token,
+    'turn my packing checklist into board cards'
+  );
+  expect(resDupBoard.ok, JSON.stringify(resDupBoard)).toBe(true);
+  expect(resDupBoard.batch?.steps).toHaveLength(3);
+
+  // Indonesian loose wording with "papan"
+  next = [{ functionCall: { name: 'create_board_card', args: { checklist: 'daftar packing', board: 'papan' } } }];
+  const resId = await f.t.action(api.aiRecap.askBearChat, {
+    sessionToken: f.alice.token, current: 'work', language: 'id',
+    message: 'ubah daftar packing jadi kartu papan', today: today(),
+  });
+  expect(resId.ok, JSON.stringify(resId)).toBe(true);
+  expect(resId.batch?.steps).toHaveLength(3);
+});
+
+test('quiz me / kuis aku routes to start_recall, matches tags + text, and offers preview when none exist', async () => {
+  await f.t.run(async (ctx) => {
+    await ctx.db.insert('thoughts', {
+      ownerId: f.alice.id, spaceId: 'work', clientId: 'th-rams-long',
+      title: 'Good Design Principles',
+      body: 'Dieter Rams taught that good design is innovative, makes a product useful, aesthetic, unobtrusive, honest, and long-lasting.',
+      tags: ['dieterrams', 'design'], pinned: false, createdAt: Date.now() - 200_000_000, updatedAt: Date.now() - 200_000_000,
+    });
+  });
+  const ramsQuestion = JSON.stringify({
+    cards: [{ item: 1, question: 'What did Dieter Rams teach about good design?', answer: 'Innovative, useful, honest, and long-lasting', lang: 'en' }],
+  });
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const json = String(init.body);
+    payloads.push(json);
+    // Simulate Gemini mistakenly calling search_notes on a quiz prompt — safety net must route to start_recall!
+    if (JSON.parse(json).tools) {
+      return gemini([{ functionCall: { name: 'search_notes', args: { query: 'Dieter Rams' } } }]);
+    }
+    return gemini([{ text: ramsQuestion }]);
+  });
+
+  const res = await f.t.action(api.aiRecap.askBearChat, {
+    sessionToken: f.alice.token, current: 'work', language: 'en',
+    message: 'quiz me on Dieter Rams', today: today(),
+  });
+  expect(res.ok, JSON.stringify(res)).toBe(true);
+  expect(res.batch?.steps[0].tool).toBe('add_to_recall');
+  expect(res.batch?.steps[0].questions).toHaveLength(1);
+
+  await decide(res.batch!.id, 'confirm');
+
+  // Asking in Indonesian (even matching by tag "design") now starts Recall session immediately
+  const resId = await f.t.action(api.aiRecap.askBearChat, {
+    sessionToken: f.alice.token, current: 'work', language: 'id',
+    message: 'kuis aku tentang design', today: today(),
+  });
+  expect(resId.ok, JSON.stringify(resId)).toBe(true);
+  expect(resId.review).toEqual({ topic: 'design' });
+  expect(resId.batch).toBeUndefined();
+});
+
+test('Undo of tagging restores exact previous updatedAt and note order', async () => {
+  const baseTime = 1_700_000_000_000;
+  await f.t.run(async (ctx) => {
+    const all = await ctx.db.query('thoughts').withIndex('by_ownerId', q => q.eq('ownerId', f.alice.id)).collect();
+    for (let i = 0; i < all.length; i++) {
+      await ctx.db.patch(all[i]._id, { updatedAt: baseTime + i * 1000 });
+    }
+  });
+  const before = (await f.read())!.thoughts
+    .filter(t => t.spaceId === 'work')
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map(t => ({ id: t.id, updatedAt: t.updatedAt }));
+
+  const batch = await plan([{ name: 'add_tags', query: 'Rams A', tags: ['design'] }]);
+  await decide(batch.id, 'confirm');
+
+  // After confirm, Rams A moved to the top (newest updatedAt)
+  const mid = (await f.read())!.thoughts
+    .filter(t => t.spaceId === 'work')
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  expect(mid[0].title).toBe('Rams A');
+  expect(mid[0].tags).toContain('design');
+
+  // After Undo, BOTH tags AND exact previous updatedAt / order are restored!
+  await decide(batch.id, 'undo');
+  const after = (await f.read())!.thoughts
+    .filter(t => t.spaceId === 'work')
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map(t => ({ id: t.id, updatedAt: t.updatedAt }));
+  expect(after).toEqual(before);
+});
+
+test('specific error details are returned instead of generic invalid for missing items', async () => {
+  const res = await ask([{ name: 'move_items', query: 'Nonexistent XYZ', targetSpace: 'Ideas' }], f.alice.token, 'Move my Nonexistent XYZ note');
+  expect(res.ok).toBe(false);
+  expect(res.error).toBe('missing');
+  expect(res.errorDetail).toMatch(/Nonexistent XYZ/);
+});

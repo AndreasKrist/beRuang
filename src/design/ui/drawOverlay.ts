@@ -6,6 +6,7 @@ import { applyTo, corners, multiply, round, type Matrix } from '../model/geometr
 import type { Point, Rect } from '../model/types';
 import type { PenView } from './pen';
 import { segmentsOf } from '../model/vector';
+import { placeSizeBadge } from './badgeLayout';
 import { cameraMatrix, selectionBox, type Overlay } from './pointer';
 
 const ACCENT = '#2653F5';
@@ -34,7 +35,16 @@ function badge(c: CanvasRenderingContext2D, text: string, x: number, y: number, 
 }
 
 /** Selection, handles, guides and frame names. Drawn apart from the design so hovering never repaints it. */
-export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay: Overlay, dpr: number, gesture: boolean, penView: PenView | null, cropView: { image: Point[]; frame: Point[] } | null): void {
+export function drawOverlay(
+  c: CanvasRenderingContext2D,
+  editor: Editor,
+  overlay: Overlay,
+  dpr: number,
+  gesture: boolean,
+  penView: PenView | null,
+  cropView: { image: Point[]; frame: Point[] } | null,
+  toolbarRect: Rect | null = null
+): void {
   const { doc, pageId, selection, hover, camera, viewport, editingText, panelsHidden, tool } = editor.state;
   const { nodes } = doc;
   const cam = cameraMatrix(camera);
@@ -114,6 +124,8 @@ export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay
     if (!box.node) { trace(c, pts); c.stroke(); }
     if (!editingText && tool === 'select' && !overlay.marquee) {
       const line = box.node?.type === 'line';
+      const compact = viewport.width <= 860;
+      const hs = compact ? 4.5 : 3.5;
       c.fillStyle = '#FFFFFF';
       c.lineWidth = 1.25;
       for (const p of line ? pts.slice(0, 2) : pts) {
@@ -121,16 +133,18 @@ export function drawOverlay(c: CanvasRenderingContext2D, editor: Editor, overlay
         c.translate(p.x, p.y);
         c.rotate((box.rotation * Math.PI) / 180);
         c.beginPath();
-        if (line) c.arc(0, 0, 4, 0, Math.PI * 2); else c.rect(-3.5, -3.5, 7, 7);
+        if (line) c.arc(0, 0, compact ? 5 : 4, 0, Math.PI * 2); else c.rect(-hs, -hs, hs * 2, hs * 2);
         c.fill();
         c.stroke();
         c.restore();
       }
     }
     if (!editingText && !overlay.marquee) {
-      const xs = pts.map((p) => p.x);
       const text = overlay.badge ?? (box.node?.type === 'line' ? `${round(box.width)}` : `${round(box.width)} × ${round(box.height)}`);
-      badge(c, text, (Math.min(...xs) + Math.max(...xs)) / 2, Math.max(...pts.map((p) => p.y)) + 8, color);
+      c.font = FONT;
+      const badgeWidth = c.measureText(text).width + 12;
+      const pos = placeSizeBadge(pts, badgeWidth, viewport, toolbarRect);
+      badge(c, text, pos.x, pos.y, color);
     }
   }
 

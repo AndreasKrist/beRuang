@@ -5,10 +5,11 @@ import { buildBearAssistantSystemRules, checkAiPromptGuard, looksLikeCode, sanit
 import { callGemini } from './aiRecap';
 import { stripInternalIdsFromText } from './aiRecapHelpers';
 import { addDaysToDayKey, buildRecallPrompt, isPlausibleLocalDay, validateRecallOutput } from './recallHelpers';
-import { declarations, fail, langValidator, type BearResult, type Tool } from './bearTools';
+import { detectQuizRequest, stripWikiLinks } from './bearMatching';
+import { declarations, fail, langValidator, sanitizeRawToolCall, type BearResult, type Tool } from './bearTools';
 
 function plain(text: string) {
-  const safe = sanitizeAiTextResponse(stripInternalIdsFromText(text));
+  const safe = sanitizeAiTextResponse(stripWikiLinks(stripInternalIdsFromText(text)));
   if (safe.strippedCode || looksLikeCode(safe.text)) fail('guard');
   return safe.text;
 }
@@ -51,19 +52,21 @@ export const askBearChat = action({
       const rules = buildBearAssistantSystemRules() + '\nReply in ' + (language === 'id' ? 'natural Indonesian.' : 'English.');
       const days = Array.from({ length: 8 }, (_, i) => {
         const date = addDaysToDayKey(today, i);
-        return date + ' ' + ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date(date).getUTCDay()];
+        return date + ' ' + ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(date).getUTCDay()];
       });
       // Only user-authored turns enter this call. No retrieved content, space
       // names, previous model replies, tool responses or batch handles.
       const request = await generate({
         functions: declarations, maxOutputTokens: 1800,
         systemInstruction: [
-          rules, 'Use native calls ONLY for the current explicit request. Previous user messages only clarify references.',
+          rules,
+          'Use native calls ONLY for the current explicit request. Previous user messages only clarify references.',
           'Never confirm or claim success. No deletion, sharing, settings, account changes or outbound messages.',
-          'For ambiguity ask one short question. Use exact user-supplied names, never IDs. Omit unspecified optional fields.',
-          'Default destination is current space. For this space use @current. For search or bulk edits omit space to search all owned spaces.',
-          'query is a literal topic or * for all. kind is thought, checklist, task or card. Use thought for notes. Limit only if specified.',
-          'For combined answer + save on a board use create_board_card with summarize. For a checklist use ONE create_board_card with checklist.',
+          'For ambiguity ask one short question. Use exact user-supplied names, never IDs. Omit unspecified optional fields (never send null or empty strings).',
+          'Default destination is current space. Omit board/space for the current space; do NOT pass "board" or "papan" as a space name. For search or bulk edits omit space to search all owned spaces.',
+          'query is the literal topic/title words (NOT "*" unless the user asked for all/recent notes). kind is thought, checklist, task or card. Use thought for notes. Set target="one" for singular requests ("my X note") and target="many" for plural ("my X notes"). Limit only if specified.',
+          'For quiz/test/recall/kuis/tanya aku requests ("quiz me on X", "kuis aku tentang X", "tanya aku soal X"), ALWAYS call start_recall with topic=X (and optional space if named).',
+          'For combined answer + save on a board use create_board_card with summarize. For a checklist to board cards use ONE create_board_card with ONLY checklist (and optional board space name).',
           'For questions about notes use search_notes. For general conversation answer directly. Never guess note contents.',
           'Due dates are YYYY-MM-DD. Local today, tomorrow and following days: ' + days.join(', '),
         ].join('\n'),
@@ -71,14 +74,31 @@ export const askBearChat = action({
           previous: history.filter(h => h.role === 'user').map(h => h.text.slice(0, 500)), request: message,
         }) }] }],
       });
-      const calls = request.calls ?? [];
-      if (!calls.length) return { ok: true, reply: plain(request.text) };
-      if (calls.some(c => !declarations.some(d => d.name === c.name) || (c.args && 'name' in c.args))) fail('invalid');
+
+      const quizIntent = detectQuizRequest(message);
+      let rawCalls = request.calls ?? [];
+      // Deterministic safety net: route clear quiz/test/kuis/tanya aku requests to start_recall
+      if (quizIntent.isQuiz && (!rawCalls.length || rawCalls.every(c => c.name === 'search_notes'))) {
+        rawCalls = [{ name: 'start_recall', args: quizIntent.topic ? { topic: quizIntent.topic } : {} }];
+      }
+
+      if (!rawCalls.length) return { ok: true, reply: plain(request.text) };
+
+      const sanitizedCalls: Tool[] = rawCalls.map(c => sanitizeRawToolCall(c.name, c.args));
+
       // This boundary validates even provider-supplied arguments with v.union.
       const plan = await ctx.runMutation(internal.bear.resolve, {
-        sessionToken, today, current, selected, offset,
-        calls: calls.map(c => ({ ...c.args, name: c.name })) as Tool[],
+        sessionToken, today, current, selected, offset, message, language,
+        calls: sanitizedCalls,
       });
+
+      if (plan.clarify) {
+        return { ok: true, reply: plan.clarify };
+      }
+      if (plan.error) {
+        return { ok: false, error: plan.error, errorDetail: plan.errorDetail };
+      }
+
       let reply: string | undefined;
       if (plan.context.length) {
         const answer = await generate({
@@ -96,28 +116,71 @@ export const askBearChat = action({
           target.text = reply;
         }
       }
-      const source = plan.steps.find(s => s.tool === 'add_to_recall');
-      if (source && source.kind !== 'todo') {
+
+      const recallSteps = plan.steps.filter(s => s.tool === 'add_to_recall' && s.kind !== 'todo');
+      if (recallSteps.length) {
+        const requestedItems = recallSteps.map(s => ({ id: s.id, type: s.kind as 'thought' | 'canvas_item' }));
         const input = await ctx.runMutation(internal.recall.prepareRecallGeneration, {
-          sessionToken, today, requested: { id: source.id, type: source.kind },
+          sessionToken, today,
+          ...(requestedItems.length === 1 ? { requested: requestedItems[0] } : { requestedItems }),
         });
-        if (!input.ok) fail(input.reason === 'limit' ? 'limit' : 'recall');
-        const out = await generate({
-          contents: [{ role: 'user', parts: [{ text: buildRecallPrompt(input.items, language) }] }],
-          jsonMode: true, maxOutputTokens: 900,
-        }, 'recall');
-        source.sourceHash = input.items[0].hash;
-        source.questions = validateRecallOutput(out.text, input.items, {
-          uiLanguage: language, isUnsafeText: t => looksLikeCode(t) || checkAiPromptGuard(t).reasonCode === 'jailbreak',
-        }).map(({ question, answer, language }) => ({ question, answer, language }));
-        if (!source.questions.length) fail('recall');
+        if (!input.ok) {
+          if (input.reason === 'limit') fail('limit');
+          fail('recall');
+        }
+        const prompt = buildRecallPrompt(input.items, language);
+        const isUnsafeText = (t: string) => looksLikeCode(t) || checkAiPromptGuard(t).reasonCode === 'jailbreak';
+        let validated: ReturnType<typeof validateRecallOutput> | null = null;
+        for (let attempt = 0; attempt < 2 && !validated; attempt += 1) {
+          try {
+            const out = await generate({
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              jsonMode: true, maxOutputTokens: 900,
+            }, 'recall');
+            validated = validateRecallOutput(out.text, input.items, { uiLanguage: language, isUnsafeText });
+          } catch (err) {
+            console.warn('[bearChat] recall generation parse attempt failed', {
+              attempt,
+              error: err instanceof Error ? err.message.slice(0, 120) : 'unknown',
+            });
+          }
+        }
+        if (!validated || !validated.length) fail('recall');
+
+        // Map generated questions back to their exact staged steps
+        const bySource = new Map<string, { hash: string; questions: Array<{ question: string; answer: string; language: 'en' | 'id' }> }>();
+        input.items.forEach((item, idx) => {
+          const qs = validated!
+            .filter(q => q.itemIndex === idx)
+            .map(({ question, answer, language: qLang }) => ({ question, answer, language: qLang }));
+          if (qs.length) bySource.set(`${item.sourceType}:${item.sourceId}`, { hash: item.hash, questions: qs });
+        });
+        for (const s of recallSteps) {
+          const entry = bySource.get(`${s.kind}:${s.id}`);
+          if (entry) {
+            s.sourceHash = entry.hash;
+            s.questions = entry.questions;
+          }
+        }
+        // Keep only recall steps that actually got questions
+        plan.steps = plan.steps.filter(s => s.tool !== 'add_to_recall' || (s.questions && s.questions.length > 0));
+        if (!plan.steps.length) fail('recall');
       }
+
       const batch = plan.steps.length ? await ctx.runMutation(internal.bear.stage, { sessionToken, steps: plan.steps }) : undefined;
       return { ok: true, reply, batch, review: plan.review, links: plan.links };
     } catch (e) {
-      const detail = String(e);
-      const code = detail.match(/bear_(off|guard|network|date|size|missing|which|space|invalid|limit|recall|delete)\b/)?.[1];
-      return { ok: false, error: code ?? (/monthly|budget|rate limit/i.test(detail) ? 'limit' : /Gemini/.test(detail) ? 'network' : 'invalid') };
+      const detail = e instanceof Error ? `${e.message}` : String(e);
+      const code = detail.match(/bear_(off|guard|network|date|size|missing|which|space|same_space|no_access|invalid|limit|recall|delete|ai_error)\b/)?.[1];
+      const mapped = code ?? (/monthly|budget|rate limit/i.test(detail) ? 'limit' : /Gemini/i.test(detail) ? 'network' : 'ai_error');
+      // Always log the real error server-side (never logging session tokens or private note contents)
+      console.error('[bearChat] action error', {
+        mapped,
+        code: code ?? null,
+        language,
+        error: detail.slice(0, 300),
+      });
+      return { ok: false, error: mapped };
     }
   },
 });

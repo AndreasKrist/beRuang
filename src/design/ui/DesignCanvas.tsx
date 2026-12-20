@@ -36,6 +36,16 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
     const screen = new Screen(engine, sceneEl, repaint);
     const tools = new PointerTools(editor, schedule);
 
+    const measureToolbar = () => {
+      const stage = el.parentElement;
+      const bar = stage?.querySelector('.de-toolbar');
+      if (!bar) return null;
+      const cr = el.getBoundingClientRect();
+      const br = bar.getBoundingClientRect();
+      if (!br.width || !br.height) return null;
+      return { x: br.left - cr.left, y: br.top - cr.top, width: br.width, height: br.height };
+    };
+
     const paint = () => {
       frame = 0;
       const s = editor.state;
@@ -44,18 +54,20 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
         sceneDirty = false;
         screen.draw((c) => engine.drawPage(c, s.doc, s.pageId, s.camera, s.viewport.width, s.viewport.height, dpr, s.editingText, s.editingCrop));
       }
-      drawOverlay(pen, editor, tools.overlay, dpr, tools.active, tools.pen.view(), tools.crop.view());
+      drawOverlay(pen, editor, tools.overlay, dpr, tools.active, tools.pen.view(), tools.crop.view(), measureToolbar());
     };
 
+    let userMovedCamera = false;
     const resize = () => {
       const { width, height } = el.getBoundingClientRect();
+      if (!width || !height) return;
       const dpr = window.devicePixelRatio || 1;
       const first = !editor.state.viewport.width;
       screen.resize(width * dpr, height * dpr);
       overlayEl.width = Math.round(width * dpr);
       overlayEl.height = Math.round(height * dpr);
       editor.set({ viewport: { width, height } });
-      if (first) editor.zoomToFit();
+      if (first || !userMovedCamera) editor.zoomToFit();
       sceneDirty = true;
       // Paint now: resizing just blanked the canvas, and waiting a frame would flash.
       if (frame) cancelAnimationFrame(frame);
@@ -113,7 +125,9 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
         }
       }
       if (tools.active) return;
-      const double = e.button === 0 && e.timeStamp - lastDown.time < 400 && Math.hypot(p.x - lastDown.x, p.y - lastDown.y) < 6;
+      userMovedCamera = true;
+      const doubleTol = e.pointerType === 'touch' ? 20 : 6;
+      const double = e.button === 0 && e.timeStamp - lastDown.time < 400 && Math.hypot(p.x - lastDown.x, p.y - lastDown.y) < doubleTol;
       lastDown = { time: double ? 0 : e.timeStamp, x: p.x, y: p.y };
       tools.start(p, { pan: e.button === 1, double, touch: e.pointerType === 'touch' });
       setCursor(p);
@@ -164,6 +178,7 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
     const onLeave = () => { if (!tools.active) editor.set({ hover: null }); };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      userMovedCamera = true;
       const unit = e.deltaMode === 1 ? 16 : 1;
       if (e.ctrlKey || e.metaKey) {
         const p = at(e);

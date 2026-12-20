@@ -1,14 +1,17 @@
 import { ConvexError, v } from 'convex/values';
-import type { Id } from './_generated/dataModel';
+import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { requireSessionUser, type SessionUser } from './auth';
 import { resolveEffectivePlanForUser, storageLimitError } from './plansHelper';
 import { enforceRateLimit } from './rateLimit';
+import { canUsePhoto } from './sharingRules';
 
 /*
- * Design files. The document is opaque JSON text cut into parts, because one Convex
- * document holds at most 1 MiB. Only the owner can open a design for now; people in a
- * shared space see the pictures on live cards.
+ * Design files. The document is opaque JSON text split into designParts (each up to 250 KB,
+ * up to 6 MB total) and images live in Convex _storage.
+ * Access follows the exact same ownership and shared-space rules as notes:
+ * the space owner and members of that shared space can list, load, edit, and delete
+ * designs in that space; non-members cannot read or modify them.
  */
 
 const MAX_DESIGNS = 500;
@@ -40,12 +43,75 @@ const picturesOf = (ctx: QueryCtx, ownerId: string, designId: string) =>
 const fileOf = (ctx: QueryCtx, storageId: Id<'_storage'>) =>
   ctx.db.query('userFiles').withIndex('by_storageId', (q) => q.eq('storageId', storageId)).first();
 
+/**
+ * Resolves the authoritative space owner if the caller owns `spaceId` OR is a member
+ * of that shared space (same rules as notes in `workspace.ts`).
+ */
+async function resolveSpaceAccess(
+  ctx: QueryCtx,
+  userId: string,
+  spaceId: string
+): Promise<{ spaceOwnerId: string; isSharedMember: boolean } | null> {
+  const owned = await ctx.db
+    .query('spaces')
+    .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', spaceId))
+    .first();
+  if (owned) return { spaceOwnerId: userId, isSharedMember: false };
+
+  const memberships = await ctx.db
+    .query('spaceMembers')
+    .withIndex('by_memberUserId', (q) => q.eq('memberUserId', userId))
+    .collect();
+  const match = memberships.find((m) => m.spaceClientId === spaceId);
+  if (!match) return null;
+
+  const sharedSpace = await ctx.db
+    .query('spaces')
+    .withIndex('by_owner_clientId', (q) => q.eq('ownerId', match.spaceOwnerId).eq('clientId', spaceId))
+    .first();
+  if (!sharedSpace) return null;
+  return { spaceOwnerId: match.spaceOwnerId, isSharedMember: true };
+}
+
+/**
+ * Finds an existing design accessible to `userId`: either owned directly by `userId`
+ * or living inside a shared space where `userId` is currently a member.
+ */
+async function findAccessibleDesign(
+  ctx: QueryCtx,
+  userId: string,
+  clientId: string
+): Promise<{ design: Doc<'designs'>; spaceOwnerId: string; isSharedMember: boolean } | null> {
+  const own = await findDesign(ctx, userId, clientId);
+  if (own) return { design: own, spaceOwnerId: userId, isSharedMember: false };
+
+  const memberships = await ctx.db
+    .query('spaceMembers')
+    .withIndex('by_memberUserId', (q) => q.eq('memberUserId', userId))
+    .collect();
+  for (const m of memberships) {
+    const candidate = await findDesign(ctx, m.spaceOwnerId, clientId);
+    if (candidate && candidate.spaceId === m.spaceClientId) {
+      const spaceExists = await ctx.db
+        .query('spaces')
+        .withIndex('by_owner_clientId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('clientId', m.spaceClientId))
+        .first();
+      if (spaceExists) return { design: candidate, spaceOwnerId: m.spaceOwnerId, isSharedMember: true };
+    }
+  }
+  return null;
+}
+
 export const list = query({
   args: { sessionToken: v.string(), spaceId: v.string() },
   handler: async (ctx, { sessionToken, spaceId }) => {
     const { userId } = await requireSessionUser(ctx, sessionToken);
-    const rows = await ctx.db.query('designs')
-      .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', userId).eq('spaceId', spaceId)).take(MAX_DESIGNS);
+    const access = await resolveSpaceAccess(ctx, userId, spaceId);
+    if (!access) return [];
+    const rows = await ctx.db
+      .query('designs')
+      .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
+      .take(MAX_DESIGNS);
     return rows.map((d) => ({
       id: d.clientId, spaceId: d.spaceId, name: d.name, updatedAt: d.updatedAt, revision: d.revision, preview: d.preview ?? null,
     }));
@@ -56,20 +122,50 @@ export const load = query({
   args: { sessionToken: v.string(), id: v.string() },
   handler: async (ctx, { sessionToken, id }) => {
     const { userId } = await requireSessionUser(ctx, sessionToken);
-    const design = await findDesign(ctx, userId, id);
-    if (!design) return null;
-    return { spaceId: design.spaceId, revision: design.revision, parts: (await partsOf(ctx, userId, id)).map((p) => p.data) };
+    const found = await findAccessibleDesign(ctx, userId, id);
+    if (!found) return null;
+    const { design, spaceOwnerId } = found;
+    return {
+      spaceId: design.spaceId,
+      revision: design.revision,
+      parts: (await partsOf(ctx, spaceOwnerId, id)).map((p) => p.data),
+    };
   },
 });
 
+/** Checks whether a storageId is already referenced by any design inside `spaceId` owned by `spaceOwnerId`. */
+async function isImageInSpaceDesigns(
+  ctx: QueryCtx,
+  spaceOwnerId: string,
+  spaceId: string,
+  storageId: Id<'_storage'>
+): Promise<boolean> {
+  const spaceDesigns = await ctx.db
+    .query('designs')
+    .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', spaceOwnerId).eq('spaceId', spaceId))
+    .collect();
+  return spaceDesigns.some((d) => d.imageStorageIds.includes(storageId));
+}
+
 /** Checks uploads the first time a design uses them, and counts them towards the plan. Returns the ones that are gone. */
-async function claimImages(ctx: MutationCtx, user: SessionUser, ids: Id<'_storage'>[]): Promise<Id<'_storage'>[]> {
+async function claimImages(
+  ctx: MutationCtx,
+  user: SessionUser,
+  spaceOwnerId: string,
+  spaceId: string,
+  ids: Id<'_storage'>[]
+): Promise<Id<'_storage'>[]> {
   const missing: Id<'_storage'>[] = [];
   const fresh: { id: Id<'_storage'>; size: number; type: string }[] = [];
   for (const id of ids) {
     const file = await fileOf(ctx, id);
     if (file) {
-      if (file.ownerId !== user.userId) throw new ConvexError('That image belongs to another account.');
+      const alreadyInSpace = file.ownerId !== user.userId
+        ? await isImageInSpaceDesigns(ctx, spaceOwnerId, spaceId, id)
+        : false;
+      if (!canUsePhoto({ fileOwnerId: file.ownerId, userId: user.userId, alreadyInSpace })) {
+        throw new ConvexError('That image belongs to another account.');
+      }
       continue;
     }
     const meta = await ctx.db.system.get(id);
@@ -101,16 +197,21 @@ async function claimImages(ctx: MutationCtx, user: SessionUser, ids: Id<'_storag
   return missing;
 }
 
-/** Deletes images no other design or card of this person uses. */
-async function releaseImages(ctx: MutationCtx, ownerId: string, ids: Id<'_storage'>[], except: string): Promise<void> {
+/** Deletes images no other design or card uses. */
+async function releaseImages(ctx: MutationCtx, spaceOwnerId: string, ids: Id<'_storage'>[], except: string): Promise<void> {
   if (!ids.length) return;
-  const designs = await ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', ownerId)).collect();
+  const designs = await ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', spaceOwnerId)).collect();
   const used = new Set(designs.filter((d) => d.clientId !== except).flatMap((d) => d.imageStorageIds));
   for (const id of ids) {
     if (used.has(id)) continue;
     const card = await ctx.db.query('canvasItems').withIndex('by_storageId', (q) => q.eq('storageId', id)).first();
     const file = await fileOf(ctx, id);
-    if (card || !file || file.ownerId !== ownerId) continue;
+    if (card || !file) continue;
+    // Also make sure the file's own owner doesn't still use it in one of their designs (shared-space upload case)
+    if (file.ownerId !== spaceOwnerId) {
+      const uploaderDesigns = await ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', file.ownerId)).collect();
+      if (uploaderDesigns.some((d) => d.imageStorageIds.includes(id))) continue;
+    }
     await ctx.db.delete(file._id);
     try { await ctx.storage.delete(id); } catch { /* Already gone. */ }
   }
@@ -140,35 +241,46 @@ export const save = mutation({
     if (args.parts.some((p) => p.length > MAX_PART_CHARS) || args.parts.reduce((n, p) => n + p.length, 0) > MAX_DESIGN_CHARS) {
       return { ok: false as const, reason: 'too-large' as const };
     }
-    const existing = await findDesign(ctx, userId, args.id);
+
+    const access = await resolveSpaceAccess(ctx, userId, args.spaceId);
+    if (!access) throw new ConvexError('Space not found.');
+    const targetOwnerId = access.spaceOwnerId;
+
+    const existing = await findDesign(ctx, targetOwnerId, args.id);
+    if (existing && existing.spaceId !== args.spaceId) {
+      throw new ConvexError('Space not found.');
+    }
     if (!existing && args.base > 0) return { ok: false as const, reason: 'deleted' as const };
     if (existing && existing.revision !== args.base && (!args.previousSaveId || existing.saveId !== args.previousSaveId)) {
       return { ok: false as const, reason: 'conflict' as const };
     }
     const spaceId = existing?.spaceId ?? args.spaceId;
-    const space = await ctx.db.query('spaces').withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', spaceId)).first();
-    if (!space) throw new ConvexError('Space not found.');
 
     const images = [...new Set(args.imageStorageIds)].slice(0, 500);
-    const missing = await claimImages(ctx, user, images);
+    const missing = await claimImages(ctx, user, targetOwnerId, spaceId, images);
     const imageStorageIds = images.filter((i) => !missing.includes(i));
     const preview = args.preview && args.preview.length <= MAX_LIST_PICTURE_CHARS && PICTURE_RE.test(args.preview) ? args.preview : existing?.preview;
     const fields = {
-      name: args.name.trim().slice(0, 120) || 'Untitled', revision: (existing?.revision ?? 0) + 1, saveId: args.saveId, imageStorageIds, preview, updatedAt: Date.now(),
+      name: args.name.trim().slice(0, 120) || 'Untitled',
+      revision: (existing?.revision ?? 0) + 1,
+      saveId: args.saveId,
+      imageStorageIds,
+      preview,
+      updatedAt: Date.now(),
     };
     if (existing) {
       await ctx.db.patch(existing._id, fields);
-      await releaseImages(ctx, userId, existing.imageStorageIds.filter((i) => !imageStorageIds.includes(i)), args.id);
+      await releaseImages(ctx, targetOwnerId, existing.imageStorageIds.filter((i) => !imageStorageIds.includes(i)), args.id);
     } else {
-      const own = await ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).take(MAX_DESIGNS);
+      const own = await ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId)).take(MAX_DESIGNS);
       if (own.length >= MAX_DESIGNS) throw new ConvexError(`You can keep up to ${MAX_DESIGNS} designs. Delete some to make room.`);
-      await ctx.db.insert('designs', { ownerId: userId, clientId: args.id, spaceId, createdAt: Date.now(), ...fields });
+      await ctx.db.insert('designs', { ownerId: targetOwnerId, clientId: args.id, spaceId, createdAt: Date.now(), ...fields });
     }
 
-    const old = await partsOf(ctx, userId, args.id);
+    const old = await partsOf(ctx, targetOwnerId, args.id);
     for (let i = 0; i < Math.max(old.length, args.parts.length); i++) {
       if (i >= args.parts.length) await ctx.db.delete(old[i]._id);
-      else if (!old[i]) await ctx.db.insert('designParts', { ownerId: userId, designId: args.id, part: i, data: args.parts[i] });
+      else if (!old[i]) await ctx.db.insert('designParts', { ownerId: targetOwnerId, designId: args.id, part: i, data: args.parts[i] });
       else if (old[i].data !== args.parts[i]) await ctx.db.patch(old[i]._id, { data: args.parts[i] });
     }
     return { ok: true as const, revision: fields.revision, missing };
@@ -194,7 +306,9 @@ export const remove = mutation({
   handler: async (ctx, { sessionToken, id }) => {
     const user = await requireSessionUser(ctx, sessionToken);
     await limitWrites(ctx, user);
-    await deleteDesign(ctx, user.userId, id);
+    const found = await findAccessibleDesign(ctx, user.userId, id);
+    if (!found) return;
+    await deleteDesign(ctx, found.spaceOwnerId, id);
   },
 });
 
@@ -221,7 +335,20 @@ export const imageUrl = query({
   handler: async (ctx, { sessionToken, storageId }) => {
     const { userId } = await requireSessionUser(ctx, sessionToken);
     const file = await fileOf(ctx, storageId);
-    return file?.ownerId === userId ? await ctx.storage.getUrl(storageId) : null;
+    if (!file) return null;
+    if (file.ownerId === userId) return await ctx.storage.getUrl(storageId);
+    // Allow reading images belonging to a shared space the caller belongs to (or owned by caller where a collaborator uploaded it)
+    const ownDesigns = await ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect();
+    if (ownDesigns.some((d) => d.imageStorageIds.includes(storageId))) {
+      return await ctx.storage.getUrl(storageId);
+    }
+    const memberships = await ctx.db.query('spaceMembers').withIndex('by_memberUserId', (q) => q.eq('memberUserId', userId)).collect();
+    for (const m of memberships) {
+      if (await isImageInSpaceDesigns(ctx, m.spaceOwnerId, m.spaceClientId, storageId)) {
+        return await ctx.storage.getUrl(storageId);
+      }
+    }
+    return null;
   },
 });
 
@@ -240,23 +367,23 @@ export const savePictures = mutation({
   args: { sessionToken: v.string(), id: v.string(), pictures: v.array(v.object({ nodeId: v.string(), data: v.string() })) },
   handler: async (ctx, { sessionToken, id, pictures }) => {
     const user = await requireSessionUser(ctx, sessionToken);
-    const { userId } = user;
     await limitWrites(ctx, user);
-    const design = await findDesign(ctx, userId, id);
-    if (!design) throw new ConvexError('That design is gone.');
+    const found = await findAccessibleDesign(ctx, user.userId, id);
+    if (!found) throw new ConvexError('That design is gone.');
+    const { design, spaceOwnerId } = found;
     const changed = new Set<string>();
     for (const { nodeId, data } of pictures.slice(0, 20)) {
       assertId(nodeId);
       if (data.length > MAX_PICTURE_CHARS || !PICTURE_RE.test(data)) throw new ConvexError('That picture can’t be used.');
       const row = await ctx.db.query('designPictures')
-        .withIndex('by_owner_design_node', (q) => q.eq('ownerId', userId).eq('designId', id).eq('nodeId', nodeId)).unique();
+        .withIndex('by_owner_design_node', (q) => q.eq('ownerId', spaceOwnerId).eq('designId', id).eq('nodeId', nodeId)).unique();
       if (row?.data === data) continue;
       if (row) await ctx.db.patch(row._id, { data });
-      else await ctx.db.insert('designPictures', { ownerId: userId, designId: id, nodeId, data });
+      else await ctx.db.insert('designPictures', { ownerId: spaceOwnerId, designId: id, nodeId, data });
       changed.add(nodeId);
     }
     if (!changed.size) return;
-    const cards = await ctx.db.query('canvasItems').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', userId).eq('spaceId', design.spaceId)).collect();
+    const cards = await ctx.db.query('canvasItems').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', spaceOwnerId).eq('spaceId', design.spaceId)).collect();
     for (const card of cards) {
       const link = card.kind === 'design' ? readLink(card.metaJson) : null;
       if (link?.designId === id && changed.has(link.nodeId)) await ctx.db.patch(card._id, { updatedAt: Date.now() });

@@ -38,23 +38,39 @@ export default function DesignView({ files, spaceId, openId, focusNode, onOpen, 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const [offlineList, setOfflineList] = useState(false);
+
   const refresh = useCallback(async () => {
     try {
       const { designs: next, offline } = await files.list(spaceId);
       setDesigns(next);
+      setOfflineList(offline);
       setFailed(offline && !next.length);
     } catch {
       setDesigns([]);
+      setOfflineList(true);
       setFailed(true);
     }
   }, [files, spaceId]);
 
   useEffect(() => {
-    if (openId) return;
     let live = true;
-    void refresh().then(() => files.sendUnsent()).then(() => { if (live) void refresh(); }).catch(() => {});
-    return () => { live = false; };
-  }, [openId, refresh, files]);
+    const sync = () =>
+      files.sendUnsent(openId ?? undefined, spaceId)
+        .then((synced) => { if (live && !openId && synced > 0) void refresh(); })
+        .catch(() => {});
+    if (openId) {
+      void sync();
+    } else {
+      void refresh().then(sync);
+    }
+    const onOnline = () => { void sync().then(() => { if (live && !openId) void refresh(); }); };
+    window.addEventListener('online', onOnline);
+    return () => {
+      live = false;
+      window.removeEventListener('online', onOnline);
+    };
+  }, [openId, refresh, files, spaceId]);
 
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -109,7 +125,7 @@ export default function DesignView({ files, spaceId, openId, focusNode, onOpen, 
                 {renaming === d.id
                   ? <EditableName value={d.name} label={say('rename')} editing onEditing={(on) => { if (!on) setRenaming(null); }} onSave={(name) => void act(() => files.rename(d.id, name))} />
                   : <strong title={d.name}>{d.name}</strong>}
-                <span>{d.onlyHere ? say('onlyHere') : say('edited', { when: when(d.updatedAt) })}</span>
+                <span>{d.onlyHere ? say(offlineList ? 'localDraft' : 'onlyHere') : say('edited', { when: when(d.updatedAt) })}</span>
               </div>
               <IconButton label={say('more', { name: d.name })} aria-haspopup="menu" onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect();
@@ -208,6 +224,7 @@ function OpenDesign({ files, id, focusNode, onClose, onNotice, liveNodes, toCanv
   const host = useMemo<DesignHost | null>(() => opened && ({
     onChange: (doc) => opened.saver.change(doc),
     onClose: () => void close(),
+    onRetry: () => opened.saver.retry(),
     onNotice,
     loadImage: (image) => files.image(image),
     addImage: (file) => files.addImage(file),

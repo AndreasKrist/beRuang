@@ -33,9 +33,10 @@ export interface DesignCloud {
 
 export interface OpenedDesign { doc: DesignDocument; spaceId: string }
 
-const LOCAL_DELAY = 400;
-const CLOUD_DELAY = 2500;
-const CLOUD_MAX_WAIT = 15_000;
+const LOCAL_DELAY = 250;
+const CLOUD_DELAY = 650;
+const CLOUD_MAX_WAIT = 4_000;
+const RETRY_DELAY = 10_000;
 
 const toDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -87,6 +88,18 @@ export class DesignFiles {
   async create(spaceId: string, name: string, pageName: string): Promise<DesignDocument> {
     const doc = createDocument(name, undefined, pageName);
     await this.keep(doc, spaceId, 0, true);
+    // Sync immediately to Convex when online so new designs never appear stuck as "local only".
+    if (this.cloud && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      try {
+        const res = await this.cloud.save({
+          id: doc.id, spaceId, name: doc.name, doc: JSON.stringify(packDocument(doc)),
+          base: 0, saveId: newId(), imageStorageIds: [],
+        });
+        if (res.ok) await this.keep(doc, spaceId, res.revision, false);
+      } catch {
+        // Offline or transient HTTPS error: local draft stays dirty and migrates/retries automatically.
+      }
+    }
     return doc;
   }
 
@@ -190,15 +203,29 @@ export class DesignFiles {
     return blob;
   }
 
-  /** Uploads what earlier sessions on this device couldn't. */
-  async sendUnsent(except?: string): Promise<void> {
-    if (!this.cloud) return;
-    const waiting = (await localDesigns.byOwner(this.owner).catch(() => [])).filter((d) => d.dirty && d.id !== except);
+  /** Migrates legacy local-only designs and uploads any unsent drafts to Convex without data loss. */
+  async sendUnsent(except?: string, spaceId?: string): Promise<number> {
+    if (!this.cloud) return 0;
+    // Adopt any legacy 'local' drafts (from before Convex sync or signed-out use) into this account.
+    if (this.owner !== 'local') {
+      const legacy = (await localDesigns.byOwner('local').catch(() => [])).filter(
+        (d) => (!spaceId || d.spaceId === spaceId) && d.id !== except,
+      );
+      for (const d of legacy) {
+        await localDesigns.put({ ...d, owner: this.owner, dirty: true }).catch(() => {});
+      }
+    }
+    const waiting = (await localDesigns.byOwner(this.owner).catch(() => [])).filter(
+      (d) => (d.dirty || d.revision === 0) && d.id !== except && (!spaceId || d.spaceId === spaceId),
+    );
+    let synced = 0;
     for (const d of waiting) {
       const save = new DesignSaver(this, d.doc, d.spaceId);
       save.push();
       await save.close();
+      if (save.status.getState().status === 'saved') synced += 1;
     }
+    return synced;
   }
 }
 
@@ -234,7 +261,30 @@ export class DesignSaver {
     this.files = files;
     this.doc = doc;
     this.spaceId = spaceId;
-    if (!files.cloud) this.status.setState({ status: 'local' });
+    if (!files.cloud) {
+      this.status.setState({ status: 'local' });
+    } else {
+      // If this design was opened from an unsynced local draft, start migrating it to Convex right away.
+      void this.base().then(() => {
+        if (this.needsInitialSync && !this.changed) {
+          this.needsInitialSync = false;
+          this.changed = true;
+          this.setStatus('saving');
+          this.planCloud(150);
+        }
+      });
+    }
+  }
+
+  private needsInitialSync = false;
+
+  /** Immediately retries a failed or offline cloud save. */
+  retry(): void {
+    if (!this.files.cloud) return;
+    this.changed = true;
+    this.status.setState({ status: 'saving', problem: null });
+    window.clearTimeout(this.cloudTimer);
+    void this.send();
   }
 
   private setStatus(status: SaveStatus): void { this.status.setState({ status }); }
@@ -268,6 +318,7 @@ export class DesignSaver {
     this.revision = local?.revision ?? 0;
     this.preview = local?.preview ?? null;
     this.lastTry = local?.lastTry;
+    if (local && (local.dirty || local.revision === 0)) this.needsInitialSync = true;
     if (!this.preview) this.previewStale = true;
   }
 
@@ -348,8 +399,13 @@ export class DesignSaver {
           }
         }
         this.status.setState({ problem: null });
+        // Show "Saved" immediately as soon as the cloud write succeeds (don't wait for IndexedDB).
+        if (this.changed) {
+          this.planCloud();
+        } else {
+          this.setStatus('saved');
+        }
         await this.writeLocal(this.changed);
-        if (this.changed) this.planCloud(); else this.setStatus('saved');
       } else if (result.reason === 'conflict' || result.reason === 'deleted') await this.saveAsCopy();
       else { this.changed = true; await this.writeLocal(true); this.setStatus('too-large'); }
     } catch (e) {
@@ -357,7 +413,7 @@ export class DesignSaver {
       await this.writeLocal(true);
       this.setStatus(navigator.onLine ? 'failed' : 'offline');
       if (navigator.onLine && e instanceof Error) this.status.setState({ problem: e.message });
-      this.planCloud(CLOUD_MAX_WAIT);
+      this.planCloud(RETRY_DELAY);
     }
   }
 

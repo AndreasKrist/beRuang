@@ -5,11 +5,44 @@ import type { Doc } from './_generated/dataModel';
 import { requireSessionUser } from './auth';
 import { chargeInteractive, readAiFeatureFlags } from './aiRecap';
 import { isBearAiOn, selectPrivateThoughtsForRecap, stripInternalIdsFromText } from './aiRecapHelpers';
+import { looksLikeCode } from './aiGuard';
 import { enforceRateLimit } from './rateLimit';
 import { resolveEffectivePlanForUser } from './plansHelper';
-import { isPlausibleLocalDay, RECALL_MAX_ACTIVE_CARDS } from './recallHelpers';
+import {
+  canvasRecallText,
+  hashRecallText,
+  isPlausibleLocalDay,
+  RECALL_MAX_ACTIVE_CARDS,
+  RECALL_NOTES_PER_BATCH,
+  thoughtRecallText,
+} from './recallHelpers';
 import { enforceWorkspaceWriteLimit, patchWorkspaceNote, readWorkspaceRows, resolveWritableSpaceOwner } from './workspace';
-import { checkedText, checkSize, fail, nextState, preview, step, tool, validateTool, type BearResult, type Step } from './bearTools';
+import {
+  checkedText,
+  checkSize,
+  fail,
+  langValidator,
+  nextState,
+  preview,
+  step,
+  tool,
+  validateTool,
+  type BearResult,
+  type Language,
+  type Step,
+} from './bearTools';
+import {
+  detectMultiplicity,
+  extractFallbackTopicFromMessage,
+  formatClarifyingQuestion,
+  formatNotFoundMessage,
+  isExplicitWildcardRequest,
+  resolveCandidates,
+  resolveSpaceMatch,
+  stripWikiLinks,
+  type MatchableItem,
+  type Multiplicity,
+} from './bearMatching';
 import { markRecallSourceEdited } from './recall';
 import { parseNote } from '../src/utils/noteBlocks';
 import { freeSpot } from '../src/utils/canvasGeometry';
@@ -27,11 +60,6 @@ async function access(ctx: MutationCtx, token: string, recall = false) {
   return user;
 }
 
-function one<T>(rows: T[], code = 'which'): T {
-  if (rows.length !== 1) fail(rows.length || code === 'space' ? code : 'missing');
-  return rows[0];
-}
-
 async function fingerprint(value: unknown) {
   // A later batch and its Undo advance the editor timestamp. Compare the
   // restored contents and row identity, so earlier batches stay reversible.
@@ -46,21 +74,54 @@ async function fingerprint(value: unknown) {
 type Row = Doc<'thoughts'> | Doc<'canvasItems'> | Doc<'todos'>;
 const kindOf = (row: Row) => 'body' in row ? 'thought' : 'content' in row ? 'canvas_item' : 'todo';
 const body = (row: Row) => 'body' in row ? row.body : 'content' in row ? row.content : '';
-const label = (row: Row) => stripInternalIdsFromText(row.title?.trim() || body(row).trim().split('\n')[0] || ('passage' in row && row.passage) || '').slice(0, 140);
-const norm = (s: string) => s.trim().toLowerCase();
-const matches = (row: Row, q: string) => q === '*' || norm([
-  row.title, body(row), ...('tags' in row ? row.tags ?? [] : []),
-  ...('body' in row ? [row.passage, row.sourceTitle] : []),
-].join(' ')).includes(norm(q).replace(/^#/, ''));
+const label = (row: Row) =>
+  stripWikiLinks(
+    stripInternalIdsFromText(
+      row.title?.trim() ||
+      body(row).trim().split('\n')[0] ||
+      ('passage' in row && row.passage) ||
+      ('sourceAuthor' in row && row.sourceAuthor) ||
+      ''
+    )
+  ).slice(0, 140);
 const timestamp = (row: Row) => 'createdAt' in row ? row.createdAt : row.updatedAt;
+
+interface RowMatchItem extends MatchableItem {
+  row: Row;
+}
+
+export interface ResolveResult {
+  steps: Step[];
+  context: string[];
+  links: NonNullable<BearResult['links']>;
+  review?: BearResult['review'];
+  summary?: number;
+  clarify?: string;
+  error?: string;
+  errorDetail?: string;
+}
+
+function extractBulletItems(text: string): string[] {
+  return (text ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.match(/^\s*[-*•]\s+(.+)$/)?.[1]?.trim() ?? '')
+    .filter(Boolean);
+}
 
 export const resolve = internalMutation({
   args: {
-    sessionToken, today, calls: v.array(tool), current: v.optional(v.string()), selected: v.optional(v.string()),
+    sessionToken,
+    today,
+    calls: v.array(tool),
+    current: v.optional(v.string()),
+    selected: v.optional(v.string()),
+    message: v.optional(v.string()),
+    language: v.optional(langValidator),
     offset: v.number(),
   },
-  handler: async (ctx, args) => {
-    const { calls, current, selected, today, offset } = args;
+  handler: async (ctx, args): Promise<ResolveResult> => {
+    const { calls, current, selected, today, offset, message } = args;
+    const lang: Language = args.language ?? 'en';
     const { userId } = await access(ctx, args.sessionToken, calls.some(c => c.name.includes('recall')));
     if (!isPlausibleLocalDay(today, Date.now()) || !Number.isInteger(offset) || Math.abs(offset) > 840) fail('date');
     checkSize(calls.length);
@@ -68,32 +129,155 @@ export const resolve = internalMutation({
     const shared = new Set((await ctx.db.query('spaceMembers').withIndex('by_owner_space', q =>
       q.eq('spaceOwnerId', userId)).collect()).map(m => m.spaceClientId));
     const isShared = (id: string) => shared.has(id) || ws.sharedSpaceIds.has(id);
-    const byId = (id: string) => one(ws.spaces.filter(s => s.clientId === id), 'space');
-    const space = (name?: string) => {
-      const match = name && name !== '@current'
-        ? one(ws.spaces.filter(s => norm(s.name) === norm(name)), 'space')
-        : current ? byId(current) : one(ws.spaces, 'space');
-      return byId(match.clientId);
+    const spaceById = new Map(ws.spaces.map(s => [s.clientId, s]));
+    const byId = (id: string) => {
+      const found = spaceById.get(id);
+      if (!found) fail('space');
+      return found;
     };
+
+    const emptyReturn = (extra: { clarify?: string; error?: string; errorDetail?: string }) => ({
+      steps: [] as Step[],
+      context: [] as string[],
+      links: [] as NonNullable<BearResult['links']>,
+      review: undefined as BearResult['review'],
+      summary: undefined as number | undefined,
+      ...extra,
+    });
+
+    function pickSpace(name?: string): { ok: true; space: Doc<'spaces'> } | { ok: false; clarify?: string; error?: string; errorDetail?: string } {
+      const res = resolveSpaceMatch(ws.spaces, name, current);
+      if (res.status === 'ok') return { ok: true, space: res.space };
+      if (res.status === 'ambiguous') {
+        return {
+          ok: false,
+          clarify: formatClarifyingQuestion('space', res.spaces.map(s => ({ label: s.name })), lang),
+        };
+      }
+      return {
+        ok: false,
+        error: 'space',
+        errorDetail: formatNotFoundMessage('space', name, lang),
+      };
+    }
+
     const rows: Row[] = [...ws.thoughts, ...ws.canvasItems, ...ws.todos];
-    function find(query: string, source?: string, kind?: string, limit?: number) {
-      const place = source ? space(source) : null;
-      const result = rows.filter(r => {
-        if (place && place.clientId !== r.spaceId) return false;
-        if (!place && r.ownerId !== userId) return false;
-        if (kind === 'task' ? !('done' in r) : 'done' in r) return false;
-        if (kind === 'card' && !('content' in r)) return false;
-        if (kind === 'thought' && !('body' in r)) return false;
-        if (kind === 'checklist' && (!('body' in r) || !parseNote(r.body).some(b => b.kind === 'check'))) return false;
-        return matches(r, query);
-      }).sort((a,b) => timestamp(b) - timestamp(a));
-      return result.slice(0, limit);
+    const toMatchable = (r: Row): RowMatchItem => ({
+      id: r.clientId,
+      spaceId: r.spaceId,
+      spaceName: spaceById.get(r.spaceId)?.name,
+      title: r.title,
+      body: body(r),
+      passage: 'body' in r ? r.passage : undefined,
+      sourceTitle: 'body' in r ? r.sourceTitle : undefined,
+      sourceAuthor: 'body' in r ? r.sourceAuthor : undefined,
+      tags: 'tags' in r ? r.tags : undefined,
+      timestamp: timestamp(r),
+      row: r,
+    });
+
+    function filterPool(
+      sourceSpace: Doc<'spaces'> | null,
+      kind?: string,
+      includeAllAccessible = false,
+      allowBulletChecklist = false
+    ): RowMatchItem[] {
+      return rows
+        .filter(r => {
+          if (sourceSpace && sourceSpace.clientId !== r.spaceId) return false;
+          if (!sourceSpace && !includeAllAccessible && r.ownerId !== userId) return false;
+          if (kind === 'task' ? !('done' in r) : 'done' in r) return false;
+          if (kind === 'card' && !('content' in r)) return false;
+          if (kind === 'thought' && !('body' in r)) return false;
+          if (kind === 'checklist') {
+            if (!('body' in r)) return false;
+            const blocks = parseNote(r.body);
+            const hasCheck = blocks.some(b => b.kind === 'check');
+            if (!hasCheck && !(allowBulletChecklist && extractBulletItems(r.body).length > 0)) return false;
+          }
+          return true;
+        })
+        .map(toMatchable);
     }
-    function single(query: string, source?: string, kind?: string) {
-      const list = find(query, source, kind);
-      const exact = list.filter(r => norm(label(r)) === norm(query) || (query === '*' && r.clientId === selected));
-      return one(exact.length ? exact : list);
+
+    function effectiveQuery(rawQuery: string, limit?: number): string {
+      if (rawQuery.trim() === '*' && limit === undefined && message && !isExplicitWildcardRequest(message)) {
+        const extracted = extractFallbackTopicFromMessage(message);
+        if (extracted) return extracted;
+      }
+      return rawQuery;
     }
+
+    function selectRows(
+      rawQuery: string,
+      opts: {
+        source?: string;
+        kind?: string;
+        mode: Multiplicity;
+        limit?: number;
+        entity: 'item' | 'note' | 'checklist' | 'task';
+        fallbackAllSpaces?: boolean;
+      }
+    ):
+      | { ok: true; items: Row[] }
+      | { ok: false; clarify?: string; error?: string; errorDetail?: string } {
+      let place: Doc<'spaces'> | null = null;
+      if (opts.source) {
+        const sp = pickSpace(opts.source);
+        if (!sp.ok) return sp;
+        place = sp.space;
+      }
+      const query = effectiveQuery(rawQuery, opts.limit);
+      let pool = filterPool(place, opts.kind);
+      let resolved = resolveCandidates(pool, query, {
+        mode: opts.mode,
+        limit: opts.limit,
+        selectedId: selected,
+        preferredSpaceId: current,
+      });
+
+      // For checklists (or named single items), if nothing matched in current space, search all accessible spaces
+      if (resolved.status === 'none' && opts.fallbackAllSpaces && place) {
+        pool = filterPool(null, opts.kind, true);
+        resolved = resolveCandidates(pool, query, {
+          mode: opts.mode,
+          limit: opts.limit,
+          selectedId: selected,
+          preferredSpaceId: current,
+        });
+      }
+
+      // If still no checkbox checklist matched, allow bulleted lists whose title matches
+      if (resolved.status === 'none' && opts.kind === 'checklist') {
+        const bulletPool = filterPool(opts.fallbackAllSpaces ? null : place, 'checklist', !!opts.fallbackAllSpaces, true);
+        resolved = resolveCandidates(bulletPool, query, {
+          mode: opts.mode,
+          limit: opts.limit,
+          selectedId: selected,
+          preferredSpaceId: current,
+        });
+      }
+
+      if (resolved.status === 'ok') {
+        return { ok: true, items: resolved.items.map(i => i.row) };
+      }
+      if (resolved.status === 'ambiguous') {
+        return {
+          ok: false,
+          clarify: formatClarifyingQuestion(
+            opts.entity,
+            resolved.candidates.map(c => ({ label: label(c.item.row), space: c.item.spaceName })),
+            lang
+          ),
+        };
+      }
+      return {
+        ok: false,
+        error: 'missing',
+        errorDetail: formatNotFoundMessage(opts.entity, query === '*' ? undefined : query, lang),
+      };
+    }
+
     const steps: Step[] = [];
     const links: NonNullable<BearResult['links']> = [];
     let context: string[] = [];
@@ -101,84 +285,157 @@ export const resolve = internalMutation({
     let summary: number | undefined;
     let searchTerm: string | undefined;
     const reads: { tool: string; itemIds: string[] }[] = [];
-    function search(query: string, source?: string, kind?: string, limit = 12) {
-      if (searchTerm === query && !source && !kind) return;
+
+    function runSearch(query: string, source?: string, kind?: string, limit = 12) {
+      if (searchTerm === query && !source && !kind) return { ok: true as const };
       if (links.length) fail('which');
       searchTerm = !source && !kind ? query : undefined;
-      const found = find(query, source, kind, limit);
-      if (!found.length) fail('missing');
-      reads.push({ tool: 'search_notes', itemIds: found.map(r => r.clientId) });
-      for (const row of found) links.push({ kind: kindOf(row), id: row.clientId, spaceId: row.spaceId, label: label(row) });
+      const found = selectRows(query, {
+        source,
+        kind,
+        mode: 'many',
+        limit,
+        entity: kind === 'checklist' ? 'checklist' : kind === 'task' ? 'task' : 'note',
+      });
+      if (!found.ok) return found;
+      reads.push({ tool: 'search_notes', itemIds: found.items.map(r => r.clientId) });
+      for (const row of found.items) {
+        links.push({ kind: kindOf(row), id: row.clientId, spaceId: row.spaceId, label: label(row) });
+      }
       // The provider never sees a collaborator's text, photos, task data or link metadata.
-      const own = found.filter(r => r.ownerId === userId && !isShared(r.spaceId));
+      const own = found.items.filter(r => r.ownerId === userId && !isShared(r.spaceId));
       context = selectPrivateThoughtsForRecap(own.filter((r): r is Doc<'thoughts'> | Doc<'canvasItems'> => !('done' in r)).map(r => ({
         id: r.clientId, spaceId: r.spaceId, title: r.title, body: body(r),
         passage: 'body' in r ? r.passage : undefined, tags: r.tags ?? [],
         createdAt: timestamp(r), updatedAt: r.updatedAt,
         addedByUserId: 'body' in r ? r.addedByUserId : undefined,
       })), userId, 12).map(t => [t.title, t.text, ...t.tags].join(' '));
+      return { ok: true as const };
     }
-    function base(tool: string, dest: Doc<'spaces'>, kind: Step['kind'], name: string): Step {
+
+    function base(toolName: string, dest: Doc<'spaces'>, kind: Step['kind'], name: string): Step {
       if (!dest.ownerId) fail('space');
       const prefix = kind === 'canvas_item' ? 'ci' : kind === 'thought' ? 'th' : 'todo';
       const random = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
-      return { tool, kind, id: [prefix, Date.now().toString(36), random].join('-'), owner: dest.ownerId, spaceId: dest.clientId,
-        space: dest.name, shared: isShared(dest.clientId), label: checkedText(name) };
+      const cleanName = stripWikiLinks(name).trim() || (lang === 'id' ? 'Tanpa judul' : 'Untitled');
+      return {
+        tool: toolName, kind, id: [prefix, Date.now().toString(36), random].join('-'),
+        owner: dest.ownerId, spaceId: dest.clientId, space: dest.name, shared: isShared(dest.clientId),
+        label: checkedText(cleanName),
+      };
     }
+
     async function existing(name: string, row: Row) {
       const s = base(name, byId(row.spaceId), kindOf(row), label(row));
       if (row.ownerId !== s.owner || !row.clientId || row.clientId.length > 64) fail('invalid');
       return { ...s, id: row.clientId, before: await fingerprint(row) };
     }
+
     for (const call of calls) {
       validateTool(call, today);
       await chargeInteractive(ctx, userId);
       const name = call.name;
       switch (call.name) {
-        case 'search_notes':
-          search(call.query, call.space, call.kind, call.limit);
+        case 'search_notes': {
+          const res = runSearch(call.query, call.space, call.kind, call.limit);
+          if (!res.ok) return emptyReturn(res);
           break;
+        }
         case 'create_task': {
-          const dest = space(call.space);
+          const sp = pickSpace(call.space);
+          if (!sp.ok) return emptyReturn(sp);
+          const dest = sp.space;
           if (call.fromToday) {
             const notes = ws.thoughts.filter(r => r.spaceId === dest.clientId && r.ownerId === dest.ownerId &&
               new Date(r.createdAt - offset * 60000).toISOString().slice(0, 10) === today);
+            if (!notes.length) {
+              return emptyReturn({
+                error: 'missing',
+                errorDetail: lang === 'id'
+                  ? `Belum ada catatan yang dibuat hari ini di ruang "${dest.name}".`
+                  : `You haven't created any notes today in "${dest.name}".`,
+              });
+            }
             checkSize(notes.length);
             for (const note of notes) steps.push({
               ...base(name, dest, 'todo', label(note)), dueDate: call.dueDate,
               source: { owner: note.ownerId, spaceId: note.spaceId, id: note.clientId, hash: await fingerprint(note) },
             });
-          } else steps.push({ ...base(name, dest, 'todo', call.title!), dueDate: call.dueDate });
+          } else {
+            steps.push({ ...base(name, dest, 'todo', call.title!), dueDate: call.dueDate });
+          }
           break;
         }
         case 'update_task': {
-          const task = single(call.task, call.space, 'task');
-          steps.push({ ...await existing(name, task), title: call.title, done: call.done, dueDate: call.dueDate });
+          const found = selectRows(call.task, {
+            source: call.space, kind: 'task', mode: 'one', entity: 'task', fallbackAllSpaces: !call.space,
+          });
+          if (!found.ok) return emptyReturn(found);
+          steps.push({ ...await existing(name, found.items[0]), title: call.title, done: call.done, dueDate: call.dueDate });
           break;
         }
-        case 'create_thought':
-          steps.push({ ...base(name, space(call.space), 'thought', call.text.slice(0, 100)), text: call.text, tags: call.tags });
+        case 'create_thought': {
+          const sp = pickSpace(call.space);
+          if (!sp.ok) return emptyReturn(sp);
+          steps.push({ ...base(name, sp.space, 'thought', call.text.slice(0, 100)), text: call.text, tags: call.tags });
           break;
+        }
         case 'add_checklist_items': {
-          const target = call.newTitle ? base(name, space(call.space), 'thought', call.newTitle)
-            : await existing(name, single(call.checklist!, call.space ?? '@current', 'checklist'));
-          steps.push({ ...target, items: call.items });
+          if (call.newTitle) {
+            const sp = pickSpace(call.space);
+            if (!sp.ok) return emptyReturn(sp);
+            steps.push({ ...base(name, sp.space, 'thought', call.newTitle), items: call.items });
+          } else {
+            const found = selectRows(call.checklist!, {
+              source: call.space ?? '@current', kind: 'checklist', mode: 'one', entity: 'checklist',
+              fallbackAllSpaces: !call.space,
+            });
+            if (!found.ok) return emptyReturn(found);
+            steps.push({ ...await existing(name, found.items[0]), items: call.items });
+          }
           break;
         }
         case 'create_board_card': {
-          const dest = space(call.board);
+          let sp = pickSpace(call.board);
+          if (!sp.ok && call.checklist && call.board) {
+            // If the provider mistakenly put the checklist title or generic card wording into `board`, fall back to current space.
+            const fallback = pickSpace('@current');
+            if (fallback.ok) sp = fallback;
+          }
+          if (!sp.ok) return emptyReturn(sp);
+          const dest = sp.space;
           if (call.checklist) {
-            const list = single(call.checklist, '@current', 'checklist');
-            const checks = parseNote(body(list)).filter(b => b.kind === 'check' && b.text.trim());
-            checkSize(checks.length);
+            const found = selectRows(call.checklist, {
+              source: '@current', kind: 'checklist', mode: 'one', entity: 'checklist', fallbackAllSpaces: true,
+            });
+            if (!found.ok) return emptyReturn(found);
+            const list = found.items[0];
+            const blocks = parseNote(body(list));
+            const checks = blocks.filter(b => b.kind === 'check' && b.text.trim()).map(b => b.text.trim());
+            const rowsToConvert = checks.length ? checks : extractBulletItems(body(list));
+            if (!rowsToConvert.length) {
+              return emptyReturn({
+                error: 'missing',
+                errorDetail: lang === 'id'
+                  ? `Daftar "${label(list)}" belum memiliki item untuk diubah jadi kartu Papan.`
+                  : `"${label(list)}" has no checklist items to turn into Board cards.`,
+              });
+            }
+            checkSize(rowsToConvert.length);
             if (!list.ownerId) fail('missing');
             const source = { owner: list.ownerId, spaceId: list.spaceId, id: list.clientId, hash: await fingerprint(list) };
-            for (const row of checks) steps.push({ ...base(name, dest, 'canvas_item', row.text), source });
+            for (const rowText of rowsToConvert) steps.push({ ...base(name, dest, 'canvas_item', rowText), source });
           } else {
             if (call.summarize) {
               if (summary !== undefined) fail('which');
-              search(call.summarize);
-              if (!context.length) fail('missing');
+              const res = runSearch(call.summarize);
+              if (!res.ok) return emptyReturn(res);
+              if (!context.length) {
+                return emptyReturn({
+                  error: 'missing',
+                  errorDetail: formatNotFoundMessage('note', call.summarize, lang),
+                });
+              }
               summary = steps.length;
             }
             steps.push({ ...base(name, dest, 'canvas_item', call.title ?? call.summarize!), text: call.note });
@@ -188,70 +445,239 @@ export const resolve = internalMutation({
         case 'move_items':
         case 'add_tags':
         case 'remove_tags': {
-          const found = find(call.query, call.space, call.kind, call.limit);
-          checkSize(found.length);
-          for (const row of found) {
+          const mode = detectMultiplicity(message, call.target, call.limit);
+          const entity = call.kind === 'checklist' ? 'checklist' : call.kind === 'task' ? 'task' : call.kind === 'card' ? 'item' : 'note';
+          const found = selectRows(call.query, {
+            source: call.space, kind: call.kind, mode, limit: call.limit, entity,
+          });
+          if (!found.ok) return emptyReturn(found);
+          checkSize(found.items.length);
+          let dest: Doc<'spaces'> | null = null;
+          if (call.name === 'move_items') {
+            const sp = pickSpace(call.targetSpace);
+            if (!sp.ok) return emptyReturn(sp);
+            dest = sp.space;
+            if (dest.ownerId !== userId) {
+              return emptyReturn({
+                error: 'no_access',
+                errorDetail: lang === 'id'
+                  ? 'Kamu tidak punya izin untuk memindahkan item ke ruang yang tidak kamu miliki.'
+                  : 'You can only move items into spaces you own.',
+              });
+            }
+          }
+          for (const row of found.items) {
             const s = await existing(name, row);
             if (call.name === 'move_items') {
-              const dest = space(call.targetSpace);
-              if (s.owner !== userId || dest.ownerId !== userId || s.spaceId === dest.clientId) fail('space');
-              if ('kind' in row && ['todo_list', 'note_ref'].includes(row.kind)) fail('invalid');
-              steps.push({ ...s, from: s.spaceId, fromName: s.space, spaceId: dest.clientId,
-                space: dest.name, shared: isShared(dest.clientId) });
+              if (s.owner !== userId) {
+                return emptyReturn({
+                  error: 'no_access',
+                  errorDetail: lang === 'id'
+                    ? 'Kamu hanya bisa memindahkan item milikmu sendiri.'
+                    : 'You don’t have permission to move someone else’s item.',
+                });
+              }
+              if (s.spaceId === dest!.clientId) {
+                return emptyReturn({
+                  error: 'same_space',
+                  errorDetail: lang === 'id'
+                    ? `"${s.label}" sudah ada di ruang "${dest!.name}". Pilih ruang tujuan lain.`
+                    : `"${s.label}" is already in "${dest!.name}". Pick a different space.`,
+                });
+              }
+              if ('kind' in row && ['todo_list', 'note_ref'].includes(row.kind)) {
+                return emptyReturn({
+                  error: 'no_access',
+                  errorDetail: lang === 'id'
+                    ? 'Kartu cermin tidak bisa dipindahkan langsung antar ruang.'
+                    : 'Mirror cards can’t be moved directly between spaces.',
+                });
+              }
+              steps.push({
+                ...s, from: s.spaceId, fromName: s.space, spaceId: dest!.clientId,
+                space: dest!.name, shared: isShared(dest!.clientId),
+              });
             } else {
               if ('done' in row) fail('invalid');
               const old = row.tags ?? [];
-              const tags = call.tags.filter(t => old.includes(t) === (name === 'remove_tags'));
-              if (name === 'add_tags' && old.length + tags.length > 20) fail('size');
-              if (tags.length) steps.push({ ...s, tags });
+              const nextTags = call.tags.filter(t => old.includes(t) === (name === 'remove_tags'));
+              if (name === 'add_tags' && old.length + nextTags.length > 20) fail('size');
+              if (nextTags.length) steps.push({ ...s, tags: nextTags });
             }
+          }
+          if ((call.name === 'add_tags' || call.name === 'remove_tags') && !steps.length) {
+            return emptyReturn({
+              error: 'missing',
+              errorDetail: call.name === 'add_tags'
+                ? (lang === 'id' ? 'Catatan yang cocok sudah memiliki tag tersebut.' : 'Those matching notes already have those tags.')
+                : (lang === 'id' ? 'Catatan yang cocok tidak memiliki tag tersebut.' : 'None of the matching notes have those tags.'),
+            });
           }
           break;
         }
         case 'start_recall':
         case 'add_to_recall': {
           if (calls.length !== 1) fail('which');
-          const source = call.space ? space(call.space) : undefined;
-          if (source && source.ownerId !== userId) fail('recall');
+          let source: Doc<'spaces'> | undefined;
+          if (call.space) {
+            const sp = pickSpace(call.space);
+            if (!sp.ok) return emptyReturn(sp);
+            source = sp.space;
+          }
+          if (source && source.ownerId !== userId) {
+            return emptyReturn({
+              error: 'no_access',
+              errorDetail: lang === 'id'
+                ? 'Ingat lagi hanya tersedia untuk ruang pribadimu.'
+                : 'Recall is only available for your own private spaces.',
+            });
+          }
           if (call.name === 'start_recall') {
             review = { spaceId: source?.clientId, topic: call.topic };
-            const due = await ctx.runQuery(api.recall.getRecallSession, { sessionToken: args.sessionToken, today, ...review });
+            const due: { cards: Array<{ sourceId: string }>; reviewedToday: number; dailyCap: number } = await ctx.runQuery(api.recall.getRecallSession, {
+              sessionToken: args.sessionToken, today, ...review,
+            });
             if (due.cards.length) {
               reads.push({ tool: name, itemIds: due.cards.map(c => c.sourceId) });
               break;
             }
-            if (due.reviewedToday >= due.dailyCap) fail('recall');
+            if (due.reviewedToday >= due.dailyCap) {
+              return emptyReturn({
+                error: 'limit',
+                errorDetail: lang === 'id'
+                  ? `Batas harian Ingat lagi (${due.dailyCap} pertanyaan) sudah tercapai hari ini.`
+                  : `You've reached today's Recall limit (${due.dailyCap} questions).`,
+              });
+            }
+            // No due questions for this topic: look for matching private notes to generate questions from
+            const found = selectRows(call.topic ?? '*', {
+              source: call.space,
+              mode: 'many',
+              limit: 20,
+              entity: 'note',
+            });
+            if (!found.ok) return emptyReturn(found);
+            const privateRows = found.items.filter(
+              (r): r is Doc<'thoughts'> | Doc<'canvasItems'> =>
+                !('done' in r) &&
+                !isShared(r.spaceId) &&
+                r.ownerId === userId &&
+                (!('addedByUserId' in r) || r.addedByUserId === userId)
+            );
+            if (!privateRows.length) {
+              return emptyReturn({
+                error: 'no_access',
+                errorDetail: lang === 'id'
+                  ? 'Catatan yang cocok berada di ruang bersama. Ingat lagi hanya memakai catatan pribadimu.'
+                  : 'Matching notes are in a shared space. Recall only uses your private notes.',
+              });
+            }
+            const existingCards = await ctx.db
+              .query('recallCards')
+              .withIndex('by_owner_status_due', q => q.eq('ownerId', userId))
+              .collect();
+            const covered = new Set(
+              existingCards
+                .filter(c => c.status !== 'stale')
+                .map(c => `${c.sourceType}:${c.sourceId}:${c.sourceHash}`)
+            );
+            const eligible: Array<Doc<'thoughts'> | Doc<'canvasItems'>> = [];
+            let nextUpcomingDue: string | null = null;
+            for (const r of privateRows) {
+              const sType = 'body' in r ? 'thought' : 'canvas_item';
+              const text = 'body' in r
+                ? thoughtRecallText({ id: r.clientId, ...r, title: r.title ?? undefined })
+                : canvasRecallText({ id: r.clientId, spaceId: r.spaceId, kind: r.kind, title: r.title, content: r.content, metaJson: r.metaJson, updatedAt: r.updatedAt });
+              if (!text || looksLikeCode(text)) continue;
+              const h = hashRecallText(text);
+              if (covered.has(`${sType}:${r.clientId}:${h}`)) {
+                const active = existingCards.find(
+                  c => c.status === 'active' && c.sourceType === sType && c.sourceId === r.clientId && c.sourceHash === h
+                );
+                if (active && (!nextUpcomingDue || active.dueDay < nextUpcomingDue)) {
+                  nextUpcomingDue = active.dueDay;
+                }
+                continue;
+              }
+              eligible.push(r);
+              if (eligible.length >= RECALL_NOTES_PER_BATCH) break;
+            }
+            if (!eligible.length) {
+              if (nextUpcomingDue) {
+                return emptyReturn({
+                  error: 'recall',
+                  errorDetail: lang === 'id'
+                    ? `Pertanyaan tentang "${call.topic ?? ''}" sudah dibuat dan dijadwalkan lagi pada ${nextUpcomingDue}.`
+                    : `You already reviewed "${call.topic ?? ''}" — next due on ${nextUpcomingDue}.`,
+                });
+              }
+              return emptyReturn({
+                error: 'recall',
+                errorDetail: lang === 'id'
+                  ? 'Catatan yang cocok masih terlalu singkat untuk dibuatkan pertanyaan Ingat lagi. Tambahkan sedikit detail dulu.'
+                  : 'Matching notes are too short for Recall questions yet. Add a bit more detail first.',
+              });
+            }
+            for (const row of eligible) {
+              steps.push({ ...await existing('add_to_recall', row), topic: call.topic });
+            }
+            review = undefined;
+            break;
+          } else {
+            const found = selectRows(call.item, {
+              source: call.space, mode: 'one', entity: 'note', fallbackAllSpaces: !call.space,
+            });
+            if (!found.ok) return emptyReturn(found);
+            const row = found.items[0];
+            if (isShared(row.spaceId) || row.ownerId !== userId) {
+              return emptyReturn({
+                error: 'no_access',
+                errorDetail: lang === 'id'
+                  ? 'Ingat lagi hanya bisa dibuat dari catatan pribadimu.'
+                  : 'Recall questions can only be made from your own private notes.',
+              });
+            }
+            steps.push(await existing('add_to_recall', row));
+            review = undefined;
+            break;
           }
-          const row = call.name === 'add_to_recall' ? single(call.item, call.space)
-            : find(call.topic ?? '*', call.space).find(r => !isShared(r.spaceId) && (!('addedByUserId' in r) || r.addedByUserId === userId));
-          if (!row || isShared(row.spaceId) || row.ownerId !== userId) fail('recall');
-          steps.push(await existing('add_to_recall', row));
-          review = undefined;
-          break;
         }
         case 'connect_notes': {
-          const a = single(call.first, undefined, 'thought');
-          const b = single(call.second, undefined, 'thought');
+          const firstRes = selectRows(call.first, { mode: 'one', kind: 'thought', entity: 'note' });
+          if (!firstRes.ok) return emptyReturn(firstRes);
+          const secondRes = selectRows(call.second, { mode: 'one', kind: 'thought', entity: 'note' });
+          if (!secondRes.ok) return emptyReturn(secondRes);
+          const a = firstRes.items[0];
+          const b = secondRes.items[0];
           const recaps = await ctx.db.query('aiRecaps').withIndex('by_ownerId', q => q.eq('ownerId', userId)).order('desc').take(10);
-          const pair = recaps.flatMap(r => r.suggestions.map(t => ({ r, t }))).find(({t}) =>
+          const pair = recaps.flatMap(r => r.suggestions.map(t => ({ r, t }))).find(({ t }) =>
             t.status === 'pending' && [a.clientId, b.clientId].includes(t.fromId) && [a.clientId, b.clientId].includes(t.toId) && t.fromId !== t.toId);
-          if (!pair) fail('missing');
-          const [first, second] = pair.t.fromId === a.clientId ? [a,b] : [b,a];
-          steps.push({ ...await existing(name, first), second: second.clientId, secondLabel: label(second),
-            secondSpace: second.spaceId, suggestion: pair.t.id, recap: pair.r._id, previous: await fingerprint(second) });
+          if (!pair) {
+            return emptyReturn({
+              error: 'missing',
+              errorDetail: lang === 'id'
+                ? 'Belum ada saran koneksi tertunda antara dua catatan tersebut.'
+                : 'There is no pending suggested connection between those two notes.',
+            });
+          }
+          const [first, second] = pair.t.fromId === a.clientId ? [a, b] : [b, a];
+          steps.push({
+            ...await existing(name, first), second: second.clientId, secondLabel: label(second),
+            secondSpace: second.spaceId, suggestion: pair.t.id, recap: pair.r._id, previous: await fingerprint(second),
+          });
           break;
         }
       }
     }
     if (steps.length) {
-      checkSize(steps.reduce((n,s) => n + (s.items?.length ?? 1), 0));
+      checkSize(steps.reduce((n, s) => n + (s.items?.length ?? 1), 0));
       if (new Set(steps.map(s => s.id)).size !== steps.length) fail('which');
     } else if (!links.length && !review) fail('missing');
     if (reads.length) {
       const now = Date.now();
       await ctx.db.insert('bearBatches', { ownerId: userId, createdAt: now, executedAt: now, status: 'read', reads, steps: [] });
     }
-    return { steps, context, links, review, summary };
+    return { steps, context, links, review, summary, clarify: undefined, error: undefined, errorDetail: undefined };
   },
 });
 
@@ -361,7 +787,7 @@ async function create(ctx: MutationCtx, s: Step, token: string) {
       q.eq('ownerId', s.owner).eq('spaceId', s.spaceId)).collect();
     await ctx.runMutation(api.workspace.upsertCanvasItem, {
       ...args, ...freeSpot(cards, 320, 240), width: 320, height: 240, tone: 'paper', kind: 'ui_snippet',
-      zIndex: cards.reduce((n,c) => Math.max(n, c.zIndex + 1), 1),
+      zIndex: cards.reduce((n, c) => Math.max(n, c.zIndex + 1), 1),
       title: s.label, content: s.text ?? '', tags: [], updatedAt: Date.now(),
     });
   } else {
@@ -389,6 +815,28 @@ async function undoCreate(ctx: MutationCtx, s: Step, row: Row) {
   await ctx.db.delete(row._id);
 }
 
+interface PreviousNoteState {
+  updatedAt?: number;
+  spaceId?: string;
+  tags?: string[] | null;
+  body?: string;
+}
+
+function parsePreviousNoteState(raw: string | undefined): PreviousNoteState {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    // Backwards-compatible with batches saved before updatedAt was recorded (tags array or null)
+    if (parsed === null || Array.isArray(parsed)) {
+      return { tags: parsed as string[] | null };
+    }
+    if (typeof parsed === 'object') return parsed as PreviousNoteState;
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
 async function edit(ctx: MutationCtx, s: Step, row: Row, token: string, undo: boolean) {
   const spaceId = undo ? s.from ?? row.spaceId : s.spaceId;
   if ('done' in row) {
@@ -403,16 +851,34 @@ async function edit(ctx: MutationCtx, s: Step, row: Row, token: string, undo: bo
     });
     return;
   }
-  const patch: { updatedAt: number; spaceId: string; tags?: string[]; body?: string } = { updatedAt: Date.now(), spaceId };
+
+  const prev = undo ? parsePreviousNoteState(s.previous) : null;
+  if (!undo) {
+    s.previous = JSON.stringify({
+      updatedAt: row.updatedAt,
+      spaceId: row.spaceId,
+      tags: row.tags ?? null,
+      ...('body' in row ? { body: row.body } : {}),
+    });
+  }
+
+  // Restore exact previous updatedAt on Undo so note order returns to its exact prior position.
+  const patch: { updatedAt: number; spaceId: string; tags?: string[]; body?: string } = {
+    updatedAt: undo && typeof prev?.updatedAt === 'number' ? prev.updatedAt : Date.now(),
+    spaceId: undo && prev?.spaceId ? prev.spaceId : spaceId,
+  };
+
   if (s.items && 'body' in row) {
     const suffix = '\n' + checklist(s.items);
-    patch.body = undo ? row.body.slice(0, -suffix.length) : row.body + suffix;
+    patch.body = undo ? (prev?.body !== undefined ? prev.body : row.body.slice(0, -suffix.length)) : row.body + suffix;
     if (patch.body.length > 50000) fail('invalid');
   } else if (s.tags) {
-    if (!undo) s.previous = JSON.stringify(row.tags ?? null);
     const old = row.tags ?? [];
-    patch.tags = undo ? JSON.parse(s.previous!) ?? undefined :
-      s.tool === 'add_tags' ? [...old, ...s.tags] : old.filter(t => !s.tags!.includes(t));
+    patch.tags = undo
+      ? (prev?.tags ?? undefined)
+      : s.tool === 'add_tags'
+        ? [...old, ...s.tags]
+        : old.filter(t => !s.tags!.includes(t));
   }
   if (s.kind === 'todo') fail('invalid');
   await patchWorkspaceNote(ctx, row, patch);
@@ -421,8 +887,10 @@ async function edit(ctx: MutationCtx, s: Step, row: Row, token: string, undo: bo
 
 // No executable arguments, model text or user ID cross the confirmation boundary.
 export const decide = mutation({
-  args: { sessionToken, today, batchId: v.id('bearBatches'),
-    decision: v.union(v.literal('confirm'), v.literal('cancel'), v.literal('undo')) },
+  args: {
+    sessionToken, today, batchId: v.id('bearBatches'),
+    decision: v.union(v.literal('confirm'), v.literal('cancel'), v.literal('undo')),
+  },
   handler: async (ctx, { sessionToken, today, batchId, decision }): Promise<string> => {
     const user = await access(ctx, sessionToken);
     const batch = await ctx.db.get('bearBatches', batchId);
@@ -473,7 +941,7 @@ export const decide = mutation({
 });
 
 function weight(steps: Step[]) {
-  return steps.reduce((n,s) => n + (s.items?.length ?? s.questions?.length ?? 1), 0);
+  return steps.reduce((n, s) => n + (s.items?.length ?? s.questions?.length ?? 1), 0);
 }
 
 export const undoHistory = query({

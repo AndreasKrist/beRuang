@@ -7052,6 +7052,12 @@
   font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px;
   color: var(--color-ink); cursor: pointer; overflow-wrap: anywhere; max-width: 100%;
 }
+.bear-inline-link {
+  display: inline; background: none; border: 0; padding: 0;
+  font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px;
+  color: var(--color-accent-ink); cursor: pointer;
+}
+.bear-inline-link:hover { color: var(--color-accent); }
 .bear-batch[data-state="done"] > strong {
   padding: 4px 9px; background: var(--color-mint-soft); border-radius: var(--radius-md);
 }

@@ -5,31 +5,37 @@ import type { BatchState as Status, BearResult, Decision, ReviewFilter } from '.
 import { useLanguage, type Language } from '../i18n/translations';
 import { dayKey, dueLabel } from '../utils/dueDates';
 import { useResilientMutation } from '../utils/useResilientConvex';
+import { parseBearText, plainBearText, type BearNoteRef } from '../utils/bearText';
 import type { EntityKind } from '../types/workspace';
 
 export type Batch = NonNullable<BearResult['batch']>;
 const decideRef = makeFunctionReference<'mutation'>('bear:decide');
 
 const errors: Record<string, [string, string]> = {
-  off: ['Bear AI is off. Check Settings.', 'AI Beruang nonaktif. Cek Pengaturan.'],
+  off: ['Bear AI is off. Turn it on in Settings.', 'AI Beruang nonaktif. Aktifkan di Pengaturan.'],
   guard: ['I can help with ideas and notes in plain words. Try a shorter request without code or commands.', 'Aku bisa bantu dengan ide dan catatan. Coba permintaan singkat tanpa kode atau perintah sistem.'],
   delete: ['I can’t delete items yet. Nothing changed.', 'Aku belum bisa menghapus item. Tidak ada perubahan.'],
-  date: ['Which date did you mean? Please choose today or later.', 'Tanggal berapa? Pilih hari ini atau setelahnya.'],
-  size: ['I can change up to 20 items at once. Which ones should I use?', 'Aku bisa mengubah maksimal 20 item sekaligus. Pilih yang mana?'],
-  which: ['Which item do you mean? Give me its title and space.', 'Item yang mana? Sebutkan judul dan ruangnya.'],
-  space: ['Which space should I use? Moves need two different spaces you own.', 'Pakai ruang mana? Untuk memindahkan, pilih dua ruang berbeda milikmu.'],
-  missing: ['I found no matching items to use. Which title or space should I try?', 'Belum ada item yang cocok. Coba judul atau ruang apa?'],
-  limit: ['The Bear AI usage limit has been reached. Nothing changed.', 'Batas penggunaan AI Beruang tercapai. Tidak ada perubahan.'],
-  daily: ['Free allows 20 changes per day. Nothing changed. Try again tomorrow.', 'Paket Gratis bisa mengubah 20 item per hari. Tidak ada perubahan. Coba lagi besok.'],
-  recall: ['No questions are available for this yet. Check Recall settings or try another private note.', 'Belum ada pertanyaan yang tersedia. Cek pengaturan Ingat lagi atau coba catatan pribadi lain.'],
-  changed: ['An item or your access changed. Nothing was applied. Please ask again.', 'Item atau aksesmu berubah. Tidak ada perubahan yang disimpan. Coba minta lagi.'],
-  invalid: ['I couldn’t prepare that. Try a shorter request with exact titles.', 'Aku belum bisa menyiapkannya. Coba permintaan singkat dengan judul yang tepat.'],
-  network: ['I couldn’t reach Bear. Please try again.', 'Belum bisa terhubung ke Beruang. Coba lagi.'],
-  save: ['I couldn’t verify the change. Retry to check its status.', 'Perubahan belum bisa dipastikan. Coba lagi untuk memeriksa statusnya.'],
+  date: ['That date doesn’t look valid. Choose today or a future date.', 'Tanggal itu belum valid. Pilih hari ini atau tanggal mendatang.'],
+  size: ['I can change up to 20 items at once. Narrow down which ones to edit.', 'Aku bisa mengubah maksimal 20 item sekaligus. Persempit item yang ingin diubah.'],
+  which: ['More than one item matched. Name the exact title or space you mean.', 'Ada lebih dari satu item yang cocok. Sebutkan judul atau ruang yang kamu maksud.'],
+  space: ['I couldn’t find that space. Check the space name and try again.', 'Ruang itu tidak ditemukan. Cek nama ruangnya lalu coba lagi.'],
+  same_space: ['That item is already in that space. Choose a different destination space.', 'Item itu sudah berada di ruang tersebut. Pilih ruang tujuan yang berbeda.'],
+  no_access: ['You don’t have permission to edit or move that item.', 'Kamu tidak punya izin untuk mengubah atau memindahkan item itu.'],
+  missing: ['No matching items were found. Check the title or space name.', 'Tidak ada item yang cocok. Cek kembali judul atau nama ruangnya.'],
+  limit: ['Your Bear AI usage limit has been reached. Nothing changed.', 'Batas penggunaan AI Beruang sudah tercapai. Tidak ada perubahan.'],
+  daily: ['Free allows 20 Bear changes per day. Nothing changed. Try again tomorrow.', 'Paket Gratis bisa mengubah 20 item per hari. Tidak ada perubahan. Coba lagi besok.'],
+  recall: ['No Recall questions are ready for this yet. Check Recall settings or try a longer private note.', 'Belum ada pertanyaan Ingat lagi yang siap. Cek pengaturan Ingat lagi atau coba catatan pribadi yang lebih lengkap.'],
+  changed: ['An item or your access changed before saving. Nothing was applied. Please ask again.', 'Item atau aksesmu berubah sebelum disimpan. Tidak ada perubahan. Coba minta lagi.'],
+  invalid: ['Bear AI couldn’t match that request to an action. Try naming the item or space.', 'AI Beruang belum bisa mencocokkan permintaan itu ke aksi. Coba sebutkan judul item atau ruangnya.'],
+  ai_error: ['Bear AI had trouble reaching or reading the AI response. Please try again.', 'AI Beruang mengalami kendala saat memproses permintaan. Coba lagi sebentar ya.'],
+  network: ['Could not reach Bear AI right now. Check your connection and try again.', 'Belum bisa terhubung ke AI Beruang sekarang. Cek koneksimu lalu coba lagi.'],
+  save: ['Could not verify whether the change saved. Retry to check its status.', 'Belum bisa memastikan perubahan tersimpan. Coba lagi untuk memeriksa statusnya.'],
   plan: ['Your plan limit prevented this batch. Nothing changed.', 'Batas paketmu tercapai. Tidak ada perubahan.'],
 };
-export function bearError(code: string, lang: Language) {
-  return (errors[code] ?? errors.invalid)[lang === 'id' ? 1 : 0];
+
+export function bearError(code: string, lang: Language, detail?: string) {
+  if (detail && detail.trim()) return plainBearText(detail.trim());
+  return (errors[code] ?? errors.ai_error)[lang === 'id' ? 1 : 0];
 }
 
 const verbs: Record<string, [string, string]> = {
@@ -50,6 +56,38 @@ const results: typeof verbs = {
   connect_notes: ['Notes connected', 'Catatan dihubungkan'],
 };
 
+export function BearRichText({
+  text,
+  notes,
+  onOpenNote,
+}: {
+  text: string;
+  notes?: BearNoteRef[];
+  onOpenNote?: (id: string, spaceId: string) => void;
+}) {
+  const parts = parseBearText(text, notes);
+  return (
+    <>
+      {parts.map((part, idx) => {
+        if (part.type === 'text') return <React.Fragment key={idx}>{part.value}</React.Fragment>;
+        if (part.target && onOpenNote) {
+          return (
+            <button
+              key={idx}
+              type="button"
+              className="bear-inline-link"
+              onClick={() => onOpenNote(part.target!.id, part.target!.spaceId)}
+            >
+              {part.title}
+            </button>
+          );
+        }
+        return <span key={idx}>{part.title}</span>;
+      })}
+    </>
+  );
+}
+
 interface Props {
   batch: Batch;
   sessionToken: string;
@@ -57,17 +95,20 @@ interface Props {
   onStatus: (status: Status) => void;
   onChanged: () => Promise<void>;
   openItem: (kind: EntityKind, id: string, space?: string) => void;
+  notes?: BearNoteRef[];
   review: (filter: ReviewFilter) => void;
   onBusy: (busy: boolean) => void;
   disabled: boolean;
 }
 
-export function BearBatch({ batch, sessionToken, status, onStatus, onChanged, openItem, review, onBusy, disabled }: Props) {
+export function BearBatch({ batch, sessionToken, status, onStatus, onChanged, openItem, notes, review, onBusy, disabled }: Props) {
   const [lang] = useLanguage();
   const id = lang === 'id';
   const decide = useResilientMutation<Status>(decideRef, 'bear:decide');
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
+  const openNote = (noteId: string, spaceId: string) => openItem('thought', noteId, spaceId);
+
   const run = async (decision: Decision) => {
     if (running || disabled) return;
     setRunning(true);
@@ -77,10 +118,14 @@ export function BearBatch({ batch, sessionToken, status, onStatus, onChanged, op
       const state = await decide({ sessionToken, batchId: batch.id, today: dayKey(), decision });
       onStatus(state);
       if (state !== 'cancelled') await onChanged();
-      if (state === 'done' && batch.steps[0].questions) review({ sourceId: batch.steps[0].id });
+      const firstRecall = batch.steps.find(s => s.questions?.length);
+      if (state === 'done' && firstRecall) {
+        const recallCount = batch.steps.filter(s => s.questions?.length).length;
+        review(recallCount > 1 && firstRecall.topic ? { topic: firstRecall.topic } : { sourceId: firstRecall.id });
+      }
     } catch (e) {
       const message = String(e);
-      setError(message.match(/bear_(daily|off|date|changed|recall|invalid)/)?.[1] ?? (/plan limit/i.test(message) ? 'plan' : 'save'));
+      setError(message.match(/bear_(daily|off|date|changed|recall|no_access|same_space|invalid)/)?.[1] ?? (/plan limit/i.test(message) ? 'plan' : 'save'));
     } finally {
       setRunning(false);
       onBusy(false);
@@ -97,17 +142,23 @@ export function BearBatch({ batch, sessionToken, status, onStatus, onChanged, op
     <strong role="status">{done && <Check size={16} />} {heading} · {count}</strong>
     <ol>
       {batch.steps.map(s => {
-        const link = (name: string, item: string, space?: string) => done ?
-          <button type="button" className="bear-item-link" aria-label={(id ? 'Buka ' : 'Open ') + name}
-            onClick={() => openItem(s.kind, item, space)}>{name}<ArrowUpRight size={13} /></button> : <b>{name}</b>;
+        const rawPrimary = s.tool === 'create_thought' ? s.text! : s.label;
+        const cleanPrimary = plainBearText(rawPrimary);
+        const link = (name: string, item: string, space?: string) => {
+          const cleanName = plainBearText(name);
+          return done ?
+            <button type="button" className="bear-item-link" aria-label={(id ? 'Buka ' : 'Open ') + cleanName}
+              onClick={() => openItem(s.kind, item, space)}>{cleanName}<ArrowUpRight size={13} /></button>
+            : <b><BearRichText text={name} notes={notes} onOpenNote={openNote} /></b>;
+        };
         return <li key={s.id}>
           <div className="bear-batch-verb">{(done ? results : verbs)[s.tool][id ? 1 : 0]} {s.tags?.map(t => '#' + t).join(' ')}</div>
-          {link(s.tool === 'create_thought' ? s.text! : s.label, s.id, s.spaceId)}
-          {s.title && <> → <b>{s.title}</b></>}
+          {done ? link(cleanPrimary, s.id, s.spaceId) : link(rawPrimary, s.id, s.spaceId)}
+          {s.title && <> → <b><BearRichText text={s.title} notes={notes} onOpenNote={openNote} /></b></>}
           {s.second && <> ↔ {link(s.secondLabel!, s.second, s.secondSpace)}</>}
-          {s.text && s.tool !== 'create_thought' && <p>{s.text}</p>}
-          {s.items?.map((t,i) => <p key={i}>□ {t}</p>)}
-          {s.questions?.map((q,i) => <p key={i}>{q.question} · {q.answer}</p>)}
+          {s.text && s.tool !== 'create_thought' && <p><BearRichText text={s.text} notes={notes} onOpenNote={openNote} /></p>}
+          {s.items?.map((t, i) => <p key={i}>□ <BearRichText text={t} notes={notes} onOpenNote={openNote} /></p>)}
+          {s.questions?.map((q, i) => <p key={i}><BearRichText text={q.question} notes={notes} onOpenNote={openNote} /> · <BearRichText text={q.answer} notes={notes} onOpenNote={openNote} /></p>)}
           <div className="bear-batch-meta">
             {s.done !== undefined && (s.done ? (id ? 'Selesai · ' : 'Done · ') : (id ? 'Belum selesai · ' : 'Open · '))}
             {s.dueDate && (id ? 'Tenggat ' : 'Due ') + dueLabel(s.dueDate, new Date(), lang) + ' · '}
@@ -120,7 +171,7 @@ export function BearBatch({ batch, sessionToken, status, onStatus, onChanged, op
     <div className="bear-batch-actions">
       {running ? <span role="status">{id ? 'Memproses…' : 'Working…'}</span> : done ?
         <button type="button" className="btn btn--secondary btn--sm" disabled={disabled} onClick={() => void run('undo')}>
-          <Undo2 size={14}/>{id ? 'Urungkan' : 'Undo'}
+          <Undo2 size={14} />{id ? 'Urungkan' : 'Undo'}
         </button> : <>
           <button type="button" className="btn btn--primary btn--sm" disabled={disabled} onClick={() => void run('confirm')}>{id ? 'Konfirmasi' : 'Confirm'}</button>
           <button type="button" className="btn btn--secondary btn--sm" disabled={disabled} onClick={() => void run('cancel')}>{id ? 'Batal' : 'Cancel'}</button>

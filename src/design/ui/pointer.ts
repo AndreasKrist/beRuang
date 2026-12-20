@@ -58,7 +58,7 @@ function segmentDistance(p: Point, a: Point, b: Point): number {
 export function handleAt(box: SelectionBox, camera: Camera, p: Point, touch = false): Handle | null {
   const m = multiply(cameraMatrix(camera), box.m);
   const pts = corners({ x: 0, y: 0, width: box.width, height: box.height }).map((c) => applyTo(m, c));
-  const grow = touch ? 2 : 1;
+  const grow = touch ? 2.5 : 1;
   const dist = pts.map((c) => Math.hypot(p.x - c.x, p.y - c.y));
   if (box.node?.type === 'line') {
     if (dist[0] < 8 * grow) return { kind: 'resize', hx: -1, hy: 0 };

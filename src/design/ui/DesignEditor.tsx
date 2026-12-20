@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, ChevronDown, Circle, Download, Frame, Hand, Image as ImageIcon, Minus, MousePointer2, MoveRight, PenTool, Redo2, Square, Star, Triangle, Type, Undo2,
+  ArrowLeft, ChevronDown, Circle, Download, Frame, Hand, Image as ImageIcon, Layers, Maximize2, Minus, MousePointer2, MoveRight, PenTool, Plus, Redo2, RotateCw, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, X,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
@@ -22,6 +22,8 @@ export interface DesignHost {
   /** Called on every change; the host decides when to write it. */
   onChange: (doc: DesignDocument) => void;
   onClose: () => void;
+  /** Retries a failed or offline cloud save. */
+  onRetry?: () => void;
   onNotice: (message: string) => void;
   loadImage: (image: DesignImage) => Promise<Blob | null>;
   /** Keeps a picked file and describes it, or null when it isn't a usable image. */
@@ -34,11 +36,20 @@ export interface DesignHost {
 
 interface Props { doc: DesignDocument; status: SaveStatus; host: DesignHost; focusNode?: string | null }
 
-const TOOLBAR: { tool: Tool; icon: typeof Square; key: string }[] = [
-  { tool: 'select', icon: MousePointer2, key: 'V' }, { tool: 'hand', icon: Hand, key: 'H' }, { tool: 'frame', icon: Frame, key: 'F' },
-  { tool: 'rectangle', icon: Square, key: 'R' }, { tool: 'ellipse', icon: Circle, key: 'O' }, { tool: 'polygon', icon: Triangle, key: '' },
-  { tool: 'star', icon: Star, key: '' }, { tool: 'line', icon: Minus, key: 'L' }, { tool: 'arrow', icon: MoveRight, key: 'Shift+L' }, { tool: 'pen', icon: PenTool, key: 'P' }, { tool: 'text', icon: Type, key: 'T' },
+const TOOLBAR: { tool: Tool; icon: typeof Square; key: string; primary?: boolean }[] = [
+  { tool: 'select', icon: MousePointer2, key: 'V', primary: true },
+  { tool: 'hand', icon: Hand, key: 'H', primary: true },
+  { tool: 'frame', icon: Frame, key: 'F', primary: true },
+  { tool: 'rectangle', icon: Square, key: 'R', primary: true },
+  { tool: 'ellipse', icon: Circle, key: 'O' },
+  { tool: 'polygon', icon: Triangle, key: '' },
+  { tool: 'star', icon: Star, key: '' },
+  { tool: 'line', icon: Minus, key: 'L' },
+  { tool: 'arrow', icon: MoveRight, key: 'Shift+L' },
+  { tool: 'pen', icon: PenTool, key: 'P' },
+  { tool: 'text', icon: Type, key: 'T', primary: true },
 ];
+const SECONDARY_TOOLS = TOOLBAR.filter((t) => !t.primary);
 
 export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const say = useSay();
@@ -52,6 +63,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [finding, setFinding] = useState(false);
   const [renamingFile, setRenamingFile] = useState(false);
+  const [mobileSheet, setMobileSheet] = useState<'layers' | 'props' | null>(null);
+  const [moreToolsMenu, setMoreToolsMenu] = useState<Point | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const useImage = useRef<((imageId: string) => void) | null>(null);
   const hostRef = useRef(host);
@@ -62,7 +75,10 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const hidden = useStore(editor.store, (s) => s.panelsHidden);
   const canUndo = useStore(editor.store, (s) => s.canUndo);
   const canRedo = useStore(editor.store, (s) => s.canRedo);
+  const hasSelection = useStore(editor.store, (s) => s.selection.length > 0);
   const name = useStore(editor.store, (s) => s.doc.name);
+  const canRetry = (status === 'failed' || status === 'offline') && !!host.onRetry;
+  const secondaryActive = SECONDARY_TOOLS.some((t) => t.tool === tool);
 
   useEffect(() => {
     let made: Engine | null = null;
@@ -200,9 +216,57 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   };
 
   return (
-    <div className="de-root" data-hidden={hidden || undefined}>
+    <div className="de-root" data-hidden={hidden || undefined} data-sheet={mobileSheet ?? undefined}>
+      <header className="de-mobile-bar" aria-label={say('fileName')}>
+        <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>
+        <div className="de-mobile-bar__title">
+          <strong>{name}</strong>
+          <div className="de-status-row">
+            <span role="status" data-status={status}>{statusText}</span>
+            {canRetry && (
+              <button type="button" className="de-retry-btn" onClick={() => host.onRetry?.()}>
+                <RotateCw size={11} />
+                <span>{say('retry')}</span>
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="de-mobile-bar__actions">
+          <IconButton label={say('undo')} disabled={!canUndo} onClick={() => editor.undo()}><Undo2 size={17} /></IconButton>
+          <IconButton label={say('redo')} disabled={!canRedo} onClick={() => editor.redo()}><Redo2 size={17} /></IconButton>
+          <IconButton label={say('fitScreen')} onClick={() => editor.zoomToFit()}><Maximize2 size={16} /></IconButton>
+          <IconButton
+            label={say('layers')}
+            on={mobileSheet === 'layers'}
+            onClick={() => setMobileSheet((s) => (s === 'layers' ? null : 'layers'))}
+          >
+            <Layers size={17} />
+          </IconButton>
+          <IconButton
+            label={say('properties')}
+            on={mobileSheet === 'props'}
+            className={hasSelection ? 'de-has-selection' : undefined}
+            onClick={() => setMobileSheet((s) => (s === 'props' ? null : 'props'))}
+          >
+            <SlidersHorizontal size={17} />
+          </IconButton>
+        </div>
+      </header>
+
+      {mobileSheet && (
+        <div
+          className="de-sheet-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileSheet(null)}
+        />
+      )}
+
       {!hidden && (
-        <aside className="de-side de-side--left" aria-label={say('layersPanel')}>
+        <aside
+          className="de-side de-side--left"
+          data-mobile-open={mobileSheet === 'layers' || undefined}
+          aria-label={say('layersPanel')}
+        >
           <header className="de-file">
             <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>
             <div>
@@ -210,9 +274,21 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
                 <EditableName value={name} label={say('fileName')} editing={renamingFile} onEditing={setRenamingFile}
                   onSave={(next) => editor.edit((e) => { e.name = next; })} />
               </h1>
-              <p role="status" data-status={status}>{statusText}</p>
+              <div className="de-status-row">
+                <p role="status" data-status={status}>{statusText}</p>
+                {canRetry && (
+                  <button type="button" className="de-retry-btn" onClick={() => host.onRetry?.()}>
+                    <RotateCw size={11} />
+                    <span>{say('retry')}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </header>
+          <div className="de-sheet-head">
+            <strong>{say('layersPanel')}</strong>
+            <IconButton label={say('close')} onClick={() => setMobileSheet(null)}><X size={16} /></IconButton>
+          </div>
           <LayersPanel actions={actions} renaming={renaming} onRenaming={setRenaming} finding={finding} onFinding={setFinding} onMenu={(x, y) => setMenu({ x, y })} />
         </aside>
       )}
@@ -236,21 +312,60 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
         )}
         <div className="de-toolbar" role="toolbar" aria-label={say('tools')}>
           {hidden && <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>}
-          {TOOLBAR.map(({ tool: t, icon: Icon, key }) => (
-            <IconButton key={t} label={say(t)} hint={key || undefined} on={tool === t} onClick={() => { actions.setTool(t); focusCanvas(); }}><Icon size={18} /></IconButton>
+          {TOOLBAR.map(({ tool: t, icon: Icon, key, primary }) => (
+            <IconButton
+              key={t}
+              label={say(t)}
+              hint={key || undefined}
+              on={tool === t}
+              className={primary ? undefined : 'de-tool-desktop-only'}
+              onClick={() => { actions.setTool(t); focusCanvas(); }}
+            >
+              <Icon size={18} />
+            </IconButton>
           ))}
+          <IconButton
+            label={say('moreTools')}
+            on={secondaryActive || !!moreToolsMenu}
+            className="de-tool-mobile-only"
+            aria-haspopup="menu"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setMoreToolsMenu({ x: Math.max(8, r.left - 80), y: Math.max(56, r.top - 220) });
+            }}
+          >
+            <Plus size={18} />
+          </IconButton>
           <IconButton label={say('image')} hint="Ctrl+Shift+K" onClick={() => pickImage()}><ImageIcon size={18} /></IconButton>
-          <span className="de-toolbar__line" />
-          <IconButton label={say('undo')} hint="Ctrl+Z" disabled={!canUndo} onClick={() => editor.undo()}><Undo2 size={18} /></IconButton>
-          <IconButton label={say('redo')} hint="Ctrl+Shift+Z" disabled={!canRedo} onClick={() => editor.redo()}><Redo2 size={18} /></IconButton>
+          <span className="de-toolbar__line de-tool-desktop-only" />
+          <IconButton label={say('undo')} hint="Ctrl+Z" className="de-tool-desktop-only" disabled={!canUndo} onClick={() => editor.undo()}><Undo2 size={18} /></IconButton>
+          <IconButton label={say('redo')} hint="Ctrl+Shift+Z" className="de-tool-desktop-only" disabled={!canRedo} onClick={() => editor.redo()}><Redo2 size={18} /></IconButton>
         </div>
       </main>
 
       {!hidden && (
-        <aside className="de-side de-side--right" aria-label={say('properties')} onMouseDown={(e) => {
-          // Buttons shouldn't take the selection away from the words they style; fields have to.
-          if (editor.state.editingText && !(e.target as HTMLElement).closest('input, select')) e.preventDefault();
-        }}>
+        <aside
+          className="de-side de-side--right"
+          data-mobile-open={mobileSheet === 'props' || undefined}
+          aria-label={say('properties')}
+          onMouseDown={(e) => {
+            // Buttons shouldn't take the selection away from the words they style; fields have to.
+            if (editor.state.editingText && !(e.target as HTMLElement).closest('input, select')) e.preventDefault();
+          }}
+        >
+          <div className="de-sheet-head">
+            <strong>{say('properties')}</strong>
+            <div className="de-sheet-head__right">
+              <button
+                type="button"
+                className="de-sheet-zoom"
+                onClick={() => editor.zoomToFit()}
+              >
+                {Math.round(zoom * 100)}% · {say('zoomFit')}
+              </button>
+              <IconButton label={say('close')} onClick={() => setMobileSheet(null)}><X size={16} /></IconButton>
+            </div>
+          </div>
           <header className="de-zoom">
             <button type="button" aria-haspopup="menu" aria-label={`${say('zoom')} ${Math.round(zoom * 100)}%`} onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
@@ -261,6 +376,20 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             {engine && <ExportSection actions={actions} engine={engine} host={host} />}
           </PropertiesPanel>
         </aside>
+      )}
+
+      {moreToolsMenu && (
+        <Menu
+          x={moreToolsMenu.x}
+          y={moreToolsMenu.y}
+          label={say('moreTools')}
+          onClose={() => setMoreToolsMenu(null)}
+          items={SECONDARY_TOOLS.map(({ tool: t, key }) => ({
+            label: say(t),
+            keys: key || undefined,
+            run: () => { actions.setTool(t); focusCanvas(); },
+          }))}
+        />
       )}
 
       <input

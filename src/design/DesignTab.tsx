@@ -6,7 +6,6 @@ import { connectCloud } from './cloud';
 import DesignView from './DesignView';
 import { DesignFiles } from './files';
 import { readDesignLink } from './link';
-import { useSay } from './strings';
 
 interface Props {
   space: Space;
@@ -22,15 +21,12 @@ function cardSize(width: number, height: number): { width: number; height: numbe
   return { width: clamp(width * scale), height: clamp(height * scale + 44) };
 }
 
-/** Connects the design files to the signed-in account and the current space. */
+/** Connects the design files to the signed-in account and the current space (including shared spaces). */
 export default function DesignTab({ space, open, onOpen }: Props) {
-  const say = useSay();
   const { auth, syncMode, state, addCanvasItem, uploadMoodboardImage } = useWorkspace();
   const owner = auth.user?.id ?? 'local';
   const token = syncMode === 'convex' ? auth.sessionToken : null;
   const files = useMemo(() => new DesignFiles(owner, token ? connectCloud(token) : null), [owner, token]);
-
-  if (space.isShared) return <div className="designs__empty"><p>{say('sharedReadOnly')}</p></div>;
 
   const liveNodes = (designId: string) => [...new Set(state.canvasItems.flatMap((c) => {
     const link = c.kind === 'design' ? readDesignLink(c.metaJson) : null;

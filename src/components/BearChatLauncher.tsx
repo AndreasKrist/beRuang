@@ -5,8 +5,10 @@ import { makeFunctionReference } from 'convex/server';
 import { BearAvatar } from './BearMascot';
 import { BearStreamText, BearTypingDots } from './BearTypingEffect';
 import { useLanguage } from '../i18n/translations';
-import { BearBatch, bearError, type Batch } from './BearBatch';
+import { BearBatch, BearRichText, bearError, type Batch } from './BearBatch';
 import type { BearResult, ReviewFilter } from '../../convex/bearTools';
+import { useWorkspace } from '../store/WorkspaceContext';
+import { plainBearText } from '../utils/bearText';
 import { dayKey } from '../utils/dueDates';
 import { RecallReview } from './RecallReview';
 import { useResilientAction, useResilientQuery } from '../utils/useResilientConvex';
@@ -48,6 +50,8 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
   onToast,
 }) => {
   const [lang] = useLanguage();
+  const { state: wsState } = useWorkspace();
+  const noteRefs = wsState.thoughts;
   const { data: state } = useResilientQuery<{
     globalEnabled: boolean;
     features?: { recap: boolean; find: boolean; chat: boolean };
@@ -101,7 +105,8 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
     setReview(undefined);
     onOpenItem(kind, item, space);
   };
-  const batchProps = { sessionToken, onChanged, openItem, review: setReview, onBusy: setChanging, disabled: changing || busy };
+  const openNote = (noteId: string, spaceId: string) => openItem('thought', noteId, spaceId);
+  const batchProps = { sessionToken, onChanged, openItem, notes: noteRefs, review: setReview, onBusy: setChanging, disabled: changing || busy };
 
   const sendMessage = async (rawText: string) => {
     const text = rawText.trim();
@@ -133,8 +138,9 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
         today: dayKey(), offset: new Date().getTimezoneOffset(), current, selected, language: lang,
       });
 
-      const answer = res.ok ? res.reply ?? (res.review ? (id ? 'Sesi Ingat lagi siap.' : 'Recall is ready.') : '')
-        : bearError(res.error ?? 'network', lang);
+      const answer = res.ok
+        ? res.reply ?? (res.review ? (id ? 'Sesi Ingat lagi siap.' : 'Recall is ready.') : '')
+        : bearError(res.error ?? 'network', lang, res.errorDetail);
       setMessages(prev => [...prev, {
         id: 'm-' + Date.now(), role: 'model', text: answer, blocked: !res.ok, streaming: !!answer && !res.batch,
         batch: res.batch, links: res.links, review: res.review,
@@ -255,6 +261,8 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
                       <BearStreamText
                         text={m.text}
                         animate={Boolean(m.streaming)}
+                        notes={noteRefs}
+                        onOpenNote={openNote}
                         onProgress={() => {
                           if (scrollRef.current) {
                             scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -269,12 +277,12 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
                         }}
                       />
                     ) : (
-                      <p>{m.text}</p>
+                      <p><BearRichText text={m.text} notes={noteRefs} onOpenNote={openNote} /></p>
                     )}
                     {m.batch && <BearBatch {...batchProps} batch={m.batch} status={m.status ?? 'pending'}
                       onStatus={status => setMessages(prev => prev.map(t => t.id === m.id ? { ...t, status } : t))} />}
                     {m.links?.map(l => <button className="bear-item-link" key={l.kind + l.id} type="button"
-                      onClick={() => openItem(l.kind, l.id, l.spaceId)}>{l.label} ↗</button>)}
+                      onClick={() => openItem(l.kind, l.id, l.spaceId)}>{plainBearText(l.label)} ↗</button>)}
                     {m.review && <button type="button" className="bear-chat-save-btn" onClick={() => setReview(m.review)}>
                       {id ? 'Mulai Ingat lagi' : 'Start Recall'}</button>}
                     {m.role === 'model' && m.text && !m.batch && !m.review && !m.blocked && !m.streaming && (

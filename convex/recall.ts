@@ -7,6 +7,7 @@ import { enforceRateLimit } from './rateLimit';
 import { callGemini, readAiFeatureFlags } from './aiRecap';
 import { getMonthKey, isBearAiOn } from './aiRecapHelpers';
 import { checkAiPromptGuard, looksLikeCode } from './aiGuard';
+import { matchesTopic } from './bearMatching';
 import {
   RECALL_DAILY_CAP,
   RECALL_MAX_ACTIVE_CARDS,
@@ -68,7 +69,7 @@ async function checkCardSource(
   ctx: Ctx,
   userId: string,
   card: Doc<'recallCards'>
-): Promise<{ label: string; text: string } | null> {
+): Promise<{ label: string; text: string; tags: string[] } | null> {
   if (card.sourceType === 'thought') {
     const t = await ctx.db
       .query('thoughts')
@@ -78,8 +79,8 @@ async function checkCardSource(
     if (t.addedByUserId && t.addedByUserId !== userId) return null;
     const text = thoughtRecallText({ id: t.clientId, ...t, title: t.title ?? undefined });
     if (!text || hashRecallText(text) !== card.sourceHash) return null;
-    const label = (t.title?.trim() || t.body.trim().split(/\r?\n/)[0] || t.sourceTitle || '').replace(/\[\[([^\]]+)\]\]/g, '$1');
-    return { label: label.slice(0, 80), text };
+    const label = (t.title?.trim() || t.body.trim().split(/\r?\n/)[0] || t.sourceTitle || t.sourceAuthor || '').replace(/\[\[([^\]]+)\]\]/g, '$1');
+    return { label: label.slice(0, 80), text, tags: t.tags ?? [] };
   }
   const c = await ctx.db
     .query('canvasItems')
@@ -88,7 +89,7 @@ async function checkCardSource(
   if (!c) return null;
   const text = canvasRecallText({ id: c.clientId, spaceId: c.spaceId, kind: c.kind, title: c.title, content: c.content, metaJson: c.metaJson, updatedAt: c.updatedAt });
   if (!text || hashRecallText(text) !== card.sourceHash) return null;
-  return { label: (c.title.trim() || c.content.trim().split(/\r?\n/)[0] || '').slice(0, 80), text };
+  return { label: (c.title.trim() || c.content.trim().split(/\r?\n/)[0] || '').slice(0, 80), text, tags: c.tags ?? [] };
 }
 
 async function countReviewsToday(ctx: Ctx, userId: string, today: string) {
@@ -185,7 +186,7 @@ export const getRecallSession = query({
       if ((spaceId && spaceId !== card.spaceId) || (sourceId && sourceId !== card.sourceId)) continue;
       const src = await checkCardSource(ctx, user.userId, card);
       if (!src) continue;
-      if (topic && ![src.label, card.question, card.answer, src.text].join(' ').toLowerCase().includes(topic.toLowerCase())) continue;
+      if (topic && !matchesTopic([src.label, card.question, card.answer, src.text], src.tags, topic)) continue;
       if (!spaceNames.has(card.spaceId)) {
         const space = await ctx.db
           .query('spaces')
@@ -316,10 +317,15 @@ export const setRecallEnabled = mutation({
 // ---------------------------------------------------------------------------
 
 export const prepareRecallGeneration = internalMutation({
-  args: { sessionToken: v.string(), today: v.string(), requested: v.optional(v.object({ id: v.string(), type: vSourceType })) },
+  args: {
+    sessionToken: v.string(),
+    today: v.string(),
+    requested: v.optional(v.object({ id: v.string(), type: vSourceType })),
+    requestedItems: v.optional(v.array(v.object({ id: v.string(), type: vSourceType }))),
+  },
   handler: async (
     ctx,
-    { sessionToken, today, requested }
+    { sessionToken, today, requested, requestedItems }
   ): Promise<
     | { ok: false; reason: string }
     | {
@@ -342,9 +348,12 @@ export const prepareRecallGeneration = internalMutation({
     const activeCount = cards.filter((c) => c.status === 'active').length;
     if (activeCount >= RECALL_MAX_ACTIVE_CARDS) return { ok: false, reason: 'full' };
 
+    const explicitList = requestedItems?.length ? requestedItems : requested ? [requested] : null;
+    const explicitSet = explicitList ? new Set(explicitList.map((r) => `${r.type}:${r.id}`)) : null;
+
     const items = selectRecallCandidates(
       {
-        thoughts: thoughts.filter(t => !requested || (requested.type === 'thought' && t.clientId === requested.id)).map((t) => ({
+        thoughts: thoughts.filter(t => !explicitSet || explicitSet.has(`thought:${t.clientId}`)).map((t) => ({
           id: t.clientId,
           spaceId: t.spaceId,
           title: t.title,
@@ -356,7 +365,7 @@ export const prepareRecallGeneration = internalMutation({
           createdAt: t.createdAt,
           updatedAt: t.updatedAt,
         })),
-        canvasItems: canvasItems.filter(c => !requested || (requested.type === 'canvas_item' && c.clientId === requested.id)).map((c) => ({
+        canvasItems: canvasItems.filter(c => !explicitSet || explicitSet.has(`canvas_item:${c.clientId}`)).map((c) => ({
           id: c.clientId,
           spaceId: c.spaceId,
           kind: c.kind,
@@ -374,7 +383,7 @@ export const prepareRecallGeneration = internalMutation({
         sharedSpaceIds: new Set(sharedRows.map((m) => m.spaceClientId)),
       },
       user.userId,
-      { now: Date.now(), looksLikeCode, explicit: !!requested }
+      { now: Date.now(), looksLikeCode, explicit: !!explicitSet }
     );
     // Nothing new to ask about: spend no AI budget at all.
     if (!items.length) return { ok: false, reason: 'nothing' };
