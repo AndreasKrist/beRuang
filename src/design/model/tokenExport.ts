@@ -1,3 +1,4 @@
+import { applyTextCase, contrastRatio, type ContrastResult } from './contrast.ts';
 import { childrenOf } from './document.ts';
 import { colorIn, firstMode, modeOf, numberTokens, shadowTokens, sorted } from './styles.ts';
 import type { DesignDocument, DesignNode, DesignStyles, Effect, Paint } from './types.ts';
@@ -274,6 +275,7 @@ export interface NodeInspection {
   tokens: BoundTokenInfo[];
   colors: { role: 'fill' | 'stroke'; hex: string; opacity: number; tokenName?: string; cssVar?: string }[];
   component: { name: string; variant?: Record<string, string>; isInstance: boolean; overrides: (keyof DesignNode)[] } | null;
+  contrast: { fg: string; bg: string; result: ContrastResult } | null;
   hasImageAsset: boolean;
 }
 
@@ -356,6 +358,29 @@ export function inspectNode(doc: DesignDocument, id: string): NodeInspection | n
     };
   }
 
+  let contrast: NodeInspection['contrast'] = null;
+  if (n.type === 'text' && colors[0]?.role === 'fill') {
+    let bgHex: string | null = null;
+    for (let pid = n.parentId; pid; pid = doc.nodes[pid]?.parentId ?? '') {
+      const anc = doc.nodes[pid];
+      if (!anc) {
+        const page = doc.pages[pid];
+        if (page?.background) bgHex = page.background;
+        break;
+      }
+      const bgFill = visiblePaints(anc.fills).reverse().find((p) => p.type === 'solid');
+      if (bgFill?.type === 'solid') {
+        const st = bgFill.style ? doc.styles.colors[bgFill.style] : undefined;
+        bgHex = st ? colorIn(doc.styles, st, modeOf(doc.nodes, doc.styles, anc.id)) : bgFill.color;
+        break;
+      }
+    }
+    if (bgHex) {
+      const res = contrastRatio(colors[0].hex, bgHex);
+      if (res) contrast = { fg: colors[0].hex, bg: bgHex.toLowerCase(), result: res };
+    }
+  }
+
   return {
     id: n.id,
     name: n.name,
@@ -370,11 +395,12 @@ export function inspectNode(doc: DesignDocument, id: string): NodeInspection | n
     radius: n.radius,
     layout: n.layout,
     typography: n.type === 'text' ? (n.textStyle ?? null) : null,
-    textContent: n.type === 'text' ? (n.text ?? '') : null,
+    textContent: n.type === 'text' ? applyTextCase(n.text ?? '', n.textStyle?.textCase) : null,
     modeName,
     tokens,
     colors,
     component,
+    contrast,
     hasImageAsset: n.fills.some((f) => f.type === 'image' && f.visible),
   };
 }
@@ -439,6 +465,9 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
     if (s.italic) lines.push('font-style: italic;');
     if (s.align !== 'left') lines.push(`text-align: ${s.align};`);
     if (s.decoration !== 'none') lines.push(`text-decoration: ${s.decoration};`);
+    if (s.textCase && s.textCase !== 'none') {
+      lines.push(`text-transform: ${{ upper: 'uppercase', lower: 'lowercase', title: 'capitalize' }[s.textCase]};`);
+    }
     const fills = visiblePaints(n.fills).reverse();
     if (fills[0]?.type === 'solid') lines.push(`color: ${paintColor(fills[0])};`);
   } else {
@@ -569,6 +598,9 @@ export function toTailwindClasses(doc: DesignDocument, id: string): string {
     if (s.align !== 'left') cls.push(`text-${s.align}`);
     if (s.decoration === 'underline') cls.push('underline');
     if (s.decoration === 'line-through') cls.push('line-through');
+    if (s.textCase === 'upper') cls.push('uppercase');
+    else if (s.textCase === 'lower') cls.push('lowercase');
+    else if (s.textCase === 'title') cls.push('capitalize');
     if (fills[0]?.type === 'solid') cls.push(colorTokenClass('text', fills[0]));
   } else if (fills[0]?.type === 'solid') {
     cls.push(colorTokenClass('bg', fills[0]));
@@ -764,4 +796,132 @@ export function toHandoffJson(
     node,
   };
   return `${JSON.stringify(payload, null, 2)}\n`;
+}
+
+// ---------------------------------------------------------------- Deterministic React/TSX Export (Phase 5.04)
+
+function pascalName(raw: string, fallback = 'DesignComponent'): string {
+  const parts = raw.replace(/[^a-zA-Z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return fallback;
+  const joined = parts.map((w) => w[0].toUpperCase() + w.slice(1)).join('');
+  return /^\d/.test(joined) ? `C${joined}` : joined.slice(0, 48);
+}
+
+function camelProp(raw: string, taken: Set<string>, fallback = 'label'): string {
+  const parts = raw.replace(/[^a-zA-Z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  const base = parts.length
+    ? parts[0].toLowerCase() + parts.slice(1).map((w) => w[0].toUpperCase() + w.slice(1)).join('')
+    : fallback;
+  const safe = /^\d/.test(base) ? `p${base}` : base.slice(0, 32);
+  let name = safe || fallback;
+  for (let i = 2; taken.has(name); i++) name = `${safe}${i}`;
+  taken.add(name);
+  return name;
+}
+
+function semanticTag(n: DesignNode, isRoot: boolean): string {
+  const low = n.name.toLowerCase();
+  if (n.type === 'text') {
+    const size = n.textStyle?.fontSize ?? 14;
+    if (size >= 30) return 'h1';
+    if (size >= 22) return 'h2';
+    if (size >= 18 && (n.textStyle?.fontWeight ?? 400) >= 600) return 'h3';
+    return 'p';
+  }
+  if (/\b(btn|button|cta)\b/.test(low)) return 'button';
+  if (/\b(nav|navbar|header)\b/.test(low)) return isRoot ? 'header' : 'nav';
+  if (/\bfooter\b/.test(low)) return 'footer';
+  if (/\b(card|dialog|modal|section)\b/.test(low)) return 'section';
+  return 'div';
+}
+
+function classesFromTailwindSnippet(snippet: string): string {
+  const m = snippet.match(/class="([^"]*)"/);
+  return m ? m[1] : '';
+}
+
+/** Deterministic React + TypeScript + Tailwind v4 component code generator (zero AI). */
+export function toReactComponent(doc: DesignDocument, id: string): string {
+  const root = doc.nodes[id];
+  if (!root) return '';
+  const compName = pascalName(root.name);
+  const takenProps = new Set<string>(['className']);
+  const propsList: { name: string; type: string; def: string }[] = [];
+  const textPropByNode = new Map<string, string>();
+  const boolPropByNode = new Map<string, string>();
+
+  // Bind explicit Component Props first, then auto-expose short text layers as optional props
+  const main = root.instanceOf ? doc.nodes[root.instanceOf] : root.component ? root : null;
+  for (const def of main?.componentProps ?? []) {
+    const propName = camelProp(def.name, takenProps, def.kind === 'text' ? 'label' : 'showItem');
+    if (def.kind === 'text') {
+      const src = doc.nodes[def.targetNodeId];
+      textPropByNode.set(def.targetNodeId, propName);
+      propsList.push({ name: propName, type: 'string', def: JSON.stringify(src?.text ?? def.name) });
+    } else {
+      boolPropByNode.set(def.targetNodeId, propName);
+      propsList.push({ name: propName, type: 'boolean', def: 'true' });
+    }
+  }
+
+  const renderNode = (nodeId: string, depth: number): string => {
+    const n = doc.nodes[nodeId];
+    if (!n || !n.visible) return '';
+    const pad = '  '.repeat(depth);
+    const tag = semanticTag(n, depth === 2);
+    const cls = classesFromTailwindSnippet(toTailwindClasses(doc, nodeId));
+    const classProp = depth === 2
+      ? ` className={\`${cls}\${className ? \` \${className}\` : ''}\`}`
+      : cls ? ` className="${cls}"` : '';
+    const extraAttr = tag === 'button' ? ' type="button"' : '';
+    const boolKey = boolPropByNode.get(n.source ?? n.id);
+
+    let jsx = '';
+    if (n.type === 'text') {
+      const explicit = textPropByNode.get(n.source ?? n.id);
+      let propName = explicit;
+      if (!propName && propsList.length < 8 && (n.text ?? '').length <= 80) {
+        propName = camelProp(n.name === 'Text' ? 'label' : n.name, takenProps, 'label');
+        propsList.push({ name: propName, type: 'string', def: JSON.stringify(applyTextCase(n.text ?? '', n.textStyle?.textCase)) });
+      }
+      const content = propName ? `{${propName}}` : JSON.stringify(applyTextCase(n.text ?? '', n.textStyle?.textCase));
+      jsx = `${pad}<${tag}${classProp}>${content}</${tag}>`;
+    } else {
+      const kids = childrenOf(doc.nodes, nodeId)
+        .filter((k) => k.visible && k.opacity > 0)
+        .map((k) => renderNode(k.id, depth + 1))
+        .filter(Boolean);
+      jsx = kids.length
+        ? `${pad}<${tag}${extraAttr}${classProp}>\n${kids.join('\n')}\n${pad}</${tag}>`
+        : `${pad}<${tag}${extraAttr}${classProp} />`;
+    }
+
+    if (boolKey) {
+      return `${pad}{${boolKey} && (\n${jsx}\n${pad})}`;
+    }
+    return jsx;
+  };
+
+  const body = renderNode(id, 2);
+  const ifaceLines = [
+    ...propsList.map((p) => `  ${p.name}?: ${p.type};`),
+    '  className?: string;',
+  ];
+  const destructure = [
+    ...propsList.map((p) => `${p.name} = ${p.def}`),
+    'className',
+  ].join(', ');
+
+  return [
+    `export interface ${compName}Props {`,
+    ...ifaceLines,
+    '}',
+    '',
+    `export function ${compName}({ ${destructure} }: ${compName}Props) {`,
+    '  return (',
+    body,
+    '  );',
+    '}',
+    '',
+  ].join('\n');
 }

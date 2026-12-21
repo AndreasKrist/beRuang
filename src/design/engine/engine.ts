@@ -8,6 +8,7 @@ import { intersects, localMatrix, multiply, polygonPoints, transformRect, type M
 import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, ImagePaint, Paint, Rect, TextRunLook, TextStyle, VectorPath, VectorShape } from '../model/types';
 import { imageBox, imageOf } from '../model/crop';
 import { piecesOf, styleWith } from '../model/richText';
+import { applyTextCase } from '../model/contrast';
 import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
 import type { CombineShapes } from '../model/commands';
 import { writePdf, type PdfPage } from '../model/pdf';
@@ -203,7 +204,7 @@ export class Engine {
     }), this.provider);
     const none = new ck.Paint();
     none.setAlphaf(0);
-    const text = n.text ?? '';
+    const text = applyTextCase(n.text ?? '', n.textStyle?.textCase);
     for (const p of piecesOf(n)) {
       if (paint) builder.pushPaintStyle(new ck.TextStyle(styleOf(p.look)), paint, none);
       else builder.pushStyle(new ck.TextStyle(styleOf(p.look)));
@@ -660,7 +661,7 @@ export class Engine {
   private linesOf = (n: DesignNode): TextLine[] => {
     const paragraph = this.textFor(n);
     const top = this.textTop(n, paragraph);
-    const text = n.text ?? '';
+    const text = applyTextCase(n.text ?? '', n.textStyle?.textCase);
     const metrics = paragraph.getLineMetrics();
     // Skia paints on these rounded baselines, which can be most of a pixel away from the ones in the metrics.
     const shaped = paragraph.getShapedLines();
@@ -677,7 +678,7 @@ export class Engine {
       await new Promise((r) => setTimeout(r, 50));
     }
     const { openGlyphs } = await import('./glyphs');
-    const text = n.text ?? '';
+    const text = applyTextCase(n.text ?? '', n.textStyle?.textCase);
     const paragraph = this.textFor(n);
     const top = this.textTop(n, paragraph);
     // Skia counts bytes here, strings count UTF-16 units.

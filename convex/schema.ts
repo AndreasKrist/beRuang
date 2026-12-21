@@ -474,6 +474,29 @@ export default defineSchema({
     createdAt: v.number(),
   }).index('by_owner_design', ['ownerId', 'designId']),
 
+  /** Pinned canvas comments and reply threads per design (owner & shared-space members). */
+  designComments: defineTable({
+    ownerId: v.string(),
+    designId: v.string(),
+    pageId: v.string(),
+    x: v.number(),
+    y: v.number(),
+    text: v.string(),
+    authorName: v.string(),
+    authorUserId: v.string(),
+    resolved: v.boolean(),
+    replies: v.array(
+      v.object({
+        id: v.string(),
+        text: v.string(),
+        authorName: v.string(),
+        authorUserId: v.string(),
+        createdAt: v.number(),
+      }),
+    ),
+    createdAt: v.number(),
+  }).index('by_owner_design', ['ownerId', 'designId']),
+
   connections: defineTable({
     ownerId: v.optional(v.string()),
     clientId: v.string(),

@@ -209,6 +209,7 @@ export class PointerTools {
       const hitGuide = this.guideAt(p);
       if (hitGuide) return hitGuide.axis === 'x' ? 'ew-resize' : 'ns-resize';
     }
+    if (tool === 'comment') return 'crosshair';
     if (tool === 'text') return 'text';
     if (tool !== 'select' && tool !== 'scale') return 'crosshair';
     if (this.editor.state.editingCrop) return this.crop.cursor(p) ?? 'default';
@@ -262,6 +263,7 @@ export class PointerTools {
       const hitGuide = !options.double ? this.guideAt(p) : null;
       if (hitGuide) { this.gesture = this.draggingGuide(hitGuide.axis, hitGuide.id, p); return; }
     }
+    if (tool === 'comment') return;
     if (tool === 'pen') this.gesture = this.pen.startPoint(p);
     else if (tool === 'pencil') this.gesture = this.pencilDrawing(p);
     else if (tool === 'text') this.gesture = this.drawing(p, 'text');

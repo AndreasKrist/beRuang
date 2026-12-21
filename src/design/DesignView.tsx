@@ -261,6 +261,14 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     remove: (versionId: string) => files.deleteVersion(opened.doc.id, versionId),
   } : undefined), [files, opened]);
 
+  const comments = useMemo(() => (opened ? {
+    list: () => files.listComments(opened.doc.id),
+    add: (pageId: string, x: number, y: number, text: string) => files.addComment(opened.doc.id, pageId, x, y, text),
+    reply: (commentId: string, text: string) => files.replyComment(opened.doc.id, commentId, text),
+    resolve: (commentId: string, resolved: boolean) => files.resolveComment(opened.doc.id, commentId, resolved),
+    remove: (commentId: string) => files.deleteComment(opened.doc.id, commentId),
+  } : undefined), [files, opened]);
+
   const host = useMemo<DesignHost | null>(() => opened && ({
     onChange: (doc) => opened.saver.change(doc),
     onClose: () => void close(),
@@ -275,6 +283,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     spaceLibrary,
     onSaveSpaceLibrary,
     versions,
+    comments,
     references,
     onReady: ({ editor, engine }) => {
       const before = editor.state.doc;
@@ -297,7 +306,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
         return engine.exportNode(doc, first.id, scale, 'webp').catch(() => engine.exportNode(doc, first.id, scale, 'jpg'));
       };
     },
-  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, references]);
+  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, comments, references]);
 
   if (!opened || !host) {
     return (

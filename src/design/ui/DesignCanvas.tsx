@@ -11,14 +11,15 @@ interface Props {
   label: string;
   onContextMenu: (x: number, y: number) => void;
   onDropFiles: (files: File[], at: { x: number; y: number }) => void;
+  onCommentAt?: (at: { x: number; y: number }) => void;
 }
 
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest('input, textarea, select, [contenteditable=true]');
 
-export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles }: Props) {
+export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles, onCommentAt }: Props) {
   const host = useRef<HTMLDivElement>(null);
-  const callbacks = useRef({ onContextMenu, onDropFiles });
-  callbacks.current = { onContextMenu, onDropFiles };
+  const callbacks = useRef({ onContextMenu, onDropFiles, onCommentAt });
+  callbacks.current = { onContextMenu, onDropFiles, onCommentAt };
 
   useEffect(() => {
     const el = host.current!;
@@ -112,6 +113,10 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
         const id = tools.pick(p);
         if (id && !editor.state.selection.includes(id)) editor.select([id]);
         if (!id) editor.select([]);
+        return;
+      }
+      if (e.button === 0 && editor.state.tool === 'comment' && !tools.space) {
+        callbacks.current.onCommentAt?.(tools.toPage(p));
         return;
       }
       el.setPointerCapture(e.pointerId);

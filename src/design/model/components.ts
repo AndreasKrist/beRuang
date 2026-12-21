@@ -17,7 +17,7 @@ const LOOKS = [
 const SIZE = ['width', 'height', 'sizeX', 'sizeY', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'mode'] as const satisfies readonly (keyof DesignNode)[];
 /** Belongs to the instance itself, wherever it stands. */
 const OWN = new Set<keyof DesignNode>([
-  'id', 'parentId', 'order', 'x', 'y', 'rotation', 'name', 'constraints', 'locked', 'absolute', 'component', 'variant', 'instanceOf', 'source', 'overrides',
+  'id', 'parentId', 'order', 'x', 'y', 'rotation', 'name', 'constraints', 'locked', 'absolute', 'component', 'componentProps', 'variant', 'instanceOf', 'source', 'overrides',
 ]);
 
 /** The outermost instance a layer is part of, if any. Instances inside instances follow the outer one. */
@@ -179,6 +179,67 @@ export function resetNodeOverride(edit: Edit, id: string, keys: (keyof DesignNod
   const next = n.overrides.filter((k) => !drop.has(k));
   if (next.length === n.overrides.length) return;
   edit.patch(id, { overrides: next.length ? next : undefined });
+}
+
+/** Exposes a child layer of a main component as an editable Text or Boolean (visibility) property. */
+export function addComponentProp(
+  edit: Edit,
+  mainId: string,
+  name: string,
+  kind: 'text' | 'boolean',
+  targetNodeId: string,
+): string {
+  const main = edit.nodes[mainId];
+  if (!main?.component || !edit.nodes[targetNodeId]) return '';
+  const existing = main.componentProps ?? [];
+  if (existing.some((p) => p.kind === kind && p.targetNodeId === targetNodeId)) return '';
+  const id = newId();
+  edit.patch(mainId, {
+    componentProps: [...existing, { id, name: name.trim().slice(0, 40) || (kind === 'text' ? 'Label' : 'Show'), kind, targetNodeId }],
+  });
+  return id;
+}
+
+export function removeComponentProp(edit: Edit, mainId: string, propId: string): void {
+  const main = edit.nodes[mainId];
+  if (!main?.componentProps) return;
+  const next = main.componentProps.filter((p) => p.id !== propId);
+  edit.patch(mainId, { componentProps: next.length ? next : undefined });
+}
+
+/** Finds the descendant inside `instanceId` corresponding to a component prop's `targetNodeId`. */
+export function instanceTargetForProp(nodes: Nodes, instanceId: string, targetNodeId: string): DesignNode | null {
+  const inst = nodes[instanceId];
+  if (!inst?.instanceOf) return null;
+  if (inst.instanceOf === targetNodeId) return inst;
+  const walk = (id: string): DesignNode | null => {
+    for (const n of Object.values(nodes)) {
+      if (n.parentId !== id) continue;
+      if (n.source === targetNodeId) return n;
+      if (hasChildren(n)) {
+        const hit = walk(n.id);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  return walk(instanceId);
+}
+
+/** Applies a Text or Boolean component property value to an instance's bound child layer. */
+export function setInstanceProp(edit: Edit, instanceId: string, propId: string, value: string | boolean): void {
+  const inst = edit.nodes[instanceId];
+  if (!inst?.instanceOf) return;
+  const main = edit.nodes[inst.instanceOf];
+  const def = main?.componentProps?.find((p) => p.id === propId);
+  if (!def) return;
+  const target = instanceTargetForProp(edit.nodes, instanceId, def.targetNodeId);
+  if (!target) return;
+  if (def.kind === 'text' && typeof value === 'string' && target.type === 'text') {
+    edit.patch(target.id, { text: value });
+  } else if (def.kind === 'boolean' && typeof value === 'boolean') {
+    edit.patch(target.id, { visible: value });
+  }
 }
 
 /** Adds an instance of a component on top of `parentId`, with its top-left corner at x, y. */

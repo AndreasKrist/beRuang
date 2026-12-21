@@ -40,5 +40,10 @@ export function connectCloud(sessionToken: string): DesignCloud {
     saveVersion: (designId, name, docJson) => tell<{ id: string; name: string; createdByName: string; createdAt: number }>('saveVersion', { designId, name, docJson }),
     loadVersion: (designId, versionId) => ask<{ id: string; name: string; docJson: string; createdAt: number } | null>('loadVersion', { designId, versionId }),
     deleteVersion: async (designId, versionId) => { await tell('deleteVersion', { designId, versionId }); },
+    listComments: (designId) => ask('listComments', { designId }),
+    addComment: (designId, pageId, x, y, text) => tell('addComment', { designId, pageId, x, y, text }),
+    replyComment: (designId, commentId, text) => tell('replyComment', { designId, commentId, text }),
+    resolveComment: async (designId, commentId, resolved) => { await tell('resolveComment', { designId, commentId, resolved }); },
+    deleteComment: async (designId, commentId) => { await tell('deleteComment', { designId, commentId }); },
   };
 }

@@ -297,6 +297,11 @@ async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: string)
     .withIndex('by_owner_design', (q) => q.eq('ownerId', ownerId).eq('designId', clientId))
     .collect();
   for (const row of versions) await ctx.db.delete(row._id);
+  const comments = await ctx.db
+    .query('designComments')
+    .withIndex('by_owner_design', (q) => q.eq('ownerId', ownerId).eq('designId', clientId))
+    .collect();
+  for (const row of comments) await ctx.db.delete(row._id);
   await ctx.db.delete(design._id);
   await releaseImages(ctx, ownerId, design.imageStorageIds, clientId);
 }
@@ -617,5 +622,113 @@ export const deleteVersion = mutation({
     const row = await ctx.db.get(versionId);
     if (!row || row.ownerId !== found.spaceOwnerId || row.designId !== designId) return;
     await ctx.db.delete(versionId);
+  },
+});
+
+const MAX_COMMENTS_PER_DESIGN = 200;
+
+/** Lists pinned canvas comments for a design (owner & shared-space members). */
+export const listComments = query({
+  args: { sessionToken: v.string(), designId: v.string() },
+  handler: async (ctx, { sessionToken, designId }) => {
+    const { userId } = await requireSessionUser(ctx, sessionToken);
+    const found = await findAccessibleDesign(ctx, userId, designId);
+    if (!found) return [];
+    const rows = await ctx.db
+      .query('designComments')
+      .withIndex('by_owner_design', (q) => q.eq('ownerId', found.spaceOwnerId).eq('designId', designId))
+      .collect();
+    return rows
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map((r) => ({
+        id: String(r._id),
+        pageId: r.pageId,
+        x: r.x,
+        y: r.y,
+        text: r.text,
+        authorName: r.authorName,
+        resolved: r.resolved,
+        replies: r.replies.map((rep) => ({ id: rep.id, text: rep.text, authorName: rep.authorName, createdAt: rep.createdAt })),
+        createdAt: r.createdAt,
+      }));
+  },
+});
+
+/** Pins a new comment thread on the design canvas. */
+export const addComment = mutation({
+  args: { sessionToken: v.string(), designId: v.string(), pageId: v.string(), x: v.number(), y: v.number(), text: v.string() },
+  handler: async (ctx, { sessionToken, designId, pageId, x, y, text }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    const found = await findAccessibleDesign(ctx, user.userId, designId);
+    if (!found) throw new ConvexError('That design is gone.');
+    const clean = text.trim().slice(0, 1000);
+    if (!clean) throw new ConvexError('Comment cannot be empty.');
+    const existing = await ctx.db
+      .query('designComments')
+      .withIndex('by_owner_design', (q) => q.eq('ownerId', found.spaceOwnerId).eq('designId', designId))
+      .collect();
+    if (existing.length >= MAX_COMMENTS_PER_DESIGN) throw new ConvexError('Too many comments on this design.');
+    const createdAt = Date.now();
+    const id = await ctx.db.insert('designComments', {
+      ownerId: found.spaceOwnerId,
+      designId,
+      pageId: pageId.slice(0, 64),
+      x: Math.round(x),
+      y: Math.round(y),
+      text: clean,
+      authorName: user.name,
+      authorUserId: user.userId,
+      resolved: false,
+      replies: [],
+      createdAt,
+    });
+    return { id: String(id), pageId, x: Math.round(x), y: Math.round(y), text: clean, authorName: user.name, resolved: false, replies: [], createdAt };
+  },
+});
+
+/** Adds a reply to an existing comment thread. */
+export const replyComment = mutation({
+  args: { sessionToken: v.string(), designId: v.string(), commentId: v.id('designComments'), text: v.string() },
+  handler: async (ctx, { sessionToken, designId, commentId, text }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    const found = await findAccessibleDesign(ctx, user.userId, designId);
+    if (!found) throw new ConvexError('That design is gone.');
+    const row = await ctx.db.get(commentId);
+    if (!row || row.ownerId !== found.spaceOwnerId || row.designId !== designId) throw new ConvexError('Comment not found.');
+    const clean = text.trim().slice(0, 1000);
+    if (!clean) throw new ConvexError('Reply cannot be empty.');
+    const reply = { id: `${Date.now().toString(36)}-${row.replies.length}`, text: clean, authorName: user.name, authorUserId: user.userId, createdAt: Date.now() };
+    await ctx.db.patch(commentId, { replies: [...row.replies.slice(-49), reply], resolved: false });
+    return { id: reply.id, text: reply.text, authorName: reply.authorName, createdAt: reply.createdAt };
+  },
+});
+
+/** Toggles resolved state of a comment thread. */
+export const resolveComment = mutation({
+  args: { sessionToken: v.string(), designId: v.string(), commentId: v.id('designComments'), resolved: v.boolean() },
+  handler: async (ctx, { sessionToken, designId, commentId, resolved }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    const found = await findAccessibleDesign(ctx, user.userId, designId);
+    if (!found) return;
+    const row = await ctx.db.get(commentId);
+    if (!row || row.ownerId !== found.spaceOwnerId || row.designId !== designId) return;
+    await ctx.db.patch(commentId, { resolved });
+  },
+});
+
+/** Deletes a comment thread from a design. */
+export const deleteComment = mutation({
+  args: { sessionToken: v.string(), designId: v.string(), commentId: v.id('designComments') },
+  handler: async (ctx, { sessionToken, designId, commentId }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    const found = await findAccessibleDesign(ctx, user.userId, designId);
+    if (!found) return;
+    const row = await ctx.db.get(commentId);
+    if (!row || row.ownerId !== found.spaceOwnerId || row.designId !== designId) return;
+    await ctx.db.delete(commentId);
   },
 });

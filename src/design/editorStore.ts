@@ -6,7 +6,7 @@ import { Edit, pageOf, sortedPages, worldBounds, type TextMeasure } from './mode
 import { unionRects } from './model/geometry';
 import type { DesignDocument, DesignNode, Rect, VectorPath } from './model/types';
 
-export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil';
+export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil' | 'comment';
 
 interface Snapshot { doc: DesignDocument; selection: string[]; pageId: string }
 

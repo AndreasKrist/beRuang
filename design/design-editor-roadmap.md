@@ -85,7 +85,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 1.22 Stroke (tebal, posisi, putus-putus, plus **line cap & corner join**)
 - ✅ 1.23 Corner radius, termasuk per sudut
 - ✅ 1.24 Opacity, shadow, layer blur, dan **background blur (glassmorphism)**
-- 🧪 1.25 Color picker + eyedropper: _eyedropper belum dites_
+- 🧪 1.25 Color picker + eyedropper + **WCAG contrast checker**: _kontras AA/AAA sudah live di teks & Inspect; eyedropper belum dites_
 
 ### Panel
 - ✅ 1.26 Panel layer: nama, urutan, sembunyikan, kunci
@@ -109,7 +109,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🟡 1.40 Bahasa Indonesia & Inggris, plus aksesibilitas dasar panel: _bahasa sudah lengkap; panel bisa dipakai dengan keyboard, belum diuji dengan screen reader_
 - ⬜ 1.41 Desain ikut di backup/restore workspace
 - ✅ 1.42 Desain di ruang bersama bisa dibuka dan diedit anggota (mengikuti aturan shared space)
-- ✅ 1.43 Beberapa gaya dalam satu teks: font, ukuran, ketebalan, dan warna per kata
+- ✅ 1.43 Beberapa gaya dalam satu teks (font, ukuran, ketebalan, warna per kata) + **Text case (UPPER / lower / Title)**
 - ✅ 1.44 Putar 90°, balik horizontal/vertikal, dan kunci rasio
 
 ---
@@ -124,7 +124,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 2.04 Layout grid dan ruler/guides (Shift+R, tarik guide dari penggaris, snap ke guide)
 - ✅ 2.05 Komponen, instance, dan **panel Assets**
 - ✅ 2.06 Override di instance, reset per properti (chip override), reset semua, dan detach
-- 🟡 2.07 Variants dan component properties: _varian dan propertinya sudah; properti boolean dan teks belum_
+- ✅ 2.07 Variants dan component properties (varian + **properti teks & boolean tampil/sembunyi**)
 - ⬜ 2.08 Slots (isi komponen yang bisa diganti)
 - ✅ 2.09 Styles warna, teks, dan efek (shadow tokens)
 - 🟡 2.10 Variables / design tokens: _warna (dengan mode), spacing, radius, dan shadow per-space sudah (sinkron Convex + banner Review & update); alias dan boolean belum_
@@ -181,7 +181,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 5.01 Mode inspect / Dev mode (Shift+D, hanya baca, jarak otomatis saat hover, token, desktop & bottom sheet HP)
 - ✅ 5.02 Copy CSS (per layer dengan CSS variable & nilai asli)
 - ✅ 5.03 Export HTML/CSS dan Tailwind v4 tanpa AI
-- ⬜ 5.04 Export React, termasuk komponen dan props
+- ✅ 5.04 Export React + TypeScript + Tailwind v4 (termasuk komponen semantik dan props otomatis tanpa AI)
 - ✅ 5.05 Export design tokens (CSS Variables, Tailwind v4 `@theme`, dan JSON `beruang.tokens.v1`)
 - 🟡 5.06 Copy for AI: struktur desain + token + screenshot: _structured JSON `beruang.handoff.v1` + `tokensUsed` + HTML/CSS sudah; screenshot belum ikut_
 - ⬜ 5.07 MCP server baca: daftar file, struktur, token, screenshot
@@ -201,7 +201,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 6.02 Transisi (instant, dissolve, slide kiri/kanan/atas) dan overlay
 - ✅ 6.03 Preview prototype dengan bingkai Ponsel, Tablet, Desktop, dan langsung bisa diputar di HP
 - ⬜ 6.04 Share link dengan izin lihat, komentar, atau edit
-- ⬜ 6.05 Komentar di canvas, balas, dan resolve
+- ✅ 6.05 Komentar pin di kanvas (`C`), balas thread, resolve/reopen, dan hapus (sinkron Convex + ruang bersama)
 - ⬜ 6.06 Multiplayer: edit bareng secara real-time
 - ⬜ 6.07 Kursor dan selection orang lain
 - ⬜ 6.08 Undo yang benar saat banyak orang mengedit

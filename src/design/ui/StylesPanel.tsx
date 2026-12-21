@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Minus, Plus, Unlink } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
-import { componentAbove } from '../model/components';
+import { addComponentProp, componentAbove, instanceTargetForProp, removeComponentProp, setInstanceProp } from '../model/components';
 import { childrenOf } from '../model/document';
 import {
   addColor, addMode, addTextStyle, colorIn, firstMode, lookOf, patchColor, patchTextStyle, removeColor, removeMode, removeTextStyle, renameMode, sorted,
@@ -187,6 +187,7 @@ export function VariantSettings({ actions }: { actions: Actions }) {
     const set = main === MIXED ? null : setOf(nodes, main);
     const label = (n: DesignNode) => (setOf(nodes, n.id) ? `${nodes[n.parentId].name}: ${Object.values(n.variant ?? {}).join(', ')}` : n.name);
     const swap = (to: string | null) => { if (to) editor.edit((e) => picked.forEach((p) => swapInstance(e, p.id, to))); };
+    const exposedProps = picked.length === 1 && main !== MIXED ? (nodes[main]?.componentProps ?? []) : [];
     return (
       <Section title={say('component')}>
         {mains.length > 1 && (
@@ -199,34 +200,116 @@ export function VariantSettings({ actions }: { actions: Actions }) {
             <SelectField label={name} value={nodes[main].variant?.[name] ?? ''} options={values.map((v) => ({ value: v, label: v }))} onChange={(v) => swap(findVariant(nodes, main, name, v))} />
           </label>
         ))}
+        {exposedProps.map((prop) => {
+          const target = instanceTargetForProp(nodes, picked[0].id, prop.targetNodeId);
+          if (!target) return null;
+          if (prop.kind === 'boolean') {
+            return (
+              <label key={prop.id} className="de-check">
+                <input
+                  type="checkbox"
+                  checked={target.visible}
+                  onChange={(e) => editor.edit((ed) => setInstanceProp(ed, picked[0].id, prop.id, e.target.checked))}
+                />
+                <span>{prop.name}</span>
+              </label>
+            );
+          }
+          return (
+            <label key={prop.id} className="de-prop">
+              <span title={prop.name}>{prop.name}</span>
+              <VariantValue
+                key={`${picked[0].id}:${prop.id}:${target.text ?? ''}`}
+                name={prop.name}
+                value={target.text ?? ''}
+                onSave={(v) => editor.edit((ed) => setInstanceProp(ed, picked[0].id, prop.id, v))}
+              />
+            </label>
+          );
+        })}
       </Section>
     );
   }
 
   if (picked.length > 1) return null;
   const setId = first.variantSet ? first.id : setOf(nodes, first.id);
-  if (!setId) return null;
+  const compPropsSection = first.component ? (
+    <ComponentPropsEditor actions={actions} main={first} />
+  ) : null;
+  if (!setId) return compPropsSection;
   const props = propertiesOf(nodes, setId);
   const twin = !first.variantSet && childrenOf(nodes, setId).some((v) => v.id !== first.id && JSON.stringify(v.variant) === JSON.stringify(first.variant));
   return (
-    <Section title={say('variants')} action={(
-      <IconButton label={say('addProperty')} onClick={() => {
-        const name = fresh(say('property'), props.map((p) => p.name));
-        editor.edit((e) => addProperty(e, setId, name, 'Default'));
-        setRenaming(name);
-      }}><Plus size={15} /></IconButton>
-    )}>
-      {props.map(({ name, values }) => (
-        <div key={name} className="de-prop">
-          <EditableName value={name} label={say('property')} editing={renaming === name} onEditing={(on) => setRenaming(on ? name : null)}
-            onSave={(next) => editor.edit((e) => renameProperty(e, setId, name, next))} />
-          {first.variantSet ? <small title={values.join(', ')}>{values.join(', ')}</small> : (
-            <VariantValue key={`${first.id}${first.variant?.[name]}`} name={name} value={first.variant?.[name] ?? ''} onSave={(v) => editor.edit((e) => setVariantValue(e, first.id, name, v))} />
-          )}
-          <IconButton label={say('removeNamed', { name })} disabled={props.length < 2} onClick={() => editor.edit((e) => removeProperty(e, setId, name))}><Minus size={14} /></IconButton>
+    <>
+      <Section title={say('variants')} action={(
+        <IconButton label={say('addProperty')} onClick={() => {
+          const name = fresh(say('property'), props.map((p) => p.name));
+          editor.edit((e) => addProperty(e, setId, name, 'Default'));
+          setRenaming(name);
+        }}><Plus size={15} /></IconButton>
+      )}>
+        {props.map(({ name, values }) => (
+          <div key={name} className="de-prop">
+            <EditableName value={name} label={say('property')} editing={renaming === name} onEditing={(on) => setRenaming(on ? name : null)}
+              onSave={(next) => editor.edit((e) => renameProperty(e, setId, name, next))} />
+            {first.variantSet ? <small title={values.join(', ')}>{values.join(', ')}</small> : (
+              <VariantValue key={`${first.id}${first.variant?.[name]}`} name={name} value={first.variant?.[name] ?? ''} onSave={(v) => editor.edit((e) => setVariantValue(e, first.id, name, v))} />
+            )}
+            <IconButton label={say('removeNamed', { name })} disabled={props.length < 2} onClick={() => editor.edit((e) => removeProperty(e, setId, name))}><Minus size={14} /></IconButton>
+          </div>
+        ))}
+        {twin && <p className="de-hint">{say('sameVariant')}</p>}
+      </Section>
+      {compPropsSection}
+    </>
+  );
+}
+
+/** Lets a designer expose child text or show/hide toggles as top-level Component Properties. */
+function ComponentPropsEditor({ actions, main }: { actions: Actions; main: DesignNode }) {
+  const say = useSay();
+  const { editor } = actions;
+  const nodes = useStore(editor.store, (s) => s.doc.nodes);
+  const kids = childrenOf(nodes, main.id);
+  const defs = main.componentProps ?? [];
+  const textKids = kids.filter((k) => k.type === 'text' && !defs.some((d) => d.kind === 'text' && d.targetNodeId === k.id));
+  const boolKids = kids.filter((k) => !defs.some((d) => d.kind === 'boolean' && d.targetNodeId === k.id));
+  if (!defs.length && !kids.length) return null;
+  return (
+    <Section title={say('componentProps')}>
+      {defs.map((d) => (
+        <div key={d.id} className="de-style-row">
+          <span className="de-name" title={d.name}>{d.name}</span>
+          <small>{d.kind === 'text' ? 'Aa' : '✓'}</small>
+          <IconButton label={say('removeNamed', { name: d.name })} onClick={() => editor.edit((e) => removeComponentProp(e, main.id, d.id))}>
+            <Minus size={14} />
+          </IconButton>
         </div>
       ))}
-      {twin && <p className="de-hint">{say('sameVariant')}</p>}
+      <div className="de-grid">
+        {textKids.length > 0 && (
+          <SelectField
+            label={say('exposeTextProp')}
+            value=""
+            options={[{ value: '', label: `+ ${say('exposeTextProp')}` }, ...textKids.map((k) => ({ value: k.id, label: k.name }))]}
+            onChange={(id) => {
+              if (!id || !nodes[id]) return;
+              editor.edit((e) => { addComponentProp(e, main.id, nodes[id].name, 'text', id); });
+            }}
+          />
+        )}
+        {boolKids.length > 0 && (
+          <SelectField
+            label={say('exposeBoolProp')}
+            value=""
+            options={[{ value: '', label: `+ ${say('exposeBoolProp')}` }, ...boolKids.map((k) => ({ value: k.id, label: `Show ${k.name}` }))]}
+            onChange={(id) => {
+              if (!id || !nodes[id]) return;
+              editor.edit((e) => { addComponentProp(e, main.id, `Show ${nodes[id].name}`, 'boolean', id); });
+            }}
+          />
+        )}
+      </div>
     </Section>
   );
 }

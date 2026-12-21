@@ -13,7 +13,8 @@ import { normalizeAngle } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
 import { addShadowToken, numberTokens, shadowTokens, sorted } from '../model/styles';
 import { applyLook, pickedRange } from './TextBox';
-import type { AutoLayout, BlendMode, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, SolidPaint, StrokeAlign, StrokeCap, StrokeJoin, TextStyle, VConstraint } from '../model/types';
+import { inspectNode } from '../model/tokenExport';
+import type { AutoLayout, BlendMode, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, SolidPaint, StrokeAlign, StrokeCap, StrokeJoin, TextCase, TextStyle, VConstraint } from '../model/types';
 import { useSay, type Say, type StringKey } from '../strings';
 import { focusCanvas, IconButton, MIXED, NumberField, Popover, readNumber, Section, SelectField, shared, type Maybe } from './controls';
 import { ColorStylePicker, FileStyles, LinkedColor, TextStylePicker, VariantSettings } from './StylesPanel';
@@ -595,8 +596,23 @@ function TextSettings({ actions, nodes, say }: Part) {
   const align = read('align');
   const vertical = read('verticalAlign');
   const decoration = read('decoration');
+  const textCase = shared(nodes, (n) => n.textStyle?.textCase ?? 'none');
+  const contrast = useMemo(
+    () => (nodes.length === 1 ? inspectNode(editor.state.doc, nodes[0].id)?.contrast ?? null : null),
+    [editor.state.doc, nodes],
+  );
   return (
-    <Section title={say('text')}>
+    <Section
+      title={say('text')}
+      action={contrast ? (
+        <span
+          className={`de-contrast-pill ${contrast.result.aa ? 'is-ok' : 'is-low'}`}
+          title={`${say('contrastLabel')}: ${contrast.result.ratio}:1 (${contrast.fg} / ${contrast.bg})`}
+        >
+          {contrast.result.ratio}:1 {contrast.result.aaa ? 'AAA' : contrast.result.aa ? 'AA' : say('contrastLow')}
+        </span>
+      ) : undefined}
+    >
       {picked ? (
         <>
           <p className="de-hint">{say('pickedWords', { count: picked.end - picked.start })}</p>
@@ -639,6 +655,20 @@ function TextSettings({ actions, nodes, say }: Part) {
           <IconButton label={say('strike')} on={decoration === 'line-through'} onClick={() => set({ decoration: decoration === 'line-through' ? 'none' : 'line-through' })}><Strikethrough size={15} /></IconButton>
         </div>
       </div>
+      {!picked && (
+        <SelectField<TextCase>
+          label={say('textCase')}
+          value={textCase}
+          mixedLabel={mixed}
+          options={[
+            { value: 'none', label: say('caseNone') },
+            { value: 'upper', label: say('caseUpper') },
+            { value: 'lower', label: say('caseLower') },
+            { value: 'title', label: say('caseTitle') },
+          ]}
+          onChange={(next) => set({ textCase: next === 'none' ? undefined : next })}
+        />
+      )}
     </Section>
   );
 }

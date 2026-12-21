@@ -15,7 +15,7 @@ interface Extra {
 }
 
 const TOOLS: Record<string, Tool> = {
-  v: 'select', k: 'scale', h: 'hand', f: 'frame', r: 'rectangle', o: 'ellipse', l: 'line', t: 'text', p: 'pen',
+  v: 'select', k: 'scale', h: 'hand', f: 'frame', r: 'rectangle', o: 'ellipse', l: 'line', t: 'text', p: 'pen', c: 'comment',
 };
 
 /** Fields keep their own keys; so does anything inside an open dialog or menu. */

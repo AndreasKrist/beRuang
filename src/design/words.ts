@@ -165,6 +165,14 @@ const en = {
   strokeCap: 'Line cap', strokeJoin: 'Corner join',
   capButt: 'Flat', capRound: 'Round', capSquare: 'Square',
   joinMiter: 'Sharp', joinRound: 'Round', joinBevel: 'Bevel',
+  // comments, react export, component props, contrast, text case
+  comment: 'Comment', newComment: 'New comment', commentPlaceholder: 'Leave feedback on this spot…',
+  postComment: 'Post', replyPlaceholder: 'Reply…', resolveComment: 'Resolve', reopenComment: 'Reopen',
+  commentFailed: 'Could not save comment. Try again.',
+  inspectReact: 'React',
+  componentProps: 'Component properties', exposeTextProp: 'Expose text', exposeBoolProp: 'Expose show/hide',
+  contrastLabel: 'Contrast', contrastLow: 'Low',
+  textCase: 'Text case', caseNone: 'As typed', caseUpper: 'UPPERCASE', caseLower: 'lowercase', caseTitle: 'Title Case',
 };
 
 export type StringKey = keyof typeof en;
@@ -326,6 +334,13 @@ const id: Record<StringKey, string> = {
   strokeCap: 'Ujung garis', strokeJoin: 'Sudut garis',
   capButt: 'Datar', capRound: 'Bulat', capSquare: 'Kotak',
   joinMiter: 'Tajam', joinRound: 'Bulat', joinBevel: 'Potong',
+  comment: 'Komentar', newComment: 'Komentar baru', commentPlaceholder: 'Tulis masukan di titik ini…',
+  postComment: 'Kirim', replyPlaceholder: 'Balas…', resolveComment: 'Selesaikan', reopenComment: 'Buka lagi',
+  commentFailed: 'Gagal menyimpan komentar. Coba lagi.',
+  inspectReact: 'React',
+  componentProps: 'Properti komponen', exposeTextProp: 'Jadikan properti teks', exposeBoolProp: 'Jadikan properti tampil/sembunyi',
+  contrastLabel: 'Kontras', contrastLow: 'Rendah',
+  textCase: 'Huruf kapital', caseNone: 'Normal', caseUpper: 'BESAR SEMUA', caseLower: 'kecil semua', caseTitle: 'Huruf Judul',
 };
 
 export const tables = { en, id };

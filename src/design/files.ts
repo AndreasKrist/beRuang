@@ -21,6 +21,25 @@ export interface DesignVersionSummary {
   createdAt: number;
 }
 
+export interface DesignCommentReply {
+  id: string;
+  text: string;
+  authorName: string;
+  createdAt: number;
+}
+
+export interface DesignCommentThread {
+  id: string;
+  pageId: string;
+  x: number;
+  y: number;
+  text: string;
+  authorName: string;
+  resolved: boolean;
+  replies: DesignCommentReply[];
+  createdAt: number;
+}
+
 export interface DesignSummary {
   id: string;
   spaceId: string;
@@ -52,6 +71,11 @@ export interface DesignCloud {
   saveVersion?: (designId: string, name: string, docJson: string) => Promise<DesignVersionSummary>;
   loadVersion?: (designId: string, versionId: string) => Promise<{ id: string; name: string; docJson: string; createdAt: number } | null>;
   deleteVersion?: (designId: string, versionId: string) => Promise<void>;
+  listComments?: (designId: string) => Promise<DesignCommentThread[]>;
+  addComment?: (designId: string, pageId: string, x: number, y: number, text: string) => Promise<DesignCommentThread>;
+  replyComment?: (designId: string, commentId: string, text: string) => Promise<DesignCommentReply>;
+  resolveComment?: (designId: string, commentId: string, resolved: boolean) => Promise<void>;
+  deleteComment?: (designId: string, commentId: string) => Promise<void>;
 }
 
 export interface OpenedDesign { doc: DesignDocument; spaceId: string }
@@ -408,6 +432,73 @@ export class DesignFiles {
     }
     const next = this.readLocalVersions(designId).filter((v) => v.id !== versionId);
     try { if (typeof localStorage !== 'undefined') localStorage.setItem(this.localVersionsKey(designId), JSON.stringify(next)); } catch { /* ignore */ }
+  }
+
+  private localCommentsKey(designId: string): string {
+    return `beruang:design-comments:${this.owner}:${designId}`;
+  }
+
+  private readLocalComments(designId: string): DesignCommentThread[] {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(this.localCommentsKey(designId)) : null;
+      return raw ? (JSON.parse(raw) as DesignCommentThread[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private writeLocalComments(designId: string, list: DesignCommentThread[]): void {
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(this.localCommentsKey(designId), JSON.stringify(list)); } catch { /* ignore */ }
+  }
+
+  async listComments(designId: string): Promise<DesignCommentThread[]> {
+    if (this.cloud?.listComments) {
+      try {
+        const remote = await this.cloud.listComments(designId);
+        this.writeLocalComments(designId, remote);
+        return remote;
+      } catch { /* fallback */ }
+    }
+    return this.readLocalComments(designId);
+  }
+
+  async addComment(designId: string, pageId: string, x: number, y: number, text: string): Promise<DesignCommentThread> {
+    if (this.cloud?.addComment) {
+      return await this.cloud.addComment(designId, pageId, x, y, text);
+    }
+    const created: DesignCommentThread = {
+      id: newId(), pageId, x: Math.round(x), y: Math.round(y), text: text.trim().slice(0, 1000),
+      authorName: 'You', resolved: false, replies: [], createdAt: Date.now(),
+    };
+    this.writeLocalComments(designId, [...this.readLocalComments(designId), created]);
+    return created;
+  }
+
+  async replyComment(designId: string, commentId: string, text: string): Promise<DesignCommentReply> {
+    if (this.cloud?.replyComment) {
+      return await this.cloud.replyComment(designId, commentId, text);
+    }
+    const reply: DesignCommentReply = { id: newId(), text: text.trim().slice(0, 1000), authorName: 'You', createdAt: Date.now() };
+    const next = this.readLocalComments(designId).map((c) => (c.id === commentId ? { ...c, resolved: false, replies: [...c.replies, reply] } : c));
+    this.writeLocalComments(designId, next);
+    return reply;
+  }
+
+  async resolveComment(designId: string, commentId: string, resolved: boolean): Promise<void> {
+    if (this.cloud?.resolveComment) {
+      await this.cloud.resolveComment(designId, commentId, resolved);
+      return;
+    }
+    const next = this.readLocalComments(designId).map((c) => (c.id === commentId ? { ...c, resolved } : c));
+    this.writeLocalComments(designId, next);
+  }
+
+  async deleteComment(designId: string, commentId: string): Promise<void> {
+    if (this.cloud?.deleteComment) {
+      await this.cloud.deleteComment(designId, commentId);
+      return;
+    }
+    this.writeLocalComments(designId, this.readLocalComments(designId).filter((c) => c.id !== commentId));
   }
 }
 

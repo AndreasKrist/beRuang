@@ -7,13 +7,14 @@ import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, re
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
 import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
 import { toSvg } from '../src/design/model/svgExport.ts';
-import { addInstance, makeComponent, resetNodeOverride } from '../src/design/model/components.ts';
+import { addComponentProp, addInstance, makeComponent, removeComponentProp, resetNodeOverride, setInstanceProp } from '../src/design/model/components.ts';
+import { applyTextCase, contrastRatio } from '../src/design/model/contrast.ts';
 import {
   addColor, addMode, addNumberToken, addShadowToken, addTextStyle, importPaletteColors,
   patchColor, patchNumberToken, removeNumberToken, syncSpaceTokens,
 } from '../src/design/model/styles.ts';
 import {
-  exportCssVariables, exportTailwindV4, exportTokensJson, inspectNode, toHandoffJson, toNodeCss, toTailwindClasses,
+  exportCssVariables, exportTailwindV4, exportTokensJson, inspectNode, toHandoffJson, toNodeCss, toReactComponent, toTailwindClasses,
 } from '../src/design/model/tokenExport.ts';
 import { toCode } from '../src/design/model/codeExport.ts';
 import { simplifyPoints, smoothFreehandPath } from '../src/design/model/pencil.ts';
@@ -440,4 +441,73 @@ test('Stroke cap and join attributes export cleanly to SVG', () => {
   const svg = toSvg(doc, rectId, { x: 0, y: 0, width: 100, height: 60 }, noopSvgHelp);
   assert.match(svg, /stroke-linecap="square"/);
   assert.match(svg, /stroke-linejoin="bevel"/);
+});
+
+test('Component boolean/text props, deterministic React export, WCAG contrast, and text case work accurately', () => {
+  let doc = createDocument('Sprint 3');
+  const pageId = Object.keys(doc.pages)[0];
+  let mainId = '';
+  let labelId = '';
+  let iconId = '';
+  let instId = '';
+  let textPropId = '';
+  let boolPropId = '';
+
+  doc = runEdit(doc, (e) => {
+    const f = e.insert(createNode('frame', {
+      parentId: pageId, order: 'A', name: 'Primary Button', width: 160, height: 44,
+      fills: [solid('#2653F5')], radius: [10, 10, 10, 10],
+    }));
+    mainId = f.id;
+    addLayout(e, [mainId]);
+    iconId = e.insert(createNode('ellipse', {
+      parentId: mainId, order: 'A', name: 'Icon', width: 14, height: 14, fills: [solid('#FFFFFF')],
+    })).id;
+    labelId = e.insert(createNode('text', {
+      parentId: mainId, order: 'B', name: 'Label', text: 'sign up',
+      textStyle: { fontFamily: 'Inter', fontWeight: 600, fontSize: 14, textCase: 'upper' },
+      fills: [solid('#FFFFFF')],
+    })).id;
+    makeComponent(e, mainId);
+    textPropId = addComponentProp(e, mainId, 'Label', 'text', labelId);
+    boolPropId = addComponentProp(e, mainId, 'Show Icon', 'boolean', iconId);
+    instId = addInstance(e, mainId, pageId, 220, 0);
+  });
+
+  // Update instance via component properties
+  doc = runEdit(doc, (e) => {
+    setInstanceProp(e, instId, textPropId, 'continue');
+    setInstanceProp(e, instId, boolPropId, false);
+  });
+  const instKids = Object.values(doc.nodes).filter((n) => n.parentId === instId);
+  const instLabel = instKids.find((n) => n.source === labelId);
+  const instIcon = instKids.find((n) => n.source === iconId);
+  assert.equal(instLabel?.text, 'continue');
+  assert.equal(instIcon?.visible, false);
+
+  // Deterministic React/TSX export includes semantic <button>, typed props, and conditional render
+  const tsx = toReactComponent(doc, mainId);
+  assert.match(tsx, /export interface PrimaryButtonProps/);
+  assert.match(tsx, /label\?: string;/);
+  assert.match(tsx, /showIcon\?: boolean;/);
+  assert.match(tsx, /<button type="button"/);
+  assert.match(tsx, /\{showIcon && \(/);
+  assert.match(tsx, /\{label\}/);
+
+  // WCAG Contrast checker: white on Cobalt (#2653F5) passes AA
+  const whiteOnCobalt = contrastRatio('#FFFFFF', '#2653F5');
+  assert.ok(whiteOnCobalt && whiteOnCobalt.ratio > 5 && whiteOnCobalt.aa);
+  const low = contrastRatio('#AAAAAA', '#BBBBBB');
+  assert.ok(low && !low.aa);
+  const inspectedLabel = inspectNode(doc, labelId);
+  assert.ok(inspectedLabel?.contrast?.result.aa);
+
+  // Text case transform + CSS/Tailwind output
+  assert.equal(applyTextCase('hello world', 'upper'), 'HELLO WORLD');
+  assert.equal(applyTextCase('hello world', 'title'), 'Hello World');
+  assert.match(toNodeCss(doc, labelId), /text-transform: uppercase;/);
+  assert.match(toTailwindClasses(doc, labelId), /\buppercase\b/);
+
+  doc = runEdit(doc, (e) => removeComponentProp(e, mainId, boolPropId));
+  assert.equal(doc.nodes[mainId].componentProps?.length, 1);
 });

@@ -192,6 +192,9 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     if (s.letterSpacing) out.push(`letter-spacing: ${px(s.letterSpacing)}`);
     if (s.align !== 'left') out.push(`text-align: ${s.align}`);
     if (s.decoration !== 'none') out.push(`text-decoration: ${s.decoration}`);
+    if (s.textCase && s.textCase !== 'none') {
+      out.push(`text-transform: ${{ upper: 'uppercase', lower: 'lowercase', title: 'capitalize' }[s.textCase]}`);
+    }
     if (n.textResize === 'fixed' && s.verticalAlign !== 'top') out.push('display: flex', 'flex-direction: column', `justify-content: ${s.verticalAlign === 'middle' ? 'center' : 'flex-end'}`);
     const fills = visible(n.fills).reverse();
     if (fills.length === 1 && fills[0].type === 'solid') out.push(`color: ${color(fills[0])}`);

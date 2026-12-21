@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, ChevronDown, Circle, Code2, Download, Frame, Hand, History, Image as ImageIcon, Layers, Maximize2, Minus, MousePointer2, MoveRight, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, Waypoints, X,
+  ArrowLeft, ChevronDown, Circle, Code2, Download, Frame, Hand, History, Image as ImageIcon, Layers, Maximize2, MessageSquare, Minus, MousePointer2, MoveRight, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, Waypoints, X,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
@@ -8,12 +8,13 @@ import { Editor, type Tool } from '../editorStore';
 import { Engine, type ExportFormat } from '../engine/engine';
 import { readSvg } from '../engine/svgImport';
 import { drawPicture } from '../engine/picture';
-import type { DesignVersionSummary, SpaceTokensSnapshot } from '../files';
+import type { DesignCommentReply, DesignCommentThread, DesignVersionSummary, SpaceTokensSnapshot } from '../files';
 import type { SpaceComponentLibrary } from '../model/library';
 import type { DesignDocument, DesignImage, DesignStyles, Point } from '../model/types';
 import { useSay, type StringKey } from '../strings';
 import { AssetsPanel, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
+import { CommentsOverlay } from './CommentsOverlay';
 import { EditableName, focusCanvas, IconButton, Menu, Section, SelectField, type MenuItem } from './controls';
 import { DesignCanvas } from './DesignCanvas';
 import { InspectPanel } from './InspectPanel';
@@ -60,6 +61,14 @@ export interface DesignHost {
     load: (versionId: string) => Promise<DesignDocument | null>;
     remove: (versionId: string) => Promise<void>;
   };
+  /** Pinned canvas comments APIs for this design. */
+  comments?: {
+    list: () => Promise<DesignCommentThread[]>;
+    add: (pageId: string, x: number, y: number, text: string) => Promise<DesignCommentThread>;
+    reply: (commentId: string, text: string) => Promise<DesignCommentReply>;
+    resolve: (commentId: string, resolved: boolean) => Promise<void>;
+    remove: (commentId: string) => Promise<void>;
+  };
 }
 
 interface Props { doc: DesignDocument; status: SaveStatus; host: DesignHost; focusNode?: string | null }
@@ -78,6 +87,7 @@ const TOOLBAR: { tool: Tool; icon: typeof Square; key: string; primary?: boolean
   { tool: 'pen', icon: PenTool, key: 'P' },
   { tool: 'pencil', icon: Pencil, key: 'Shift+P' },
   { tool: 'text', icon: Type, key: 'T', primary: true },
+  { tool: 'comment', icon: MessageSquare, key: 'C' },
 ];
 const SECONDARY_TOOLS = TOOLBAR.filter((t) => !t.primary);
 
@@ -99,6 +109,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('none');
+  const [comments, setComments] = useState<DesignCommentThread[]>([]);
+  const [commentDraft, setCommentDraft] = useState<Point | null>(null);
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [moreToolsMenu, setMoreToolsMenu] = useState<Point | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const useImage = useRef<((imageId: string) => void) | null>(null);
@@ -159,6 +172,13 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   useEffect(() => {
     if (engine && focusNode) editor.reveal(focusNode);
   }, [engine, focusNode, editor]);
+
+  useEffect(() => {
+    let live = true;
+    if (!host.comments) return;
+    void host.comments.list().then((list) => { if (live) setComments(list); }).catch(() => {});
+    return () => { live = false; };
+  }, [host.comments]);
 
   const addFiles = useCallback(async (files: File[], at?: Point) => {
     const images: DesignImage[] = [];
@@ -269,6 +289,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'tool-pen', label: say('pen'), group: say('tools'), keys: 'P', disabled: devMode, run: () => actions.setTool('pen') },
       { id: 'tool-pencil', label: say('pencil'), group: say('tools'), keys: 'Shift+P', disabled: devMode, run: () => actions.setTool('pencil') },
       { id: 'tool-text', label: say('text'), group: say('tools'), keys: 'T', disabled: devMode, run: () => actions.setTool('text') },
+      { id: 'tool-comment', label: say('comment'), group: say('tools'), keys: 'C', disabled: devMode, run: () => actions.setTool('comment') },
       { id: 'auto-layout', label: say('addLayout'), group: say('autoLayout'), keys: 'Shift+A', disabled: none || devMode, run: actions.autoLayout },
       { id: 'group', label: say('groupIt'), group: say('layer'), keys: 'Ctrl+G', disabled: none || devMode, run: actions.group },
       { id: 'frame-sel', label: say('frameIt'), group: say('layer'), keys: 'Ctrl+Alt+G', disabled: none || devMode, run: actions.frame },
@@ -495,11 +516,51 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
 
       <main className="de-stage">
         {engine ? (
-          <DesignCanvas
-            editor={editor} engine={engine} label={say('canvas')}
-            onContextMenu={(x, y) => { if (!editor.state.devMode) setMenu({ x, y }); }}
-            onDropFiles={(files, at) => { if (!editor.state.devMode) void addFiles(files, at); }}
-          />
+          <>
+            <DesignCanvas
+              editor={editor} engine={engine} label={say('canvas')}
+              onContextMenu={(x, y) => { if (!editor.state.devMode) setMenu({ x, y }); }}
+              onDropFiles={(files, at) => { if (!editor.state.devMode) void addFiles(files, at); }}
+              onCommentAt={(at) => { setActiveCommentId(null); setCommentDraft(at); }}
+            />
+            {host.comments && (
+              <CommentsOverlay
+                editor={editor}
+                comments={comments}
+                draftAt={commentDraft}
+                activeId={activeCommentId}
+                onSelect={setActiveCommentId}
+                onCancelDraft={() => setCommentDraft(null)}
+                onCreate={async (pg, x, y, text) => {
+                  try {
+                    const created = await host.comments!.add(pg, x, y, text);
+                    setComments((prev) => [...prev, created]);
+                    setCommentDraft(null);
+                    setActiveCommentId(created.id);
+                  } catch { host.onNotice(say('commentFailed')); }
+                }}
+                onReply={async (cid, text) => {
+                  try {
+                    const rep = await host.comments!.reply(cid, text);
+                    setComments((prev) => prev.map((c) => (c.id === cid ? { ...c, resolved: false, replies: [...c.replies, rep] } : c)));
+                  } catch { host.onNotice(say('commentFailed')); }
+                }}
+                onResolve={async (cid, resolved) => {
+                  try {
+                    await host.comments!.resolve(cid, resolved);
+                    setComments((prev) => prev.map((c) => (c.id === cid ? { ...c, resolved } : c)));
+                  } catch { host.onNotice(say('commentFailed')); }
+                }}
+                onDelete={async (cid) => {
+                  try {
+                    await host.comments!.remove(cid);
+                    setComments((prev) => prev.filter((c) => c.id !== cid));
+                    setActiveCommentId(null);
+                  } catch { host.onNotice(say('commentFailed')); }
+                }}
+              />
+            )}
+          </>
         ) : (
           <div className="de-wait" role="status">
             {failed ? (

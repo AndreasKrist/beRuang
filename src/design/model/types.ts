@@ -50,6 +50,7 @@ export interface Interaction {
   transition: TransitionKind;
 }
 
+export type TextCase = 'none' | 'upper' | 'lower' | 'title';
 export interface TextStyle {
   fontFamily: string;
   fontWeight: number;
@@ -61,6 +62,14 @@ export interface TextStyle {
   verticalAlign: 'top' | 'middle' | 'bottom';
   italic: boolean;
   decoration: 'none' | 'underline' | 'line-through';
+  textCase?: TextCase;
+}
+
+export interface ComponentPropDef {
+  id: string;
+  name: string;
+  kind: 'text' | 'boolean';
+  targetNodeId: string;
 }
 
 export type Sizing = 'fixed' | 'hug' | 'fill';
@@ -157,6 +166,8 @@ export interface DesignNode {
   absolute?: boolean;
   /** This frame is a component. */
   component?: boolean;
+  /** Exposed text & boolean properties on a main component. */
+  componentProps?: ComponentPropDef[];
   /** This frame holds versions of one component. */
   variantSet?: boolean;
   /** Components in such a frame: which version this is. */

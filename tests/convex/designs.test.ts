@@ -415,4 +415,51 @@ describe('designs', () => {
     const remainingVersions = await t.run(async (ctx) => ctx.db.query('designVersions').collect());
     expect(remainingVersions).toHaveLength(0);
   });
+
+  test('designComments enforces owner isolation, shared-space replies/resolve, revocation, and cascade delete', async () => {
+    const t = convexTest(schema, modules);
+    const ana = await makeUser(t, 'ana');
+    const budi = await makeUser(t, 'budi');
+
+    await save(t, ana, { id: 'd-com', parts: ['{"name":"Review"}'] });
+
+    // Owner pins a comment
+    const c1 = await t.mutation(api.designs.addComment, {
+      sessionToken: ana.sessionToken, designId: 'd-com', pageId: 'p1', x: 120, y: 240, text: 'Tighten button padding',
+    });
+    expect(c1.text).toBe('Tighten button padding');
+    expect(await t.query(api.designs.listComments, { sessionToken: ana.sessionToken, designId: 'd-com' })).toHaveLength(1);
+
+    // Non-member Budi cannot read or add comments
+    expect(await t.query(api.designs.listComments, { sessionToken: budi.sessionToken, designId: 'd-com' })).toEqual([]);
+    await expect(
+      t.mutation(api.designs.addComment, { sessionToken: budi.sessionToken, designId: 'd-com', pageId: 'p1', x: 0, y: 0, text: 'Sneak' }),
+    ).rejects.toThrow('gone');
+
+    // Share space with Budi -> Budi can list, reply, and resolve
+    const membershipId = await t.run(async (ctx) =>
+      ctx.db.insert('spaceMembers', {
+        spaceOwnerId: ana.userId, spaceClientId: ana.spaceId, memberUserId: budi.userId,
+        memberName: 'Budi', memberEmail: 'budi@design.test', joinedAt: Date.now(),
+      }),
+    );
+    await t.mutation(api.designs.replyComment, {
+      sessionToken: budi.sessionToken, designId: 'd-com', commentId: c1.id as Id<'designComments'>, text: 'Done!',
+    });
+    await t.mutation(api.designs.resolveComment, {
+      sessionToken: budi.sessionToken, designId: 'd-com', commentId: c1.id as Id<'designComments'>, resolved: true,
+    });
+    const threads = await t.query(api.designs.listComments, { sessionToken: ana.sessionToken, designId: 'd-com' });
+    expect(threads[0].replies).toHaveLength(1);
+    expect(threads[0].resolved).toBe(true);
+
+    // Revoke Budi -> instant loss of access
+    await t.run(async (ctx) => ctx.db.delete(membershipId));
+    expect(await t.query(api.designs.listComments, { sessionToken: budi.sessionToken, designId: 'd-com' })).toEqual([]);
+
+    // Deleting design cascades to designComments
+    await t.mutation(api.designs.remove, { sessionToken: ana.sessionToken, id: 'd-com' });
+    const remaining = await t.run(async (ctx) => ctx.db.query('designComments').collect());
+    expect(remaining).toHaveLength(0);
+  });
 });

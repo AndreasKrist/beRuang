@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, Component, Copy } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
-import { inspectNode, toHandoffJson, toNodeCss, toTailwindClasses } from '../model/tokenExport';
+import { inspectNode, toHandoffJson, toNodeCss, toReactComponent, toTailwindClasses } from '../model/tokenExport';
 import { useSay } from '../strings';
 import { Section } from './controls';
 
@@ -13,7 +13,7 @@ interface Props {
   children?: React.ReactNode;
 }
 
-type CodeTab = 'css' | 'tailwind' | 'ai';
+type CodeTab = 'css' | 'tailwind' | 'react' | 'ai';
 
 export function InspectPanel({ actions, spaceName, onNotice, children }: Props) {
   const say = useSay();
@@ -28,6 +28,7 @@ export function InspectPanel({ actions, spaceName, onNotice, children }: Props) 
   const codeSnippet = useMemo(() => {
     if (!targetId || !info) return '';
     if (codeTab === 'tailwind') return toTailwindClasses(doc, targetId);
+    if (codeTab === 'react') return toReactComponent(doc, targetId);
     if (codeTab === 'ai') return toHandoffJson(doc, targetId, { spaceName });
     return toNodeCss(doc, targetId);
   }, [doc, targetId, info, codeTab, spaceName]);
@@ -138,6 +139,14 @@ export function InspectPanel({ actions, spaceName, onNotice, children }: Props) 
             <div><dt>Size</dt><dd>{info.typography.fontSize}px</dd></div>
             <div><dt>Line</dt><dd>{info.typography.lineHeight}</dd></div>
             {info.typography.letterSpacing !== 0 && <div><dt>Track</dt><dd>{info.typography.letterSpacing}px</dd></div>}
+            {info.contrast && (
+              <div>
+                <dt>{say('contrastLabel')}</dt>
+                <dd className={info.contrast.result.aa ? 'de-contrast-ok' : 'de-contrast-low'}>
+                  {info.contrast.result.ratio}:1 · {info.contrast.result.aaa ? 'AAA' : info.contrast.result.aa ? 'AA' : say('contrastLow')}
+                </dd>
+              </div>
+            )}
           </dl>
         </Section>
       )}
@@ -174,7 +183,7 @@ export function InspectPanel({ actions, spaceName, onNotice, children }: Props) 
         )}
       >
         <div className="de-tabs" role="tablist">
-          {(['css', 'tailwind', 'ai'] as const).map((tab) => (
+          {(['css', 'tailwind', 'react', 'ai'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
@@ -183,7 +192,7 @@ export function InspectPanel({ actions, spaceName, onNotice, children }: Props) 
               aria-selected={codeTab === tab}
               onClick={() => setCodeTab(tab)}
             >
-              {say(tab === 'css' ? 'inspectCss' : tab === 'tailwind' ? 'inspectTailwind' : 'inspectAiJson')}
+              {say(tab === 'css' ? 'inspectCss' : tab === 'tailwind' ? 'inspectTailwind' : tab === 'react' ? 'inspectReact' : 'inspectAiJson')}
             </button>
           ))}
         </div>
