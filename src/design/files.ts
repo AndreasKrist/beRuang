@@ -3,6 +3,7 @@ import { compressImageToWebP } from '../utils/imageCompress';
 import { localDesigns, localImages, type LocalDesign } from './localDb';
 import { pictureKey } from './link';
 import { createDocument, newId, packDocument, parseDocument } from './model/document';
+import type { SpaceComponentLibrary } from './model/library';
 import { emptyStyles } from './model/styles';
 import type { DesignDocument, DesignImage, DesignStyles } from './model/types';
 import type { SaveStatus } from './ui/DesignEditor';
@@ -11,6 +12,13 @@ export interface SpaceTokensSnapshot {
   revision: number;
   styles: DesignStyles;
   updatedAt: number;
+}
+
+export interface DesignVersionSummary {
+  id: string;
+  name: string;
+  createdByName: string;
+  createdAt: number;
 }
 
 export interface DesignSummary {
@@ -38,6 +46,12 @@ export interface DesignCloud {
   cardPicture: (cardId: string, spaceId: string) => Promise<string | null>;
   getSpaceTokens?: (spaceId: string) => Promise<{ revision: number; tokensJson: string; updatedAt: number } | null>;
   saveSpaceTokens?: (spaceId: string, tokensJson: string) => Promise<{ revision: number; updatedAt: number }>;
+  getSpaceLibrary?: (spaceId: string) => Promise<{ revision: number; libraryJson: string; updatedAt: number } | null>;
+  saveSpaceLibrary?: (spaceId: string, libraryJson: string) => Promise<{ revision: number; updatedAt: number }>;
+  listVersions?: (designId: string) => Promise<DesignVersionSummary[]>;
+  saveVersion?: (designId: string, name: string, docJson: string) => Promise<DesignVersionSummary>;
+  loadVersion?: (designId: string, versionId: string) => Promise<{ id: string; name: string; docJson: string; createdAt: number } | null>;
+  deleteVersion?: (designId: string, versionId: string) => Promise<void>;
 }
 
 export interface OpenedDesign { doc: DesignDocument; spaceId: string }
@@ -304,6 +318,96 @@ export class DesignFiles {
     const snap: SpaceTokensSnapshot = { revision: (prev?.revision ?? 0) + 1, styles: clean, updatedAt: Date.now() };
     this.writeLocalSpaceTokens(spaceId, snap);
     return snap;
+  }
+
+  private spaceLibraryKey(spaceId: string): string {
+    return `beruang:space-library:${this.owner}:${spaceId}`;
+  }
+
+  async loadSpaceLibrary(spaceId: string): Promise<SpaceComponentLibrary | null> {
+    if (this.cloud?.getSpaceLibrary) {
+      try {
+        const remote = await this.cloud.getSpaceLibrary(spaceId);
+        if (remote) {
+          const parsed = JSON.parse(remote.libraryJson) as SpaceComponentLibrary;
+          const lib: SpaceComponentLibrary = { ...parsed, version: remote.revision, updatedAt: remote.updatedAt };
+          try { if (typeof localStorage !== 'undefined') localStorage.setItem(this.spaceLibraryKey(spaceId), JSON.stringify(lib)); } catch { /* ignore */ }
+          return lib;
+        }
+      } catch {
+        // Offline fallback
+      }
+    }
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(this.spaceLibraryKey(spaceId)) : null;
+      return raw ? (JSON.parse(raw) as SpaceComponentLibrary) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveSpaceLibrary(spaceId: string, library: SpaceComponentLibrary): Promise<SpaceComponentLibrary> {
+    if (this.cloud?.saveSpaceLibrary) {
+      const res = await this.cloud.saveSpaceLibrary(spaceId, JSON.stringify(library));
+      const next: SpaceComponentLibrary = { ...library, version: res.revision, updatedAt: res.updatedAt };
+      try { if (typeof localStorage !== 'undefined') localStorage.setItem(this.spaceLibraryKey(spaceId), JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    }
+    const prev = await this.loadSpaceLibrary(spaceId);
+    const next: SpaceComponentLibrary = { ...library, version: (prev?.version ?? 0) + 1, updatedAt: Date.now() };
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(this.spaceLibraryKey(spaceId), JSON.stringify(next)); } catch { /* ignore */ }
+    return next;
+  }
+
+  private localVersionsKey(designId: string): string {
+    return `beruang:design-versions:${this.owner}:${designId}`;
+  }
+
+  private readLocalVersions(designId: string): (DesignVersionSummary & { docJson: string })[] {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(this.localVersionsKey(designId)) : null;
+      return raw ? (JSON.parse(raw) as (DesignVersionSummary & { docJson: string })[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async listVersions(designId: string): Promise<DesignVersionSummary[]> {
+    if (this.cloud?.listVersions) {
+      try { return await this.cloud.listVersions(designId); } catch { /* fallback */ }
+    }
+    return this.readLocalVersions(designId).map(({ docJson: _d, ...rest }) => rest);
+  }
+
+  async saveVersion(designId: string, name: string, doc: DesignDocument): Promise<DesignVersionSummary> {
+    const docJson = JSON.stringify(packDocument(doc));
+    if (this.cloud?.saveVersion) {
+      return await this.cloud.saveVersion(designId, name, docJson);
+    }
+    const list = this.readLocalVersions(designId);
+    const entry = { id: newId(), name: name.trim().slice(0, 80) || 'Snapshot', createdByName: 'Local', createdAt: Date.now(), docJson };
+    const next = [entry, ...list].slice(0, 20);
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(this.localVersionsKey(designId), JSON.stringify(next)); } catch { /* ignore */ }
+    const { docJson: _d, ...summary } = entry;
+    return summary;
+  }
+
+  async loadVersion(designId: string, versionId: string): Promise<DesignDocument | null> {
+    if (this.cloud?.loadVersion) {
+      const found = await this.cloud.loadVersion(designId, versionId);
+      return found ? parseDocument(JSON.parse(found.docJson)) : null;
+    }
+    const found = this.readLocalVersions(designId).find((v) => v.id === versionId);
+    return found ? parseDocument(JSON.parse(found.docJson)) : null;
+  }
+
+  async deleteVersion(designId: string, versionId: string): Promise<void> {
+    if (this.cloud?.deleteVersion) {
+      await this.cloud.deleteVersion(designId, versionId);
+      return;
+    }
+    const next = this.readLocalVersions(designId).filter((v) => v.id !== versionId);
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(this.localVersionsKey(designId), JSON.stringify(next)); } catch { /* ignore */ }
   }
 }
 

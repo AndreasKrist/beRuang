@@ -34,8 +34,21 @@ export type Effect =
   | { id: string; type: 'layer-blur' | 'background-blur'; visible: boolean; blur: number };
 
 export type StrokeAlign = 'inside' | 'center' | 'outside';
+export type StrokeCap = 'butt' | 'round' | 'square';
+export type StrokeJoin = 'miter' | 'round' | 'bevel';
 export type HConstraint = 'left' | 'right' | 'left-right' | 'center' | 'scale';
 export type VConstraint = 'top' | 'bottom' | 'top-bottom' | 'center' | 'scale';
+
+export type InteractionTrigger = 'click' | 'hover';
+export type InteractionAction = 'navigate' | 'back' | 'overlay';
+export type TransitionKind = 'instant' | 'dissolve' | 'slide-left' | 'slide-right' | 'slide-up';
+export interface Interaction {
+  id: string;
+  trigger: InteractionTrigger;
+  action: InteractionAction;
+  targetFrameId?: string;
+  transition: TransitionKind;
+}
 
 export interface TextStyle {
   fontFamily: string;
@@ -120,6 +133,8 @@ export interface DesignNode {
   strokeWidth: number;
   strokeAlign: StrokeAlign;
   strokeDash: number;
+  strokeCap?: StrokeCap;
+  strokeJoin?: StrokeJoin;
   /** Top-left, top-right, bottom-right, bottom-left. */
   radius: [number, number, number, number];
   effects: Effect[];
@@ -174,6 +189,10 @@ export interface DesignNode {
   textResize?: 'auto-width' | 'auto-height' | 'fixed';
   /** Optional token bindings (spacing, radius, shadow). Resolved values stay on the node. */
   tokenRefs?: NodeTokenRefs;
+  /** Optional prototype interactions (click/hover navigate, back, overlay). */
+  interactions?: Interaction[];
+  /** Cross-file Space Component Library origin metadata. */
+  libraryRef?: { componentId: string; version: number };
 }
 
 /** A point of a drawn shape. The curve handles are offsets from the point. */

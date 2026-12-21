@@ -104,8 +104,10 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
     const center = n.strokeAlign === 'center' || open || n.type === 'text';
     return visible(n.strokes).filter((p) => p.type !== 'image').map((p) => {
       const dash = n.strokeDash > 0 ? ` stroke-dasharray="${num(n.strokeDash)}"` : '';
-      const round = n.type === 'vector' ? ' stroke-linejoin="round" stroke-linecap="round"' : n.type === 'text' ? ' stroke-linejoin="round"' : '';
-      const line = `${ink(p, n, 'stroke')} stroke-width="${num(center ? n.strokeWidth : n.strokeWidth * 2)}"${dash}${round} fill="none"`;
+      const join = n.strokeJoin ?? (n.type === 'vector' || n.type === 'text' ? 'round' : 'miter');
+      const cap = n.strokeCap ?? (n.type === 'vector' ? 'round' : 'butt');
+      const caps = (join !== 'miter' ? ` stroke-linejoin="${join}"` : '') + (cap !== 'butt' ? ` stroke-linecap="${cap}"` : '');
+      const line = `${ink(p, n, 'stroke')} stroke-width="${num(center ? n.strokeWidth : n.strokeWidth * 2)}"${dash}${caps} fill="none"`;
       if (n.type === 'text') return words(n, line);
       let out = `${shape(n)}${line}/>`;
       if (n.type === 'line') {

@@ -13,7 +13,7 @@ import { normalizeAngle } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
 import { addShadowToken, numberTokens, shadowTokens, sorted } from '../model/styles';
 import { applyLook, pickedRange } from './TextBox';
-import type { AutoLayout, BlendMode, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, SolidPaint, StrokeAlign, TextStyle, VConstraint } from '../model/types';
+import type { AutoLayout, BlendMode, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, SolidPaint, StrokeAlign, StrokeCap, StrokeJoin, TextStyle, VConstraint } from '../model/types';
 import { useSay, type Say, type StringKey } from '../strings';
 import { focusCanvas, IconButton, MIXED, NumberField, Popover, readNumber, Section, SelectField, shared, type Maybe } from './controls';
 import { ColorStylePicker, FileStyles, LinkedColor, TextStylePicker, VariantSettings } from './StylesPanel';
@@ -697,6 +697,9 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
             onChange={(p) => set(list.map((q, j) => (j === open.index ? p : q)), `p${open.index}`)}
             onPickImage={() => onPickImage((imageId) => set(list.map((q, j) => (j === open.index
               ? { id: q.id, visible: q.visible, opacity: q.opacity, type: 'image', imageId, fit: 'fill', zoom: 1, panX: 0, panY: 0 } : q))))}
+            onEditGradientOnCanvas={field === 'fills' && nodes.length === 1 && current.type === 'linear'
+              ? () => { actions.editor.set({ editingGradient: { nodeId: nodes[0].id, fillIndex: open.index } }); setOpen(null); }
+              : undefined}
           />
           {current.type === 'solid' && <ColorStylePicker actions={actions} paint={current} onChange={(p) => set(list.map((q, j) => (j === open.index ? p : q)), 'name-color')} />}
         </Popover>
@@ -718,6 +721,24 @@ function StrokeSettings({ actions, nodes, say }: Part) {
           onChange={(strokeAlign) => actions.patch({ strokeAlign })} />
       )}
       {(boxed || line) && <NumberField label={say('dash')} icon="- -" min={0} max={500} value={shared(nodes, (n) => n.strokeDash)} mixedLabel={mixed} onChange={(strokeDash) => actions.patch({ strokeDash }, 'dash')} />}
+      {(boxed || line) && (
+        <>
+          <SelectField<StrokeCap>
+            label={say('strokeCap')}
+            value={shared(nodes, (n) => n.strokeCap ?? (n.type === 'vector' ? 'round' : 'butt'))}
+            mixedLabel={mixed}
+            options={[{ value: 'butt', label: say('capButt') }, { value: 'round', label: say('capRound') }, { value: 'square', label: say('capSquare') }]}
+            onChange={(strokeCap) => actions.patch({ strokeCap })}
+          />
+          <SelectField<StrokeJoin>
+            label={say('strokeJoin')}
+            value={shared(nodes, (n) => n.strokeJoin ?? (n.type === 'vector' ? 'round' : 'miter'))}
+            mixedLabel={mixed}
+            options={[{ value: 'miter', label: say('joinMiter') }, { value: 'round', label: say('joinRound') }, { value: 'bevel', label: say('joinBevel') }]}
+            onChange={(strokeJoin) => actions.patch({ strokeJoin })}
+          />
+        </>
+      )}
       {line && (
         <div className="de-buttons">
           <div role="group" aria-label={say('arrow')}>

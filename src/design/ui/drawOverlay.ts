@@ -7,7 +7,8 @@ import type { Point, Rect } from '../model/types';
 import type { PenView } from './pen';
 import { segmentsOf } from '../model/vector';
 import { placeSizeBadge } from './badgeLayout';
-import { cameraMatrix, RULER_SIZE, selectionBox, type Overlay } from './pointer';
+import { connectorEndpoints, prototypeLinksOf } from '../model/prototype';
+import { cameraMatrix, gradientHandlesOf, RULER_SIZE, selectionBox, type Overlay } from './pointer';
 
 const ACCENT = '#2653F5';
 /** Components and everything in an instance. */
@@ -45,7 +46,7 @@ export function drawOverlay(
   cropView: { image: Point[]; frame: Point[] } | null,
   toolbarRect: Rect | null = null
 ): void {
-  const { doc, pageId, selection, hover, camera, viewport, editingText, panelsHidden, tool, devMode, showRulers } = editor.state;
+  const { doc, pageId, selection, hover, camera, viewport, editingText, panelsHidden, tool, devMode, protoMode, editingGradient, showRulers } = editor.state;
   const { nodes } = doc;
   const cam = cameraMatrix(camera);
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -122,7 +123,7 @@ export function drawOverlay(
     const color = box.node ? tint(box.node.id) : ACCENT;
     c.strokeStyle = color;
     if (!box.node) { trace(c, pts); c.stroke(); }
-    if (!devMode && !editingText && (tool === 'select' || tool === 'scale') && !overlay.marquee) {
+    if (!devMode && !protoMode && !editingText && (tool === 'select' || tool === 'scale') && !overlay.marquee) {
       const line = box.node?.type === 'line';
       const compact = viewport.width <= 860;
       const hs = compact ? 4.5 : 3.5;
@@ -215,6 +216,110 @@ export function drawOverlay(
 
   if (showRulers && !panelsHidden) {
     drawRulersAndGuides(c, doc.pages[pageId]?.guides ?? [], camera, viewport, box);
+  }
+
+  if (protoMode) {
+    drawPrototypeOverlay(c, doc, pageId, selection, cam, overlay.protoDrag);
+  }
+
+  if (editingGradient && !protoMode && !devMode) {
+    const gn = nodes[editingGradient.nodeId];
+    const fill = gn?.fills[editingGradient.fillIndex];
+    if (gn && fill?.type === 'linear') {
+      const h = gradientHandlesOf(gn, worldMatrix(nodes, gn.id), fill.angle);
+      const a = applyTo(cam, h.start);
+      const b = applyTo(cam, h.end);
+      c.save();
+      c.strokeStyle = ACCENT;
+      c.lineWidth = 2;
+      c.beginPath();
+      c.moveTo(a.x, a.y);
+      c.lineTo(b.x, b.y);
+      c.stroke();
+      const firstCol = fill.stops[0]?.color.slice(0, 7) ?? '#FFFFFF';
+      const lastCol = fill.stops[fill.stops.length - 1]?.color.slice(0, 7) ?? '#000000';
+      for (const [pt, col] of [[a, firstCol], [b, lastCol]] as const) {
+        c.beginPath();
+        c.arc(pt.x, pt.y, 7, 0, Math.PI * 2);
+        c.fillStyle = col;
+        c.fill();
+        c.lineWidth = 2.5;
+        c.strokeStyle = '#FFFFFF';
+        c.stroke();
+        c.lineWidth = 1;
+        c.strokeStyle = ACCENT;
+        c.stroke();
+      }
+      c.restore();
+    }
+  }
+}
+
+function drawNoodle(c: CanvasRenderingContext2D, from: Point, to: Point, active: boolean): void {
+  const dx = Math.max(40, Math.min(180, Math.abs(to.x - from.x) * 0.55));
+  const dir = to.x >= from.x ? 1 : -1;
+  c.save();
+  c.strokeStyle = active ? ACCENT : 'rgba(38, 83, 245, 0.62)';
+  c.lineWidth = active ? 2.5 : 1.75;
+  c.beginPath();
+  c.moveTo(from.x, from.y);
+  c.bezierCurveTo(from.x + dx * dir, from.y, to.x - dx * dir, to.y, to.x, to.y);
+  c.stroke();
+  // Arrowhead
+  const angle = Math.atan2(to.y - (to.y), to.x - (to.x - dx * dir));
+  const head = 8;
+  c.fillStyle = c.strokeStyle;
+  c.beginPath();
+  c.moveTo(to.x, to.y);
+  c.lineTo(to.x - head * Math.cos(angle - 0.45), to.y - head * Math.sin(angle - 0.45));
+  c.lineTo(to.x - head * Math.cos(angle + 0.45), to.y - head * Math.sin(angle + 0.45));
+  c.closePath();
+  c.fill();
+  // Origin dot
+  c.beginPath();
+  c.arc(from.x, from.y, 3.5, 0, Math.PI * 2);
+  c.fill();
+  c.restore();
+}
+
+function drawPrototypeOverlay(
+  c: CanvasRenderingContext2D,
+  doc: Editor['state']['doc'],
+  pageId: string,
+  selection: string[],
+  cam: Matrix,
+  drag: Overlay['protoDrag'],
+): void {
+  const links = prototypeLinksOf(doc, pageId);
+  for (const link of links) {
+    const pts = connectorEndpoints(doc.nodes, link.fromId, link.targetFrameId);
+    if (!pts) continue;
+    drawNoodle(c, applyTo(cam, pts.from), applyTo(cam, pts.to), selection.includes(link.fromId));
+  }
+  if (drag) {
+    drawNoodle(c, applyTo(cam, drag.from), applyTo(cam, drag.to), true);
+  }
+  // Draw draggable '+' port on the right edge of the selected layer
+  if (selection.length === 1 && doc.nodes[selection[0]]) {
+    const b = worldBounds(doc.nodes, selection[0]);
+    const port = applyTo(cam, { x: b.x + b.width, y: b.y + b.height / 2 });
+    c.save();
+    c.beginPath();
+    c.arc(port.x, port.y, 7.5, 0, Math.PI * 2);
+    c.fillStyle = ACCENT;
+    c.fill();
+    c.lineWidth = 2;
+    c.strokeStyle = '#FFFFFF';
+    c.stroke();
+    c.strokeStyle = '#FFFFFF';
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.moveTo(port.x - 3.5, port.y);
+    c.lineTo(port.x + 3.5, port.y);
+    c.moveTo(port.x, port.y - 3.5);
+    c.lineTo(port.x, port.y + 3.5);
+    c.stroke();
+    c.restore();
   }
 }
 

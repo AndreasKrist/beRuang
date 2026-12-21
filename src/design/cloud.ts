@@ -34,5 +34,11 @@ export function connectCloud(sessionToken: string): DesignCloud {
     cardPicture: (cardId, spaceId) => ask<string | null>('cardPicture', { cardId, spaceId }),
     getSpaceTokens: (spaceId) => ask<{ revision: number; tokensJson: string; updatedAt: number } | null>('getSpaceTokens', { spaceId }),
     saveSpaceTokens: (spaceId, tokensJson) => tell<{ revision: number; updatedAt: number }>('saveSpaceTokens', { spaceId, tokensJson }),
+    getSpaceLibrary: (spaceId) => ask<{ revision: number; libraryJson: string; updatedAt: number } | null>('getSpaceLibrary', { spaceId }),
+    saveSpaceLibrary: (spaceId, libraryJson) => tell<{ revision: number; updatedAt: number }>('saveSpaceLibrary', { spaceId, libraryJson }),
+    listVersions: (designId) => ask<{ id: string; name: string; createdByName: string; createdAt: number }[]>('listVersions', { designId }),
+    saveVersion: (designId, name, docJson) => tell<{ id: string; name: string; createdByName: string; createdAt: number }>('saveVersion', { designId, name, docJson }),
+    loadVersion: (designId, versionId) => ask<{ id: string; name: string; docJson: string; createdAt: number } | null>('loadVersion', { designId, versionId }),
+    deleteVersion: async (designId, versionId) => { await tell('deleteVersion', { designId, versionId }); },
   };
 }

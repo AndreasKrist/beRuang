@@ -216,6 +216,7 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
         const drawing = editor.state.tool === 'pen';
         const editing = !!editor.state.editingVector;
         if ((e.key === 'Escape' || e.key === 'Enter') && editor.state.editingCrop && !tools.active) { e.preventDefault(); e.stopImmediatePropagation(); editor.set({ editingCrop: null }); return; }
+        if ((e.key === 'Escape' || e.key === 'Enter') && editor.state.editingGradient && !tools.active) { e.preventDefault(); e.stopImmediatePropagation(); editor.set({ editingGradient: null }); return; }
         const take = () => { e.preventDefault(); e.stopImmediatePropagation(); schedule(); };
         if ((e.key === 'Escape' || e.key === 'Enter') && drawing) { take(); tools.pen.finish(); }
         else if ((e.key === 'Escape' || e.key === 'Enter') && editing) { take(); editor.set({ editingVector: null }); }

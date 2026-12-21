@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { createDocument, createNode, Edit, parseDocument, solid } from '../src/design/model/document.ts';
 import { addLayout, addPageGuide, movePageGuide, removePageGuide, replaceColorAcrossDoc, replaceFontAcrossDoc, scaleSelection } from '../src/design/model/commands.ts';
 import { outlineOf } from '../src/design/model/vector.ts';
+import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
+import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
+import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
+import { toSvg } from '../src/design/model/svgExport.ts';
 import { addInstance, makeComponent, resetNodeOverride } from '../src/design/model/components.ts';
 import {
   addColor, addMode, addNumberToken, addShadowToken, addTextStyle, importPaletteColors,
@@ -346,4 +350,94 @@ test('Ellipse arc/pie/donut, image adjustments CSS, and global color/font replac
   assert.equal(fontCount, 1);
   assert.equal(doc.nodes[donutId].fills[0].color, '#FF5626');
   assert.equal(doc.nodes[textId].textStyle.fontFamily, 'Syne');
+});
+
+test('Prototype interactions, hotspot coordinates, and player navigation stack work accurately', () => {
+  let doc = createDocument('App Flow');
+  const pageId = Object.keys(doc.pages)[0];
+  let homeId = '';
+  let detailId = '';
+  let modalId = '';
+  let btnId = '';
+  let linkId = '';
+
+  doc = runEdit(doc, (e) => {
+    homeId = e.insert(createNode('frame', { parentId: pageId, order: 'A', name: 'Home', x: 0, y: 0, width: 390, height: 844 })).id;
+    detailId = e.insert(createNode('frame', { parentId: pageId, order: 'B', name: 'Detail', x: 500, y: 0, width: 390, height: 844 })).id;
+    modalId = e.insert(createNode('frame', { parentId: pageId, order: 'C', name: 'Sheet', x: 1000, y: 0, width: 320, height: 220 })).id;
+    btnId = e.insert(createNode('rectangle', { parentId: homeId, order: 'A', name: 'Open Detail', x: 24, y: 120, width: 140, height: 44 })).id;
+    linkId = addInteraction(e, btnId, { trigger: 'click', action: 'navigate', targetFrameId: detailId, transition: 'slide-left' });
+  });
+
+  const screens = screenFramesOf(doc, pageId);
+  assert.deepEqual(screens.map((s) => s.id), [homeId, detailId, modalId]);
+  assert.equal(prototypeLinksOf(doc, pageId).length, 1);
+
+  const hotspots = hotspotsInFrame(doc.nodes, homeId);
+  assert.equal(hotspots.length, 1);
+  assert.deepEqual(hotspots[0].rect, { x: 24, y: 120, width: 140, height: 44 });
+
+  // Player transitions: navigate -> overlay -> back (closes overlay) -> back (returns to Home)
+  let state = { stack: [homeId], overlayId: null, transition: 'instant' };
+  state = stepPrototype(state, hotspots[0].interaction);
+  assert.deepEqual(state.stack, [homeId, detailId]);
+  assert.equal(state.transition, 'slide-left');
+
+  state = stepPrototype(state, { id: 'ov', trigger: 'click', action: 'overlay', targetFrameId: modalId, transition: 'slide-up' });
+  assert.equal(state.overlayId, modalId);
+  state = stepPrototype(state, { id: 'b1', trigger: 'click', action: 'back', transition: 'dissolve' });
+  assert.equal(state.overlayId, null);
+  assert.deepEqual(state.stack, [homeId, detailId]);
+  state = stepPrototype(state, { id: 'b2', trigger: 'click', action: 'back', transition: 'dissolve' });
+  assert.deepEqual(state.stack, [homeId]);
+
+  doc = runEdit(doc, (e) => patchInteraction(e, btnId, linkId, { transition: 'dissolve' }));
+  assert.equal(doc.nodes[btnId].interactions[0].transition, 'dissolve');
+  doc = runEdit(doc, (e) => removeInteraction(e, btnId, linkId));
+  assert.equal(doc.nodes[btnId].interactions, undefined);
+});
+
+test('Starter UI Kit inserts valid Auto Layout components and Space Component Library transfers cleanly across files', () => {
+  let sourceDoc = createDocument('Design System');
+  const page1 = Object.keys(sourceDoc.pages)[0];
+  for (const item of STARTER_KIT_ITEMS) {
+    sourceDoc = runEdit(sourceDoc, (e) => {
+      const id = insertStarterKitItem(e, item.id, page1, 0, 0);
+      assert.ok(e.nodes[id], `Starter kit ${item.id} should create a root node`);
+    });
+  }
+
+  const library = extractSpaceLibrary(sourceDoc, 2);
+  assert.equal(library.items.length, STARTER_KIT_ITEMS.length);
+  const buttonEntry = library.items.find((i) => i.name === 'Button');
+  assert.ok(buttonEntry?.isVariantSet);
+  assert.equal(buttonEntry.variantCount, 3);
+
+  // Insert a library component into a completely different design file
+  let targetDoc = createDocument('Checkout Screen');
+  const page2 = Object.keys(targetDoc.pages)[0];
+  let insertedId = '';
+  targetDoc = runEdit(targetDoc, (e) => {
+    insertedId = insertLibraryComponent(e, buttonEntry, library.version, page2, 40, 60) ?? '';
+  });
+  assert.ok(insertedId);
+  assert.equal(targetDoc.nodes[insertedId].x, 40);
+  assert.equal(targetDoc.nodes[insertedId].y, 60);
+  assert.deepEqual(targetDoc.nodes[insertedId].libraryRef, { componentId: buttonEntry.id, version: 2 });
+});
+
+test('Stroke cap and join attributes export cleanly to SVG', () => {
+  let doc = createDocument('Strokes');
+  const pageId = Object.keys(doc.pages)[0];
+  let rectId = '';
+  doc = runEdit(doc, (e) => {
+    rectId = e.insert(createNode('rectangle', {
+      parentId: pageId, order: 'A', width: 100, height: 60,
+      fills: [], strokes: [solid('#16161A')], strokeWidth: 4, strokeAlign: 'center',
+      strokeCap: 'square', strokeJoin: 'bevel',
+    })).id;
+  });
+  const svg = toSvg(doc, rectId, { x: 0, y: 0, width: 100, height: 60 }, noopSvgHelp);
+  assert.match(svg, /stroke-linecap="square"/);
+  assert.match(svg, /stroke-linejoin="bevel"/);
 });

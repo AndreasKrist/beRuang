@@ -292,6 +292,11 @@ async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: string)
   if (!design) return;
   for (const row of await partsOf(ctx, ownerId, clientId)) await ctx.db.delete(row._id);
   for (const row of await picturesOf(ctx, ownerId, clientId)) await ctx.db.delete(row._id);
+  const versions = await ctx.db
+    .query('designVersions')
+    .withIndex('by_owner_design', (q) => q.eq('ownerId', ownerId).eq('designId', clientId))
+    .collect();
+  for (const row of versions) await ctx.db.delete(row._id);
   await ctx.db.delete(design._id);
   await releaseImages(ctx, ownerId, design.imageStorageIds, clientId);
 }
@@ -479,5 +484,138 @@ export const saveSpaceTokens = mutation({
       });
     }
     return { revision, updatedAt };
+  },
+});
+
+const MAX_LIBRARY_CHARS = 500_000;
+const MAX_VERSION_CHARS = 750_000;
+const MAX_VERSIONS_PER_DESIGN = 20;
+
+/** Reads the Space's shared Component Library (owner & shared-space members). */
+export const getSpaceLibrary = query({
+  args: { sessionToken: v.string(), spaceId: v.string() },
+  handler: async (ctx, { sessionToken, spaceId }) => {
+    const { userId } = await requireSessionUser(ctx, sessionToken);
+    const access = await resolveSpaceAccess(ctx, userId, spaceId);
+    if (!access) return null;
+    const row = await ctx.db
+      .query('spaceDesignSystems')
+      .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
+      .unique();
+    if (!row?.libraryJson) return null;
+    return { revision: row.libraryRevision ?? 1, libraryJson: row.libraryJson, updatedAt: row.updatedAt };
+  },
+});
+
+/** Publishes components from a design into the Space's shared Component Library. */
+export const saveSpaceLibrary = mutation({
+  args: { sessionToken: v.string(), spaceId: v.string(), libraryJson: v.string() },
+  handler: async (ctx, { sessionToken, spaceId, libraryJson }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    assertId(spaceId);
+    const access = await resolveSpaceAccess(ctx, user.userId, spaceId);
+    if (!access) throw new ConvexError('You do not have access to this space.');
+    if (libraryJson.length > MAX_LIBRARY_CHARS) throw new ConvexError('Component library is too large.');
+    let parsed: unknown;
+    try { parsed = JSON.parse(libraryJson); } catch { throw new ConvexError('Invalid component library payload.'); }
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { items?: unknown }).items)) {
+      throw new ConvexError('Invalid component library structure.');
+    }
+    const existing = await ctx.db
+      .query('spaceDesignSystems')
+      .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
+      .unique();
+    const updatedAt = Date.now();
+    const libraryRevision = (existing?.libraryRevision ?? 0) + 1;
+    if (existing) {
+      await ctx.db.patch(existing._id, { libraryJson, libraryRevision, updatedAt });
+    } else {
+      await ctx.db.insert('spaceDesignSystems', {
+        ownerId: access.spaceOwnerId,
+        spaceId,
+        revision: 0,
+        tokensJson: JSON.stringify({ modes: { base: { id: 'base', name: 'Light', order: 'V' } }, colors: {}, texts: {}, numbers: {}, shadows: {} }),
+        libraryJson,
+        libraryRevision,
+        updatedAt,
+      });
+    }
+    return { revision: libraryRevision, updatedAt };
+  },
+});
+
+/** Lists named version history entries for a design (metadata only, newest first). */
+export const listVersions = query({
+  args: { sessionToken: v.string(), designId: v.string() },
+  handler: async (ctx, { sessionToken, designId }) => {
+    const { userId } = await requireSessionUser(ctx, sessionToken);
+    const found = await findAccessibleDesign(ctx, userId, designId);
+    if (!found) return [];
+    const rows = await ctx.db
+      .query('designVersions')
+      .withIndex('by_owner_design', (q) => q.eq('ownerId', found.spaceOwnerId).eq('designId', designId))
+      .collect();
+    return rows
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((r) => ({ id: String(r._id), name: r.name, createdByName: r.createdByName ?? '', createdAt: r.createdAt }));
+  },
+});
+
+/** Saves a named version snapshot for a design (prunes oldest beyond 20). */
+export const saveVersion = mutation({
+  args: { sessionToken: v.string(), designId: v.string(), name: v.string(), docJson: v.string() },
+  handler: async (ctx, { sessionToken, designId, name, docJson }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    const found = await findAccessibleDesign(ctx, user.userId, designId);
+    if (!found) throw new ConvexError('That design is gone.');
+    if (docJson.length > MAX_VERSION_CHARS) throw new ConvexError('This design snapshot is too large for version history.');
+    const cleanName = name.trim().slice(0, 80) || 'Snapshot';
+    const createdAt = Date.now();
+    const id = await ctx.db.insert('designVersions', {
+      ownerId: found.spaceOwnerId,
+      designId,
+      name: cleanName,
+      docJson,
+      createdByName: user.name,
+      createdAt,
+    });
+    const all = await ctx.db
+      .query('designVersions')
+      .withIndex('by_owner_design', (q) => q.eq('ownerId', found.spaceOwnerId).eq('designId', designId))
+      .collect();
+    if (all.length > MAX_VERSIONS_PER_DESIGN) {
+      const oldest = all.sort((a, b) => a.createdAt - b.createdAt).slice(0, all.length - MAX_VERSIONS_PER_DESIGN);
+      for (const row of oldest) await ctx.db.delete(row._id);
+    }
+    return { id: String(id), name: cleanName, createdByName: user.name, createdAt };
+  },
+});
+
+/** Loads the packed JSON of one saved version snapshot. */
+export const loadVersion = query({
+  args: { sessionToken: v.string(), designId: v.string(), versionId: v.id('designVersions') },
+  handler: async (ctx, { sessionToken, designId, versionId }) => {
+    const { userId } = await requireSessionUser(ctx, sessionToken);
+    const found = await findAccessibleDesign(ctx, userId, designId);
+    if (!found) return null;
+    const row = await ctx.db.get(versionId);
+    if (!row || row.ownerId !== found.spaceOwnerId || row.designId !== designId) return null;
+    return { id: String(row._id), name: row.name, docJson: row.docJson, createdAt: row.createdAt };
+  },
+});
+
+/** Deletes one saved version snapshot. */
+export const deleteVersion = mutation({
+  args: { sessionToken: v.string(), designId: v.string(), versionId: v.id('designVersions') },
+  handler: async (ctx, { sessionToken, designId, versionId }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    const found = await findAccessibleDesign(ctx, user.userId, designId);
+    if (!found) return;
+    const row = await ctx.db.get(versionId);
+    if (!row || row.ownerId !== found.spaceOwnerId || row.designId !== designId) return;
+    await ctx.db.delete(versionId);
   },
 });

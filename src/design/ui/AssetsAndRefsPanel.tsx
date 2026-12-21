@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Component, FileText, Image as ImageIcon, Palette, Plus } from 'lucide-react';
+import { CloudUpload, Component, FileText, Image as ImageIcon, Layers, Palette, Plus, Sparkles } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
 import { childrenOf } from '../model/document';
+import { extractSpaceLibrary, insertLibraryComponent, type LibraryComponentEntry, type SpaceComponentLibrary } from '../model/library';
+import { insertStarterKitItem, STARTER_KIT_ITEMS, type StarterKitId } from '../model/starterKit';
 import { importPaletteColors } from '../model/styles';
 import { useSay } from '../strings';
 import { focusCanvas, Section } from './controls';
@@ -25,19 +27,84 @@ export interface SpaceReferences {
   notes: SpaceRefNote[];
 }
 
-/** Visual Assets panel showing components & variant sets in the current file. */
-export function AssetsPanel({ actions, readOnly }: { actions: Actions; readOnly?: boolean }) {
+/** Visual Assets panel: this file's components, shared Space Component Library, and built-in Starter UI Kit. */
+export function AssetsPanel({
+  actions,
+  spaceLibrary,
+  onPublishLibrary,
+  onNotice,
+  readOnly,
+}: {
+  actions: Actions;
+  spaceLibrary?: SpaceComponentLibrary | null;
+  onPublishLibrary?: (lib: SpaceComponentLibrary) => Promise<SpaceComponentLibrary | null>;
+  onNotice?: (message: string) => void;
+  readOnly?: boolean;
+}) {
   const say = useSay();
-  const nodes = useStore(actions.editor.store, (s) => s.doc.nodes);
+  const doc = useStore(actions.editor.store, (s) => s.doc);
+  const pageId = useStore(actions.editor.store, (s) => s.pageId);
+  const nodes = doc.nodes;
   const [query, setQuery] = useState('');
+  const [publishing, setPublishing] = useState(false);
 
+  const q = query.trim().toLowerCase();
   const items = useMemo(() => {
-    const q = query.trim().toLowerCase();
     return Object.values(nodes)
       .filter((n) => (n.variantSet ? childrenOf(nodes, n.id).length > 0 : n.component && !nodes[n.parentId]?.variantSet))
       .filter((n) => !q || n.name.toLowerCase().includes(q))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [nodes, query]);
+  }, [nodes, q]);
+
+  const libItems = useMemo(
+    () => (spaceLibrary?.items ?? []).filter((it) => !q || it.name.toLowerCase().includes(q)),
+    [spaceLibrary, q],
+  );
+
+  const starterItems = useMemo(
+    () => STARTER_KIT_ITEMS.filter((it) => !q || `${it.name} ${it.category}`.toLowerCase().includes(q)),
+    [q],
+  );
+
+  const viewCenter = () => {
+    const { camera: c, viewport: v } = actions.editor.state;
+    return { x: Math.round(c.x + v.width / 2 / c.zoom), y: Math.round(c.y + v.height / 2 / c.zoom) };
+  };
+
+  const handlePublish = async () => {
+    if (!onPublishLibrary || publishing || readOnly) return;
+    const lib = extractSpaceLibrary(doc, (spaceLibrary?.version ?? 0) + 1);
+    if (!lib.items.length) return;
+    setPublishing(true);
+    try {
+      const saved = await onPublishLibrary(lib);
+      if (saved) onNotice?.(say('libraryPublished', { count: saved.items.length }));
+    } catch {
+      onNotice?.(say('libraryFailed'));
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleInsertLib = (entry: LibraryComponentEntry) => {
+    if (readOnly) return;
+    const c = viewCenter();
+    actions.editor.edit((e) => {
+      const made = insertLibraryComponent(e, entry, spaceLibrary?.version ?? 1, pageId, c.x - entry.width / 2, c.y - entry.height / 2);
+      return made ? [made] : undefined;
+    });
+    focusCanvas();
+  };
+
+  const handleInsertStarter = (kitId: StarterKitId) => {
+    if (readOnly) return;
+    const c = viewCenter();
+    actions.editor.edit((e) => {
+      const made = insertStarterKitItem(e, kitId, pageId, c.x - 140, c.y - 60);
+      return made ? [made] : undefined;
+    });
+    focusCanvas();
+  };
 
   return (
     <div className="de-assets">
@@ -50,35 +117,89 @@ export function AssetsPanel({ actions, readOnly }: { actions: Actions; readOnly?
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        {onPublishLibrary && items.length > 0 && !readOnly && (
+          <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={publishing} onClick={() => void handlePublish()}>
+            <CloudUpload size={13} />
+            <span>{say('publishLibrary')}</span>
+          </button>
+        )}
       </div>
-      {items.length === 0 ? (
-        <p className="de-hint de-tokens__empty">{say('noAssetsHint')}</p>
-      ) : (
-        <ul className="de-assets__grid">
-          {items.map((n) => {
-            const kids = n.variantSet ? childrenOf(nodes, n.id) : [];
-            const targetId = n.variantSet ? kids[0].id : n.id;
-            const sample = nodes[targetId];
-            return (
-              <li key={n.id}>
+
+      <Section title={say('fileComponents')}>
+        {items.length === 0 ? (
+          <p className="de-hint">{say('noAssetsHint')}</p>
+        ) : (
+          <ul className="de-assets__grid de-assets__grid--inline">
+            {items.map((n) => {
+              const kids = n.variantSet ? childrenOf(nodes, n.id) : [];
+              const targetId = n.variantSet ? kids[0].id : n.id;
+              const sample = nodes[targetId];
+              return (
+                <li key={n.id}>
+                  <button
+                    type="button"
+                    className="de-asset-card"
+                    disabled={readOnly}
+                    title={say('insertComponent', { name: n.name })}
+                    onClick={() => { actions.insertInstance(targetId); focusCanvas(); }}
+                  >
+                    <span className="de-asset-card__icon"><Component size={15} /></span>
+                    <strong className="de-asset-card__name">{n.name}</strong>
+                    <small className="de-asset-card__meta">
+                      {n.variantSet ? say('variantsCount', { count: kids.length }) : `${Math.round(sample.width)} × ${Math.round(sample.height)}`}
+                    </small>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Section>
+
+      <Section title={say('spaceLibrary')}>
+        {libItems.length === 0 ? (
+          <p className="de-hint">{say('libraryEmpty')}</p>
+        ) : (
+          <ul className="de-assets__grid de-assets__grid--inline">
+            {libItems.map((entry) => (
+              <li key={entry.id}>
                 <button
                   type="button"
                   className="de-asset-card"
                   disabled={readOnly}
-                  title={say('insertComponent', { name: n.name })}
-                  onClick={() => { actions.insertInstance(targetId); focusCanvas(); }}
+                  title={say('insertComponent', { name: entry.name })}
+                  onClick={() => handleInsertLib(entry)}
                 >
-                  <span className="de-asset-card__icon"><Component size={16} /></span>
-                  <strong className="de-asset-card__name">{n.name}</strong>
+                  <span className="de-asset-card__icon"><Layers size={15} /></span>
+                  <strong className="de-asset-card__name">{entry.name}</strong>
                   <small className="de-asset-card__meta">
-                    {n.variantSet ? say('variantsCount', { count: kids.length }) : `${Math.round(sample.width)} × ${Math.round(sample.height)}`}
+                    {entry.isVariantSet ? say('variantsCount', { count: entry.variantCount }) : `${entry.width} × ${entry.height}`}
                   </small>
                 </button>
               </li>
-            );
-          })}
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <Section title={say('starterKit')}>
+        <ul className="de-assets__grid de-assets__grid--inline">
+          {starterItems.map((kit) => (
+            <li key={kit.id}>
+              <button
+                type="button"
+                className="de-asset-card"
+                disabled={readOnly}
+                onClick={() => handleInsertStarter(kit.id)}
+              >
+                <span className="de-asset-card__icon de-asset-card__icon--accent"><Sparkles size={14} /></span>
+                <strong className="de-asset-card__name">{kit.name}</strong>
+                <small className="de-asset-card__meta">{kit.sizeLabel}</small>
+              </button>
+            </li>
+          ))}
         </ul>
-      )}
+      </Section>
     </div>
   );
 }

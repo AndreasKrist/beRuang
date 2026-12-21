@@ -418,8 +418,10 @@ export class Engine {
       this.withPaint(p, n, (paint) => {
         paint.setStyle(ck.PaintStyle.Stroke);
         paint.setStrokeWidth(center ? n.strokeWidth : n.strokeWidth * 2);
-        paint.setStrokeJoin(n.type === 'vector' ? ck.StrokeJoin.Round : ck.StrokeJoin.Miter);
-        if (n.type === 'vector') paint.setStrokeCap(ck.StrokeCap.Round);
+        const join = n.strokeJoin ?? (n.type === 'vector' ? 'round' : 'miter');
+        const cap = n.strokeCap ?? (n.type === 'vector' ? 'round' : 'butt');
+        paint.setStrokeJoin({ miter: ck.StrokeJoin.Miter, round: ck.StrokeJoin.Round, bevel: ck.StrokeJoin.Bevel }[join]);
+        paint.setStrokeCap({ butt: ck.StrokeCap.Butt, round: ck.StrokeCap.Round, square: ck.StrokeCap.Square }[cap]);
         if (dash) paint.setPathEffect(dash);
         c.drawPath(path, paint);
         if (n.type !== 'line') return;

@@ -451,16 +451,28 @@ export default defineSchema({
     data: v.string(),
   }).index('by_owner_design_node', ['ownerId', 'designId', 'nodeId']),
 
-  /** Per-space Design System tokens shared across all designs in that space. */
+  /** Per-space Design System tokens & shared component library across all designs in that space. */
   spaceDesignSystems: defineTable({
     ownerId: v.string(),
     spaceId: v.string(),
     revision: v.number(),
     tokensJson: v.string(),
+    libraryJson: v.optional(v.string()),
+    libraryRevision: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index('by_ownerId', ['ownerId'])
     .index('by_owner_spaceId', ['ownerId', 'spaceId']),
+
+  /** Named version history snapshots per design (capped at 20 per design). */
+  designVersions: defineTable({
+    ownerId: v.string(),
+    designId: v.string(),
+    name: v.string(),
+    docJson: v.string(),
+    createdByName: v.optional(v.string()),
+    createdAt: v.number(),
+  }).index('by_owner_design', ['ownerId', 'designId']),
 
   connections: defineTable({
     ownerId: v.optional(v.string()),

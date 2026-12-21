@@ -31,6 +31,10 @@ export interface EditorState {
   panelsHidden: boolean;
   /** Read-only Inspect / Dev mode: locks editing and shows measurements, tokens & code. */
   devMode: boolean;
+  /** Interactive Prototype mode: shows flow noodles & lets designers drag links between frames. */
+  protoMode: boolean;
+  /** Active linear gradient fill being dragged directly on the canvas. */
+  editingGradient: { nodeId: string; fillIndex: number } | null;
   /** Toggleable Figma-style top & left pixel rulers with draggable guides. */
   showRulers: boolean;
   canUndo: boolean;
@@ -57,13 +61,36 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, editingCrop: null, textRange: null, busy: false, panelsHidden: false, devMode: false, showRulers: false, canUndo: false, canRedo: false,
+      editingText: null, editingVector: null, editingCrop: null, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, canUndo: false, canRedo: false,
     }));
   }
 
   setDevMode(devMode: boolean): void {
     this.commit();
-    this.set({ devMode, tool: 'select', editingText: null, editingVector: null, editingCrop: null, textRange: null });
+    this.set({ devMode, ...(devMode ? { protoMode: false } : {}), tool: 'select', editingText: null, editingVector: null, editingCrop: null, editingGradient: null, textRange: null });
+  }
+
+  setProtoMode(protoMode: boolean): void {
+    this.commit();
+    this.set({ protoMode, ...(protoMode ? { devMode: false } : {}), tool: 'select', editingText: null, editingVector: null, editingCrop: null, editingGradient: null, textRange: null });
+  }
+
+  /** Replaces the whole document as a single undoable step (used for restoring a version snapshot). */
+  replaceDocument(nextDoc: DesignDocument): void {
+    this.commit();
+    this.remember(this.snapshot());
+    this.merge = null;
+    const pageId = nextDoc.pages[this.state.pageId] ? this.state.pageId : sortedPages(nextDoc)[0].id;
+    this.set({
+      doc: nextDoc,
+      pageId,
+      selection: [],
+      hover: null,
+      editingText: null,
+      editingVector: null,
+      editingCrop: null,
+      editingGradient: null,
+    });
   }
 
   get state(): EditorState { return this.store.getState(); }
@@ -184,6 +211,7 @@ export class Editor {
       selection: ids.filter((id, i) => this.state.doc.nodes[id] && ids.indexOf(id) === i),
       ...(editingVector && !ids.includes(editingVector) ? { editingVector: null } : {}),
       ...(this.state.editingCrop && !ids.includes(this.state.editingCrop) ? { editingCrop: null } : {}),
+      ...(this.state.editingGradient && !ids.includes(this.state.editingGradient.nodeId) ? { editingGradient: null } : {}),
     });
   }
 

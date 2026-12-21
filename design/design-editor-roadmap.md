@@ -81,8 +81,8 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 1.20 Gambar: upload, drag & drop, paste, crop, fit/fill
 
 ### Tampilan layer
-- ✅ 1.21 Fill warna dan gradient, bisa lebih dari satu
-- ✅ 1.22 Stroke
+- ✅ 1.21 Fill warna dan gradient (termasuk **drag sudut gradient langsung di kanvas**), bisa lebih dari satu
+- ✅ 1.22 Stroke (tebal, posisi, putus-putus, plus **line cap & corner join**)
 - ✅ 1.23 Corner radius, termasuk per sudut
 - ✅ 1.24 Opacity, shadow, layer blur, dan **background blur (glassmorphism)**
 - 🧪 1.25 Color picker + eyedropper: _eyedropper belum dites_
@@ -129,10 +129,10 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 2.09 Styles warna, teks, dan efek (shadow tokens)
 - 🟡 2.10 Variables / design tokens: _warna (dengan mode), spacing, radius, dan shadow per-space sudah (sinkron Convex + banner Review & update); alias dan boolean belum_
 - ✅ 2.11 Mode variables, misalnya light/dark
-- ⬜ 2.12 Library yang dipakai lintas file
+- ✅ 2.12 Library komponen yang dipakai lintas file (Space Library di tab Aset + publikasi ke Ruang)
 - ✅ 2.13 Cari dan ganti layer, teks, font, atau warna sekaligus di seluruh file
 - 🧪 2.14 Taruh komponen live di canvas space: _memakai jalur kartu live yang sama dengan frame, belum dicoba khusus komponen_
-- ⬜ 2.15 Starter kit komponen UI
+- ✅ 2.15 Starter kit komponen UI (Button 3 varian, Input, Badge, Card, Navbar, Tab Bar, Modal Dialog — Auto Layout)
 
 ---
 
@@ -168,8 +168,8 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 4.03 Panel referensi di samping editor (tab Ref: moodboard, palet, dan catatan ruang)
 - ⬜ 4.04 Hubungkan desain dengan catatan, todo, dan connections
 - ⬜ 4.05 Desain ikut muncul di pencarian beRuang
-- ⬜ 4.06 Riwayat versi: beri nama, bandingkan, kembalikan
-- ⬜ 4.07 Mode presentasi
+- ✅ 4.06 Riwayat versi bernama: simpan milestone, lihat daftar, hapus, dan pulihkan (undoable)
+- ✅ 4.07 Mode presentasi & pemutar prototipe layar penuh (navigasi panah / hotspot klik & hover)
 - ⬜ 4.08 Template buatan sendiri
 
 ---
@@ -197,9 +197,9 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 
 **Selesai kalau:** tim bisa mengerjakan, mencoba, dan mereview satu desain bersama.
 
-- ⬜ 6.01 Prototype: hubungkan frame, klik, hover, kembali
-- ⬜ 6.02 Transisi dan overlay
-- ⬜ 6.03 Preview prototype di HP
+- ✅ 6.01 Prototype: mode Prototipe dengan panah alur, tarik konektor `+` antar frame, klik, hover, kembali
+- ✅ 6.02 Transisi (instant, dissolve, slide kiri/kanan/atas) dan overlay
+- ✅ 6.03 Preview prototype dengan bingkai Ponsel, Tablet, Desktop, dan langsung bisa diputar di HP
 - ⬜ 6.04 Share link dengan izin lihat, komentar, atau edit
 - ⬜ 6.05 Komentar di canvas, balas, dan resolve
 - ⬜ 6.06 Multiplayer: edit bareng secara real-time

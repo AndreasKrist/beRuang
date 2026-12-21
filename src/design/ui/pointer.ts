@@ -6,6 +6,7 @@ import { childrenOf, createNode, newId, solid, worldBounds, worldMatrix, worldRo
 import { applyTo, corners, invert, multiply, normalizeAngle, rectFrom, transformRect, unionRects, type Matrix } from '../model/geometry';
 import { imageOf } from '../model/crop';
 import { smoothFreehandPath } from '../model/pencil';
+import { addInteraction, screenFramesOf } from '../model/prototype';
 import { CropTool } from './crop';
 import { PenTool } from './pen';
 import { frameAt, hitPath, homeOf, marqueePick, pickFrom } from '../model/hit';
@@ -24,9 +25,25 @@ export interface Overlay {
   labels: { id: string; rect: Rect }[];
   /** Live freehand pencil trail in page coordinates. */
   pencil: Point[] | null;
+  /** Live prototype connector drag in page coordinates. */
+  protoDrag: { fromId: string; from: Point; to: Point; targetFrameId: string | null } | null;
 }
-export const emptyOverlay = (): Overlay => ({ marquee: null, guides: [], gaps: [], badge: null, target: null, measure: false, labels: [], pencil: null });
+export const emptyOverlay = (): Overlay => ({ marquee: null, guides: [], gaps: [], badge: null, target: null, measure: false, labels: [], pencil: null, protoDrag: null });
 export const RULER_SIZE = 20;
+
+/** Page-space endpoints of a node's linear gradient for on-canvas dragging. */
+export function gradientHandlesOf(node: DesignNode, m: Matrix, angle: number): { start: Point; end: Point } {
+  const rad = (angle * Math.PI) / 180;
+  const half = (Math.abs(node.width * Math.sin(rad)) + Math.abs(node.height * Math.cos(rad))) / 2;
+  const dx = Math.sin(rad) * half;
+  const dy = -Math.cos(rad) * half;
+  const cx = node.width / 2;
+  const cy = node.height / 2;
+  return {
+    start: applyTo(m, { x: cx - dx, y: cy - dy }),
+    end: applyTo(m, { x: cx + dx, y: cy + dy }),
+  };
+}
 
 /** The box around the selection: `m` maps its own space to the page. */
 export interface SelectionBox { m: Matrix; width: number; height: number; rotation: number; node: DesignNode | null }
@@ -153,10 +170,39 @@ export class PointerTools {
     return null;
   }
 
+  private protoPortAt(p: Point): { id: string; port: Point } | null {
+    const { doc, selection, camera, protoMode } = this.editor.state;
+    if (!protoMode || selection.length !== 1) return null;
+    const id = selection[0];
+    const n = doc.nodes[id];
+    if (!n) return null;
+    const b = worldBounds(doc.nodes, id);
+    const port = { x: b.x + b.width, y: b.y + b.height / 2 };
+    const screenPort = applyTo(cameraMatrix(camera), port);
+    return Math.hypot(p.x - screenPort.x, p.y - screenPort.y) <= 12 ? { id, port } : null;
+  }
+
+  private gradientHandleAt(p: Point): { nodeId: string; fillIndex: number; end: 'start' | 'end' } | null {
+    const { doc, editingGradient, camera } = this.editor.state;
+    if (!editingGradient) return null;
+    const n = doc.nodes[editingGradient.nodeId];
+    const fill = n?.fills[editingGradient.fillIndex];
+    if (!n || fill?.type !== 'linear') return null;
+    const cam = cameraMatrix(camera);
+    const h = gradientHandlesOf(n, worldMatrix(doc.nodes, n.id), fill.angle);
+    const s1 = applyTo(cam, h.start);
+    const s2 = applyTo(cam, h.end);
+    if (Math.hypot(p.x - s2.x, p.y - s2.y) <= 12) return { ...editingGradient, end: 'end' };
+    if (Math.hypot(p.x - s1.x, p.y - s1.y) <= 12) return { ...editingGradient, end: 'start' };
+    return null;
+  }
+
   cursor(p: Pointer, touch = false): string {
-    const { tool, camera, editingText, devMode, showRulers } = this.editor.state;
+    const { tool, camera, editingText, devMode, protoMode, showRulers } = this.editor.state;
     if (this.space || tool === 'hand') return this.gesture ? 'grabbing' : 'grab';
     if (devMode) return 'default';
+    if (protoMode) return this.protoPortAt(p) ? 'crosshair' : 'default';
+    if (this.gradientHandleAt(p)) return 'grab';
     if (showRulers) {
       if (p.y < RULER_SIZE && p.x >= RULER_SIZE) return 'ns-resize';
       if (p.x < RULER_SIZE && p.y >= RULER_SIZE) return 'ew-resize';
@@ -190,7 +236,7 @@ export class PointerTools {
   start(p: Pointer, options: { pan?: boolean; double?: boolean; touch?: boolean } = {}): void {
     this.down = this.last = p;
     this.moved = false;
-    const { tool, camera, editingText, devMode, showRulers } = this.editor.state;
+    const { tool, camera, editingText, devMode, protoMode, showRulers } = this.editor.state;
     if (options.pan || this.space || tool === 'hand') { this.gesture = this.panning(); return; }
     if (devMode) {
       // Read-only inspect mode: click selects any layer directly (deep-select), never mutates.
@@ -200,6 +246,16 @@ export class PointerTools {
       this.redraw();
       return;
     }
+    if (protoMode) {
+      const port = this.protoPortAt(p);
+      if (port) { this.gesture = this.draggingProto(port.id, port.port); return; }
+      const target = this.pick({ ...p, ctrl: !options.double ? true : false });
+      this.editor.select(target ? [target] : []);
+      this.redraw();
+      return;
+    }
+    const gradHandle = this.gradientHandleAt(p);
+    if (gradHandle) { this.gesture = this.draggingGradient(gradHandle.nodeId, gradHandle.fillIndex, gradHandle.end); return; }
     if (showRulers) {
       if (p.y < RULER_SIZE && p.x >= RULER_SIZE) { this.gesture = this.draggingGuide('y', null, p); return; }
       if (p.x < RULER_SIZE && p.y >= RULER_SIZE) { this.gesture = this.draggingGuide('x', null, p); return; }
@@ -689,6 +745,64 @@ export class PointerTools {
         apply(q);
         editor.commit();
       },
+    };
+  }
+
+  /** Prototype mode: drag from a layer's connector port to any top-level screen frame to wire a Click -> Navigate link. */
+  private draggingProto(fromId: string, from: Point): Gesture {
+    const { editor } = this;
+    const { doc, pageId } = editor.state;
+    const screens = screenFramesOf(doc, pageId);
+    const findScreen = (pt: Point): string | null => {
+      for (const s of screens) {
+        const b = worldBounds(doc.nodes, s.id);
+        if (pt.x >= b.x && pt.y >= b.y && pt.x <= b.x + b.width && pt.y <= b.y + b.height) return s.id;
+      }
+      return null;
+    };
+    this.overlay.protoDrag = { fromId, from, to: from, targetFrameId: null };
+    return {
+      move: (q) => {
+        const to = this.toPage(q);
+        const targetFrameId = findScreen(to);
+        this.overlay.protoDrag = { fromId, from, to, targetFrameId };
+        this.overlay.target = targetFrameId;
+      },
+      end: (q, moved) => {
+        const to = this.toPage(q);
+        const targetFrameId = moved ? findScreen(to) : null;
+        this.overlay.protoDrag = null;
+        this.overlay.target = null;
+        if (targetFrameId) {
+          editor.edit((e) => {
+            addInteraction(e, fromId, { trigger: 'click', action: 'navigate', targetFrameId, transition: 'dissolve' });
+          });
+        }
+      },
+    };
+  }
+
+  /** Drags a linear gradient handle directly on the canvas to adjust gradient angle live. */
+  private draggingGradient(nodeId: string, fillIndex: number, end: 'start' | 'end'): Gesture {
+    const { editor } = this;
+    const n = editor.state.doc.nodes[nodeId];
+    const center = applyTo(worldMatrix(editor.state.doc.nodes, nodeId), { x: n.width / 2, y: n.height / 2 });
+    editor.begin();
+    return {
+      move: (q) => {
+        const at = this.toPage(q);
+        const dx = end === 'end' ? at.x - center.x : center.x - at.x;
+        const dy = end === 'end' ? at.y - center.y : center.y - at.y;
+        const deg = Math.round(((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360);
+        this.overlay.badge = `${deg}°`;
+        editor.preview((e) => {
+          const cur = e.nodes[nodeId];
+          if (!cur) return;
+          const fills = cur.fills.map((f, i) => (i === fillIndex && f.type === 'linear' ? { ...f, angle: deg } : f));
+          e.patch(nodeId, { fills });
+        });
+      },
+      end: () => editor.commit(),
     };
   }
 }

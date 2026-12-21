@@ -8,6 +8,7 @@ import { useLanguage } from '../i18n/translations';
 import '../styles/design.css';
 import { DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
 import { childrenOf, sortedPages } from './model/document';
+import type { SpaceComponentLibrary } from './model/library';
 import type { DesignStyles } from './model/types';
 import { drawPicture } from './engine/picture';
 import { useSay } from './strings';
@@ -188,6 +189,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
   const say = useSay();
   const [opened, setOpened] = useState<(OpenedDesign & { saver: DesignSaver }) | null>(null);
   const [spaceTokens, setSpaceTokens] = useState<SpaceTokensSnapshot | null>(null);
+  const [spaceLibrary, setSpaceLibrary] = useState<SpaceComponentLibrary | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
   const words = useRef(say);
@@ -205,6 +207,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
       saver.copyName = (name) => words.current('copyOf', { name });
       setOpened({ ...found, saver });
       void files.loadSpaceTokens(found.spaceId).then((snap) => { if (live) setSpaceTokens(snap); }).catch(() => {});
+      void files.loadSpaceLibrary(found.spaceId).then((lib) => { if (live) setSpaceLibrary(lib); }).catch(() => {});
     }, (e) => {
       if (live) setProblem(words.current(e instanceof Error && e.message === 'newer-version' ? 'newerVersion' : 'openFailed'));
     });
@@ -244,6 +247,20 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     return snap;
   }, [files, opened]);
 
+  const onSaveSpaceLibrary = useCallback(async (lib: SpaceComponentLibrary): Promise<SpaceComponentLibrary | null> => {
+    if (!opened) return null;
+    const saved = await files.saveSpaceLibrary(opened.spaceId, lib);
+    setSpaceLibrary(saved);
+    return saved;
+  }, [files, opened]);
+
+  const versions = useMemo(() => (opened ? {
+    list: () => files.listVersions(opened.doc.id),
+    save: (name: string, doc: OpenedDesign['doc']) => files.saveVersion(opened.doc.id, name, doc),
+    load: (versionId: string) => files.loadVersion(opened.doc.id, versionId),
+    remove: (versionId: string) => files.deleteVersion(opened.doc.id, versionId),
+  } : undefined), [files, opened]);
+
   const host = useMemo<DesignHost | null>(() => opened && ({
     onChange: (doc) => opened.saver.change(doc),
     onClose: () => void close(),
@@ -255,6 +272,9 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     spaceName,
     spaceTokens,
     onSaveSpaceTokens,
+    spaceLibrary,
+    onSaveSpaceLibrary,
+    versions,
     references,
     onReady: ({ editor, engine }) => {
       const before = editor.state.doc;
@@ -277,7 +297,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
         return engine.exportNode(doc, first.id, scale, 'webp').catch(() => engine.exportNode(doc, first.id, scale, 'jpg'));
       };
     },
-  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, references]);
+  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, references]);
 
   if (!opened || !host) {
     return (

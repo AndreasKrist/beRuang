@@ -367,4 +367,52 @@ describe('designs', () => {
       t.mutation(api.designs.saveSpaceTokens, { sessionToken: budi.sessionToken, spaceId: ana.spaceId, tokensJson: tokensPayload }),
     ).rejects.toThrow('do not have access');
   });
+
+  test('spaceLibrary and designVersions enforce owner isolation, shared-space access, revocation, and cascade delete', async () => {
+    const t = convexTest(schema, modules);
+    const ana = await makeUser(t, 'ana');
+    const budi = await makeUser(t, 'budi');
+
+    await save(t, ana, { id: 'd-ver', parts: ['{"name":"V1"}'] });
+
+    // Space Library publish & read
+    const libJson = JSON.stringify({ version: 1, sourceDesignId: 'd-ver', sourceDesignName: 'Poster', updatedAt: 1, items: [{ id: 'c1', name: 'Button', nodes: [] }] });
+    const pub = await t.mutation(api.designs.saveSpaceLibrary, { sessionToken: ana.sessionToken, spaceId: ana.spaceId, libraryJson: libJson });
+    expect(pub.revision).toBe(1);
+    expect(await t.query(api.designs.getSpaceLibrary, { sessionToken: ana.sessionToken, spaceId: ana.spaceId })).toMatchObject({ revision: 1, libraryJson: libJson });
+    expect(await t.query(api.designs.getSpaceLibrary, { sessionToken: budi.sessionToken, spaceId: ana.spaceId })).toBeNull();
+    await expect(t.mutation(api.designs.saveSpaceLibrary, { sessionToken: budi.sessionToken, spaceId: ana.spaceId, libraryJson: libJson })).rejects.toThrow('do not have access');
+
+    // Design Version History CRUD & isolation
+    const v1 = await t.mutation(api.designs.saveVersion, { sessionToken: ana.sessionToken, designId: 'd-ver', name: 'Hero v1', docJson: '{"v":1}' });
+    expect(v1.name).toBe('Hero v1');
+    const listAna = await t.query(api.designs.listVersions, { sessionToken: ana.sessionToken, designId: 'd-ver' });
+    expect(listAna).toHaveLength(1);
+    expect(await t.query(api.designs.loadVersion, { sessionToken: ana.sessionToken, designId: 'd-ver', versionId: v1.id as Id<'designVersions'> })).toMatchObject({ docJson: '{"v":1}' });
+
+    // Non-member Budi cannot list, load, save, or delete Ana's versions
+    expect(await t.query(api.designs.listVersions, { sessionToken: budi.sessionToken, designId: 'd-ver' })).toEqual([]);
+    expect(await t.query(api.designs.loadVersion, { sessionToken: budi.sessionToken, designId: 'd-ver', versionId: v1.id as Id<'designVersions'> })).toBeNull();
+    await expect(t.mutation(api.designs.saveVersion, { sessionToken: budi.sessionToken, designId: 'd-ver', name: 'Hack', docJson: '{}' })).rejects.toThrow('gone');
+
+    // Share space with Budi -> Budi can access library & versions
+    const membershipId = await t.run(async (ctx) =>
+      ctx.db.insert('spaceMembers', {
+        spaceOwnerId: ana.userId, spaceClientId: ana.spaceId, memberUserId: budi.userId,
+        memberName: 'Budi', memberEmail: 'budi@design.test', joinedAt: Date.now(),
+      }),
+    );
+    expect(await t.query(api.designs.getSpaceLibrary, { sessionToken: budi.sessionToken, spaceId: ana.spaceId })).toMatchObject({ revision: 1 });
+    expect(await t.query(api.designs.listVersions, { sessionToken: budi.sessionToken, designId: 'd-ver' })).toHaveLength(1);
+
+    // Revoke Budi -> instant loss of access
+    await t.run(async (ctx) => ctx.db.delete(membershipId));
+    expect(await t.query(api.designs.getSpaceLibrary, { sessionToken: budi.sessionToken, spaceId: ana.spaceId })).toBeNull();
+    expect(await t.query(api.designs.listVersions, { sessionToken: budi.sessionToken, designId: 'd-ver' })).toEqual([]);
+
+    // Deleting the design removes all its version snapshots cleanly
+    await t.mutation(api.designs.remove, { sessionToken: ana.sessionToken, id: 'd-ver' });
+    const remainingVersions = await t.run(async (ctx) => ctx.db.query('designVersions').collect());
+    expect(remainingVersions).toHaveLength(0);
+  });
 });

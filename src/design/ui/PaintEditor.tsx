@@ -140,9 +140,10 @@ interface Props {
   allowImage: boolean;
   onChange: (paint: Paint) => void;
   onPickImage: () => void;
+  onEditGradientOnCanvas?: () => void;
 }
 
-export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage }: Props) {
+export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage, onEditGradientOnCanvas }: Props) {
   const say = useSay();
   const used = useUsedColors(editor);
   const [active, setActive] = useState(0);
@@ -170,7 +171,14 @@ export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage }
         <ColorArea color={paint.color} opacity={paint.opacity} used={used} onChange={(c, opacity) => onChange({ ...paint, color: c, opacity, style: c === paint.color ? paint.style : undefined })} />
       )}
       {(paint.type === 'linear' || paint.type === 'radial') && (
-        <GradientEditor paint={paint} active={Math.min(active, paint.stops.length - 1)} onActive={setActive} used={used} onChange={onChange} />
+        <>
+          <GradientEditor paint={paint} active={Math.min(active, paint.stops.length - 1)} onActive={setActive} used={used} onChange={onChange} />
+          {paint.type === 'linear' && onEditGradientOnCanvas && (
+            <button type="button" className="btn btn--secondary btn--sm btn--full" onClick={onEditGradientOnCanvas}>
+              {say('editGradientCanvas')}
+            </button>
+          )}
+        </>
       )}
       {paint.type === 'image' && (
         <div className="de-image-fill">

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, ChevronDown, Circle, Code2, Download, Frame, Hand, Image as ImageIcon, Layers, Maximize2, Minus, MousePointer2, MoveRight, Pencil, PenTool, Plus, Redo2, RotateCw, Scaling, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, X,
+  ArrowLeft, ChevronDown, Circle, Code2, Download, Frame, Hand, History, Image as ImageIcon, Layers, Maximize2, Minus, MousePointer2, MoveRight, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, Waypoints, X,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
@@ -8,7 +8,8 @@ import { Editor, type Tool } from '../editorStore';
 import { Engine, type ExportFormat } from '../engine/engine';
 import { readSvg } from '../engine/svgImport';
 import { drawPicture } from '../engine/picture';
-import type { SpaceTokensSnapshot } from '../files';
+import type { DesignVersionSummary, SpaceTokensSnapshot } from '../files';
+import type { SpaceComponentLibrary } from '../model/library';
 import type { DesignDocument, DesignImage, DesignStyles, Point } from '../model/types';
 import { useSay, type StringKey } from '../strings';
 import { AssetsPanel, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
@@ -18,7 +19,10 @@ import { DesignCanvas } from './DesignCanvas';
 import { InspectPanel } from './InspectPanel';
 import { LayersPanel } from './LayersPanel';
 import { PropertiesPanel } from './PropertiesPanel';
+import { PrototypePanel, type PreviewDevice } from './PrototypePanel';
+import { PrototypePlayer } from './PrototypePlayer';
 import { TokensPanel } from './TokensPanel';
+import { VersionHistoryModal } from './VersionHistoryModal';
 import { useShortcuts } from './useShortcuts';
 
 export type SaveStatus = 'saved' | 'local' | 'saving' | 'offline' | 'failed' | 'too-large';
@@ -45,6 +49,17 @@ export interface DesignHost {
   onSaveSpaceTokens?: (styles: DesignStyles) => Promise<SpaceTokensSnapshot | null>;
   /** Current Space moodboard images, palettes, and notes for the Refs panel. */
   references?: SpaceReferences;
+  /** Shared Space Component Library snapshot. */
+  spaceLibrary?: SpaceComponentLibrary | null;
+  /** Publishes current file's components to the Space Component Library. */
+  onSaveSpaceLibrary?: (lib: SpaceComponentLibrary) => Promise<SpaceComponentLibrary | null>;
+  /** Named version history APIs for this design. */
+  versions?: {
+    list: () => Promise<DesignVersionSummary[]>;
+    save: (name: string, doc: DesignDocument) => Promise<DesignVersionSummary>;
+    load: (versionId: string) => Promise<DesignDocument | null>;
+    remove: (versionId: string) => Promise<void>;
+  };
 }
 
 interface Props { doc: DesignDocument; status: SaveStatus; host: DesignHost; focusNode?: string | null }
@@ -81,6 +96,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [mobileSheet, setMobileSheet] = useState<'layers' | 'props' | null>(null);
   const [leftTab, setLeftTab] = useState<'layers' | 'tokens' | 'assets' | 'refs'>('layers');
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('none');
   const [moreToolsMenu, setMoreToolsMenu] = useState<Point | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const useImage = useRef<((imageId: string) => void) | null>(null);
@@ -91,6 +109,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const zoom = useStore(editor.store, (s) => s.camera.zoom);
   const hidden = useStore(editor.store, (s) => s.panelsHidden);
   const devMode = useStore(editor.store, (s) => s.devMode);
+  const protoMode = useStore(editor.store, (s) => s.protoMode);
   const showRulers = useStore(editor.store, (s) => s.showRulers);
   const hasGuides = useStore(editor.store, (s) => (s.doc.pages[s.pageId]?.guides?.length ?? 0) > 0);
   const canUndo = useStore(editor.store, (s) => s.canUndo);
@@ -229,6 +248,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     const none = !actions.has;
     const { canMake, instances, changed } = actions.components;
     return [
+      { id: 'proto-play', label: say('protoPlay'), group: say('protoMode'), disabled: !engine, run: () => setPlaying(true) },
+      { id: 'proto-mode', label: say('protoMode'), group: say('protoMode'), run: () => editor.setProtoMode(!editor.state.protoMode) },
+      { id: 'versions', label: say('versions'), group: say('fileName'), disabled: !host.versions, run: () => setVersionsOpen(true) },
       { id: 'dev', label: say('devModeTitle'), group: say('inspectTitle'), keys: 'Shift+D', run: () => editor.setDevMode(!editor.state.devMode) },
       { id: 'rulers', label: say('rulers'), group: say('canvas'), keys: 'Shift+R', run: () => editor.set({ showRulers: !editor.state.showRulers }) },
       { id: 'clear-guides', label: say('clearGuides'), group: say('canvas'), disabled: !hasGuides || devMode, run: actions.clearGuides },
@@ -269,7 +291,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'preset-post', label: `${say('frame')}: ${say('presetPost')} (1080 × 1080)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetPost'), 1080, 1080) },
       { id: 'preset-slide', label: `${say('frame')}: ${say('presetSlide')} (1920 × 1080)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetSlide'), 1920, 1080) },
     ];
-  }, [paletteOpen, actions, editor, say, find, outlineText, hasGuides, devMode, copyStyle, pasteStyle, copyAsPng, copyAsSvg, engine]);
+  }, [paletteOpen, actions, editor, say, find, outlineText, hasGuides, devMode, copyStyle, pasteStyle, copyAsPng, copyAsSvg, engine, host.versions]);
 
   const statusText = say(({
     saved: 'saved', local: 'savedHere', saving: 'saving', offline: 'savedOffline', failed: 'saveFailed', 'too-large': 'tooLarge',
@@ -354,6 +376,13 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               <IconButton label={say('redo')} disabled={!canRedo} onClick={() => editor.redo()}><Redo2 size={17} /></IconButton>
             </>
           )}
+          <IconButton
+            label={say('protoPlay')}
+            disabled={!engine}
+            onClick={() => setPlaying(true)}
+          >
+            <Play size={16} />
+          </IconButton>
           <IconButton
             label={say('devModeTitle')}
             on={devMode}
@@ -443,7 +472,15 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               readOnly={devMode}
             />
           )}
-          {leftTab === 'assets' && <AssetsPanel actions={actions} readOnly={devMode} />}
+          {leftTab === 'assets' && (
+            <AssetsPanel
+              actions={actions}
+              spaceLibrary={host.spaceLibrary ?? null}
+              onPublishLibrary={host.onSaveSpaceLibrary}
+              onNotice={host.onNotice}
+              readOnly={devMode}
+            />
+          )}
           {leftTab === 'refs' && (
             <RefsPanel
               actions={actions}
@@ -474,12 +511,20 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             ) : say('loading')}
           </div>
         )}
-        {devMode ? (
+        {devMode || protoMode ? (
           <div className="de-toolbar de-toolbar--dev" role="status">
             {hidden && <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>}
-            <Code2 size={15} aria-hidden="true" />
-            <span className="de-dev-pill-label">{say('devModeHint')}</span>
-            <button type="button" className="btn btn--secondary btn--sm" onClick={() => editor.setDevMode(false)}>{say('close')}</button>
+            {protoMode ? <Waypoints size={15} aria-hidden="true" /> : <Code2 size={15} aria-hidden="true" />}
+            <span className="de-dev-pill-label">{say(protoMode ? 'protoToolbarHint' : 'devModeHint')}</span>
+            {protoMode && engine && (
+              <button type="button" className="btn btn--primary btn--sm" onClick={() => setPlaying(true)}>
+                <Play size={12} />
+                <span>{say('protoPlay')}</span>
+              </button>
+            )}
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => { editor.setDevMode(false); editor.setProtoMode(false); }}>
+              {say('close')}
+            </button>
           </div>
         ) : (
           <div className="de-toolbar" role="toolbar" aria-label={say('tools')}>
@@ -540,16 +585,40 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             </div>
           </div>
           <header className="de-zoom">
-            <button
-              type="button"
-              className="de-dev-toggle"
-              aria-pressed={devMode}
-              title={`${say('devModeTitle')} (Shift+D)`}
-              onClick={() => editor.setDevMode(!devMode)}
-            >
-              <Code2 size={14} />
-              <span>{say('devMode')}</span>
-            </button>
+            <div className="de-zoom__modes">
+              <IconButton
+                label={say('protoMode')}
+                on={protoMode}
+                onClick={() => editor.setProtoMode(!protoMode)}
+              >
+                <Waypoints size={15} />
+              </IconButton>
+              <button
+                type="button"
+                className="de-dev-toggle"
+                aria-pressed={devMode}
+                title={`${say('devModeTitle')} (Shift+D)`}
+                onClick={() => editor.setDevMode(!devMode)}
+              >
+                <Code2 size={14} />
+                <span>{say('devMode')}</span>
+              </button>
+              <IconButton
+                label={say('protoPlay')}
+                disabled={!engine}
+                onClick={() => setPlaying(true)}
+              >
+                <Play size={15} />
+              </IconButton>
+              {host.versions && (
+                <IconButton
+                  label={say('versions')}
+                  onClick={() => setVersionsOpen(true)}
+                >
+                  <History size={15} />
+                </IconButton>
+              )}
+            </div>
             <button type="button" aria-haspopup="menu" aria-label={`${say('zoom')} ${Math.round(zoom * 100)}%`} onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               setZoomMenu({ x: r.left, y: r.bottom + 4 });
@@ -559,6 +628,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             <InspectPanel actions={actions} spaceName={host.spaceName} onNotice={host.onNotice}>
               {engine && hasSelection && <ExportSection actions={actions} engine={engine} host={host} inspectOnly />}
             </InspectPanel>
+          ) : protoMode ? (
+            <PrototypePanel actions={actions} device={previewDevice} onDevice={setPreviewDevice} onPlay={() => setPlaying(true)} />
           ) : (
             <PropertiesPanel actions={actions} onPickImage={pickImage}>
               {engine && <ExportSection actions={actions} engine={engine} host={host} />}
@@ -599,6 +670,28 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       />
       {menu && <Menu x={menu.x} y={menu.y} label={say('layer')} items={menuItems()} onClose={() => setMenu(null)} />}
       {paletteOpen && <CommandPalette commands={paletteCommands} onClose={() => setPaletteOpen(false)} />}
+      {versionsOpen && host.versions && (
+        <VersionHistoryModal
+          listVersions={host.versions.list}
+          onSaveVersion={(label) => host.versions!.save(label, editor.state.doc)}
+          onLoadVersion={host.versions.load}
+          onDeleteVersion={host.versions.remove}
+          onRestoreDoc={(restored) => editor.replaceDocument(restored)}
+          onNotice={host.onNotice}
+          onClose={() => setVersionsOpen(false)}
+        />
+      )}
+      {playing && engine && (
+        <PrototypePlayer
+          doc={editor.state.doc}
+          pageId={editor.state.pageId}
+          engine={engine}
+          initialFrameId={editor.state.selection[0] ?? null}
+          device={previewDevice}
+          onDevice={setPreviewDevice}
+          onClose={() => setPlaying(false)}
+        />
+      )}
       {zoomMenu && (
         <Menu x={zoomMenu.x} y={zoomMenu.y} label={say('zoom')} onClose={() => setZoomMenu(null)} items={[
           { label: say('zoomIn'), keys: '+', run: () => editor.zoomBy(1.25) },
