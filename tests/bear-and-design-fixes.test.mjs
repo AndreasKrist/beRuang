@@ -7,17 +7,25 @@ import {
   detectMultiplicity,
   detectQuizRequest,
   extractFallbackTopicFromMessage,
+  extractQuotedTitles,
   formatClarifyingQuestion,
   formatNotFoundMessage,
   isExplicitWildcardRequest,
   matchesTopic,
   resolveCandidates,
+  resolveChecklistCandidates,
   resolveSpaceMatch,
   scoreItem,
   stripWikiLinks,
 } from '../convex/bearMatching.ts';
 import { parseBearText, plainBearText } from '../src/utils/bearText.ts';
 import { placeSizeBadge } from '../src/design/ui/badgeLayout.ts';
+import { formatPlanDisplayName } from '../src/utils/planLimits.ts';
+import {
+  applyResilientHttpResult,
+  createResilientSnapshot,
+  resolveResilientDisplay,
+} from '../src/utils/resilientQueryState.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -148,6 +156,148 @@ test('Generic "I couldn\'t prepare that" error is replaced with specific reasons
   assert.ok(batchSrc.includes('limit:'), 'Must have specific limit error');
   assert.ok(batchSrc.includes('missing:'), 'Must have specific missing error');
   assert.ok(batchSrc.includes('which:'), 'Must have specific ambiguous error');
+});
+
+test('Exact title wins over looser author/body matches (even when headline-only or quoted)', () => {
+  const pool = [
+    {
+      id: 'quote-1',
+      spaceId: 'work',
+      spaceName: 'Work',
+      title: 'Ten principles still hold up.',
+      body: 'Good design is as little design as possible.',
+      sourceAuthor: 'Dieter Rams',
+      timestamp: 5000,
+    },
+    {
+      id: 'exact-title',
+      spaceId: 'work',
+      spaceName: 'Work',
+      title: 'Dieter Rams',
+      body: 'Notes on Braun and functionalism.',
+      timestamp: 1000,
+    },
+  ];
+  const quoted = extractQuotedTitles('tag the note "Dieter Rams" #rams');
+  assert.deepEqual(quoted, ['Dieter Rams']);
+  assert.equal(detectMultiplicity('tag the note "Dieter Rams" #rams', 'many'), 'one');
+
+  const res = resolveCandidates(pool, 'Dieter Rams', {
+    mode: 'one',
+    quotedTitles: quoted,
+    preferExactTitle: true,
+  });
+  assert.equal(res.status, 'ok');
+  assert.deepEqual(res.items.map((i) => i.id), ['exact-title']);
+
+  // Also wins when the note's title lives on the first line of body (title unset)
+  const headlinePool = [
+    pool[0],
+    {
+      id: 'headline-note',
+      spaceId: 'work',
+      spaceName: 'Work',
+      title: undefined,
+      body: 'Dieter Rams\nNotes on Braun and functionalism.',
+      timestamp: 1000,
+    },
+  ];
+  const resHeadline = resolveCandidates(headlinePool, 'Dieter Rams', {
+    mode: 'one',
+    quotedTitles: quoted,
+    preferExactTitle: true,
+  });
+  assert.equal(resHeadline.status, 'ok');
+  assert.deepEqual(resHeadline.items.map((i) => i.id), ['headline-note']);
+});
+
+test('Loose checklist matching finds likely checklist by title/items/tags, asks when ambiguous, refuses unrelated', () => {
+  const travelOne = [
+    {
+      id: 'cl-travel-1',
+      spaceId: 'work',
+      spaceName: 'Work',
+      title: 'Passport · Charger',
+      body: '[ ] Passport\n[ ] Charger',
+      tags: ['travel'],
+      timestamp: 1000,
+    },
+  ];
+
+  // "packing checklist" loosely matches "Passport · Charger" (#travel)
+  const matched = resolveChecklistCandidates(travelOne, 'packing checklist', { preferredSpaceId: 'work' });
+  assert.equal(matched.status, 'ok');
+  assert.deepEqual(matched.items.map((i) => i.id), ['cl-travel-1']);
+
+  // Unrelated checklist description does NOT falsely match
+  const unrelated = resolveChecklistCandidates(travelOne, 'physics homework checklist', { preferredSpaceId: 'work' });
+  assert.equal(unrelated.status, 'none');
+
+  // Multiple plausible checklists ask a clarifying question listing both
+  const travelTwo = [
+    ...travelOne,
+    {
+      id: 'cl-travel-2',
+      spaceId: 'work',
+      spaceName: 'Work',
+      title: 'Clothes · Adapter',
+      body: '[ ] Jacket\n[ ] Adapter',
+      tags: ['travel'],
+      timestamp: 2000,
+    },
+  ];
+  const ambig = resolveChecklistCandidates(travelTwo, 'packing checklist', { preferredSpaceId: 'work' });
+  assert.equal(ambig.status, 'ambiguous');
+  assert.equal(ambig.candidates.length, 2);
+  const questionEn = formatClarifyingQuestion(
+    'checklist',
+    ambig.candidates.map((c) => ({ label: c.item.title, space: c.item.spaceName })),
+    'en'
+  );
+  assert.match(questionEn, /Which checklist did you mean/i);
+  assert.match(questionEn, /Passport · Charger/);
+  assert.match(questionEn, /Clothes · Adapter/);
+});
+
+test('Resilient query snapshot never flashes stale cached numbers during refetch or reconnect', () => {
+  const key = '{"sessionToken":"tok"}';
+  let snap = createResilientSnapshot(key);
+
+  // Live starts at 40, drops to 39, then 38
+  snap = resolveResilientDisplay(snap, key, { remaining: 40 });
+  assert.equal(snap.value?.remaining, 40);
+  snap = resolveResilientDisplay(snap, key, { remaining: 39 });
+  assert.equal(snap.value?.remaining, 39);
+  snap = resolveResilientDisplay(snap, key, { remaining: 38 });
+  assert.equal(snap.value?.remaining, 38);
+
+  // While live is momentarily undefined (saving/reconnect), keep 38 instead of jumping back to 40
+  snap = resolveResilientDisplay(snap, key, undefined);
+  assert.equal(snap.value?.remaining, 38);
+
+  // An out-of-order stale HTTP response (seq 1 when latestHttpSeq is 2) is dropped
+  const seq1 = snap.latestHttpSeq + 1;
+  const seq2 = seq1 + 1;
+  snap = { ...snap, latestHttpSeq: seq2 };
+  snap = applyResilientHttpResult(snap, key, seq1, undefined, { remaining: 40 });
+  assert.equal(snap.value?.remaining, 38);
+
+  // The latest HTTP response (seq 2) updates cleanly to 37
+  snap = applyResilientHttpResult(snap, key, seq2, undefined, { remaining: 37 });
+  assert.equal(snap.value?.remaining, 37);
+
+  // When live is authoritative, an HTTP result is ignored
+  snap = resolveResilientDisplay(snap, key, { remaining: 36 });
+  snap = applyResilientHttpResult(snap, key, seq2, { remaining: 36 }, { remaining: 40 });
+  assert.equal(snap.value?.remaining, 36);
+});
+
+test('Plan display name matches sidebar localization in EN and ID', () => {
+  assert.equal(formatPlanDisplayName({ slug: 'free', name: 'Free' }, 'en'), 'Free');
+  assert.equal(formatPlanDisplayName({ slug: 'free', name: 'Free' }, 'id'), 'Gratis');
+  assert.equal(formatPlanDisplayName({ name: 'Free' }, 'id'), 'Gratis');
+  assert.equal(formatPlanDisplayName({ slug: 'silver', name: 'Gokil' }, 'id'), 'Gokil');
+  assert.equal(formatPlanDisplayName({ slug: 'silver', name: 'Gokil' }, 'en'), 'Gokil');
 });
 
 test('Design Editor size badge avoids colliding with the bottom toolbar', () => {

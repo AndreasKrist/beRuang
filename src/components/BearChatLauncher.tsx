@@ -81,6 +81,7 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
     monthKey: string;
     monthlyResetAt: number;
     planName: string;
+    planSlug?: string;
     messages: { used: number; limit: number | null; bonus: number; remaining: number | null };
     dailyChanges: { used: number; limit: number | null; remaining: number | null; resetAt: number | null };
     recaps: { used: number; limit: number | null; remaining: number | null };
@@ -88,7 +89,7 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
   } | null>(
     qGetUserAiUsage,
     'aiRecap:getUserAiUsage',
-    open && active && sessionToken ? { sessionToken } : 'skip'
+    active && sessionToken ? { sessionToken } : 'skip'
   );
   const { data: past } = useResilientQuery<Batch[]>(qUndo, 'bear:undoHistory',
     open && active && showHistory ? { sessionToken } : 'skip');
@@ -121,7 +122,11 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
     onOpenItem(kind, item, space);
   };
   const openNote = (noteId: string, spaceId: string) => openItem('thought', noteId, spaceId);
-  const batchProps = { sessionToken, onChanged, openItem, notes: noteRefs, review: setReview, onBusy: setChanging, disabled: changing || busy };
+  const handleBatchChanged = async () => {
+    await onChanged();
+    void refetchUsage();
+  };
+  const batchProps = { sessionToken, onChanged: handleBatchChanged, openItem, notes: noteRefs, review: setReview, onBusy: setChanging, disabled: changing || busy };
 
   const sendMessage = async (rawText: string) => {
     const text = rawText.trim();

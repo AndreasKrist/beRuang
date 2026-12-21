@@ -33,7 +33,7 @@ import {
   setSavedImageQuality,
   type ImageQualityPreset,
 } from '../utils/imageCompress';
-import { formatBytes, formatResetTime, formatSavings, formatStorageCap, usageRatio } from '../utils/planLimits';
+import { formatBytes, formatPlanDisplayName, formatResetTime, formatSavings, formatStorageCap, usageRatio } from '../utils/planLimits';
 import { friendlyError } from '../utils/friendlyError';
 import { mutateConvexOverHttp, queryConvexOverHttp } from '../utils/convexHttpFallback';
 import { dayKey } from '../utils/dueDates';
@@ -167,6 +167,7 @@ const AiRecapSettingsPanel: React.FC<{
     monthKey: string;
     monthlyResetAt: number;
     planName: string;
+    planSlug?: string;
     messages: { used: number; limit: number | null; bonus: number; remaining: number | null };
     dailyChanges: { used: number; limit: number | null; remaining: number | null; resetAt: number | null };
     recaps: { used: number; limit: number | null; remaining: number | null };
@@ -303,9 +304,15 @@ const AiRecapSettingsPanel: React.FC<{
           <div className="settings-storage-meter">
             <div className="settings-storage-meter__head">
               <strong>
-                {lang === 'id'
-                  ? `Pesan AI Beruang (${aiUsage.planName})`
-                  : `Bear AI messages (${aiUsage.planName})`}
+                {(() => {
+                  const displayPlan = formatPlanDisplayName(
+                    { slug: aiUsage.planSlug, name: aiUsage.planName },
+                    lang
+                  );
+                  return lang === 'id'
+                    ? `Pesan AI Beruang (${displayPlan})`
+                    : `Bear AI messages (${displayPlan})`;
+                })()}
               </strong>
               <span>
                 {aiUsage.messages.limit === null

@@ -64,7 +64,7 @@ export const askBearChat = action({
           'Never confirm or claim success. No deletion, sharing, settings, account changes or outbound messages.',
           'For ambiguity ask one short question. Use exact user-supplied names, never IDs. Omit unspecified optional fields (never send null or empty strings).',
           'Default destination is current space. Omit board/space for the current space; do NOT pass "board" or "papan" as a space name. For search or bulk edits omit space to search all owned spaces.',
-          'query is the literal topic/title words (NOT "*" unless the user asked for all/recent notes). kind is thought, checklist, task or card. Use thought for notes. Set target="one" for singular requests ("my X note") and target="many" for plural ("my X notes"). Limit only if specified.',
+          'query is the literal topic/title words (NOT "*" unless the user asked for all/recent notes). When the user quotes or names a specific title (e.g. "Dieter Rams"), pass that exact title verbatim in query/item/checklist and set target="one". kind is thought, checklist, task or card. Use thought for notes. Set target="one" for singular requests ("my X note", "the note \\"X\\"") and target="many" for plural ("my X notes"). Limit only if specified.',
           'For quiz/test/recall/kuis/tanya aku requests ("quiz me on X", "kuis aku tentang X", "tanya aku soal X"), ALWAYS call start_recall with topic=X (and optional space if named).',
           'For combined answer + save on a board use create_board_card with summarize. For a checklist to board cards use ONE create_board_card with ONLY checklist (and optional board space name).',
           'For questions about notes use search_notes. For general conversation answer directly. Never guess note contents.',
@@ -174,7 +174,7 @@ export const askBearChat = action({
       const limitMatch = detail.match(/bear_limit_(user|global):(\{[^}]+\})/);
       if (limitMatch) {
         try {
-          const parsed = JSON.parse(limitMatch[2]) as { used: number; limit: number; resetAt: number; planName?: string };
+          const parsed = JSON.parse(limitMatch[2]) as { used: number; limit: number; resetAt: number; planName?: string; planSlug?: string };
           const scope = limitMatch[1] as 'user' | 'global';
           return {
             ok: false,

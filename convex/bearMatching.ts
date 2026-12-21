@@ -34,6 +34,51 @@ export function stripWikiLinks(text: string): string {
   return text.replace(/\[\[([^\[\]\r\n]+)\]\]/g, (_, inner: string) => inner.trim());
 }
 
+/** Extracts the first non-empty headline line from a note body (stripping checkbox/bullet prefixes). */
+export function extractHeadline(body?: string): string {
+  if (!body) return '';
+  for (const rawLine of body.split(/\r?\n/)) {
+    const cleaned = stripWikiLinks(rawLine)
+      .replace(/^\s*(?:[-*•]\s+)?(?:\[[ xX]?\]\s+)?/, '')
+      .trim();
+    if (cleaned) return cleaned;
+  }
+  return '';
+}
+
+/** Normalizes a title/query for exact case-insensitive trimmed comparison (stripping outer quotes & wiki brackets). */
+export function normalizeExactTitle(raw: string): string {
+  let s = stripWikiLinks(raw ?? '').trim();
+  while (
+    s.length >= 2 &&
+    ((s.startsWith('"') && s.endsWith('"')) ||
+      (s.startsWith('“') && s.endsWith('”')) ||
+      (s.startsWith("'") && s.endsWith("'")) ||
+      (s.startsWith('‘') && s.endsWith('’')))
+  ) {
+    s = s.slice(1, -1).trim();
+  }
+  return s.replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** Extracts quoted title strings (e.g. `"Dieter Rams"` or `“Dieter Rams”`) from a user prompt. */
+export function extractQuotedTitles(message?: string): string[] {
+  if (!message) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: string) => {
+    const cleaned = raw.trim();
+    const key = cleaned.toLowerCase();
+    if (cleaned.length >= 2 && !seen.has(key)) {
+      seen.add(key);
+      out.push(cleaned);
+    }
+  };
+  for (const m of message.matchAll(/["“]([^"”\r\n]{2,120})["”]/g)) push(m[1]);
+  for (const m of message.matchAll(/(?:^|[\s(])['‘]([^'’\r\n]{2,120})['’](?=$|[\s).,?!;:])/g)) push(m[1]);
+  return out;
+}
+
 /** Normalizes text for case-insensitive matching. */
 export function normalizeText(text: string): string {
   return stripWikiLinks(text ?? '')
@@ -98,6 +143,12 @@ export function extractQueryTokens(query: string): string[] {
   return core.length ? core : all;
 }
 
+/** Returns true when the query contains at least one non-filler content token. */
+export function hasContentQueryTokens(query: string): boolean {
+  const all = tokenize(query);
+  if (!all.length) return false;
+  return all.some((w, idx) => !(idx === 0 && LEADING_ARTICLES.has(w)) && !QUERY_FILLER_WORDS.has(w));
+}
 /** Bounded Levenshtein distance (returns maxDist + 1 early when exceeded). */
 export function levenshtein(a: string, b: string, maxDist = 2): number {
   if (a === b) return 0;
@@ -170,8 +221,11 @@ export function scoreItem(item: MatchableItem, rawQuery: string): { score: numbe
   if (!qTokens.length) return { score: 0, titleScore: 0 };
   const corePhrase = qTokens.join(' ');
 
-  const titleNorm = normalizeText(item.title ?? '');
-  const titleTokens = tokenize(item.title ?? '');
+  const explicitTitle = stripWikiLinks(item.title ?? '').trim();
+  const headlineTitle = explicitTitle ? '' : extractHeadline(item.body);
+  const titleSource = explicitTitle || headlineTitle;
+  const titleNorm = normalizeText(titleSource);
+  const titleTokens = tokenize(titleSource);
 
   const explicitTags = (item.tags ?? []).map((t) => normalizeText(t)).filter(Boolean);
   const inlineTags = extractInlineHashtags(item.body ?? '');
@@ -186,23 +240,23 @@ export function scoreItem(item: MatchableItem, rawQuery: string): { score: numbe
   const bodyNorm = normalizeText(bodyText);
   const bodyTokens = tokenize(bodyText);
 
-  // 1. Title score
+  // 1. Title score (explicit title gets 100 on exact match; first-line headline gets 96)
   let titleScore = 0;
   if (titleNorm) {
     if (titleNorm === qNorm || titleNorm === corePhrase) {
-      titleScore = 100;
+      titleScore = explicitTitle ? 100 : 96;
     } else if (titleNorm.startsWith(corePhrase + ' ') || titleNorm.startsWith(qNorm + ' ')) {
-      titleScore = 88;
+      titleScore = explicitTitle ? 88 : 84;
     } else if (hasWordBoundaryPhrase(titleNorm, corePhrase)) {
-      titleScore = 82;
+      titleScore = explicitTitle ? 82 : 78;
     } else if (corePhrase.length >= 3 && titleNorm.includes(corePhrase)) {
-      titleScore = 74;
+      titleScore = explicitTitle ? 74 : 70;
     } else if (titleTokens.length) {
       const strengths = qTokens.map((qt) => bestTokenScore(qt, titleTokens));
       const matched = strengths.filter((s) => s > 0).length;
       const avg = strengths.reduce((a, b) => a + b, 0) / qTokens.length;
       if (matched === qTokens.length) {
-        titleScore = Math.round(58 + avg * 14); // 68..72
+        titleScore = Math.round((explicitTitle ? 58 : 54) + avg * 14);
       } else if (qTokens.length >= 2 && matched > 0) {
         // Partial token match in title alone — combine with body/source below before accepting
         titleScore = Math.round((matched / qTokens.length) * avg * 42);
@@ -300,28 +354,29 @@ export function detectMultiplicity(
   limit?: number
 ): Multiplicity {
   if (limit !== undefined) return limit === 1 ? 'one' : 'many';
-  if (callTarget === 'one' || callTarget === 'many') return callTarget;
   const text = (message ?? '').trim();
-  if (!text) return 'many';
+  if (text) {
+    // Explicit plural signals (EN + ID) take priority
+    if (
+      /\b(notes|thoughts|cards|items|checklists|lists|tasks|todos|quotes|all|every|several|both|multiple|last\s+\d+|recent\s+\d+|\d+\s+(?:notes|thoughts|cards|items|tasks|catatan|pikiran|kartu|item|tugas))\b/i.test(text) ||
+      /\b(semua|seluruh|beberapa|banyak|catatan-catatan|pikiran-pikiran|kartu-kartu|tugas-tugas|terakhir)\b/i.test(text)
+    ) {
+      return 'many';
+    }
 
-  // Explicit plural signals (EN + ID)
-  if (
-    /\b(notes|thoughts|cards|items|checklists|lists|tasks|todos|quotes|all|every|several|both|multiple|last\s+\d+|recent\s+\d+|\d+\s+(?:notes|thoughts|cards|items|tasks|catatan|pikiran|kartu|item|tugas))\b/i.test(text) ||
-    /\b(semua|seluruh|beberapa|banyak|catatan-catatan|pikiran-pikiran|kartu-kartu|tugas-tugas|terakhir)\b/i.test(text)
-  ) {
-    return 'many';
+    // Explicit singular signals or a quoted title (EN + ID)
+    if (
+      /\b(my|the|this|that|a|an|one)\s+(?:[\p{L}\p{N}'’-]+\s+){0,5}?(note|thought|card|checklist|list|task|todo|item|quote)\b/iu.test(text) ||
+      /\b(satu|sebuah)\s+(?:catatan|pikiran|kartu|daftar|tugas|kutipan)\b/i.test(text) ||
+      /\b(catatanku|pikiranku|tugasku|daftar\s+centangku|checklistku)\b/i.test(text) ||
+      /\bcatatan\s+(?:[\p{L}\p{N}'’-]+\s+){1,4}?(saya|ku|milikku|punyaku)\b/iu.test(text) ||
+      extractQuotedTitles(text).length > 0
+    ) {
+      return 'one';
+    }
   }
 
-  // Explicit singular signals (EN + ID)
-  if (
-    /\b(my|the|this|that|a|an|one)\s+(?:[\p{L}\p{N}'’-]+\s+){0,5}?(note|thought|card|checklist|list|task|todo|item|quote)\b/iu.test(text) ||
-    /\b(satu|sebuah)\s+(?:catatan|pikiran|kartu|daftar|tugas|kutipan)\b/i.test(text) ||
-    /\b(catatanku|pikiranku|tugasku|daftar\s+centangku|checklistku)\b/i.test(text) ||
-    /\bcatatan\s+(?:[\p{L}\p{N}'’-]+\s+){1,4}?(saya|ku|milikku|punyaku)\b/iu.test(text)
-  ) {
-    return 'one';
-  }
-
+  if (callTarget === 'one' || callTarget === 'many') return callTarget;
   return 'many';
 }
 
@@ -395,13 +450,39 @@ export type CandidateResolution<T> =
   | { status: 'none' };
 
 /**
- * Resolves matching items using weighted relevance scoring, a minimum threshold,
- * singular-vs-plural handling, and ambiguity detection.
+ * Finds items whose explicit title (or first-line headline when title is unset)
+ * matches the target string exactly (case-insensitive, trimmed, ignoring [[...]] and outer quotes).
+ */
+function findExactTitleMatches<T extends MatchableItem>(items: T[], rawTarget: string): T[] {
+  const target = normalizeExactTitle(rawTarget);
+  if (!target) return [];
+  const exactExplicit = items.filter((item) => {
+    const t = item.title?.trim();
+    return Boolean(t) && normalizeExactTitle(t!) === target;
+  });
+  if (exactExplicit.length) return exactExplicit;
+  return items.filter((item) => {
+    if (item.title?.trim()) return false;
+    const h = extractHeadline(item.body);
+    return Boolean(h) && normalizeExactTitle(h) === target;
+  });
+}
+
+/**
+ * Resolves matching items using exact-title priority first, then weighted relevance scoring,
+ * a minimum threshold, singular-vs-plural handling, and ambiguity detection.
  */
 export function resolveCandidates<T extends MatchableItem>(
   items: T[],
   query: string,
-  opts: { mode: Multiplicity; limit?: number; selectedId?: string; preferredSpaceId?: string }
+  opts: {
+    mode: Multiplicity;
+    limit?: number;
+    selectedId?: string;
+    preferredSpaceId?: string;
+    quotedTitles?: string[];
+    preferExactTitle?: boolean;
+  }
 ): CandidateResolution<T> {
   if (query.trim() === '*') {
     if (opts.mode === 'one' && opts.selectedId) {
@@ -419,6 +500,49 @@ export function resolveCandidates<T extends MatchableItem>(
     }
     const sliced = opts.limit ? sorted.slice(0, opts.limit) : sorted;
     return { status: 'ok', items: sliced, scored: sliced.map((item) => ({ item, score: 50, titleScore: 50 })) };
+  }
+
+  // Exact title always wins when targeting a single item or when the user quoted a title.
+  const quoted = opts.quotedTitles ?? [];
+  const shouldPreferExact = opts.mode === 'one' || Boolean(opts.preferExactTitle) || quoted.length > 0;
+  if (shouldPreferExact) {
+    let exact = findExactTitleMatches(items, query);
+    if (!exact.length && quoted.length) {
+      for (const q of quoted) {
+        const hit = findExactTitleMatches(items, q);
+        if (hit.length) {
+          exact = hit;
+          break;
+        }
+      }
+    }
+    if (exact.length === 1) {
+      return { status: 'ok', items: [exact[0]], scored: [{ item: exact[0], score: 100, titleScore: 100 }] };
+    }
+    if (exact.length > 1) {
+      if (opts.mode === 'many') {
+        const limited = opts.limit ? exact.slice(0, opts.limit) : exact;
+        return {
+          status: 'ok',
+          items: limited,
+          scored: limited.map((item) => ({ item, score: 100, titleScore: 100 })),
+        };
+      }
+      if (opts.preferredSpaceId) {
+        const inPreferred = exact.filter((i) => i.spaceId === opts.preferredSpaceId);
+        if (inPreferred.length === 1) {
+          return {
+            status: 'ok',
+            items: [inPreferred[0]],
+            scored: [{ item: inPreferred[0], score: 100, titleScore: 100 }],
+          };
+        }
+      }
+      return {
+        status: 'ambiguous',
+        candidates: exact.slice(0, 5).map((item) => ({ item, score: 100, titleScore: 100 })),
+      };
+    }
   }
 
   const scored: ScoredMatch<T>[] = [];
@@ -451,7 +575,7 @@ export function resolveCandidates<T extends MatchableItem>(
       return { status: 'ok', items: [top.item], scored: [top] };
     }
     // If one is an exact title match and another is not, prefer exact
-    if (top.titleScore === 100 && second.titleScore < 100) {
+    if (top.titleScore >= 96 && second.titleScore < 96) {
       return { status: 'ok', items: [top.item], scored: [top] };
     }
     // Close scores -> ask one short clarifying question
@@ -465,6 +589,109 @@ export function resolveCandidates<T extends MatchableItem>(
   const filtered = topScore >= 80 ? scored.filter((c) => c.score >= 36) : scored;
   const limited = opts.limit ? filtered.slice(0, opts.limit) : filtered;
   return { status: 'ok', items: limited.map((c) => c.item), scored: limited };
+}
+
+/**
+ * Common EN + ID concept clusters for loose checklist descriptions
+ * (e.g. "packing checklist" -> checklist "Passport · Charger" tagged #travel).
+ */
+const CHECKLIST_CONCEPT_CLUSTERS: readonly string[][] = [
+  ['pack', 'packing', 'travel', 'trip', 'vacation', 'holiday', 'flight', 'airport', 'hotel', 'luggage', 'suitcase', 'bag', 'passport', 'charger', 'adapter', 'ticket', 'visa', 'clothes', 'toiletries', 'toothbrush', 'liburan', 'perjalanan', 'wisata', 'koper', 'bawaan', 'paspor', 'tiket', 'pesawat', 'baju'],
+  ['grocery', 'groceries', 'shop', 'shopping', 'market', 'supermarket', 'buy', 'food', 'milk', 'bread', 'eggs', 'coffee', 'fruit', 'vegetables', 'snack', 'pantry', 'belanja', 'belanjaan', 'pasar', 'beli', 'makanan', 'sayur', 'buah', 'susu', 'roti', 'telur'],
+  ['launch', 'release', 'deploy', 'ship', 'publish', 'product', 'beta', 'qa', 'test', 'announce', 'press', 'marketing', 'rollout', 'rilis', 'peluncuran', 'proyek', 'tayang', 'uji'],
+  ['meeting', 'agenda', 'standup', 'sync', 'call', 'client', 'sprint', 'review', 'prep', 'rapat', 'diskusi', 'klien', 'kerja', 'kantor'],
+  ['morning', 'night', 'evening', 'daily', 'routine', 'habit', 'workout', 'gym', 'exercise', 'run', 'stretch', 'meditate', 'pagi', 'malam', 'harian', 'rutin', 'rutinitas', 'olahraga', 'lari'],
+  ['clean', 'cleaning', 'chore', 'chores', 'house', 'home', 'apartment', 'room', 'laundry', 'dishes', 'move', 'moving', 'bersih', 'rumah', 'kamar', 'cuci', 'pindahan'],
+  ['study', 'exam', 'quiz', 'homework', 'assignment', 'class', 'course', 'lecture', 'read', 'reading', 'book', 'books', 'belajar', 'ujian', 'kuliah', 'baca', 'buku'],
+  ['party', 'event', 'wedding', 'birthday', 'guest', 'guests', 'invite', 'cake', 'venue', 'acara', 'pesta', 'nikah', 'ulang', 'tamu', 'undangan'],
+  ['doctor', 'clinic', 'hospital', 'medicine', 'vitamin', 'pharmacy', 'dentist', 'health', 'dokter', 'obat', 'apotek', 'kesehatan'],
+  ['bill', 'bills', 'tax', 'taxes', 'budget', 'pay', 'payment', 'rent', 'invoice', 'finance', 'tagihan', 'pajak', 'bayar', 'anggaran', 'keuangan'],
+];
+
+function clusterMatchesToken(tok: string, cluster: readonly string[]): boolean {
+  return cluster.some((w) => tokenMatchStrength(tok, w) >= 0.85);
+}
+
+/**
+ * Resolves a checklist by exact title first, then direct title/tag/items match,
+ * then loose conceptual overlap across title, checklist items, and tags.
+ */
+export function resolveChecklistCandidates<T extends MatchableItem>(
+  items: T[],
+  query: string,
+  opts: { selectedId?: string; preferredSpaceId?: string; quotedTitles?: string[] }
+): CandidateResolution<T> {
+  if (!items.length) return { status: 'none' };
+
+  // 1. Exact title + direct token/fuzzy match
+  const direct = resolveCandidates(items, query, {
+    mode: 'one',
+    selectedId: opts.selectedId,
+    preferredSpaceId: opts.preferredSpaceId,
+    quotedTitles: opts.quotedTitles,
+    preferExactTitle: true,
+  });
+  if (direct.status !== 'none') return direct;
+
+  // 2. Generic description like "my checklist" / "daftar centang" (only filler words)
+  if (!hasContentQueryTokens(query)) {
+    const inSpace = opts.preferredSpaceId
+      ? items.filter((i) => i.spaceId === opts.preferredSpaceId)
+      : items;
+    const pool = inSpace.length ? inSpace : items;
+    if (pool.length === 1) {
+      return { status: 'ok', items: [pool[0]], scored: [{ item: pool[0], score: 60, titleScore: 0 }] };
+    }
+    return {
+      status: 'ambiguous',
+      candidates: pool.slice(0, 5).map((item) => ({ item, score: 50, titleScore: 0 })),
+    };
+  }
+
+  // 3. Semantic / concept overlap across checklist title, items, and tags
+  const qTokens = extractQueryTokens(query);
+  const activeClusters = CHECKLIST_CONCEPT_CLUSTERS.filter((cluster) =>
+    qTokens.some((qt) => clusterMatchesToken(qt, cluster))
+  );
+  if (!activeClusters.length) return { status: 'none' };
+
+  const scored: ScoredMatch<T>[] = [];
+  for (const item of items) {
+    const titleToks = tokenize(item.title ?? '');
+    const explicitTags = (item.tags ?? []).map((t) => normalizeText(t)).filter(Boolean);
+    const inlineTags = extractInlineHashtags(item.body ?? '');
+    const tagToks = [...new Set([...explicitTags, ...inlineTags])].flatMap((t) => tokenize(t));
+    const bodyToks = tokenize(item.body ?? '');
+
+    let bestClusterScore = 0;
+    for (const cluster of activeClusters) {
+      const titleHits = new Set(titleToks.filter((t) => clusterMatchesToken(t, cluster))).size;
+      const tagHits = new Set(tagToks.filter((t) => clusterMatchesToken(t, cluster))).size;
+      const bodyHits = new Set(bodyToks.filter((t) => clusterMatchesToken(t, cluster))).size;
+      const score = Math.min(80, tagHits * 34 + titleHits * 26 + Math.min(3, bodyHits) * 18);
+      if (score > bestClusterScore) bestClusterScore = score;
+    }
+    if (bestClusterScore >= 26) {
+      scored.push({ item, score: bestClusterScore, titleScore: 0 });
+    }
+  }
+
+  if (!scored.length) return { status: 'none' };
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (opts.preferredSpaceId) {
+      const aPref = a.item.spaceId === opts.preferredSpaceId ? 1 : 0;
+      const bPref = b.item.spaceId === opts.preferredSpaceId ? 1 : 0;
+      if (bPref !== aPref) return bPref - aPref;
+    }
+    return (b.item.timestamp ?? 0) - (a.item.timestamp ?? 0);
+  });
+
+  if (scored.length === 1 || scored[0].score - scored[1].score >= AMBIGUITY_MARGIN) {
+    return { status: 'ok', items: [scored[0].item], scored: [scored[0]] };
+  }
+  const close = scored.filter((c) => scored[0].score - c.score < AMBIGUITY_MARGIN).slice(0, 5);
+  return { status: 'ambiguous', candidates: close };
 }
 
 export interface SpaceCandidate {

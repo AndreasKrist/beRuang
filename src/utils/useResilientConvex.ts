@@ -7,6 +7,12 @@ import {
   mutateConvexOverHttp,
   queryConvexOverHttp,
 } from './convexHttpFallback';
+import {
+  applyResilientHttpResult,
+  createResilientSnapshot,
+  resolveResilientDisplay,
+  type ResilientQuerySnapshot,
+} from './resilientQueryState';
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -45,54 +51,76 @@ export function useResilientQuery<T>(
 } {
   const conn = useConvexConnectionState();
   const live = useQuery(fnRef, args === 'skip' ? 'skip' : args) as T | undefined;
-  const [httpData, setHttpData] = useState<T | undefined>(undefined);
-  const [error, setError] = useState<string | null>(null);
   const argsKey = args === 'skip' ? 'skip' : JSON.stringify(cleanConvexArgs(args));
+  const [snapshot, setSnapshot] = useState<ResilientQuerySnapshot<T>>(() =>
+    createResilientSnapshot<T>(argsKey)
+  );
+  const [error, setError] = useState<string | null>(null);
   const argsRef = useRef(args);
   argsRef.current = args;
+  const argsKeyRef = useRef(argsKey);
+  argsKeyRef.current = argsKey;
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+
+  // Compute the effective display snapshot synchronously so a live update or args change
+  // never renders a frame with stale data.
+  const effective = resolveResilientDisplay(snapshot, argsKey, live);
+
+  useEffect(() => {
+    if (effective !== snapshot) {
+      snapshotRef.current = effective;
+      setSnapshot(effective);
+    }
+    if (argsKey === 'skip' || live !== undefined) {
+      setError(null);
+    }
+  }, [effective, snapshot, argsKey, live]);
 
   const fetchHttp = useCallback(async () => {
-    if (argsRef.current === 'skip') return;
-    const res = await queryConvexOverHttp<T>(path, cleanConvexArgs(argsRef.current));
+    const curArgs = argsRef.current;
+    const curKey = argsKeyRef.current;
+    // Live WebSocket subscription is already authoritative; don't race HTTP against it.
+    if (curArgs === 'skip' || liveRef.current !== undefined) return;
+    const seq = snapshotRef.current.latestHttpSeq + 1;
+    const bumped: ResilientQuerySnapshot<T> = {
+      ...snapshotRef.current,
+      argsKey: curKey,
+      latestHttpSeq: seq,
+    };
+    snapshotRef.current = bumped;
+    setSnapshot(bumped);
+
+    const res = await queryConvexOverHttp<T>(path, cleanConvexArgs(curArgs));
     if (res.ok) {
-      setHttpData(res.value);
+      setSnapshot((prev) => {
+        const next = applyResilientHttpResult(prev, curKey, seq, liveRef.current, res.value as T);
+        snapshotRef.current = next;
+        return next;
+      });
       setError(null);
-    } else {
+    } else if (argsKeyRef.current === curKey && snapshotRef.current.latestHttpSeq === seq) {
       setError(res.error ?? 'Could not load data');
     }
   }, [path]);
 
   useEffect(() => {
-    if (argsKey === 'skip') {
-      setHttpData(undefined);
-      setError(null);
-      return;
-    }
-    if (live !== undefined) {
-      setHttpData(undefined);
-      setError(null);
-      return;
-    }
+    if (argsKey === 'skip' || live !== undefined) return;
     let cancelled = false;
     const delay = !conn.isWebSocketConnected ? 80 : (opts.fallbackDelayMs ?? 2200);
-    const timer = window.setTimeout(async () => {
-      if (cancelled || argsRef.current === 'skip') return;
-      const res = await queryConvexOverHttp<T>(path, cleanConvexArgs(argsRef.current));
-      if (cancelled) return;
-      if (res.ok) {
-        setHttpData(res.value);
-        setError(null);
-      } else {
-        setError(res.error ?? 'Could not load data');
-      }
+    const timer = window.setTimeout(() => {
+      if (cancelled || argsRef.current === 'skip' || liveRef.current !== undefined) return;
+      void fetchHttp();
     }, delay);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [live, argsKey, conn.isWebSocketConnected, path, opts.fallbackDelayMs]);
+  }, [live, argsKey, conn.isWebSocketConnected, opts.fallbackDelayMs, fetchHttp]);
 
-  const data = live !== undefined ? live : httpData;
+  const data = effective.value;
   return {
     data,
     loading: args !== 'skip' && data === undefined && !error,

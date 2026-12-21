@@ -3,7 +3,7 @@ import { internalMutation, mutation, query, type MutationCtx } from './_generate
 import { api, internal } from './_generated/api';
 import type { Doc } from './_generated/dataModel';
 import { requireSessionUser } from './auth';
-import { chargeInteractive, readAiFeatureFlags } from './aiRecap';
+import { readAiFeatureFlags } from './aiRecap';
 import { isBearAiOn, selectPrivateThoughtsForRecap, stripInternalIdsFromText } from './aiRecapHelpers';
 import { looksLikeCode } from './aiGuard';
 import { enforceRateLimit } from './rateLimit';
@@ -34,10 +34,12 @@ import {
 import {
   detectMultiplicity,
   extractFallbackTopicFromMessage,
+  extractQuotedTitles,
   formatClarifyingQuestion,
   formatNotFoundMessage,
   isExplicitWildcardRequest,
   resolveCandidates,
+  resolveChecklistCandidates,
   resolveSpaceMatch,
   stripWikiLinks,
   type MatchableItem,
@@ -228,34 +230,36 @@ export const resolve = internalMutation({
         place = sp.space;
       }
       const query = effectiveQuery(rawQuery, opts.limit);
+      const quotedTitles = extractQuotedTitles(message);
+      const runMatch = (items: RowMatchItem[]) =>
+        opts.kind === 'checklist' && opts.mode === 'one'
+          ? resolveChecklistCandidates(items, query, {
+              selectedId: selected,
+              preferredSpaceId: current,
+              quotedTitles,
+            })
+          : resolveCandidates(items, query, {
+              mode: opts.mode,
+              limit: opts.limit,
+              selectedId: selected,
+              preferredSpaceId: current,
+              quotedTitles,
+              preferExactTitle: opts.mode === 'one',
+            });
+
       let pool = filterPool(place, opts.kind);
-      let resolved = resolveCandidates(pool, query, {
-        mode: opts.mode,
-        limit: opts.limit,
-        selectedId: selected,
-        preferredSpaceId: current,
-      });
+      let resolved = runMatch(pool);
 
       // For checklists (or named single items), if nothing matched in current space, search all accessible spaces
       if (resolved.status === 'none' && opts.fallbackAllSpaces && place) {
         pool = filterPool(null, opts.kind, true);
-        resolved = resolveCandidates(pool, query, {
-          mode: opts.mode,
-          limit: opts.limit,
-          selectedId: selected,
-          preferredSpaceId: current,
-        });
+        resolved = runMatch(pool);
       }
 
-      // If still no checkbox checklist matched, allow bulleted lists whose title matches
+      // If still no checkbox checklist matched, allow bulleted lists whose title/items/tags match
       if (resolved.status === 'none' && opts.kind === 'checklist') {
         const bulletPool = filterPool(opts.fallbackAllSpaces ? null : place, 'checklist', !!opts.fallbackAllSpaces, true);
-        resolved = resolveCandidates(bulletPool, query, {
-          mode: opts.mode,
-          limit: opts.limit,
-          selectedId: selected,
-          preferredSpaceId: current,
-        });
+        resolved = runMatch(bulletPool);
       }
 
       if (resolved.status === 'ok') {
@@ -333,7 +337,6 @@ export const resolve = internalMutation({
 
     for (const call of calls) {
       validateTool(call, today);
-      await chargeInteractive(ctx, userId);
       const name = call.name;
       switch (call.name) {
         case 'search_notes': {
@@ -906,12 +909,24 @@ export const decide = mutation({
     if (!isPlausibleLocalDay(today, Date.now())) fail('date');
     const plan = await resolveEffectivePlanForUser(ctx, user);
     const steps = batch.steps;
-    checkSize(weight(steps));
+    const stepWeight = weight(steps);
+    checkSize(stepWeight);
+    const dailyKey = 'bear:daily:' + user.userId;
+    let dailyCharged: number | undefined;
+    let dailyWindowResetAt: number | undefined;
     if (!undo && plan.limits.aiChangesPerDay !== null) {
       const cap = plan.limits.aiChangesPerDay;
       if (cap <= 0) fail('daily');
-      for (let n = 0; n < weight(steps); n++) {
-        await enforceRateLimit(ctx, 'bear:daily:' + user.userId, cap, DAY, 'bear_daily');
+      for (let n = 0; n < stepWeight; n++) {
+        await enforceRateLimit(ctx, dailyKey, cap, DAY, 'bear_daily');
+      }
+      const dailyRow = await ctx.db
+        .query('rateLimits')
+        .withIndex('by_key', (q) => q.eq('key', dailyKey))
+        .first();
+      if (dailyRow) {
+        dailyCharged = stepWeight;
+        dailyWindowResetAt = dailyRow.resetAt;
       }
     }
     for (const s of steps) {
@@ -935,8 +950,39 @@ export const decide = mutation({
       }
       if (!undo) s.after = await fingerprint(await loadRow(ctx, s));
     }
+    const now = Date.now();
+    if (undo) {
+      const dailyRow = await ctx.db
+        .query('rateLimits')
+        .withIndex('by_key', (q) => q.eq('key', dailyKey))
+        .first();
+      if (dailyRow && dailyRow.resetAt > now) {
+        const chargedInThisWindow =
+          batch.dailyCharged !== undefined && batch.dailyWindowResetAt === dailyRow.resetAt
+            ? batch.dailyCharged
+            : batch.dailyCharged === undefined &&
+                plan.limits.aiChangesPerDay !== null &&
+                batch.executedAt !== undefined &&
+                batch.executedAt >= dailyRow.resetAt - DAY &&
+                batch.executedAt <= dailyRow.resetAt
+              ? stepWeight
+              : 0;
+        if (chargedInThisWindow > 0) {
+          await ctx.db.patch('rateLimits', dailyRow._id, {
+            count: Math.max(0, dailyRow.count - chargedInThisWindow),
+          });
+        }
+      }
+    }
     await ctx.db.patch('bearBatches', batchId, {
-      status, steps, ...(undo ? { undoneAt: Date.now() } : { executedAt: Date.now() }),
+      status,
+      steps,
+      ...(undo
+        ? { undoneAt: now }
+        : {
+            executedAt: now,
+            ...(dailyCharged !== undefined ? { dailyCharged, dailyWindowResetAt } : {}),
+          }),
     });
     return status;
   },

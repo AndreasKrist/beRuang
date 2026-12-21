@@ -194,6 +194,19 @@ export function formatPlanPrice(
   return `${formatted} ${id ? 'sekali bayar' : 'once'}`;
 }
 
+/** Localizes the built-in Free tier name ("Free" / "Gratis") consistently across sidebar, Settings, and Bear messages. */
+export function formatPlanDisplayName(
+  plan: { slug?: string | null; name?: string | null },
+  lang: Language = 'en'
+): string {
+  const slug = (plan.slug ?? '').trim().toLowerCase();
+  const name = (plan.name ?? '').trim();
+  if (slug === 'free' || (!slug && name.toLowerCase() === 'free')) {
+    return lang === 'id' ? 'Gratis' : 'Free';
+  }
+  return name || (lang === 'id' ? 'Gratis' : 'Free');
+}
+
 export function usageRatio(used: number, max: number | null): number {
   if (max === null || max <= 0) return 0;
   return Math.min(1, Math.max(0, used / max));

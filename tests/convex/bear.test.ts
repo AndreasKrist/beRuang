@@ -143,12 +143,12 @@ test('AI off prevents chat, confirm and tool execution', async () => {
   expect(payloads).toHaveLength(1);
 });
 
-test('monthly requests include tool calls; Free daily cap rolls back the entire batch', async () => {
+test('monthly requests count exactly 1 per message (even with multiple tools); Free daily cap rolls back the entire batch', async () => {
   const batch = await plan([task, { ...task, title: 'Second' }]);
   await f.t.run(async ctx => {
     const meter = await ctx.db.query('rateLimits').withIndex('by_key', q => q.eq('key', 'ai:chat:user:' + getMonthKey() + ':' + f.alice.id)).unique();
-    expect(meter!.count).toBe(3);
-    await ctx.db.patch(meter!._id, { count: 39 });
+    expect(meter!.count).toBe(1);
+    await ctx.db.patch(meter!._id, { count: 40 });
     await ctx.db.insert('rateLimits', { key: 'bear:daily:' + f.alice.id, count: 19, resetAt: Date.now()+60000 });
   });
   expect((await ask([task])).error).toBe('limit');
@@ -494,4 +494,170 @@ test('admin AI limits: distinct user vs global errors, live overrides, per-user 
       aiMessagesPerMonth: 500,
     })
   ).rejects.toThrow();
+});
+
+test('exact title beats looser quote/author matches across tag, move, and recall tools', async () => {
+  await f.t.run(async (ctx) => {
+    await ctx.db.insert('thoughts', {
+      ownerId: f.alice.id,
+      spaceId: 'work',
+      clientId: 'th-rams-quote',
+      title: 'Ten principles still hold up.',
+      body: 'Good design is as little design as possible.',
+      sourceAuthor: 'Dieter Rams',
+      tags: [],
+      pinned: false,
+      createdAt: Date.now() + 500,
+      updatedAt: Date.now() + 500,
+    });
+    await ctx.db.insert('thoughts', {
+      ownerId: f.alice.id,
+      spaceId: 'work',
+      clientId: 'th-rams-exact',
+      title: 'Dieter Rams',
+      body: 'Industrial designer at Braun.',
+      tags: [],
+      pinned: false,
+      createdAt: Date.now() + 100,
+      updatedAt: Date.now() + 100,
+    });
+  });
+
+  // Even if the model sends target:"many", quoting "Dieter Rams" targets ONLY the exact-titled note
+  const tagRes = await ask(
+    [{ name: 'add_tags', query: 'Dieter Rams', tags: ['rams'], target: 'many' }],
+    f.alice.token,
+    'tag the note "Dieter Rams" #rams'
+  );
+  expect(tagRes.ok, JSON.stringify(tagRes)).toBe(true);
+  expect(tagRes.batch?.steps).toHaveLength(1);
+  expect(tagRes.batch?.steps[0].id).toBe('th-rams-exact');
+  expect(tagRes.batch?.steps[0].label).toBe('Dieter Rams');
+
+  // Move by exact title also selects only th-rams-exact
+  const moveRes = await ask(
+    [{ name: 'move_items', query: 'Dieter Rams', targetSpace: 'Ideas' }],
+    f.alice.token,
+    'move "Dieter Rams" to Ideas'
+  );
+  expect(moveRes.ok, JSON.stringify(moveRes)).toBe(true);
+  expect(moveRes.batch?.steps).toHaveLength(1);
+  expect(moveRes.batch?.steps[0].id).toBe('th-rams-exact');
+});
+
+test('loose checklist name finds likely checklist with preview, asks when ambiguous, and refuses unrelated', async () => {
+  await f.t.run(async (ctx) => {
+    await ctx.db.insert('thoughts', {
+      ownerId: f.alice.id,
+      spaceId: 'work',
+      clientId: 'cl-travel-1',
+      title: 'Passport · Charger',
+      body: '[ ] Passport\n[ ] Charger',
+      tags: ['travel'],
+      pinned: false,
+      createdAt: Date.now() + 100,
+      updatedAt: Date.now() + 100,
+    });
+  });
+
+  // 1. Loose description "packing checklist" finds "Passport · Charger" (#travel) and returns a preview batch (not applied yet)
+  const previewRes = await ask(
+    [{ name: 'create_board_card', checklist: 'packing checklist' }],
+    f.alice.token,
+    'turn my packing checklist into board cards'
+  );
+  expect(previewRes.ok, JSON.stringify(previewRes)).toBe(true);
+  expect(previewRes.batch?.steps.map((s) => s.label)).toEqual(['Passport', 'Charger']);
+  // Nothing saved until Confirm
+  expect((await f.read())!.canvasItems).toHaveLength(0);
+
+  // 2. Unrelated loose description refuses cleanly
+  const unrelatedRes = await ask(
+    [{ name: 'create_board_card', checklist: 'physics homework checklist' }],
+    f.alice.token,
+    'turn my physics homework checklist into board cards'
+  );
+  expect(unrelatedRes.ok).toBe(false);
+  expect(unrelatedRes.error).toBe('missing');
+
+  // 3. Adding a second travel checklist makes "packing checklist" ask which one (no batch)
+  await f.t.run(async (ctx) => {
+    await ctx.db.insert('thoughts', {
+      ownerId: f.alice.id,
+      spaceId: 'work',
+      clientId: 'cl-travel-2',
+      title: 'Clothes · Adapter',
+      body: '[ ] Jacket\n[ ] Adapter',
+      tags: ['travel'],
+      pinned: false,
+      createdAt: Date.now() + 200,
+      updatedAt: Date.now() + 200,
+    });
+  });
+  const ambigRes = await ask(
+    [{ name: 'create_board_card', checklist: 'packing checklist' }],
+    f.alice.token,
+    'turn my packing checklist into board cards'
+  );
+  expect(ambigRes.ok).toBe(true);
+  expect(ambigRes.batch).toBeUndefined();
+  expect(ambigRes.reply).toMatch(/Passport · Charger/);
+  expect(ambigRes.reply).toMatch(/Clothes · Adapter/);
+});
+
+test('each counted Ask Bear message decrements remaining by exactly 1; Undo refunds daily changes safely with floor at 0', async () => {
+  const startUsage = await f.t.query(api.aiRecap.getUserAiUsage, { sessionToken: f.alice.token });
+  expect(startUsage?.messages).toMatchObject({ used: 0, limit: 40, remaining: 40 });
+  expect(startUsage?.planSlug).toBe('free');
+
+  // 1st message (even with 2 tool calls) counts as exactly 1 message -> 39 left
+  const batch1 = await plan([
+    { name: 'create_task', title: 'Task One', dueDate: '2030-12-20' },
+    { name: 'create_task', title: 'Task Two', dueDate: '2030-12-20' },
+  ]);
+  const afterMsg1 = await f.t.query(api.aiRecap.getUserAiUsage, { sessionToken: f.alice.token });
+  expect(afterMsg1?.messages).toMatchObject({ used: 1, remaining: 39 });
+
+  // 2nd message (2 more tasks) -> 38 left
+  const batch2 = await plan([
+    { name: 'create_task', title: 'Task Three', dueDate: '2030-12-20' },
+    { name: 'create_task', title: 'Task Four', dueDate: '2030-12-20' },
+  ]);
+  const afterMsg2 = await f.t.query(api.aiRecap.getUserAiUsage, { sessionToken: f.alice.token });
+  expect(afterMsg2?.messages).toMatchObject({ used: 2, remaining: 38 });
+
+  // Confirm all 4 changes -> dailyChanges.used === 4
+  await decide(batch1.id, 'confirm');
+  await decide(batch2.id, 'confirm');
+  const afterConfirm = await f.t.query(api.aiRecap.getUserAiUsage, { sessionToken: f.alice.token });
+  expect(afterConfirm?.dailyChanges).toMatchObject({ used: 4, limit: 20, remaining: 16 });
+
+  // Undo both batches -> dailyChanges.used returns to 0/20
+  await decide(batch2.id, 'undo');
+  await decide(batch1.id, 'undo');
+  const afterUndo = await f.t.query(api.aiRecap.getUserAiUsage, { sessionToken: f.alice.token });
+  expect(afterUndo?.dailyChanges).toMatchObject({ used: 0, limit: 20, remaining: 20 });
+
+  // Retrying undo is idempotent and cannot push count below 0
+  await decide(batch1.id, 'undo');
+  const afterRetryUndo = await f.t.query(api.aiRecap.getUserAiUsage, { sessionToken: f.alice.token });
+  expect(afterRetryUndo?.dailyChanges.used).toBe(0);
+
+  // Re-confirming an undone batch is blocked
+  await expect(decide(batch1.id, 'confirm')).rejects.toThrow();
+
+  // Undoing a batch from a previous daily window cannot refund into today's window
+  const batch3 = await plan([{ name: 'create_task', title: 'Task Five', dueDate: '2030-12-20' }]);
+  await decide(batch3.id, 'confirm');
+  await f.t.run(async (ctx) => {
+    const dailyRow = await ctx.db
+      .query('rateLimits')
+      .withIndex('by_key', (q) => q.eq('key', 'bear:daily:' + f.alice.id))
+      .first();
+    // Simulate a new daily window having started with 5 changes already used today
+    await ctx.db.patch(dailyRow!._id, { count: 5, resetAt: dailyRow!.resetAt + 86_400_000 });
+  });
+  await decide(batch3.id, 'undo');
+  const afterCrossWindowUndo = await f.t.query(api.aiRecap.getUserAiUsage, { sessionToken: f.alice.token });
+  expect(afterCrossWindowUndo?.dailyChanges.used).toBe(5);
 });

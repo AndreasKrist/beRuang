@@ -4,7 +4,7 @@ import { makeFunctionReference } from 'convex/server';
 import type { BatchState as Status, BearLimitMeta, BearResult, Decision, ReviewFilter } from '../../convex/bearTools';
 import { useLanguage, type Language } from '../i18n/translations';
 import { dayKey, dueLabel } from '../utils/dueDates';
-import { formatResetTime } from '../utils/planLimits';
+import { formatPlanDisplayName, formatResetTime } from '../utils/planLimits';
 import { useResilientMutation } from '../utils/useResilientConvex';
 import { parseBearText, plainBearText, type BearNoteRef } from '../utils/bearText';
 import type { EntityKind } from '../types/workspace';
@@ -45,10 +45,13 @@ export function bearError(code: string, lang: Language, detail?: string, limitMe
         : `beRuang’s shared Bear AI capacity is full for now — this isn’t your personal limit. Nothing changed. It resets on ${reset}.`;
     }
     if (limitMeta.scope === 'user') {
-      const plan = limitMeta.planName ? ` (${limitMeta.planName})` : '';
+      const displayPlan =
+        limitMeta.planSlug || limitMeta.planName
+          ? ` (${formatPlanDisplayName({ slug: limitMeta.planSlug, name: limitMeta.planName }, lang)})`
+          : '';
       return lang === 'id'
-        ? `Kamu sudah memakai seluruh ${limitMeta.limit} pesan AI Beruang bulan ini${plan} (${limitMeta.used}/${limitMeta.limit}). Tidak ada perubahan. Kuota reset pada ${reset}.`
-        : `You’ve used all ${limitMeta.limit} Bear AI messages this month${plan} (${limitMeta.used}/${limitMeta.limit}). Nothing changed. Resets on ${reset}.`;
+        ? `Kamu sudah memakai seluruh ${limitMeta.limit} pesan AI Beruang bulan ini${displayPlan} (${limitMeta.used}/${limitMeta.limit}). Tidak ada perubahan. Kuota reset pada ${reset}.`
+        : `You’ve used all ${limitMeta.limit} Bear AI messages this month${displayPlan} (${limitMeta.used}/${limitMeta.limit}). Nothing changed. Resets on ${reset}.`;
     }
   }
   return (errors[code] ?? errors.ai_error)[lang === 'id' ? 1 : 0];

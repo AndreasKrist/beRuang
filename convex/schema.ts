@@ -352,6 +352,8 @@ export default defineSchema({
   bearBatches: defineTable({
     ownerId: v.string(), createdAt: v.number(), executedAt: v.optional(v.number()),
     undoneAt: v.optional(v.number()),
+    dailyCharged: v.optional(v.number()),
+    dailyWindowResetAt: v.optional(v.number()),
     status: v.union(v.literal('pending'), v.literal('done'), v.literal('undone'), v.literal('cancelled'), v.literal('read')),
     reads: v.optional(v.array(v.object({ tool: v.string(), itemIds: v.array(v.string()) }))),
     steps: v.array(step),

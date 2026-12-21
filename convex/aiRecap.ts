@@ -274,6 +274,7 @@ export const getUserAiUsage = query({
       monthKey,
       monthlyResetAt: nextMonthlyResetUtcMs(now),
       planName: plan.name,
+      planSlug: plan.slug,
       messages: {
         used: chatRow.count,
         limit: effectiveMsgLimit,
@@ -908,7 +909,7 @@ export async function chargeInteractive(ctx: MutationCtx, userId: string) {
     const cur = await readActiveCounter(ctx, userKey, now);
     if (userCap <= 0 || cur.count >= userCap) {
       throw new ConvexError(
-        `bear_limit_user:${JSON.stringify({ used: cur.count, limit: userCap, resetAt, planName: plan.name })}`
+        `bear_limit_user:${JSON.stringify({ used: cur.count, limit: userCap, resetAt, planName: plan.name, planSlug: plan.slug })}`
       );
     }
     await enforceRateLimit(

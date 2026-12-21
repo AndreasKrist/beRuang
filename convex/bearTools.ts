@@ -34,9 +34,9 @@ const descriptions: Record<Tool['name'], string> = {
   create_thought: 'Save a new text thought.',
   add_checklist_items: 'Append to checklist by title OR create using newTitle.',
   create_board_card: 'board is an OPTIONAL destination space name (omit for current space; NEVER put the checklist title in board). Supply title and optional note OR checklist title (use * for this checklist) to convert all rows OR summarize with a topic to answer and save a summary.',
-  add_tags: 'Tag matching notes. Use target="one" for a singular note ("my X note"), target="many" for multiple ("my X notes"). Use limit for last N.',
-  remove_tags: 'Remove only the named tags from matching notes. Use target="one" for one item or target="many" for multiple.',
-  move_items: 'Move matching items to targetSpace by name. Use target="one" for a singular request ("my X note"), target="many" for multiple.',
+  add_tags: 'Tag matching notes. Pass an exact/quoted title verbatim in query and use target="one" for one note ("the note \\"Dieter Rams\\""), or target="many" for multiple ("my X notes"). Use limit for last N.',
+  remove_tags: 'Remove only the named tags from matching notes. Pass an exact/quoted title verbatim and use target="one" for one item or target="many" for multiple.',
+  move_items: 'Move matching items to targetSpace by name. Pass an exact/quoted title verbatim and use target="one" for a singular request ("my X note") or target="many" for multiple.',
   start_recall: 'Quiz or test the user on a topic or space (for "quiz me", "test me", "kuis aku", "tanya aku").',
   add_to_recall: 'Make questions from a single note identified by item title.',
   connect_notes: 'Accept an existing Possible connection between two note titles.',
@@ -140,6 +140,7 @@ export type BearLimitMeta = {
   limit: number;
   resetAt: number;
   planName?: string;
+  planSlug?: string;
 };
 export type BearResult = {
   ok: boolean; reply?: string; blocked?: boolean; error?: string; errorDetail?: string;
