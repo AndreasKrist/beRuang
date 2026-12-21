@@ -1,8 +1,14 @@
 import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { internal } from './_generated/api';
+import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
 import { requireAdminUser, requireSessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
+import {
+  isRestrictedTestAccount,
+  nextMonthlyResetUtcMs,
+  resolveEffectivePlanForUser,
+} from './plansHelper';
 import {
   buildRecapPrompt,
   getIsoWeekKey,
@@ -26,6 +32,12 @@ const SETTING_KEYS = {
   recall: 'ai_feature_recall_enabled',
 } as const;
 
+const BUDGET_KEYS = {
+  chat: 'ai_budget_chat_global_month',
+  recap: 'ai_budget_recap_global_month',
+  recall: 'ai_budget_recall_global_month',
+} as const;
+
 type AiSwitchKey = keyof typeof SETTING_KEYS;
 type AiFeatureKind = 'recap' | 'find' | 'bear_chat' | 'recall';
 
@@ -33,6 +45,53 @@ const MAX_RECAPS_PER_USER_MONTH = 8;
 const MAX_RECAPS_GLOBAL_MONTH = 100;
 const MAX_INTERACTIVE_PER_USER_MONTH = 40;
 const MAX_INTERACTIVE_GLOBAL_MONTH = 300;
+const MAX_RECALL_GLOBAL_MONTH = 300;
+
+export interface AiGlobalBudgets {
+  chat: number;
+  recap: number;
+  recall: number;
+}
+
+export async function readAiGlobalBudgets(ctx: QueryCtx | MutationCtx): Promise<AiGlobalBudgets> {
+  const [chatRow, recapRow, recallRow] = await Promise.all([
+    ctx.db.query('appSettings').withIndex('by_key', (q) => q.eq('key', BUDGET_KEYS.chat)).first(),
+    ctx.db.query('appSettings').withIndex('by_key', (q) => q.eq('key', BUDGET_KEYS.recap)).first(),
+    ctx.db.query('appSettings').withIndex('by_key', (q) => q.eq('key', BUDGET_KEYS.recall)).first(),
+  ]);
+  return {
+    chat: typeof chatRow?.numValue === 'number' && chatRow.numValue >= 1 ? Math.round(chatRow.numValue) : MAX_INTERACTIVE_GLOBAL_MONTH,
+    recap: typeof recapRow?.numValue === 'number' && recapRow.numValue >= 1 ? Math.round(recapRow.numValue) : MAX_RECAPS_GLOBAL_MONTH,
+    recall: typeof recallRow?.numValue === 'number' && recallRow.numValue >= 1 ? Math.round(recallRow.numValue) : MAX_RECALL_GLOBAL_MONTH,
+  };
+}
+
+async function upsertNumSetting(ctx: MutationCtx, key: string, numValue: number) {
+  const existing = await ctx.db
+    .query('appSettings')
+    .withIndex('by_key', (q) => q.eq('key', key))
+    .first();
+  const now = Date.now();
+  if (existing) {
+    await ctx.db.patch(existing._id, { numValue, updatedAt: now });
+  } else {
+    await ctx.db.insert('appSettings', {
+      key,
+      boolValue: true,
+      numValue,
+      updatedAt: now,
+    });
+  }
+}
+
+async function readActiveCounter(ctx: QueryCtx | MutationCtx, key: string, now = Date.now()): Promise<{ count: number; resetAt: number | null }> {
+  const row = await ctx.db
+    .query('rateLimits')
+    .withIndex('by_key', (q) => q.eq('key', key))
+    .first();
+  if (!row || row.resetAt <= now) return { count: 0, resetAt: null };
+  return { count: row.count, resetAt: row.resetAt };
+}
 
 export interface AiFeatureFlags {
   master: boolean;
@@ -183,17 +242,82 @@ export const setFeatureAiEnabled = mutation({
   },
 });
 
-/** Admin-only AI usage analytics: whole-app totals + per-feature breakdown + per-person breakdown. */
+/** Current user's own Bear AI usage, remaining counts, and reset timestamps. Never exposes raw app totals. */
+export const getUserAiUsage = query({
+  args: { sessionToken: v.optional(v.string()) },
+  handler: async (ctx, { sessionToken }) => {
+    if (!sessionToken) return null;
+    let user;
+    try {
+      user = await requireSessionUser(ctx, sessionToken);
+    } catch {
+      return null;
+    }
+    const now = Date.now();
+    const monthKey = getMonthKey(now);
+    const [userDoc, budgets, chatRow, recapRow, dailyRow, globalChatRow] = await Promise.all([
+      ctx.db.get('users', user.userDocId),
+      readAiGlobalBudgets(ctx),
+      readActiveCounter(ctx, `ai:chat:user:${monthKey}:${user.userId}`, now),
+      readActiveCounter(ctx, `ai:user:${monthKey}:${user.userId}`, now),
+      readActiveCounter(ctx, `bear:daily:${user.userId}`, now),
+      readActiveCounter(ctx, `ai:chat:global:${monthKey}`, now),
+    ]);
+    const plan = await resolveEffectivePlanForUser(ctx, userDoc ?? user, monthKey);
+    const bonus = plan.aiBonusMessages ?? 0;
+    const baseMsgLimit = plan.limits.aiMessagesPerMonth;
+    const effectiveMsgLimit = baseMsgLimit === null ? null : baseMsgLimit + bonus;
+    const dailyLimit = plan.limits.aiChangesPerDay;
+    const recapLimit = plan.limits.aiRecapsPerMonth;
+
+    return {
+      monthKey,
+      monthlyResetAt: nextMonthlyResetUtcMs(now),
+      planName: plan.name,
+      messages: {
+        used: chatRow.count,
+        limit: effectiveMsgLimit,
+        bonus,
+        remaining: effectiveMsgLimit === null ? null : Math.max(0, effectiveMsgLimit - chatRow.count),
+      },
+      dailyChanges: {
+        used: dailyRow.count,
+        limit: dailyLimit,
+        remaining: dailyLimit === null ? null : Math.max(0, dailyLimit - dailyRow.count),
+        resetAt: dailyRow.resetAt,
+      },
+      recaps: {
+        used: recapRow.count,
+        limit: recapLimit,
+        remaining: recapLimit === null ? null : Math.max(0, recapLimit - recapRow.count),
+      },
+      globalBusy: globalChatRow.count >= budgets.chat,
+    };
+  },
+});
+
+/** Admin-only AI usage analytics + live rateLimits counters + editable budgets + audit log. */
 export const getAdminAiUsage = query({
   args: { sessionToken: v.string() },
   handler: async (ctx, { sessionToken }) => {
     await requireAdminUser(ctx, sessionToken);
-    const monthKey = getMonthKey();
-    const [flags, logs, users] = await Promise.all([
+    const now = Date.now();
+    const monthKey = getMonthKey(now);
+    const [flags, budgets, logs, users, rateRows, overrides, auditRows] = await Promise.all([
       readAiFeatureFlags(ctx),
+      readAiGlobalBudgets(ctx),
       ctx.db.query('aiUsageLogs').collect(),
       ctx.db.query('users').collect(),
+      ctx.db.query('rateLimits').collect(),
+      ctx.db.query('userAiOverrides').collect(),
+      ctx.db.query('adminAuditLogs').withIndex('by_createdAt').order('desc').take(25),
     ]);
+
+    const activeRates = new Map<string, { count: number; resetAt: number }>();
+    for (const r of rateRows) {
+      if (r.resetAt > now) activeRates.set(r.key, { count: r.count, resetAt: r.resetAt });
+    }
+    const overrideByUserId = new Map(overrides.map((o) => [String(o.userId), o]));
 
     const emptyFeatureCounts = () => ({ recap: 0, find: 0, bear_chat: 0, recall: 0 });
     const totals = {
@@ -216,7 +340,19 @@ export const getAdminAiUsage = query({
         name: string;
         email: string;
         role: string;
+        planName: string;
+        isTestAccount: boolean;
         aiEnabled: boolean;
+        chatUsed: number;
+        chatLimit: number | null;
+        chatBonus: number;
+        dailyUsed: number;
+        dailyLimit: number | null;
+        recapUsed: number;
+        recapLimit: number | null;
+        hasOverride: boolean;
+        overrideMessages: number | null | undefined;
+        overrideDaily: number | null | undefined;
         monthCalls: number;
         monthTokens: number;
         allTimeCalls: number;
@@ -229,12 +365,28 @@ export const getAdminAiUsage = query({
 
     for (const u of users) {
       const uid = String(u._id);
+      const eff = await resolveEffectivePlanForUser(ctx, u, monthKey);
+      const ov = overrideByUserId.get(uid);
+      const bonus = eff.aiBonusMessages ?? 0;
+      const baseMsgLimit = eff.limits.aiMessagesPerMonth;
       userMap.set(uid, {
         userId: uid,
         name: u.name,
         email: u.email,
         role: u.role ?? 'user',
+        planName: eff.name,
+        isTestAccount: isRestrictedTestAccount(u),
         aiEnabled: isBearAiOn(u),
+        chatUsed: activeRates.get(`ai:chat:user:${monthKey}:${uid}`)?.count ?? 0,
+        chatLimit: baseMsgLimit === null ? null : baseMsgLimit + bonus,
+        chatBonus: bonus,
+        dailyUsed: activeRates.get(`bear:daily:${uid}`)?.count ?? 0,
+        dailyLimit: eff.limits.aiChangesPerDay,
+        recapUsed: activeRates.get(`ai:user:${monthKey}:${uid}`)?.count ?? 0,
+        recapLimit: eff.limits.aiRecapsPerMonth,
+        hasOverride: Boolean(eff.hasAiOverride),
+        overrideMessages: ov?.aiMessagesPerMonth,
+        overrideDaily: ov?.aiChangesPerDay,
         monthCalls: 0,
         monthTokens: 0,
         allTimeCalls: 0,
@@ -255,7 +407,19 @@ export const getAdminAiUsage = query({
           name: 'Former user',
           email: log.ownerId,
           role: 'user',
+          planName: 'Free',
+          isTestAccount: false,
           aiEnabled: false,
+          chatUsed: 0,
+          chatLimit: MAX_INTERACTIVE_PER_USER_MONTH,
+          chatBonus: 0,
+          dailyUsed: 0,
+          dailyLimit: 20,
+          recapUsed: 0,
+          recapLimit: MAX_RECAPS_PER_USER_MONTH,
+          hasOverride: false,
+          overrideMessages: undefined,
+          overrideDaily: undefined,
           monthCalls: 0,
           monthTokens: 0,
           allTimeCalls: 0,
@@ -295,25 +459,249 @@ export const getAdminAiUsage = query({
     }
 
     const perUser = Array.from(userMap.values()).sort((a, b) => {
+      if (b.chatUsed !== a.chatUsed) return b.chatUsed - a.chatUsed;
       if (b.monthTokens !== a.monthTokens) return b.monthTokens - a.monthTokens;
       if (b.allTimeTokens !== a.allTimeTokens) return b.allTimeTokens - a.allTimeTokens;
-      if (b.allTimeCalls !== a.allTimeCalls) return b.allTimeCalls - a.allTimeCalls;
-      if (Number(b.aiEnabled) !== Number(a.aiEnabled)) return Number(b.aiEnabled) - Number(a.aiEnabled);
       return a.name.localeCompare(b.name);
     });
 
     return {
       monthKey,
+      monthlyResetAt: nextMonthlyResetUtcMs(now),
       features: flags,
       caps: {
         recapUserMonth: MAX_RECAPS_PER_USER_MONTH,
-        recapGlobalMonth: MAX_RECAPS_GLOBAL_MONTH,
+        recapGlobalMonth: budgets.recap,
         interactiveUserMonth: MAX_INTERACTIVE_PER_USER_MONTH,
-        interactiveGlobalMonth: MAX_INTERACTIVE_GLOBAL_MONTH,
+        interactiveGlobalMonth: budgets.chat,
+        recallGlobalMonth: budgets.recall,
+      },
+      globalCounters: {
+        chat: activeRates.get(`ai:chat:global:${monthKey}`)?.count ?? 0,
+        recap: activeRates.get(`ai:global:${monthKey}`)?.count ?? 0,
+        recall: activeRates.get(`ai:recall:global:${monthKey}`)?.count ?? 0,
       },
       totals,
       perUser,
+      auditLogs: auditRows.map((a) => ({
+        id: String(a._id),
+        actorEmail: a.actorEmail,
+        action: a.action,
+        targetEmail: a.targetEmail ?? null,
+        summary: a.summary,
+        createdAt: a.createdAt,
+      })),
     };
+  },
+});
+
+/** Admin-only: update app-wide monthly AI safety budgets stored in appSettings. */
+export const setGlobalAiBudgets = mutation({
+  args: {
+    sessionToken: v.string(),
+    chatGlobalMonth: v.number(),
+    recapGlobalMonth: v.number(),
+    recallGlobalMonth: v.number(),
+  },
+  handler: async (ctx, { sessionToken, chatGlobalMonth, recapGlobalMonth, recallGlobalMonth }) => {
+    const admin = await requireAdminUser(ctx, sessionToken);
+    await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
+    const clamp = (n: number, label: string) => {
+      if (!Number.isFinite(n) || n < 10 || n > 1_000_000) {
+        throw new ConvexError(`${label} must be between 10 and 1,000,000.`);
+      }
+      return Math.round(n);
+    };
+    const chat = clamp(chatGlobalMonth, 'Chat global budget');
+    const recap = clamp(recapGlobalMonth, 'Recap global budget');
+    const recall = clamp(recallGlobalMonth, 'Recall global budget');
+    await Promise.all([
+      upsertNumSetting(ctx, BUDGET_KEYS.chat, chat),
+      upsertNumSetting(ctx, BUDGET_KEYS.recap, recap),
+      upsertNumSetting(ctx, BUDGET_KEYS.recall, recall),
+    ]);
+    await ctx.db.insert('adminAuditLogs', {
+      actorUserId: admin.userDocId,
+      actorEmail: admin.email,
+      action: 'ai.set_global_budget',
+      summary: `Set global monthly AI budgets: Chat ${chat}, Recap ${recap}, Recall ${recall}`,
+      createdAt: Date.now(),
+    });
+    return { chat, recap, recall };
+  },
+});
+
+/** Admin-only: reset one user's AI rate-limit counters without touching global budgets or other users. */
+export const resetUserAiCounters = mutation({
+  args: {
+    sessionToken: v.string(),
+    targetUserId: v.id('users'),
+  },
+  handler: async (ctx, { sessionToken, targetUserId }) => {
+    const admin = await requireAdminUser(ctx, sessionToken);
+    await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
+    const target = await ctx.db.get('users', targetUserId);
+    if (!target) throw new ConvexError('User not found.');
+
+    const uid = String(target._id);
+    const userAiPrefixes = ['ai:chat:user:', 'ai:user:', 'ai:recall:', 'bear:daily:'];
+    const allRows = await ctx.db.query('rateLimits').collect();
+    let deletedCount = 0;
+    for (const row of allRows) {
+      if (row.key.includes(uid) && userAiPrefixes.some((p) => row.key.startsWith(p))) {
+        await ctx.db.delete('rateLimits', row._id);
+        deletedCount += 1;
+      }
+    }
+
+    await ctx.db.insert('adminAuditLogs', {
+      actorUserId: admin.userDocId,
+      actorEmail: admin.email,
+      action: 'ai.reset_user',
+      targetUserId: target._id,
+      targetEmail: target.email,
+      summary: `Reset AI counters for ${target.email} (${deletedCount} cleared)`,
+      createdAt: Date.now(),
+    });
+    return { deletedCount };
+  },
+});
+
+/** Admin-only: reset app-wide monthly global AI counters (separate from per-user reset). */
+export const resetGlobalAiCounters = mutation({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const admin = await requireAdminUser(ctx, sessionToken);
+    await enforceRateLimit(ctx, `admin:${admin.userId}`, 60, 60_000);
+    const monthKey = getMonthKey();
+    const globalKeys = [
+      `ai:chat:global:${monthKey}`,
+      `ai:global:${monthKey}`,
+      `ai:recall:global:${monthKey}`,
+    ];
+    let deletedCount = 0;
+    for (const key of globalKeys) {
+      const row = await ctx.db.query('rateLimits').withIndex('by_key', (q) => q.eq('key', key)).first();
+      if (row) {
+        await ctx.db.delete('rateLimits', row._id);
+        deletedCount += 1;
+      }
+    }
+    await ctx.db.insert('adminAuditLogs', {
+      actorUserId: admin.userDocId,
+      actorEmail: admin.email,
+      action: 'ai.reset_global',
+      summary: `Reset studio-wide ${monthKey} AI counters (${deletedCount} cleared)`,
+      createdAt: Date.now(),
+    });
+    return { deletedCount, monthKey };
+  },
+});
+
+/** Admin-only: set a per-user AI limit override or grant extra messages for the current month. */
+export const setUserAiOverride = mutation({
+  args: {
+    sessionToken: v.string(),
+    targetUserId: v.id('users'),
+    aiMessagesPerMonth: v.optional(v.union(v.number(), v.null())),
+    aiChangesPerDay: v.optional(v.union(v.number(), v.null())),
+    addBonusMessages: v.optional(v.number()),
+    clear: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const admin = await requireAdminUser(ctx, args.sessionToken);
+    await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
+    const target = await ctx.db.get('users', args.targetUserId);
+    if (!target) throw new ConvexError('User not found.');
+    if (isRestrictedTestAccount(target)) {
+      throw new ConvexError('Restricted test accounts keep their hard caps and cannot receive AI overrides.');
+    }
+
+    const existing = await ctx.db
+      .query('userAiOverrides')
+      .withIndex('by_userId', (q) => q.eq('userId', target._id))
+      .first();
+    const now = Date.now();
+    const monthKey = getMonthKey(now);
+
+    if (args.clear) {
+      if (existing) await ctx.db.delete('userAiOverrides', existing._id);
+      await ctx.db.insert('adminAuditLogs', {
+        actorUserId: admin.userDocId,
+        actorEmail: admin.email,
+        action: 'ai.clear_override',
+        targetUserId: target._id,
+        targetEmail: target.email,
+        summary: `Cleared custom AI override for ${target.email}`,
+        createdAt: now,
+      });
+      return { cleared: true };
+    }
+
+    const sanitizeOpt = (val: number | null | undefined, max: number, label: string) => {
+      if (val === undefined || val === null) return val;
+      if (!Number.isFinite(val) || val < 0 || val > max) {
+        throw new ConvexError(`${label} must be between 0 and ${max}.`);
+      }
+      return Math.round(val);
+    };
+
+    const nextMessages =
+      args.aiMessagesPerMonth !== undefined
+        ? sanitizeOpt(args.aiMessagesPerMonth, 100_000, 'Custom messages/month')
+        : existing?.aiMessagesPerMonth;
+    const nextDaily =
+      args.aiChangesPerDay !== undefined
+        ? sanitizeOpt(args.aiChangesPerDay, 10_000, 'Custom changes/day')
+        : existing?.aiChangesPerDay;
+
+    const currentBonus =
+      existing && existing.bonusMonthKey === monthKey ? existing.bonusMessages ?? 0 : 0;
+    let nextBonus = currentBonus;
+    let nextBonusMonth = existing?.bonusMonthKey === monthKey ? monthKey : undefined;
+    if (args.addBonusMessages !== undefined) {
+      const add = Math.round(args.addBonusMessages);
+      if (!Number.isFinite(add) || add < 1 || add > 10_000) {
+        throw new ConvexError('Bonus messages must be between 1 and 10,000.');
+      }
+      nextBonus = Math.min(50_000, currentBonus + add);
+      nextBonusMonth = monthKey;
+    }
+
+    const doc = {
+      userId: target._id,
+      aiMessagesPerMonth: nextMessages,
+      aiChangesPerDay: nextDaily,
+      bonusMonthKey: nextBonus > 0 ? nextBonusMonth : undefined,
+      bonusMessages: nextBonus > 0 ? nextBonus : undefined,
+      updatedBy: admin.userDocId,
+      updatedAt: now,
+    };
+
+    if (existing) {
+      await ctx.db.patch('userAiOverrides', existing._id, doc);
+    } else {
+      await ctx.db.insert('userAiOverrides', doc);
+    }
+
+    const parts: string[] = [];
+    if (args.addBonusMessages) parts.push(`+${Math.round(args.addBonusMessages)} bonus (${monthKey})`);
+    if (args.aiMessagesPerMonth !== undefined) {
+      parts.push(`cap=${args.aiMessagesPerMonth === null ? 'Unlimited' : args.aiMessagesPerMonth}/mo`);
+    }
+    if (args.aiChangesPerDay !== undefined) {
+      parts.push(`daily=${args.aiChangesPerDay === null ? 'Unlimited' : args.aiChangesPerDay}/day`);
+    }
+    await ctx.db.insert('adminAuditLogs', {
+      actorUserId: admin.userDocId,
+      actorEmail: admin.email,
+      action: 'ai.set_override',
+      targetUserId: target._id,
+      targetEmail: target.email,
+      summary: `Updated AI override for ${target.email}: ${parts.join(', ') || 'saved'}`,
+      createdAt: now,
+    });
+    return { ok: true, bonusMessages: nextBonus };
   },
 });
 
@@ -436,19 +824,29 @@ export const prepareRecapInput = internalMutation({
     }
 
     const monthKey = getMonthKey();
-    await enforceRateLimit(
-      ctx,
-      `ai:user:${monthKey}:${user.userId}`,
-      MAX_RECAPS_PER_USER_MONTH,
-      31 * 24 * 60 * 60 * 1000,
-      'You’ve reached your monthly AI recap limit.'
-    );
+    const [plan, budgets] = await Promise.all([
+      resolveEffectivePlanForUser(ctx, userDoc ?? user, monthKey),
+      readAiGlobalBudgets(ctx),
+    ]);
+    const userRecapCap = plan.limits.aiRecapsPerMonth;
+    if (userRecapCap !== null) {
+      if (userRecapCap <= 0) {
+        return { ok: false, reason: 'You’ve reached your monthly AI recap limit.' };
+      }
+      await enforceRateLimit(
+        ctx,
+        `ai:user:${monthKey}:${user.userId}`,
+        userRecapCap,
+        31 * 24 * 60 * 60 * 1000,
+        `You’ve reached your monthly AI recap limit (${userRecapCap}/${userRecapCap}).`
+      );
+    }
     await enforceRateLimit(
       ctx,
       `ai:global:${monthKey}`,
-      MAX_RECAPS_GLOBAL_MONTH,
+      budgets.recap,
       31 * 24 * 60 * 60 * 1000,
-      'The studio’s monthly AI recap budget has been reached.'
+      'The studio’s shared monthly AI recap budget has been reached (this is not your personal limit).'
     );
 
     const [rawThoughts, conns] = await Promise.all([
@@ -492,18 +890,46 @@ export const prepareRecapInput = internalMutation({
 
 /** Internal step 1 (Find AI / Ask Bear): validates feature switches, user opt-in, rate limits & private thoughts. */
 export async function chargeInteractive(ctx: MutationCtx, userId: string) {
-  const monthKey = getMonthKey();
+  const now = Date.now();
+  const monthKey = getMonthKey(now);
+  const resetAt = nextMonthlyResetUtcMs(now);
+  const userDoc = await ctx.db.get('users', userId as Id<'users'>);
+  const [plan, budgets] = await Promise.all([
+    resolveEffectivePlanForUser(ctx, userDoc, monthKey),
+    readAiGlobalBudgets(ctx),
+  ]);
+
+  const baseLimit = plan.limits.aiMessagesPerMonth;
+  const userCap = baseLimit === null ? null : baseLimit + (plan.aiBonusMessages ?? 0);
+  const userKey = `ai:chat:user:${monthKey}:${userId}`;
+  const globalKey = `ai:chat:global:${monthKey}`;
+
+  if (userCap !== null) {
+    const cur = await readActiveCounter(ctx, userKey, now);
+    if (userCap <= 0 || cur.count >= userCap) {
+      throw new ConvexError(
+        `bear_limit_user:${JSON.stringify({ used: cur.count, limit: userCap, resetAt, planName: plan.name })}`
+      );
+    }
+    await enforceRateLimit(
+      ctx,
+      userKey,
+      userCap,
+      31 * 24 * 60 * 60 * 1000,
+      'You’ve reached your monthly Bear AI message limit.'
+    );
+  }
+
+  const globalCur = await readActiveCounter(ctx, globalKey, now);
+  if (globalCur.count >= budgets.chat) {
+    throw new ConvexError(
+      `bear_limit_global:${JSON.stringify({ used: globalCur.count, limit: budgets.chat, resetAt })}`
+    );
+  }
   await enforceRateLimit(
     ctx,
-    `ai:chat:user:${monthKey}:${userId}`,
-    MAX_INTERACTIVE_PER_USER_MONTH,
-    31 * 24 * 60 * 60 * 1000,
-    'You’ve reached your monthly Bear AI message limit.'
-  );
-  await enforceRateLimit(
-    ctx,
-    `ai:chat:global:${monthKey}`,
-    MAX_INTERACTIVE_GLOBAL_MONTH,
+    globalKey,
+    budgets.chat,
     31 * 24 * 60 * 60 * 1000,
     'The studio’s monthly Bear AI budget has been reached.'
   );
@@ -840,11 +1266,29 @@ export const askFindAi = action({
       return { ok: false, blocked: true, message: guard.userMessage };
     }
 
-    const prep = await ctx.runMutation(internal.aiRecap.prepareInteractiveInput, {
-      sessionToken,
-      feature: 'find',
-      countQuota: true,
-    });
+    let prep;
+    try {
+      prep = await ctx.runMutation(internal.aiRecap.prepareInteractiveInput, {
+        sessionToken,
+        feature: 'find',
+        countQuota: true,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('bear_limit_global')) {
+        return {
+          ok: false,
+          message: 'beRuang’s shared Bear AI capacity is full for now — this is not your personal limit.',
+        };
+      }
+      if (msg.includes('bear_limit_user')) {
+        return {
+          ok: false,
+          message: 'You’ve reached your monthly Bear AI message limit.',
+        };
+      }
+      throw err;
+    }
     if (!prep.ok) {
       return { ok: false, message: prep.reason };
     }

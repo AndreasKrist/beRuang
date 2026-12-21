@@ -171,8 +171,22 @@ export const askBearChat = action({
       return { ok: true, reply, batch, review: plan.review, links: plan.links };
     } catch (e) {
       const detail = e instanceof Error ? `${e.message}` : String(e);
-      const code = detail.match(/bear_(off|guard|network|date|size|missing|which|space|same_space|no_access|invalid|limit|recall|delete|ai_error)\b/)?.[1];
-      const mapped = code ?? (/monthly|budget|rate limit/i.test(detail) ? 'limit' : /Gemini/i.test(detail) ? 'network' : 'ai_error');
+      const limitMatch = detail.match(/bear_limit_(user|global):(\{[^}]+\})/);
+      if (limitMatch) {
+        try {
+          const parsed = JSON.parse(limitMatch[2]) as { used: number; limit: number; resetAt: number; planName?: string };
+          const scope = limitMatch[1] as 'user' | 'global';
+          return {
+            ok: false,
+            error: scope === 'global' ? 'limit_global' : 'limit',
+            limitMeta: { scope, ...parsed },
+          };
+        } catch {
+          return { ok: false, error: limitMatch[1] === 'global' ? 'limit_global' : 'limit' };
+        }
+      }
+      const code = detail.match(/bear_(off|guard|network|date|size|missing|which|space|same_space|no_access|invalid|limit_global|limit|recall|delete|ai_error)\b/)?.[1];
+      const mapped = code ?? (/studio’s monthly|global/i.test(detail) ? 'limit_global' : /monthly|budget|rate limit/i.test(detail) ? 'limit' : /Gemini/i.test(detail) ? 'network' : 'ai_error');
       // Always log the real error server-side (never logging session tokens or private note contents)
       console.error('[bearChat] action error', {
         mapped,

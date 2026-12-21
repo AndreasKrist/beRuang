@@ -10,11 +10,13 @@ import type { BearResult, ReviewFilter } from '../../convex/bearTools';
 import { useWorkspace } from '../store/WorkspaceContext';
 import { plainBearText } from '../utils/bearText';
 import { dayKey } from '../utils/dueDates';
+import { formatResetTime } from '../utils/planLimits';
 import { RecallReview } from './RecallReview';
 import { useResilientAction, useResilientQuery } from '../utils/useResilientConvex';
 import type { EntityKind, ShowToast } from '../types/workspace';
 
 const qGetAiRecapState = makeFunctionReference<'query'>('aiRecap:getAiRecapState');
+const qGetUserAiUsage = makeFunctionReference<'query'>('aiRecap:getUserAiUsage');
 const aAskBearChat = makeFunctionReference<'action'>('aiRecap:askBearChat');
 
 const qUndo = makeFunctionReference<'query'>('bear:undoHistory');
@@ -75,6 +77,19 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
   const [showHistory, setShowHistory] = useState(false);
   const [hidden, setHidden] = useState<string[]>([]);
   const active = state?.globalEnabled && state.userEnabled && state.features?.chat;
+  const { data: aiUsage, refetch: refetchUsage } = useResilientQuery<{
+    monthKey: string;
+    monthlyResetAt: number;
+    planName: string;
+    messages: { used: number; limit: number | null; bonus: number; remaining: number | null };
+    dailyChanges: { used: number; limit: number | null; remaining: number | null; resetAt: number | null };
+    recaps: { used: number; limit: number | null; remaining: number | null };
+    globalBusy: boolean;
+  } | null>(
+    qGetUserAiUsage,
+    'aiRecap:getUserAiUsage',
+    open && active && sessionToken ? { sessionToken } : 'skip'
+  );
   const { data: past } = useResilientQuery<Batch[]>(qUndo, 'bear:undoHistory',
     open && active && showHistory ? { sessionToken } : 'skip');
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -140,11 +155,12 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
 
       const answer = res.ok
         ? res.reply ?? (res.review ? (id ? 'Sesi Ingat lagi siap.' : 'Recall is ready.') : '')
-        : bearError(res.error ?? 'network', lang, res.errorDetail);
+        : bearError(res.error ?? 'network', lang, res.errorDetail, res.limitMeta);
       setMessages(prev => [...prev, {
         id: 'm-' + Date.now(), role: 'model', text: answer, blocked: !res.ok, streaming: !!answer && !res.batch,
         batch: res.batch, links: res.links, review: res.review,
       }]);
+      void refetchUsage();
       if (res.review) setReview(res.review);
     } catch {
       onToast(bearError('network', lang));
@@ -339,8 +355,28 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
               }}
             />
             <div className="bear-chat-form__foot">
-              <span className="muted-hint">
-                {draft.length}/{MAX_CHARS}
+              <span className="muted-hint bear-chat-quota">
+                {aiUsage ? (
+                  aiUsage.globalBusy ? (
+                    <span className="bear-chat-quota__warn">
+                      {id
+                        ? `Kapasitas bersama penuh · reset ${formatResetTime(aiUsage.monthlyResetAt, lang)}`
+                        : `Shared capacity full · resets ${formatResetTime(aiUsage.monthlyResetAt, lang)}`}
+                    </span>
+                  ) : aiUsage.messages.limit === null ? (
+                    id
+                      ? `${aiUsage.messages.used} dipakai bulan ini · Tanpa batas`
+                      : `${aiUsage.messages.used} used this month · Unlimited`
+                  ) : (
+                    <span className={(aiUsage.messages.remaining ?? 0) <= 5 ? 'bear-chat-quota__warn' : undefined}>
+                      {id
+                        ? `Sisa ${aiUsage.messages.remaining}/${aiUsage.messages.limit} · reset ${formatResetTime(aiUsage.monthlyResetAt, lang)}`
+                        : `${aiUsage.messages.remaining}/${aiUsage.messages.limit} left · resets ${formatResetTime(aiUsage.monthlyResetAt, lang)}`}
+                    </span>
+                  )
+                ) : (
+                  `${draft.length}/${MAX_CHARS}`
+                )}
               </span>
               <button
                 type="submit"

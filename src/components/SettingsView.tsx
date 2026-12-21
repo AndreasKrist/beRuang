@@ -33,7 +33,7 @@ import {
   setSavedImageQuality,
   type ImageQualityPreset,
 } from '../utils/imageCompress';
-import { formatBytes, formatSavings, formatStorageCap, usageRatio } from '../utils/planLimits';
+import { formatBytes, formatResetTime, formatSavings, formatStorageCap, usageRatio } from '../utils/planLimits';
 import { friendlyError } from '../utils/friendlyError';
 import { mutateConvexOverHttp, queryConvexOverHttp } from '../utils/convexHttpFallback';
 import { dayKey } from '../utils/dueDates';
@@ -55,6 +55,7 @@ interface UserFileRow {
 const qListUserFiles = makeFunctionReference<'query'>('workspace:listUserFiles');
 const mDeleteUserFile = makeFunctionReference<'mutation'>('workspace:deleteUserFile');
 const qGetAiRecapState = makeFunctionReference<'query'>('aiRecap:getAiRecapState');
+const qGetUserAiUsage = makeFunctionReference<'query'>('aiRecap:getUserAiUsage');
 const mSetUserAiRecapEnabled = makeFunctionReference<'mutation'>('aiRecap:setUserAiRecapEnabled');
 const mSetFeatureAiEnabled = makeFunctionReference<'mutation'>('aiRecap:setFeatureAiEnabled');
 const qGetRecallState = makeFunctionReference<'query'>('recall:getRecallState');
@@ -162,6 +163,19 @@ const AiRecapSettingsPanel: React.FC<{
   }, [liveData, sessionToken, connectionHealth]);
 
   const data = liveData ?? httpData;
+  const { data: aiUsage } = useResilientQuery<{
+    monthKey: string;
+    monthlyResetAt: number;
+    planName: string;
+    messages: { used: number; limit: number | null; bonus: number; remaining: number | null };
+    dailyChanges: { used: number; limit: number | null; remaining: number | null; resetAt: number | null };
+    recaps: { used: number; limit: number | null; remaining: number | null };
+    globalBusy: boolean;
+  } | null>(
+    qGetUserAiUsage,
+    'aiRecap:getUserAiUsage',
+    sessionToken ? { sessionToken } : 'skip'
+  );
   const setUserMut = useMutation(mSetUserAiRecapEnabled);
   const setFeatureMut = useMutation(mSetFeatureAiEnabled);
   const [busy, setBusy] = useState(false);
@@ -283,6 +297,72 @@ const AiRecapSettingsPanel: React.FC<{
       </div>
 
       <RecallSettingsRow sessionToken={sessionToken} bearAiOn={data.userEnabled} onToast={onToast} />
+
+      {aiUsage && (
+        <div className="settings-ai-usage">
+          <div className="settings-storage-meter">
+            <div className="settings-storage-meter__head">
+              <strong>
+                {lang === 'id'
+                  ? `Pesan AI Beruang (${aiUsage.planName})`
+                  : `Bear AI messages (${aiUsage.planName})`}
+              </strong>
+              <span>
+                {aiUsage.messages.limit === null
+                  ? lang === 'id'
+                    ? `${aiUsage.messages.used} terpakai · Tanpa batas`
+                    : `${aiUsage.messages.used} used · Unlimited`
+                  : lang === 'id'
+                    ? `${aiUsage.messages.used} / ${aiUsage.messages.limit} (sisa ${aiUsage.messages.remaining})`
+                    : `${aiUsage.messages.used} / ${aiUsage.messages.limit} (${aiUsage.messages.remaining} left)`}
+              </span>
+            </div>
+            {aiUsage.messages.limit !== null && (
+              <div
+                className="settings-storage-bar"
+                role="progressbar"
+                aria-valuenow={Math.round(usageRatio(aiUsage.messages.used, aiUsage.messages.limit) * 100)}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div
+                  className="settings-storage-bar__fill"
+                  style={{
+                    width: `${Math.min(100, Math.round(usageRatio(aiUsage.messages.used, aiUsage.messages.limit) * 100))}%`,
+                  }}
+                />
+              </div>
+            )}
+            <p className="muted-hint" style={{ margin: '4px 0 0', fontSize: '0.78rem' }}>
+              {lang === 'id'
+                ? `Reset ${formatResetTime(aiUsage.monthlyResetAt, lang)}`
+                : `Resets ${formatResetTime(aiUsage.monthlyResetAt, lang)}`}
+              {aiUsage.messages.bonus > 0
+                ? lang === 'id'
+                  ? ` · termasuk +${aiUsage.messages.bonus} bonus bulan ini`
+                  : ` · includes +${aiUsage.messages.bonus} bonus this month`
+                : ''}
+              {aiUsage.dailyChanges.limit !== null
+                ? lang === 'id'
+                  ? ` · Perubahan hari ini: ${aiUsage.dailyChanges.used}/${aiUsage.dailyChanges.limit}`
+                  : ` · Today’s changes: ${aiUsage.dailyChanges.used}/${aiUsage.dailyChanges.limit}`
+                : ''}
+              {aiUsage.recaps.limit !== null
+                ? lang === 'id'
+                  ? ` · Ringkasan: ${aiUsage.recaps.used}/${aiUsage.recaps.limit}`
+                  : ` · Recaps: ${aiUsage.recaps.used}/${aiUsage.recaps.limit}`
+                : ''}
+            </p>
+            {aiUsage.globalBusy && (
+              <em className="settings-ai-off-note">
+                {lang === 'id'
+                  ? 'Kapasitas AI bersama sedang penuh sementara — bukan batas pribadimu.'
+                  : 'Shared studio AI capacity is currently full — this is not your personal limit.'}
+              </em>
+            )}
+          </div>
+        </div>
+      )}
 
       {isAdmin && (
         <div className="settings-admin-ai-group">

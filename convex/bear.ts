@@ -907,9 +907,11 @@ export const decide = mutation({
     const plan = await resolveEffectivePlanForUser(ctx, user);
     const steps = batch.steps;
     checkSize(weight(steps));
-    if (!undo && plan.slug === 'free') {
+    if (!undo && plan.limits.aiChangesPerDay !== null) {
+      const cap = plan.limits.aiChangesPerDay;
+      if (cap <= 0) fail('daily');
       for (let n = 0; n < weight(steps); n++) {
-        await enforceRateLimit(ctx, 'bear:daily:' + user.userId, 20, DAY, 'bear_daily');
+        await enforceRateLimit(ctx, 'bear:daily:' + user.userId, cap, DAY, 'bear_daily');
       }
     }
     for (const s of steps) {

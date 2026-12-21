@@ -17,6 +17,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   Shield,
   SlidersHorizontal,
@@ -48,6 +49,10 @@ import {
 const qAdminOverview = makeFunctionReference<'query'>('admin:getOverview');
 const qAdminAiUsage = makeFunctionReference<'query'>('aiRecap:getAdminAiUsage');
 const mSetFeatureAiEnabled = makeFunctionReference<'mutation'>('aiRecap:setFeatureAiEnabled');
+const mSetGlobalAiBudgets = makeFunctionReference<'mutation'>('aiRecap:setGlobalAiBudgets');
+const mResetUserAiCounters = makeFunctionReference<'mutation'>('aiRecap:resetUserAiCounters');
+const mResetGlobalAiCounters = makeFunctionReference<'mutation'>('aiRecap:resetGlobalAiCounters');
+const mSetUserAiOverride = makeFunctionReference<'mutation'>('aiRecap:setUserAiOverride');
 const mSeedStarterPlans = makeFunctionReference<'mutation'>('admin:seedStarterPlans');
 const mUpdateUserAccess = makeFunctionReference<'mutation'>('admin:updateUserAccess');
 const mUpsertPlan = makeFunctionReference<'mutation'>('admin:upsertPlan');
@@ -100,6 +105,18 @@ interface PlanFormState {
   unlimitedCommonplace: boolean;
   maxConnections: string;
   unlimitedConnections: boolean;
+  aiMessagesPerMonth: string;
+  unlimitedAiMessages: boolean;
+  aiChangesPerDay: string;
+  unlimitedAiChanges: boolean;
+  aiRecapsPerMonth: string;
+  unlimitedAiRecaps: boolean;
+  recallReviewsPerDay: string;
+  unlimitedRecallReviews: boolean;
+  recallGenPerDay: string;
+  unlimitedRecallGenDay: boolean;
+  recallGenPerMonth: string;
+  unlimitedRecallGenMonth: boolean;
   features: string[];
   addons: string[];
   showOnLanding: boolean;
@@ -136,6 +153,18 @@ function emptyPlanForm(): PlanFormState {
     unlimitedCommonplace: false,
     maxConnections: '1000',
     unlimitedConnections: false,
+    aiMessagesPerMonth: '200',
+    unlimitedAiMessages: false,
+    aiChangesPerDay: '100',
+    unlimitedAiChanges: false,
+    aiRecapsPerMonth: '16',
+    unlimitedAiRecaps: false,
+    recallReviewsPerDay: '15',
+    unlimitedRecallReviews: false,
+    recallGenPerDay: '5',
+    unlimitedRecallGenDay: false,
+    recallGenPerMonth: '80',
+    unlimitedRecallGenMonth: false,
     features: ['Up to 10 studio spaces', '50 MB image storage'],
     addons: ['json_backup'],
     showOnLanding: false,
@@ -174,6 +203,36 @@ function planToForm(plan: AdminPlanRow, duplicate = false): PlanFormState {
     unlimitedCommonplace: plan.maxCommonplace === null,
     maxConnections: plan.maxConnections === null ? '1000' : String(plan.maxConnections),
     unlimitedConnections: plan.maxConnections === null,
+    aiMessagesPerMonth:
+      plan.aiMessagesPerMonth === null || plan.aiMessagesPerMonth === undefined
+        ? '200'
+        : String(plan.aiMessagesPerMonth),
+    unlimitedAiMessages: plan.aiMessagesPerMonth === null,
+    aiChangesPerDay:
+      plan.aiChangesPerDay === null || plan.aiChangesPerDay === undefined
+        ? '100'
+        : String(plan.aiChangesPerDay),
+    unlimitedAiChanges: plan.aiChangesPerDay === null,
+    aiRecapsPerMonth:
+      plan.aiRecapsPerMonth === null || plan.aiRecapsPerMonth === undefined
+        ? '16'
+        : String(plan.aiRecapsPerMonth),
+    unlimitedAiRecaps: plan.aiRecapsPerMonth === null,
+    recallReviewsPerDay:
+      plan.recallReviewsPerDay === null || plan.recallReviewsPerDay === undefined
+        ? '15'
+        : String(plan.recallReviewsPerDay),
+    unlimitedRecallReviews: plan.recallReviewsPerDay === null,
+    recallGenPerDay:
+      plan.recallGenPerDay === null || plan.recallGenPerDay === undefined
+        ? '5'
+        : String(plan.recallGenPerDay),
+    unlimitedRecallGenDay: plan.recallGenPerDay === null,
+    recallGenPerMonth:
+      plan.recallGenPerMonth === null || plan.recallGenPerMonth === undefined
+        ? '80'
+        : String(plan.recallGenPerMonth),
+    unlimitedRecallGenMonth: plan.recallGenPerMonth === null,
     features: [...plan.features],
     addons: [...plan.addons],
     showOnLanding: duplicate ? false : plan.showOnLanding,
@@ -182,11 +241,11 @@ function planToForm(plan: AdminPlanRow, duplicate = false): PlanFormState {
   };
 }
 
-function parseLimitField(raw: string, unlimited: boolean, label: string): number | null {
+function parseLimitField(raw: string, unlimited: boolean, label: string, min = 1): number | null {
   if (unlimited) return null;
   const num = Number(raw);
-  if (!Number.isFinite(num) || num < 1) {
-    throw new Error(`${label} must be at least 1 (or choose Unlimited).`);
+  if (!Number.isFinite(num) || num < min) {
+    throw new Error(`${label} must be at least ${min} (or choose Unlimited).`);
   }
   return Math.round(num);
 }
@@ -226,12 +285,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
   ) as
     | {
         monthKey: string;
+        monthlyResetAt?: number;
         features: { master: boolean; recap: boolean; find: boolean; chat: boolean; recall?: boolean };
         caps: {
           recapUserMonth: number;
           recapGlobalMonth: number;
           interactiveUserMonth: number;
           interactiveGlobalMonth: number;
+          recallGlobalMonth?: number;
+        };
+        globalCounters?: {
+          chat: number;
+          recap: number;
+          recall: number;
         };
         totals: {
           monthCalls: number;
@@ -250,7 +316,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
           name: string;
           email: string;
           role: string;
+          planName?: string;
+          isTestAccount?: boolean;
           aiEnabled: boolean;
+          chatUsed?: number;
+          chatLimit?: number | null;
+          chatBonus?: number;
+          dailyUsed?: number;
+          dailyLimit?: number | null;
+          recapUsed?: number;
+          recapLimit?: number | null;
+          hasOverride?: boolean;
+          overrideMessages?: number | null;
+          overrideDaily?: number | null;
           monthCalls: number;
           monthTokens: number;
           allTimeCalls: number;
@@ -259,10 +337,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
           byFeature: { recap: number; find: number; bear_chat: number; recall?: number };
           lastUsedAt: number | null;
         }>;
+        auditLogs?: Array<{
+          id: string;
+          actorEmail: string;
+          action: string;
+          targetEmail: string | null;
+          summary: string;
+          createdAt: number;
+        }>;
       }
     | undefined;
 
   const setFeatureAiMut = useMutation(mSetFeatureAiEnabled);
+  const setGlobalAiBudgetsMut = useMutation(mSetGlobalAiBudgets);
+  const resetUserAiCountersMut = useMutation(mResetUserAiCounters);
+  const resetGlobalAiCountersMut = useMutation(mResetGlobalAiCounters);
+  const setUserAiOverrideMut = useMutation(mSetUserAiOverride);
   const seedStarterPlansMut = useMutation(mSeedStarterPlans);
   const updateUserAccessMut = useMutation(mUpdateUserAccess);
   const upsertPlanMut = useMutation(mUpsertPlan);
@@ -273,6 +363,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const [tab, setTab] = useState<'users' | 'plans' | 'ai'>('users');
   const [busyAiFeature, setBusyAiFeature] = useState<string | null>(null);
+  const [busyAiUserId, setBusyAiUserId] = useState<string | null>(null);
+  const [budgetDraft, setBudgetDraft] = useState<{ chat: string; recap: string; recall: string } | null>(null);
+  const [savingBudgets, setSavingBudgets] = useState(false);
+  const [confirmGlobalReset, setConfirmGlobalReset] = useState(false);
+  const [pendingUserReset, setPendingUserReset] = useState<{
+    userId: string;
+    name: string;
+    email: string;
+    chatUsed: number;
+  } | null>(null);
+  const [overrideModal, setOverrideModal] = useState<{
+    userId: string;
+    name: string;
+    email: string;
+    messages: string;
+    unlimitedMessages: boolean;
+    daily: string;
+    unlimitedDaily: boolean;
+    hasOverride: boolean;
+  } | null>(null);
+  const [savingOverride, setSavingOverride] = useState(false);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'user'>('all');
   const [planFilter, setPlanFilter] = useState<string>('all');
@@ -515,6 +626,42 @@ export const AdminView: React.FC<AdminViewProps> = ({
           editorForm.maxConnections,
           editorForm.unlimitedConnections,
           'Max connections'
+        ),
+        aiMessagesPerMonth: parseLimitField(
+          editorForm.aiMessagesPerMonth,
+          editorForm.unlimitedAiMessages,
+          'Bear AI messages / month',
+          0
+        ),
+        aiChangesPerDay: parseLimitField(
+          editorForm.aiChangesPerDay,
+          editorForm.unlimitedAiChanges,
+          'Bear changes / day',
+          0
+        ),
+        aiRecapsPerMonth: parseLimitField(
+          editorForm.aiRecapsPerMonth,
+          editorForm.unlimitedAiRecaps,
+          'Weekly AI recaps / month',
+          0
+        ),
+        recallReviewsPerDay: parseLimitField(
+          editorForm.recallReviewsPerDay,
+          editorForm.unlimitedRecallReviews,
+          'Recall reviews / day',
+          1
+        ),
+        recallGenPerDay: parseLimitField(
+          editorForm.recallGenPerDay,
+          editorForm.unlimitedRecallGenDay,
+          'Recall generations / day',
+          0
+        ),
+        recallGenPerMonth: parseLimitField(
+          editorForm.recallGenPerMonth,
+          editorForm.unlimitedRecallGenMonth,
+          'Recall generations / month',
+          0
         ),
         features: editorForm.features.map((f) => f.trim()).filter(Boolean),
         addons: editorForm.addons,
@@ -1075,6 +1222,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             <dt>Per photo</dt>
                             <dd>{plan.maxFileSizeKb} KB</dd>
                           </div>
+                          <div>
+                            <dt>Bear AI / mo</dt>
+                            <dd>{formatCountCap(plan.aiMessagesPerMonth ?? 40)}</dd>
+                          </div>
+                          <div>
+                            <dt>Bear edits / day</dt>
+                            <dd>{formatCountCap(plan.aiChangesPerDay ?? null)}</dd>
+                          </div>
                         </dl>
 
                         {/* Display features */}
@@ -1263,56 +1418,300 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Per-person breakdown table */}
+                  {/* App-wide monthly safety budgets (live editable) */}
+                  <div className="admin-ai-budgets">
+                    <div className="admin-ai-budgets__head">
+                      <div>
+                        <h3>App-wide monthly safety budgets ({aiUsage.monthKey})</h3>
+                        <p className="muted-hint">
+                          Shared circuit-breaker across all users. Per-user limits are configured on each tier in{' '}
+                          <strong>Plans &amp; limits</strong> or overridden per person below.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--danger btn--sm"
+                        onClick={() => setConfirmGlobalReset(true)}
+                      >
+                        <RotateCcw size={13} />
+                        <span>Reset global counters</span>
+                      </button>
+                    </div>
+                    <form
+                      className="admin-ai-budgets__form"
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const chatVal = Number((budgetDraft?.chat ?? String(aiUsage.caps.interactiveGlobalMonth)).trim());
+                        const recapVal = Number((budgetDraft?.recap ?? String(aiUsage.caps.recapGlobalMonth)).trim());
+                        const recallVal = Number((budgetDraft?.recall ?? String(aiUsage.caps.recallGlobalMonth ?? 300)).trim());
+                        setSavingBudgets(true);
+                        try {
+                          await setGlobalAiBudgetsMut({
+                            sessionToken,
+                            chatGlobalMonth: chatVal,
+                            recapGlobalMonth: recapVal,
+                            recallGlobalMonth: recallVal,
+                          });
+                          setBudgetDraft(null);
+                          onToast('Saved app-wide AI budgets.');
+                        } catch (err) {
+                          onToast(friendlyError(err, 'Could not update AI budgets.'));
+                        } finally {
+                          setSavingBudgets(false);
+                        }
+                      }}
+                    >
+                      <label className="plan-field">
+                        <span>
+                          Bear Chat / Find ({aiUsage.globalCounters?.chat ?? 0} used)
+                        </span>
+                        <input
+                          type="number"
+                          min="10"
+                          max="1000000"
+                          value={budgetDraft?.chat ?? String(aiUsage.caps.interactiveGlobalMonth)}
+                          onChange={(e) =>
+                            setBudgetDraft({
+                              chat: e.target.value,
+                              recap: budgetDraft?.recap ?? String(aiUsage.caps.recapGlobalMonth),
+                              recall: budgetDraft?.recall ?? String(aiUsage.caps.recallGlobalMonth ?? 300),
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="plan-field">
+                        <span>
+                          Weekly Recaps ({aiUsage.globalCounters?.recap ?? 0} used)
+                        </span>
+                        <input
+                          type="number"
+                          min="10"
+                          max="1000000"
+                          value={budgetDraft?.recap ?? String(aiUsage.caps.recapGlobalMonth)}
+                          onChange={(e) =>
+                            setBudgetDraft({
+                              chat: budgetDraft?.chat ?? String(aiUsage.caps.interactiveGlobalMonth),
+                              recap: e.target.value,
+                              recall: budgetDraft?.recall ?? String(aiUsage.caps.recallGlobalMonth ?? 300),
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="plan-field">
+                        <span>
+                          Recall Generations ({aiUsage.globalCounters?.recall ?? 0} used)
+                        </span>
+                        <input
+                          type="number"
+                          min="10"
+                          max="1000000"
+                          value={budgetDraft?.recall ?? String(aiUsage.caps.recallGlobalMonth ?? 300)}
+                          onChange={(e) =>
+                            setBudgetDraft({
+                              chat: budgetDraft?.chat ?? String(aiUsage.caps.interactiveGlobalMonth),
+                              recap: budgetDraft?.recap ?? String(aiUsage.caps.recapGlobalMonth),
+                              recall: e.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                      <div className="admin-ai-budgets__submit">
+                        <button
+                          type="submit"
+                          className="btn btn--primary btn--sm"
+                          disabled={savingBudgets || !budgetDraft}
+                        >
+                          {savingBudgets ? 'Saving…' : 'Save budgets'}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  {/* Per-person breakdown & limit controls table */}
                   <div className="admin-table-wrap">
                     <table className="admin-table">
                       <thead>
                         <tr>
                           <th>Person</th>
-                          <th>AI opt-in</th>
+                          <th>Plan &amp; Quota ({aiUsage.monthKey})</th>
                           <th>This month</th>
-                          <th>Features (Recap / Find / Bear / Recall)</th>
-                          <th>Blocked</th>
+                          <th>Features (R / F / B / Q)</th>
                           <th>All-time tokens</th>
-                          <th>Last used</th>
+                          <th>Controls</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {aiUsage.perUser.map((u) => (
-                          <tr key={u.userId}>
-                            <td>
-                              <strong>{u.name}</strong>
-                              <div className="muted-hint">{u.email}</div>
-                            </td>
-                            <td>
-                              <span className={`admin-pill ${u.aiEnabled ? 'is-on' : ''}`}>
-                                {u.aiEnabled ? 'ON' : 'OFF'}
-                              </span>
-                            </td>
-                            <td>
-                              <strong>{u.monthCalls} calls</strong>
-                              <div className="muted-hint">{u.monthTokens.toLocaleString()} tokens</div>
-                            </td>
-                            <td>
-                              {u.byFeature.recap} / {u.byFeature.find} / {u.byFeature.bear_chat} / {u.byFeature.recall ?? 0}
-                            </td>
-                            <td>{u.blockedCount > 0 ? `${u.blockedCount} blocked` : '—'}</td>
-                            <td>{u.allTimeTokens.toLocaleString()}</td>
-                            <td>
-                              {u.lastUsedAt
-                                ? new Date(u.lastUsedAt).toLocaleDateString(undefined, {
-                                    month: 'short',
-                                    day: 'numeric',
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                  })
-                                : 'Never'}
-                            </td>
-                          </tr>
-                        ))}
+                        {aiUsage.perUser.map((u) => {
+                          const chatUsed = u.chatUsed ?? 0;
+                          const chatLimit = u.chatLimit;
+                          const isBusy = busyAiUserId === u.userId;
+                          const isFormer = u.name === 'Former user';
+                          return (
+                            <tr key={u.userId} className={isBusy ? 'is-busy' : undefined}>
+                              <td>
+                                <strong>{u.name}</strong>
+                                <div className="muted-hint">{u.email}</div>
+                                <span className={`admin-pill ${u.aiEnabled ? 'is-on' : ''}`}>
+                                  AI {u.aiEnabled ? 'ON' : 'OFF'}
+                                </span>
+                                {u.isTestAccount && (
+                                  <span className="admin-chip admin-chip--test" style={{ marginLeft: 6 }}>
+                                    Test cap
+                                  </span>
+                                )}
+                              </td>
+                              <td>
+                                <strong>
+                                  {chatUsed} / {chatLimit === null || chatLimit === undefined ? '∞' : chatLimit}
+                                </strong>
+                                <div className="muted-hint">
+                                  {u.planName ?? 'Free'}
+                                  {(u.chatBonus ?? 0) > 0 ? ` · +${u.chatBonus} bonus` : ''}
+                                  {u.hasOverride ? ' · Custom' : ''}
+                                </div>
+                                {u.dailyLimit !== null && u.dailyLimit !== undefined && (
+                                  <div className="muted-hint">
+                                    Daily edits: {u.dailyUsed ?? 0}/{u.dailyLimit}
+                                  </div>
+                                )}
+                              </td>
+                              <td>
+                                <strong>{u.monthCalls} calls</strong>
+                                <div className="muted-hint">{u.monthTokens.toLocaleString()} tokens</div>
+                                {u.blockedCount > 0 && (
+                                  <div className="muted-hint">{u.blockedCount} blocked</div>
+                                )}
+                              </td>
+                              <td>
+                                {u.byFeature.recap} / {u.byFeature.find} / {u.byFeature.bear_chat} / {u.byFeature.recall ?? 0}
+                              </td>
+                              <td>
+                                <div>{u.allTimeTokens.toLocaleString()}</div>
+                                <div className="muted-hint">
+                                  {u.lastUsedAt
+                                    ? new Date(u.lastUsedAt).toLocaleDateString(undefined, {
+                                        month: 'short',
+                                        day: 'numeric',
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                      })
+                                    : 'Never'}
+                                </div>
+                              </td>
+                              <td>
+                                {!isFormer && (
+                                  <div className="admin-ai-row-actions">
+                                    <button
+                                      type="button"
+                                      className="btn btn--secondary btn--sm"
+                                      disabled={isBusy}
+                                      title="Reset this user's AI counters to 0"
+                                      onClick={() =>
+                                        setPendingUserReset({
+                                          userId: u.userId,
+                                          name: u.name,
+                                          email: u.email,
+                                          chatUsed,
+                                        })
+                                      }
+                                    >
+                                      <RotateCcw size={12} />
+                                      <span>Reset</span>
+                                    </button>
+                                    {!u.isTestAccount && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="btn btn--ghost btn--sm"
+                                          disabled={isBusy}
+                                          title="Grant +50 extra Bear AI messages for this month"
+                                          onClick={async () => {
+                                            setBusyAiUserId(u.userId);
+                                            try {
+                                              await setUserAiOverrideMut({
+                                                sessionToken,
+                                                targetUserId: u.userId,
+                                                addBonusMessages: 50,
+                                              });
+                                              onToast(`Granted +50 Bear AI messages to ${u.name} for ${aiUsage.monthKey}.`);
+                                            } catch (err) {
+                                              onToast(friendlyError(err, 'Could not grant bonus messages.'));
+                                            } finally {
+                                              setBusyAiUserId(null);
+                                            }
+                                          }}
+                                        >
+                                          +50
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn--ghost btn--sm"
+                                          disabled={isBusy}
+                                          title="Set custom monthly/daily AI limit for this user"
+                                          onClick={() =>
+                                            setOverrideModal({
+                                              userId: u.userId,
+                                              name: u.name,
+                                              email: u.email,
+                                              messages:
+                                                u.overrideMessages !== undefined
+                                                  ? u.overrideMessages === null
+                                                    ? '200'
+                                                    : String(u.overrideMessages)
+                                                  : u.chatLimit === null || u.chatLimit === undefined
+                                                    ? '200'
+                                                    : String(u.chatLimit),
+                                              unlimitedMessages: u.overrideMessages === null || (u.overrideMessages === undefined && u.chatLimit === null),
+                                              daily:
+                                                u.overrideDaily !== undefined
+                                                  ? u.overrideDaily === null
+                                                    ? '100'
+                                                    : String(u.overrideDaily)
+                                                  : u.dailyLimit === null || u.dailyLimit === undefined
+                                                    ? '100'
+                                                    : String(u.dailyLimit),
+                                              unlimitedDaily: u.overrideDaily === null || (u.overrideDaily === undefined && u.dailyLimit === null),
+                                              hasOverride: Boolean(u.hasOverride),
+                                            })
+                                          }
+                                        >
+                                          <SlidersHorizontal size={12} />
+                                          <span>Cap</span>
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
+
+                  {/* Recent Admin Activity */}
+                  {aiUsage.auditLogs && aiUsage.auditLogs.length > 0 && (
+                    <div className="admin-audit-box">
+                      <h3>Recent admin activity</h3>
+                      <ul className="admin-audit-list">
+                        {aiUsage.auditLogs.slice(0, 12).map((log) => (
+                          <li key={log.id}>
+                            <span>{log.summary}</span>
+                            <small>
+                              {log.actorEmail} ·{' '}
+                              {new Date(log.createdAt).toLocaleString(undefined, {
+                                month: 'short',
+                                day: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </small>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </>
               )}
             </section>
@@ -1351,6 +1750,208 @@ export const AdminView: React.FC<AdminViewProps> = ({
             : 'No users are currently assigned to this plan.'}
         </ConfirmDialog>
       )}
+
+      {/* Single-user AI counter reset confirmation */}
+      {pendingUserReset && (
+        <ConfirmDialog
+          title={`Reset Bear AI counters for ${pendingUserReset.name}?`}
+          action="Reset counters"
+          onConfirm={async () => {
+            const target = pendingUserReset;
+            setPendingUserReset(null);
+            setBusyAiUserId(target.userId);
+            try {
+              const res = (await resetUserAiCountersMut({
+                sessionToken,
+                targetUserId: target.userId,
+              })) as { deletedCount: number };
+              onToast(`Reset AI counters for ${target.email} (${res.deletedCount} cleared).`);
+            } catch (err) {
+              onToast(friendlyError(err, 'Could not reset AI counters.'));
+            } finally {
+              setBusyAiUserId(null);
+            }
+          }}
+          onClose={() => setPendingUserReset(null)}
+        >
+          Clears only {pendingUserReset.email}’s Bear AI, Recap, daily edit, and Recall counters (currently {pendingUserReset.chatUsed} chat uses this month). Other users and the studio-wide budget stay untouched.
+        </ConfirmDialog>
+      )}
+
+      {/* Global AI counter reset confirmation */}
+      {confirmGlobalReset && (
+        <ConfirmDialog
+          title="Reset studio-wide monthly AI counters?"
+          action="Reset global counters"
+          onConfirm={async () => {
+            setConfirmGlobalReset(false);
+            try {
+              const res = (await resetGlobalAiCountersMut({ sessionToken })) as { deletedCount: number };
+              onToast(`Cleared ${res.deletedCount} global AI counter(s) for this month.`);
+            } catch (err) {
+              onToast(friendlyError(err, 'Could not reset global counters.'));
+            }
+          }}
+          onClose={() => setConfirmGlobalReset(false)}
+        >
+          Resets the shared app-wide Chat, Recap, and Recall counters back to 0 for everyone this month. Personal user counters stay unchanged.
+        </ConfirmDialog>
+      )}
+
+      {/* Custom per-user AI cap dialog */}
+      <StudioDialog
+        open={!!overrideModal}
+        className="plan-editor-dialog"
+        aria-label="Custom AI limits"
+        onCancel={(e) => {
+          e.preventDefault();
+          if (!savingOverride) setOverrideModal(null);
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !savingOverride) setOverrideModal(null);
+        }}
+      >
+        {overrideModal && (
+          <form
+            className="plan-editor"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingOverride(true);
+              try {
+                const msgCap = parseLimitField(
+                  overrideModal.messages,
+                  overrideModal.unlimitedMessages,
+                  'Monthly Bear AI messages',
+                  0
+                );
+                const dailyCap = parseLimitField(
+                  overrideModal.daily,
+                  overrideModal.unlimitedDaily,
+                  'Daily Bear changes',
+                  0
+                );
+                await setUserAiOverrideMut({
+                  sessionToken,
+                  targetUserId: overrideModal.userId,
+                  aiMessagesPerMonth: msgCap,
+                  aiChangesPerDay: dailyCap,
+                });
+                onToast(`Saved custom AI limits for ${overrideModal.name}.`);
+                setOverrideModal(null);
+              } catch (err) {
+                onToast(friendlyError(err, 'Could not save override.'));
+              } finally {
+                setSavingOverride(false);
+              }
+            }}
+          >
+            <header className="plan-editor__head">
+              <div>
+                <h2>Custom AI limits — {overrideModal.name}</h2>
+                <p>{overrideModal.email}</p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close"
+                onClick={() => !savingOverride && setOverrideModal(null)}
+              >
+                <X size={18} />
+              </button>
+            </header>
+            <div className="plan-editor__scroll">
+              <div className="plan-limit-inputs">
+                <div className="plan-limit-box">
+                  <div className="plan-limit-box__head">
+                    <label htmlFor="ov-ai-msg">Bear AI messages / month</label>
+                    <label className="plan-unlimited-check">
+                      <input
+                        type="checkbox"
+                        checked={overrideModal.unlimitedMessages}
+                        onChange={(e) =>
+                          setOverrideModal({ ...overrideModal, unlimitedMessages: e.target.checked })
+                        }
+                      />
+                      <span>Unlimited</span>
+                    </label>
+                  </div>
+                  <input
+                    id="ov-ai-msg"
+                    type="number"
+                    min="0"
+                    max="100000"
+                    disabled={overrideModal.unlimitedMessages}
+                    value={overrideModal.messages}
+                    onChange={(e) => setOverrideModal({ ...overrideModal, messages: e.target.value })}
+                  />
+                </div>
+                <div className="plan-limit-box">
+                  <div className="plan-limit-box__head">
+                    <label htmlFor="ov-ai-daily">Bear changes / day</label>
+                    <label className="plan-unlimited-check">
+                      <input
+                        type="checkbox"
+                        checked={overrideModal.unlimitedDaily}
+                        onChange={(e) =>
+                          setOverrideModal({ ...overrideModal, unlimitedDaily: e.target.checked })
+                        }
+                      />
+                      <span>Unlimited</span>
+                    </label>
+                  </div>
+                  <input
+                    id="ov-ai-daily"
+                    type="number"
+                    min="0"
+                    max="10000"
+                    disabled={overrideModal.unlimitedDaily}
+                    value={overrideModal.daily}
+                    onChange={(e) => setOverrideModal({ ...overrideModal, daily: e.target.value })}
+                  />
+                </div>
+              </div>
+            </div>
+            <footer className="plan-editor__foot">
+              {overrideModal.hasOverride && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--danger"
+                  disabled={savingOverride}
+                  onClick={async () => {
+                    setSavingOverride(true);
+                    try {
+                      await setUserAiOverrideMut({
+                        sessionToken,
+                        targetUserId: overrideModal.userId,
+                        clear: true,
+                      });
+                      onToast(`Restored plan defaults for ${overrideModal.name}.`);
+                      setOverrideModal(null);
+                    } catch (err) {
+                      onToast(friendlyError(err, 'Could not clear override.'));
+                    } finally {
+                      setSavingOverride(false);
+                    }
+                  }}
+                >
+                  Use plan default
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={savingOverride}
+                onClick={() => setOverrideModal(null)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn--primary" disabled={savingOverride}>
+                {savingOverride ? 'Saving…' : 'Save custom limits'}
+              </button>
+            </footer>
+          </form>
+        )}
+      </StudioDialog>
 
       {/* Plan Create / Edit Dialog */}
       <StudioDialog open={!!editorForm}
@@ -1698,6 +2299,53 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     ))}
                   </div>
                 )}
+              </div>
+
+              {/* Bear AI & Recall Limits */}
+              <div className="plan-editor__section">
+                <h3>Bear AI &amp; Recall limits</h3>
+                <p className="plan-section-hint">
+                  Applies immediately to every user on this plan (restricted test accounts remain hard-capped).
+                </p>
+                <div className="plan-limit-inputs">
+                  {(
+                    [
+                      ['Bear AI messages / mo', 'aiMessagesPerMonth', 'unlimitedAiMessages', 0, 100000],
+                      ['Bear changes / day', 'aiChangesPerDay', 'unlimitedAiChanges', 0, 10000],
+                      ['Weekly recaps / mo', 'aiRecapsPerMonth', 'unlimitedAiRecaps', 0, 10000],
+                      ['Recall reviews / day', 'recallReviewsPerDay', 'unlimitedRecallReviews', 1, 1000],
+                      ['Recall gens / day', 'recallGenPerDay', 'unlimitedRecallGenDay', 0, 1000],
+                      ['Recall gens / mo', 'recallGenPerMonth', 'unlimitedRecallGenMonth', 0, 10000],
+                    ] as const
+                  ).map(([label, valKey, unlimKey, minVal, maxVal]) => (
+                    <div key={valKey} className="plan-limit-box">
+                      <div className="plan-limit-box__head">
+                        <label htmlFor={`limit-${valKey}`}>{label}</label>
+                        <label className="plan-unlimited-check">
+                          <input
+                            type="checkbox"
+                            checked={editorForm[unlimKey]}
+                            onChange={(e) =>
+                              setEditorForm({ ...editorForm, [unlimKey]: e.target.checked })
+                            }
+                          />
+                          <span>Unlimited</span>
+                        </label>
+                      </div>
+                      <input
+                        id={`limit-${valKey}`}
+                        type="number"
+                        min={minVal}
+                        max={maxVal}
+                        disabled={editorForm[unlimKey]}
+                        value={editorForm[valKey]}
+                        onChange={(e) =>
+                          setEditorForm({ ...editorForm, [valKey]: e.target.value })
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
 
               {/* Display features (for pricing card / landing page) */}

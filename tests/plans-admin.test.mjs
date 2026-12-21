@@ -6,6 +6,7 @@ import {
   formatBytes,
   formatCountCap,
   formatPlanPrice,
+  formatResetTime,
   formatStorageCap,
   isAtOrOverLimit,
   isPaidPlan,
@@ -21,8 +22,10 @@ import {
   PRIMARY_OWNER_EMAIL,
   TEST_ACCOUNT_HARD_CAPS,
   applyTestAccountHardCaps,
+  defaultAiLimitsForSlug,
   isPrimaryOwnerEmail,
   isRestrictedTestAccount,
+  nextMonthlyResetUtcMs,
   resolveUserRole,
   starterPlansSeed,
   storageLimitError,
@@ -138,6 +141,12 @@ test('dummy test account stays strictly hard-capped even on an Unlimited tier an
     maxDrawings: null,
     maxCommonplace: null,
     maxConnections: null,
+    aiMessagesPerMonth: null,
+    aiChangesPerDay: null,
+    aiRecapsPerMonth: null,
+    recallReviewsPerDay: null,
+    recallGenPerDay: null,
+    recallGenPerMonth: null,
   });
   assert.deepEqual(clampedUnlimited, TEST_ACCOUNT_HARD_CAPS);
 
@@ -200,4 +209,26 @@ test('plan limit errors from the server are recognised, other errors are not', (
   for (const line of limits) assert.equal(isPlanLimitMessage(line.replace(/\$\{[^}]+\}/g, '2')), true, line);
   assert.equal(isPlanLimitMessage('Too many changes at once. Try again in 5 seconds'), false);
   assert.equal(isPlanLimitMessage('Back online'), false);
+});
+
+test('AI tier defaults, monthly UTC reset rollover, and reset time formatter work cleanly', () => {
+  assert.equal(defaultAiLimitsForSlug('free').aiMessagesPerMonth, 40);
+  assert.equal(defaultAiLimitsForSlug('bronze').aiMessagesPerMonth, 200);
+  assert.equal(defaultAiLimitsForSlug('silver').aiMessagesPerMonth, 600);
+  assert.equal(defaultAiLimitsForSlug('gold').aiMessagesPerMonth, 1500);
+  assert.equal(defaultAiLimitsForSlug('custom-tier').aiMessagesPerMonth, 40);
+
+  // Dec 21, 2026 UTC -> Jan 1, 2027 00:00:00Z
+  assert.equal(
+    nextMonthlyResetUtcMs(Date.UTC(2026, 11, 21, 4, 30, 0)),
+    Date.UTC(2027, 0, 1, 0, 0, 0)
+  );
+  // Jan 15, 2027 UTC -> Feb 1, 2027 00:00:00Z
+  assert.equal(
+    nextMonthlyResetUtcMs(Date.UTC(2027, 0, 15, 12, 0, 0)),
+    Date.UTC(2027, 1, 1, 0, 0, 0)
+  );
+
+  assert.ok(formatResetTime(Date.UTC(2027, 0, 1, 0, 0, 0), 'en').length > 4);
+  assert.ok(formatResetTime(Date.UTC(2027, 0, 1, 0, 0, 0), 'id').length > 4);
 });

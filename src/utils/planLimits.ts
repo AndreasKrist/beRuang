@@ -15,6 +15,12 @@ export interface PlanLimits {
   maxDrawings: number | null;
   maxCommonplace: number | null;
   maxConnections: number | null;
+  aiMessagesPerMonth?: number | null;
+  aiChangesPerDay?: number | null;
+  aiRecapsPerMonth?: number | null;
+  recallReviewsPerDay?: number | null;
+  recallGenPerDay?: number | null;
+  recallGenPerMonth?: number | null;
 }
 
 export interface UserPlanSummary {
@@ -52,6 +58,12 @@ export interface AdminPlanRow {
   maxDrawings: number | null;
   maxCommonplace: number | null;
   maxConnections: number | null;
+  aiMessagesPerMonth?: number | null;
+  aiChangesPerDay?: number | null;
+  aiRecapsPerMonth?: number | null;
+  recallReviewsPerDay?: number | null;
+  recallGenPerDay?: number | null;
+  recallGenPerMonth?: number | null;
   features: string[];
   addons: string[];
   showOnLanding: boolean;
@@ -276,6 +288,20 @@ export function contactLinks(
     whatsapp: `https://wa.me/${DEVELOPER_WHATSAPP}?text=${encodeURIComponent(lines.join('\n'))}`,
     email: `mailto:${DEVELOPER_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join('\r\n'))}`,
   };
+}
+
+/** Formats a UTC timestamp in the user's own local time zone (e.g. "Jan 1, 07:00" / "1 Jan, 07.00"). */
+export function formatResetTime(resetAtMs: number, lang: Language = 'en'): string {
+  try {
+    return new Intl.DateTimeFormat(lang === 'id' ? 'id-ID' : 'en-US', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(resetAtMs));
+  } catch {
+    return new Date(resetAtMs).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+  }
 }
 
 /** True for the server's "you've run out of room on this plan" errors. */

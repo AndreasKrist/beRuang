@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { ArrowUpRight, Check, Undo2 } from 'lucide-react';
 import { makeFunctionReference } from 'convex/server';
-import type { BatchState as Status, BearResult, Decision, ReviewFilter } from '../../convex/bearTools';
+import type { BatchState as Status, BearLimitMeta, BearResult, Decision, ReviewFilter } from '../../convex/bearTools';
 import { useLanguage, type Language } from '../i18n/translations';
 import { dayKey, dueLabel } from '../utils/dueDates';
+import { formatResetTime } from '../utils/planLimits';
 import { useResilientMutation } from '../utils/useResilientConvex';
 import { parseBearText, plainBearText, type BearNoteRef } from '../utils/bearText';
 import type { EntityKind } from '../types/workspace';
@@ -22,8 +23,9 @@ const errors: Record<string, [string, string]> = {
   same_space: ['That item is already in that space. Choose a different destination space.', 'Item itu sudah berada di ruang tersebut. Pilih ruang tujuan yang berbeda.'],
   no_access: ['You don’t have permission to edit or move that item.', 'Kamu tidak punya izin untuk mengubah atau memindahkan item itu.'],
   missing: ['No matching items were found. Check the title or space name.', 'Tidak ada item yang cocok. Cek kembali judul atau nama ruangnya.'],
-  limit: ['Your Bear AI usage limit has been reached. Nothing changed.', 'Batas penggunaan AI Beruang sudah tercapai. Tidak ada perubahan.'],
-  daily: ['Free allows 20 Bear changes per day. Nothing changed. Try again tomorrow.', 'Paket Gratis bisa mengubah 20 item per hari. Tidak ada perubahan. Coba lagi besok.'],
+  limit: ['Your monthly Bear AI message limit has been reached. Nothing changed.', 'Batas pesan bulanan AI Beruang milikmu sudah tercapai. Tidak ada perubahan.'],
+  limit_global: ['beRuang’s shared Bear AI capacity is full for now — this isn’t your personal limit. Nothing changed.', 'Kapasitas AI Beruang bersama sedang penuh sementara — bukan batas pribadimu. Tidak ada perubahan.'],
+  daily: ['Your daily Bear AI change limit has been reached. Nothing changed. Try again tomorrow.', 'Batas harian perubahan AI Beruang sudah tercapai. Tidak ada perubahan. Coba lagi besok.'],
   recall: ['No Recall questions are ready for this yet. Check Recall settings or try a longer private note.', 'Belum ada pertanyaan Ingat lagi yang siap. Cek pengaturan Ingat lagi atau coba catatan pribadi yang lebih lengkap.'],
   changed: ['An item or your access changed before saving. Nothing was applied. Please ask again.', 'Item atau aksesmu berubah sebelum disimpan. Tidak ada perubahan. Coba minta lagi.'],
   invalid: ['Bear AI couldn’t match that request to an action. Try naming the item or space.', 'AI Beruang belum bisa mencocokkan permintaan itu ke aksi. Coba sebutkan judul item atau ruangnya.'],
@@ -33,8 +35,22 @@ const errors: Record<string, [string, string]> = {
   plan: ['Your plan limit prevented this batch. Nothing changed.', 'Batas paketmu tercapai. Tidak ada perubahan.'],
 };
 
-export function bearError(code: string, lang: Language, detail?: string) {
+export function bearError(code: string, lang: Language, detail?: string, limitMeta?: BearLimitMeta) {
   if (detail && detail.trim()) return plainBearText(detail.trim());
+  if (limitMeta) {
+    const reset = formatResetTime(limitMeta.resetAt, lang);
+    if (limitMeta.scope === 'global') {
+      return lang === 'id'
+        ? `Kapasitas AI Beruang bersama sedang penuh sementara — bukan batas pribadimu. Tidak ada perubahan. Kuota reset pada ${reset}.`
+        : `beRuang’s shared Bear AI capacity is full for now — this isn’t your personal limit. Nothing changed. It resets on ${reset}.`;
+    }
+    if (limitMeta.scope === 'user') {
+      const plan = limitMeta.planName ? ` (${limitMeta.planName})` : '';
+      return lang === 'id'
+        ? `Kamu sudah memakai seluruh ${limitMeta.limit} pesan AI Beruang bulan ini${plan} (${limitMeta.used}/${limitMeta.limit}). Tidak ada perubahan. Kuota reset pada ${reset}.`
+        : `You’ve used all ${limitMeta.limit} Bear AI messages this month${plan} (${limitMeta.used}/${limitMeta.limit}). Nothing changed. Resets on ${reset}.`;
+    }
+  }
   return (errors[code] ?? errors.ai_error)[lang === 'id' ? 1 : 0];
 }
 

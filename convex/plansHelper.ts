@@ -5,6 +5,17 @@ export const DUMMY_TEST_EMAIL = 'testing@testing.testing';
 
 export type UserRole = 'user' | 'admin';
 
+function utcMonthKey(nowMs = Date.now()): string {
+  const d = new Date(nowMs);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/** UTC 00:00 on the 1st of the next calendar month (matches `getMonthKey()` rollover). */
+export function nextMonthlyResetUtcMs(nowMs = Date.now()): number {
+  const d = new Date(nowMs);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1, 0, 0, 0, 0);
+}
+
 /**
  * Hard ceiling applied to restricted dummy/test accounts (e.g. testing@testing.testing).
  * Cannot be bypassed even if the account is assigned to an Unlimited / Gold tier.
@@ -20,6 +31,12 @@ export const TEST_ACCOUNT_HARD_CAPS: EffectivePlanLimits = {
   maxDrawings: 50,
   maxCommonplace: 40,
   maxConnections: 50,
+  aiMessagesPerMonth: 20,
+  aiChangesPerDay: 10,
+  aiRecapsPerMonth: 4,
+  recallReviewsPerDay: 5,
+  recallGenPerDay: 2,
+  recallGenPerMonth: 10,
 };
 
 export const TEST_ACCOUNT_RATE_LIMITS = {
@@ -39,6 +56,12 @@ export interface EffectivePlanLimits {
   maxDrawings: number | null;
   maxCommonplace: number | null;
   maxConnections: number | null;
+  aiMessagesPerMonth: number | null;
+  aiChangesPerDay: number | null;
+  aiRecapsPerMonth: number | null;
+  recallReviewsPerDay: number | null;
+  recallGenPerDay: number | null;
+  recallGenPerMonth: number | null;
 }
 
 export interface EffectivePlan {
@@ -48,6 +71,8 @@ export interface EffectivePlan {
   accent: string;
   isDefault: boolean;
   limits: EffectivePlanLimits;
+  aiBonusMessages?: number;
+  hasAiOverride?: boolean;
   features: string[];
   addons: string[];
 }
@@ -69,7 +94,64 @@ export const FALLBACK_LIMITS: EffectivePlanLimits = {
   maxDrawings: 600,
   maxCommonplace: 300,
   maxConnections: 600,
+  aiMessagesPerMonth: 40,
+  aiChangesPerDay: 20,
+  aiRecapsPerMonth: 8,
+  recallReviewsPerDay: 5,
+  recallGenPerDay: 2,
+  recallGenPerMonth: 30,
 };
+
+export interface AiTierDefaults {
+  aiMessagesPerMonth: number | null;
+  aiChangesPerDay: number | null;
+  aiRecapsPerMonth: number | null;
+  recallReviewsPerDay: number | null;
+  recallGenPerDay: number | null;
+  recallGenPerMonth: number | null;
+}
+
+export function defaultAiLimitsForSlug(slug: string): AiTierDefaults {
+  const s = (slug || '').trim().toLowerCase();
+  if (s === 'bronze') {
+    return {
+      aiMessagesPerMonth: 200,
+      aiChangesPerDay: 100,
+      aiRecapsPerMonth: 16,
+      recallReviewsPerDay: 15,
+      recallGenPerDay: 5,
+      recallGenPerMonth: 80,
+    };
+  }
+  if (s === 'silver') {
+    return {
+      aiMessagesPerMonth: 600,
+      aiChangesPerDay: null,
+      aiRecapsPerMonth: 32,
+      recallReviewsPerDay: 30,
+      recallGenPerDay: 10,
+      recallGenPerMonth: 200,
+    };
+  }
+  if (s === 'gold') {
+    return {
+      aiMessagesPerMonth: 1500,
+      aiChangesPerDay: null,
+      aiRecapsPerMonth: null,
+      recallReviewsPerDay: null,
+      recallGenPerDay: 20,
+      recallGenPerMonth: 500,
+    };
+  }
+  return {
+    aiMessagesPerMonth: FALLBACK_LIMITS.aiMessagesPerMonth,
+    aiChangesPerDay: FALLBACK_LIMITS.aiChangesPerDay,
+    aiRecapsPerMonth: FALLBACK_LIMITS.aiRecapsPerMonth,
+    recallReviewsPerDay: FALLBACK_LIMITS.recallReviewsPerDay,
+    recallGenPerDay: FALLBACK_LIMITS.recallGenPerDay,
+    recallGenPerMonth: FALLBACK_LIMITS.recallGenPerMonth,
+  };
+}
 
 export const FALLBACK_PLAN: EffectivePlan = {
   id: null,
@@ -107,6 +189,7 @@ export function starterPlansSeed(now: number) {
       maxDrawings: 600,
       maxCommonplace: 300,
       maxConnections: 600,
+      ...defaultAiLimitsForSlug('free'),
       features: [
         'Up to 5 studio spaces',
         '16 MB storage (up to 200 photos)',
@@ -139,6 +222,7 @@ export function starterPlansSeed(now: number) {
       maxDrawings: 1500,
       maxCommonplace: 800,
       maxConnections: 1500,
+      ...defaultAiLimitsForSlug('bronze'),
       features: [
         'Up to 15 studio spaces',
         '75 MB storage (up to 150 photos)',
@@ -171,6 +255,7 @@ export function starterPlansSeed(now: number) {
       maxDrawings: 4000,
       maxCommonplace: 2500,
       maxConnections: 4000,
+      ...defaultAiLimitsForSlug('silver'),
       features: [
         'Up to 40 studio spaces',
         '250 MB storage (up to 500 photos)',
@@ -203,6 +288,7 @@ export function starterPlansSeed(now: number) {
       maxDrawings: null,
       maxCommonplace: null,
       maxConnections: null,
+      ...defaultAiLimitsForSlug('gold'),
       features: [
         'Unlimited studio spaces',
         '1 GB photo storage with unlimited photo count',
@@ -255,6 +341,12 @@ export function applyTestAccountHardCaps(limits: EffectivePlanLimits): Effective
     maxDrawings: clampCap(limits.maxDrawings, TEST_ACCOUNT_HARD_CAPS.maxDrawings),
     maxCommonplace: clampCap(limits.maxCommonplace, TEST_ACCOUNT_HARD_CAPS.maxCommonplace),
     maxConnections: clampCap(limits.maxConnections, TEST_ACCOUNT_HARD_CAPS.maxConnections),
+    aiMessagesPerMonth: clampCap(limits.aiMessagesPerMonth, TEST_ACCOUNT_HARD_CAPS.aiMessagesPerMonth),
+    aiChangesPerDay: clampCap(limits.aiChangesPerDay, TEST_ACCOUNT_HARD_CAPS.aiChangesPerDay),
+    aiRecapsPerMonth: clampCap(limits.aiRecapsPerMonth, TEST_ACCOUNT_HARD_CAPS.aiRecapsPerMonth),
+    recallReviewsPerDay: clampCap(limits.recallReviewsPerDay, TEST_ACCOUNT_HARD_CAPS.recallReviewsPerDay),
+    recallGenPerDay: clampCap(limits.recallGenPerDay, TEST_ACCOUNT_HARD_CAPS.recallGenPerDay),
+    recallGenPerMonth: clampCap(limits.recallGenPerMonth, TEST_ACCOUNT_HARD_CAPS.recallGenPerMonth),
   };
 }
 
@@ -291,6 +383,7 @@ export function resolveUserRole(user: {
 }
 
 export function planDocToEffective(plan: Doc<'plans'>): EffectivePlan {
+  const aiDef = defaultAiLimitsForSlug(plan.slug);
   return {
     id: plan._id,
     slug: plan.slug,
@@ -311,6 +404,18 @@ export function planDocToEffective(plan: Doc<'plans'>): EffectivePlan {
         plan.maxCommonplace === undefined ? FALLBACK_LIMITS.maxCommonplace : plan.maxCommonplace,
       maxConnections:
         plan.maxConnections === undefined ? FALLBACK_LIMITS.maxConnections : plan.maxConnections,
+      aiMessagesPerMonth:
+        plan.aiMessagesPerMonth === undefined ? aiDef.aiMessagesPerMonth : plan.aiMessagesPerMonth,
+      aiChangesPerDay:
+        plan.aiChangesPerDay === undefined ? aiDef.aiChangesPerDay : plan.aiChangesPerDay,
+      aiRecapsPerMonth:
+        plan.aiRecapsPerMonth === undefined ? aiDef.aiRecapsPerMonth : plan.aiRecapsPerMonth,
+      recallReviewsPerDay:
+        plan.recallReviewsPerDay === undefined ? aiDef.recallReviewsPerDay : plan.recallReviewsPerDay,
+      recallGenPerDay:
+        plan.recallGenPerDay === undefined ? aiDef.recallGenPerDay : plan.recallGenPerDay,
+      recallGenPerMonth:
+        plan.recallGenPerMonth === undefined ? aiDef.recallGenPerMonth : plan.recallGenPerMonth,
     },
     features: plan.features,
     addons: plan.addons,
@@ -336,7 +441,8 @@ export async function getDefaultPlanDoc(
 export async function resolveEffectivePlanForUser(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ctx: { db: any },
-  userDoc: Pick<Doc<'users'>, 'planId' | 'email' | 'isTestAccount'> | null | undefined
+  userDoc: (Partial<Pick<Doc<'users'>, '_id' | 'planId' | 'email' | 'isTestAccount'>> & { userDocId?: Id<'users'> }) | null | undefined,
+  monthKey = utcMonthKey()
 ): Promise<EffectivePlan> {
   let base: EffectivePlan = FALLBACK_PLAN;
   if (userDoc?.planId) {
@@ -347,13 +453,58 @@ export async function resolveEffectivePlanForUser(
     const fallbackDoc = await getDefaultPlanDoc(ctx);
     if (fallbackDoc) base = planDocToEffective(fallbackDoc);
   }
+
+  let limits = { ...base.limits };
+  let aiBonusMessages = 0;
+  let hasAiOverride = false;
+
+  const targetUserId = userDoc?._id ?? userDoc?.userDocId;
+  if (targetUserId) {
+    const override = (await ctx.db
+      .query('userAiOverrides')
+      .withIndex('by_userId', (q: { eq: (f: string, val: Id<'users'>) => unknown }) =>
+        q.eq('userId', targetUserId)
+      )
+      .first()) as Doc<'userAiOverrides'> | null;
+
+    if (override) {
+      if (override.aiMessagesPerMonth !== undefined) {
+        limits.aiMessagesPerMonth = override.aiMessagesPerMonth;
+        hasAiOverride = true;
+      }
+      if (override.aiChangesPerDay !== undefined) {
+        limits.aiChangesPerDay = override.aiChangesPerDay;
+        hasAiOverride = true;
+      }
+      if (override.aiRecapsPerMonth !== undefined) {
+        limits.aiRecapsPerMonth = override.aiRecapsPerMonth;
+        hasAiOverride = true;
+      }
+      if (
+        override.bonusMonthKey === monthKey &&
+        typeof override.bonusMessages === 'number' &&
+        override.bonusMessages > 0
+      ) {
+        aiBonusMessages = Math.round(override.bonusMessages);
+        hasAiOverride = true;
+      }
+    }
+  }
+
   if (userDoc && isRestrictedTestAccount(userDoc)) {
     return {
       ...base,
-      limits: applyTestAccountHardCaps(base.limits),
+      limits: applyTestAccountHardCaps(limits),
+      aiBonusMessages: 0,
+      hasAiOverride: false,
     };
   }
-  return base;
+  return {
+    ...base,
+    limits,
+    aiBonusMessages,
+    hasAiOverride,
+  };
 }
 
 export async function resolveUserUsage(

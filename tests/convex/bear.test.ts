@@ -407,3 +407,91 @@ test('specific error details are returned instead of generic invalid for missing
   expect(res.error).toBe('missing');
   expect(res.errorDetail).toMatch(/Nonexistent XYZ/);
 });
+
+test('admin AI limits: distinct user vs global errors, live overrides, per-user reset, auth & test hard-caps', async () => {
+  // Promote alice to admin in the test DB; bob stays standard user
+  await f.t.run(async (ctx) => {
+    await ctx.db.patch(f.alice.id as never, { role: 'admin' });
+    // Put bob at 40/40 personal chat usage
+    await ctx.db.insert('rateLimits', {
+      key: `ai:chat:user:${getMonthKey()}:${f.bob.id}`,
+      count: 40,
+      resetAt: Date.now() + 86_400_000,
+    });
+    // Put studio global at 78/300
+    await ctx.db.insert('rateLimits', {
+      key: `ai:chat:global:${getMonthKey()}`,
+      count: 78,
+      resetAt: Date.now() + 86_400_000,
+    });
+  });
+
+  // 1. Bob hits personal limit -> error: 'limit', limitMeta.scope === 'user'
+  const bobBlocked = await ask([task], f.bob.token);
+  expect(bobBlocked.ok).toBe(false);
+  expect(bobBlocked.error).toBe('limit');
+  expect(bobBlocked.limitMeta).toMatchObject({ scope: 'user', used: 40, limit: 40 });
+
+  // 2. getUserAiUsage returns accurate used/remaining for bob without leaking raw global numbers
+  const bobUsage = await f.t.query(api.aiRecap.getUserAiUsage, { sessionToken: f.bob.token });
+  expect(bobUsage?.messages).toMatchObject({ used: 40, limit: 40, remaining: 0, bonus: 0 });
+  expect(bobUsage?.globalBusy).toBe(false);
+
+  // 3. Non-admin (bob) cannot call admin AI control mutations
+  await expect(
+    f.t.mutation(api.aiRecap.resetUserAiCounters, { sessionToken: f.bob.token, targetUserId: f.bob.id as never })
+  ).rejects.toThrow();
+  await expect(
+    f.t.mutation(api.aiRecap.setGlobalAiBudgets, {
+      sessionToken: f.bob.token,
+      chatGlobalMonth: 500,
+      recapGlobalMonth: 200,
+      recallGlobalMonth: 500,
+    })
+  ).rejects.toThrow();
+
+  // 4. Admin grants +50 bonus messages to bob -> bob can immediately chat again!
+  await f.t.mutation(api.aiRecap.setUserAiOverride, {
+    sessionToken: f.alice.token,
+    targetUserId: f.bob.id as never,
+    addBonusMessages: 50,
+  });
+  const bobAfterBonus = await f.t.query(api.aiRecap.getUserAiUsage, { sessionToken: f.bob.token });
+  expect(bobAfterBonus?.messages).toMatchObject({ used: 40, limit: 90, remaining: 50, bonus: 50 });
+
+  // 5. Admin resets bob's counters -> bob's row cleared while global stays at 78!
+  await f.t.mutation(api.aiRecap.resetUserAiCounters, {
+    sessionToken: f.alice.token,
+    targetUserId: f.bob.id as never,
+  });
+  const bobAfterReset = await f.t.query(api.aiRecap.getUserAiUsage, { sessionToken: f.bob.token });
+  expect(bobAfterReset?.messages.used).toBe(0);
+  const globalRowAfterUserReset = await f.t.run(async (ctx) =>
+    ctx.db.query('rateLimits').withIndex('by_key', (q) => q.eq('key', `ai:chat:global:${getMonthKey()}`)).first()
+  );
+  expect(globalRowAfterUserReset?.count).toBe(78);
+
+  // 6. Global budget reached -> distinct 'limit_global' error & limitMeta.scope === 'global'
+  await f.t.mutation(api.aiRecap.setGlobalAiBudgets, {
+    sessionToken: f.alice.token,
+    chatGlobalMonth: 78,
+    recapGlobalMonth: 100,
+    recallGlobalMonth: 300,
+  });
+  const globalBlocked = await ask([task], f.bob.token);
+  expect(globalBlocked.ok).toBe(false);
+  expect(globalBlocked.error).toBe('limit_global');
+  expect(globalBlocked.limitMeta).toMatchObject({ scope: 'global', used: 78, limit: 78 });
+
+  // 7. Restricted test account cannot receive AI overrides
+  await f.t.run(async (ctx) => {
+    await ctx.db.patch(f.bob.id as never, { isTestAccount: true });
+  });
+  await expect(
+    f.t.mutation(api.aiRecap.setUserAiOverride, {
+      sessionToken: f.alice.token,
+      targetUserId: f.bob.id as never,
+      aiMessagesPerMonth: 500,
+    })
+  ).rejects.toThrow();
+});

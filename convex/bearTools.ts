@@ -134,8 +134,17 @@ export function preview(s: Step) {
 }
 
 export type ReviewFilter = { spaceId?: string; topic?: string; sourceId?: string };
+export type BearLimitMeta = {
+  scope: 'user' | 'global' | 'daily' | 'recall';
+  used: number;
+  limit: number;
+  resetAt: number;
+  planName?: string;
+};
 export type BearResult = {
-  ok: boolean; reply?: string; blocked?: boolean; error?: string; errorDetail?: string; review?: ReviewFilter;
+  ok: boolean; reply?: string; blocked?: boolean; error?: string; errorDetail?: string;
+  limitMeta?: BearLimitMeta;
+  review?: ReviewFilter;
   batch?: { id: string; steps: ReturnType<typeof preview>[] };
   links?: { kind: Step['kind']; id: string; spaceId: string; label: string }[];
 };

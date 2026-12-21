@@ -4,8 +4,9 @@ import type { Doc, Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
 import { requireSessionUser, type SessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
-import { callGemini, readAiFeatureFlags } from './aiRecap';
+import { callGemini, readAiFeatureFlags, readAiGlobalBudgets } from './aiRecap';
 import { getMonthKey, isBearAiOn } from './aiRecapHelpers';
+import { resolveEffectivePlanForUser } from './plansHelper';
 import { checkAiPromptGuard, looksLikeCode } from './aiGuard';
 import { matchesTopic } from './bearMatching';
 import {
@@ -96,7 +97,7 @@ async function countReviewsToday(ctx: Ctx, userId: string, today: string) {
   const rows = await ctx.db
     .query('recallReviews')
     .withIndex('by_owner_day', (q) => q.eq('ownerId', userId).eq('dayKey', today))
-    .take(RECALL_DAILY_CAP + 20);
+    .take(200);
   return rows;
 }
 
@@ -134,20 +135,22 @@ export const getRecallState = query({
       return empty;
     }
     const day = resolveToday(today);
-    const access = await readRecallAccess(ctx, user);
-    const [anyActive, reviews, due, nextUp] = await Promise.all([
+    const [access, plan, anyActive, reviews, due, nextUp] = await Promise.all([
+      readRecallAccess(ctx, user),
+      resolveEffectivePlanForUser(ctx, user),
       ctx.db
         .query('recallCards')
         .withIndex('by_owner_status_due', (q) => q.eq('ownerId', user.userId).eq('status', 'active'))
         .first(),
       countReviewsToday(ctx, user.userId, day),
-      dueCards(ctx, user.userId, day, 30),
+      dueCards(ctx, user.userId, day, 50),
       ctx.db
         .query('recallCards')
         .withIndex('by_owner_status_due', (q) => q.eq('ownerId', user.userId).eq('status', 'active').gt('dueDay', day))
         .first(),
     ]);
-    const remaining = Math.max(0, RECALL_DAILY_CAP - reviews.length);
+    const dailyCap = plan.limits.recallReviewsPerDay ?? 100;
+    const remaining = Math.max(0, dailyCap - reviews.length);
     let dueCount = 0;
     for (const card of due) {
       if (dueCount >= remaining) break;
@@ -158,7 +161,7 @@ export const getRecallState = query({
       hasCards: Boolean(anyActive),
       dueCount,
       reviewedToday: reviews.length,
-      dailyCap: RECALL_DAILY_CAP,
+      dailyCap,
       nextDueDay: nextUp?.dueDay ?? null,
     };
   },
@@ -173,11 +176,15 @@ export const getRecallSession = query({
   handler: async (ctx, { sessionToken, today, spaceId, topic, sourceId }) => {
     const user = await requireSessionUser(ctx, sessionToken);
     const day = resolveToday(today);
-    const access = await readRecallAccess(ctx, user);
-    if (!access.enabled) return { cards: [], reviewedToday: 0, dailyCap: RECALL_DAILY_CAP };
+    const [access, plan] = await Promise.all([
+      readRecallAccess(ctx, user),
+      resolveEffectivePlanForUser(ctx, user),
+    ]);
+    const dailyCap = plan.limits.recallReviewsPerDay ?? 100;
+    if (!access.enabled) return { cards: [], reviewedToday: 0, dailyCap };
     const reviews = await countReviewsToday(ctx, user.userId, day);
-    const remaining = Math.max(0, RECALL_DAILY_CAP - reviews.length);
-    const due = await dueCards(ctx, user.userId, day, spaceId || topic || sourceId ? RECALL_MAX_ACTIVE_CARDS : 30);
+    const remaining = Math.max(0, dailyCap - reviews.length);
+    const due = await dueCards(ctx, user.userId, day, spaceId || topic || sourceId ? RECALL_MAX_ACTIVE_CARDS : Math.max(30, dailyCap));
 
     const spaceNames = new Map<string, string>();
     const cards = [];
@@ -207,7 +214,7 @@ export const getRecallSession = query({
         repetitions: card.repetitions,
       });
     }
-    return { cards, reviewedToday: reviews.length, dailyCap: RECALL_DAILY_CAP };
+    return { cards, reviewedToday: reviews.length, dailyCap };
   },
 });
 
@@ -233,12 +240,14 @@ export const gradeRecallCard = mutation({
     if (card.status !== 'active') throw new ConvexError('Question not found.');
     const day = resolveToday(today);
 
+    const plan = await resolveEffectivePlanForUser(ctx, user);
+    const dailyCap = plan.limits.recallReviewsPerDay;
     const reviews = await countReviewsToday(ctx, user.userId, day);
     // A retried request (e.g. live sync dropped and the save went again over HTTPS) must not double-grade.
     const already = reviews.find((r) => r.cardId === cardId);
     if (already) return { ok: true as const, duplicate: true, dueDay: card.dueDay };
     if (card.dueDay > day) return { ok: false as const, reason: 'not_due' as const };
-    if (reviews.length >= RECALL_DAILY_CAP) return { ok: false as const, reason: 'daily_cap' as const };
+    if (dailyCap !== null && reviews.length >= dailyCap) return { ok: false as const, reason: 'daily_cap' as const };
 
     const next = scheduleNext(card, grade, day);
     const now = Date.now();
@@ -389,10 +398,22 @@ export const prepareRecallGeneration = internalMutation({
     if (!items.length) return { ok: false, reason: 'nothing' };
 
     try {
-      await enforceRateLimit(ctx, `ai:recall:day:${today}:${user.userId}`, MAX_GENERATIONS_PER_USER_DAY, 26 * 60 * 60 * 1000);
+      const [plan, budgets] = await Promise.all([
+        resolveEffectivePlanForUser(ctx, user),
+        readAiGlobalBudgets(ctx),
+      ]);
+      const dayCap = plan.limits.recallGenPerDay;
+      const monthCap = plan.limits.recallGenPerMonth;
+      if (dayCap !== null) {
+        if (dayCap <= 0) return { ok: false, reason: 'limit' };
+        await enforceRateLimit(ctx, `ai:recall:day:${today}:${user.userId}`, dayCap, 26 * 60 * 60 * 1000);
+      }
       const monthKey = getMonthKey();
-      await enforceRateLimit(ctx, `ai:recall:user:${monthKey}:${user.userId}`, MAX_GENERATIONS_PER_USER_MONTH, MONTH_MS);
-      await enforceRateLimit(ctx, `ai:recall:global:${monthKey}`, MAX_GENERATIONS_GLOBAL_MONTH, MONTH_MS);
+      if (monthCap !== null) {
+        if (monthCap <= 0) return { ok: false, reason: 'limit' };
+        await enforceRateLimit(ctx, `ai:recall:user:${monthKey}:${user.userId}`, monthCap, MONTH_MS);
+      }
+      await enforceRateLimit(ctx, `ai:recall:global:${monthKey}`, budgets.recall, MONTH_MS);
     } catch {
       return { ok: false, reason: 'limit' };
     }

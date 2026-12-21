@@ -237,6 +237,7 @@ export const getOverview = query({
 
     const planRows = sortedPlans.map((p) => {
       const pid = String(p._id);
+      const eff = planDocToEffective(p).limits;
       return {
         id: pid,
         slug: p.slug,
@@ -250,15 +251,18 @@ export const getOverview = query({
         maxStorageMb: p.maxStorageMb,
         maxFiles: p.maxFiles,
         maxFileSizeKb: p.maxFileSizeKb,
-        maxNotes: p.maxNotes === undefined ? FALLBACK_LIMITS.maxNotes : p.maxNotes,
-        maxTodos: p.maxTodos === undefined ? FALLBACK_LIMITS.maxTodos : p.maxTodos,
-        maxCanvasItems:
-          p.maxCanvasItems === undefined ? FALLBACK_LIMITS.maxCanvasItems : p.maxCanvasItems,
-        maxDrawings: p.maxDrawings === undefined ? FALLBACK_LIMITS.maxDrawings : p.maxDrawings,
-        maxCommonplace:
-          p.maxCommonplace === undefined ? FALLBACK_LIMITS.maxCommonplace : p.maxCommonplace,
-        maxConnections:
-          p.maxConnections === undefined ? FALLBACK_LIMITS.maxConnections : p.maxConnections,
+        maxNotes: eff.maxNotes,
+        maxTodos: eff.maxTodos,
+        maxCanvasItems: eff.maxCanvasItems,
+        maxDrawings: eff.maxDrawings,
+        maxCommonplace: eff.maxCommonplace,
+        maxConnections: eff.maxConnections,
+        aiMessagesPerMonth: eff.aiMessagesPerMonth,
+        aiChangesPerDay: eff.aiChangesPerDay,
+        aiRecapsPerMonth: eff.aiRecapsPerMonth,
+        recallReviewsPerDay: eff.recallReviewsPerDay,
+        recallGenPerDay: eff.recallGenPerDay,
+        recallGenPerMonth: eff.recallGenPerMonth,
         features: p.features,
         addons: p.addons,
         showOnLanding: p.showOnLanding,
@@ -381,6 +385,12 @@ export const upsertPlan = mutation({
     maxDrawings: v.optional(vLimit),
     maxCommonplace: v.optional(vLimit),
     maxConnections: v.optional(vLimit),
+    aiMessagesPerMonth: v.optional(vLimit),
+    aiChangesPerDay: v.optional(vLimit),
+    aiRecapsPerMonth: v.optional(vLimit),
+    recallReviewsPerDay: v.optional(vLimit),
+    recallGenPerDay: v.optional(vLimit),
+    recallGenPerMonth: v.optional(vLimit),
     features: v.array(v.string()),
     addons: v.array(v.string()),
     showOnLanding: v.boolean(),
@@ -472,6 +482,30 @@ export const upsertPlan = mutation({
         args.maxConnections === undefined
           ? existingPlan?.maxConnections ?? FALLBACK_LIMITS.maxConnections
           : sanitizeLimit(args.maxConnections, 1, 100_000, 'Max connections'),
+      aiMessagesPerMonth:
+        args.aiMessagesPerMonth === undefined
+          ? existingPlan?.aiMessagesPerMonth
+          : sanitizeLimit(args.aiMessagesPerMonth, 0, 100_000, 'Bear AI messages/month'),
+      aiChangesPerDay:
+        args.aiChangesPerDay === undefined
+          ? existingPlan?.aiChangesPerDay
+          : sanitizeLimit(args.aiChangesPerDay, 0, 10_000, 'Bear changes/day'),
+      aiRecapsPerMonth:
+        args.aiRecapsPerMonth === undefined
+          ? existingPlan?.aiRecapsPerMonth
+          : sanitizeLimit(args.aiRecapsPerMonth, 0, 10_000, 'Weekly AI recaps/month'),
+      recallReviewsPerDay:
+        args.recallReviewsPerDay === undefined
+          ? existingPlan?.recallReviewsPerDay
+          : sanitizeLimit(args.recallReviewsPerDay, 1, 1_000, 'Recall reviews/day'),
+      recallGenPerDay:
+        args.recallGenPerDay === undefined
+          ? existingPlan?.recallGenPerDay
+          : sanitizeLimit(args.recallGenPerDay, 0, 1_000, 'Recall generations/day'),
+      recallGenPerMonth:
+        args.recallGenPerMonth === undefined
+          ? existingPlan?.recallGenPerMonth
+          : sanitizeLimit(args.recallGenPerMonth, 0, 10_000, 'Recall generations/month'),
       features: sanitizeFeatures(args.features),
       addons: sanitizeAddons(args.addons),
       showOnLanding: args.showOnLanding,
@@ -482,6 +516,13 @@ export const upsertPlan = mutation({
 
     if (existingPlan) {
       await ctx.db.patch(existingPlan._id, payload);
+      await ctx.db.insert('adminAuditLogs', {
+        actorUserId: admin.userDocId,
+        actorEmail: admin.email,
+        action: 'plan.update',
+        summary: `Updated plan "${name}" (AI: ${payload.aiMessagesPerMonth === null ? 'Unlimited' : payload.aiMessagesPerMonth ?? 'default'}/mo)`,
+        createdAt: now,
+      });
       return { planId: String(existingPlan._id) };
     }
 
@@ -489,6 +530,13 @@ export const upsertPlan = mutation({
     const id = await ctx.db.insert('plans', {
       ...payload,
       sortOrder: maxSort + 1,
+      createdAt: now,
+    });
+    await ctx.db.insert('adminAuditLogs', {
+      actorUserId: admin.userDocId,
+      actorEmail: admin.email,
+      action: 'plan.create',
+      summary: `Created plan "${name}"`,
       createdAt: now,
     });
     return { planId: String(id) };

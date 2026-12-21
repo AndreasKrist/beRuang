@@ -66,6 +66,12 @@ export default defineSchema({
     maxDrawings: v.optional(v.union(v.number(), v.null())),
     maxCommonplace: v.optional(v.union(v.number(), v.null())),
     maxConnections: v.optional(v.union(v.number(), v.null())),
+    aiMessagesPerMonth: v.optional(v.union(v.number(), v.null())),
+    aiChangesPerDay: v.optional(v.union(v.number(), v.null())),
+    aiRecapsPerMonth: v.optional(v.union(v.number(), v.null())),
+    recallReviewsPerDay: v.optional(v.union(v.number(), v.null())),
+    recallGenPerDay: v.optional(v.union(v.number(), v.null())),
+    recallGenPerMonth: v.optional(v.union(v.number(), v.null())),
     features: v.array(v.string()),
     addons: v.array(v.string()),
     showOnLanding: v.boolean(),
@@ -292,8 +298,31 @@ export default defineSchema({
   appSettings: defineTable({
     key: v.string(),
     boolValue: v.boolean(),
+    numValue: v.optional(v.number()),
     updatedAt: v.number(),
   }).index('by_key', ['key']),
+
+  userAiOverrides: defineTable({
+    userId: v.id('users'),
+    aiMessagesPerMonth: v.optional(v.union(v.number(), v.null())),
+    aiChangesPerDay: v.optional(v.union(v.number(), v.null())),
+    aiRecapsPerMonth: v.optional(v.union(v.number(), v.null())),
+    bonusMonthKey: v.optional(v.string()),
+    bonusMessages: v.optional(v.number()),
+    note: v.optional(v.string()),
+    updatedBy: v.id('users'),
+    updatedAt: v.number(),
+  }).index('by_userId', ['userId']),
+
+  adminAuditLogs: defineTable({
+    actorUserId: v.id('users'),
+    actorEmail: v.string(),
+    action: v.string(),
+    targetUserId: v.optional(v.id('users')),
+    targetEmail: v.optional(v.string()),
+    summary: v.string(),
+    createdAt: v.number(),
+  }).index('by_createdAt', ['createdAt']),
 
   aiRecaps: defineTable({
     ownerId: v.string(),
