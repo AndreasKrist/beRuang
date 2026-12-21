@@ -6,7 +6,7 @@ Panduan jangka panjang untuk editor desain ala Figma di dalam beRuang, dari fond
 
 **✅ berarti fondasinya jalan, bukan berarti sudah mentok.** Ide untuk mengembangkan fitur yang sudah ada, referensi dari Figma, dan peta kodenya ada di [design-editor-improvements.md](./design-editor-improvements.md). Rencana detail untuk Design System per-space, Developer Handoff (Inspect/Dev mode, export token, Copy for AI terstruktur), dan MCP server ada di [design-system-and-handoff.md](./design-system-and-handoff.md). Rencana paket harga, kuota Bear AI, visibilitas pemakaian, dan kontrol admin production ada di [pricing-plans-and-ai-limits.md](./pricing-plans-and-ai-limits.md).
 
-Terakhir diupdate: 2026-12-19. Sudah live di production, dari branch `feature/design-editor` dan sudah digabung ke `master`.
+Terakhir diupdate: 2026-12-22. Sudah live di production, dari branch `feature/design-editor` dan sudah digabung ke `master`.
 
 ## Status
 
@@ -66,17 +66,17 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 1.07 Select, multi-select, dan select dengan area
 - ✅ 1.08 Masuk ke dalam group/frame (deep select)
 - ✅ 1.09 Geser, termasuk dengan tombol panah
-- ✅ 1.10 Resize, termasuk jaga proporsi dan dari tengah
+- ✅ 1.10 Resize, termasuk jaga proporsi, dari tengah, dan **Scale tool (K)** (teks, stroke, radius, dan shadow ikut berskala)
 - ✅ 1.11 Frame bersarang, clip content, pindah layer antar frame
 - ✅ 1.12 Rotate
 - 🧪 1.13 Snapping, smart guides, dan ukuran jarak: _rasa dan kekuatan magnetnya perlu dinilai dengan tangan_
 - 🧪 1.14 Align, distribute, dan rapikan jarak: _align sudah dicoba di editor; ratakan jarak baru lewat tes otomatis_
-- ✅ 1.15 Copy, paste, duplicate, hapus, group/ungroup
-- 🧪 1.16 Shortcut ala Figma dan menu klik kanan: _belum semua shortcut dicoba satu per satu_
+- ✅ 1.15 Copy, paste, duplicate, hapus, group/ungroup, **copy/paste style (Ctrl+Alt+C/V)**, dan **copy as PNG/SVG**
+- 🧪 1.16 Shortcut ala Figma, menu klik kanan, dan **Command Palette (Ctrl+/)**: _belum semua shortcut dicoba satu per satu_
 
 ### Objek
 - ✅ 1.17 Frame + preset ukuran (mobile, desktop, sosial media, poster)
-- ✅ 1.18 Kotak, elips, garis, panah, poligon
+- ✅ 1.18 Kotak, elips (**termasuk busur/pie/donat**), garis, panah, poligon, bintang
 - ✅ 1.19 Teks: edit langsung di canvas, font, ukuran, berat, jarak, rata
 - ✅ 1.20 Gambar: upload, drag & drop, paste, crop, fit/fill
 
@@ -84,7 +84,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 1.21 Fill warna dan gradient, bisa lebih dari satu
 - ✅ 1.22 Stroke
 - ✅ 1.23 Corner radius, termasuk per sudut
-- ✅ 1.24 Opacity, shadow, dan blur
+- ✅ 1.24 Opacity, shadow, layer blur, dan **background blur (glassmorphism)**
 - 🧪 1.25 Color picker + eyedropper: _eyedropper belum dites_
 
 ### Panel
@@ -108,7 +108,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 1.39 Tes otomatis untuk format dokumen, perintah, dan undo
 - 🟡 1.40 Bahasa Indonesia & Inggris, plus aksesibilitas dasar panel: _bahasa sudah lengkap; panel bisa dipakai dengan keyboard, belum diuji dengan screen reader_
 - ⬜ 1.41 Desain ikut di backup/restore workspace
-- ⬜ 1.42 Desain di ruang bersama bisa dibuka anggota (sekarang hanya pemilik)
+- ✅ 1.42 Desain di ruang bersama bisa dibuka dan diedit anggota (mengikuti aturan shared space)
 - ✅ 1.43 Beberapa gaya dalam satu teks: font, ukuran, ketebalan, dan warna per kata
 - ✅ 1.44 Putar 90°, balik horizontal/vertikal, dan kunci rasio
 
@@ -121,16 +121,16 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 2.01 Auto layout: arah, gap, padding, perataan, wrap
 - ✅ 2.02 Ukuran fixed, hug, dan fill, termasuk min/max
 - ✅ 2.03 Posisi absolute di dalam auto layout
-- 🟡 2.04 Layout grid dan ruler/guides: _grid kolom sudah; ruler dan garis bantu belum_
-- ✅ 2.05 Komponen dan instance
-- 🧪 2.06 Override di instance, reset, dan detach: _detach sudah dicoba; tombol reset baru lewat tes otomatis_
+- ✅ 2.04 Layout grid dan ruler/guides (Shift+R, tarik guide dari penggaris, snap ke guide)
+- ✅ 2.05 Komponen, instance, dan **panel Assets**
+- ✅ 2.06 Override di instance, reset per properti (chip override), reset semua, dan detach
 - 🟡 2.07 Variants dan component properties: _varian dan propertinya sudah; properti boolean dan teks belum_
 - ⬜ 2.08 Slots (isi komponen yang bisa diganti)
-- 🟡 2.09 Styles warna, teks, dan efek: _warna dan teks sudah; efek belum_
-- 🟡 2.10 Variables / design tokens: _baru warna; angka dan teks belum_
+- ✅ 2.09 Styles warna, teks, dan efek (shadow tokens)
+- 🟡 2.10 Variables / design tokens: _warna (dengan mode), spacing, radius, dan shadow per-space sudah (sinkron Convex + banner Review & update); alias dan boolean belum_
 - ✅ 2.11 Mode variables, misalnya light/dark
 - ⬜ 2.12 Library yang dipakai lintas file
-- 🟡 2.13 Cari dan ganti layer, font, atau warna: _cari layer, ganti teks, dan pilih warna/font yang sama sudah; ganti font dan warna sekaligus belum_
+- ✅ 2.13 Cari dan ganti layer, teks, font, atau warna sekaligus di seluruh file
 - 🧪 2.14 Taruh komponen live di canvas space: _memakai jalur kartu live yang sama dengan frame, belum dicoba khusus komponen_
 - ⬜ 2.15 Starter kit komponen UI
 
@@ -141,7 +141,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 **Selesai kalau:** designer bisa membuat logo, ikon, dan poster tanpa pindah aplikasi.
 
 - ✅ 3.01 Pen tool dan edit titik/kurva
-- ⬜ 3.02 Pencil / gambar bebas
+- ✅ 3.02 Pencil / gambar bebas (Shift+P, otomatis dihaluskan jadi vector Bézier)
 - ✅ 3.03 Boolean: gabung, potong, iris, exclude
 - ✅ 3.04 Masking
 - 🧪 3.05 Blend mode: _12 mode tersedia, baru Multiply yang dicek_
@@ -151,7 +151,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ⬜ 3.09 Upload font sendiri
 - 🟡 3.10 Import dan export SVG: _teks dan gambar di dalam SVG belum ikut masuk_
 - 🟡 3.11 Export PDF dan WebP: _WebP sudah; PDF masih berisi gambar, belum vector_
-- ⬜ 3.12 Penyesuaian gambar: exposure, kontras, saturasi
+- ✅ 3.12 Penyesuaian gambar: exposure, kontras, saturasi (Skia ColorMatrix + CSS filter)
 - ⬜ 3.13 Pattern, texture, dan noise
 - ⬜ 3.14 Warna OkLCH dan Display P3
 - ⬜ 3.15 Vector networks, brush, dan shape builder
@@ -163,9 +163,9 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 
 **Selesai kalau:** ide di moodboard bisa jadi desain tanpa download dan upload manual.
 
-- ⬜ 4.01 Tarik gambar dari moodboard/canvas ke editor
-- ⬜ 4.02 Palet warna dan pasangan font dari board jadi styles
-- ⬜ 4.03 Panel referensi di samping editor
+- ✅ 4.01 Tarik/masukkan gambar dari moodboard/canvas langsung ke editor (tab Ref)
+- ✅ 4.02 Palet warna dari moodboard jadi token warna dengan 1 klik (tab Ref)
+- ✅ 4.03 Panel referensi di samping editor (tab Ref: moodboard, palet, dan catatan ruang)
 - ⬜ 4.04 Hubungkan desain dengan catatan, todo, dan connections
 - ⬜ 4.05 Desain ikut muncul di pencarian beRuang
 - ⬜ 4.06 Riwayat versi: beri nama, bandingkan, kembalikan
@@ -178,12 +178,12 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 
 **Selesai kalau:** AI coding agent bisa membuat halaman yang mirip desain tanpa menebak dari screenshot.
 
-- ⬜ 5.01 Mode inspect: ukuran, jarak, warna, font
-- ⬜ 5.02 Copy CSS
-- 🟡 5.03 Export HTML/CSS dan Tailwind tanpa AI: _HTML/CSS sudah; Tailwind belum_
+- ✅ 5.01 Mode inspect / Dev mode (Shift+D, hanya baca, jarak otomatis saat hover, token, desktop & bottom sheet HP)
+- ✅ 5.02 Copy CSS (per layer dengan CSS variable & nilai asli)
+- ✅ 5.03 Export HTML/CSS dan Tailwind v4 tanpa AI
 - ⬜ 5.04 Export React, termasuk komponen dan props
-- ⬜ 5.05 Export design tokens
-- 🟡 5.06 Copy for AI: struktur desain + token + screenshot: _struktur, warna, font, dan kode sudah; screenshot belum ikut_
+- ✅ 5.05 Export design tokens (CSS Variables, Tailwind v4 `@theme`, dan JSON `beruang.tokens.v1`)
+- 🟡 5.06 Copy for AI: struktur desain + token + screenshot: _structured JSON `beruang.handoff.v1` + `tokensUsed` + HTML/CSS sudah; screenshot belum ikut_
 - ⬜ 5.07 MCP server baca: daftar file, struktur, token, screenshot
 - ⬜ 5.08 MCP mengirim desain besar per bagian, supaya tidak boros token
 - ⬜ 5.09 MCP server tulis, dengan izin dan undo

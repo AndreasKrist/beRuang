@@ -8,7 +8,7 @@ import { DEFAULT_LAYOUT, inFlow, keepTextSize, scaleAlong, stretch } from './lay
 import { orderBetween, ordersBetween } from './order.ts';
 import { moveRuns } from './richText.ts';
 import { outlineOf, shapeFrom, transformPaths } from './vector.ts';
-import type { AutoLayout, DesignImage, DesignNode, Point, Rect, VectorPath } from './types.ts';
+import type { AutoLayout, DesignImage, DesignNode, Effect, Point, Rect, TextRun, VectorPath } from './types.ts';
 
 /* Every function here takes an Edit and changes it. Ids are trusted to exist on the same page. */
 
@@ -85,6 +85,166 @@ export function resizeMany(edit: Edit, ids: string[], from: Rect, to: Rect): voi
     const local = applyTo(invert(worldMatrix(edit.nodes, n.parentId)), target);
     edit.patch(id, { x: round(local.x - width / 2, 4), y: round(local.y - height / 2, 4) });
   }
+}
+
+/** Proportionally scales layers and their subtrees — including font sizes, strokes, radii, layout spacing, and shadows. */
+export function scaleSelection(edit: Edit, ids: string[], factor: number, anchor?: Point): void {
+  const k = Math.max(0.05, Math.min(20, factor));
+  if (Math.abs(k - 1) < 1e-4) return;
+  const roots = topLevel(edit.nodes, ids);
+  const bounds = unionRects(roots.map((id) => worldBounds(edit.nodes, id)));
+  if (!bounds) return;
+  const origin = anchor ?? { x: bounds.x, y: bounds.y };
+  const s = (v: number) => round(v * k, 2);
+
+  const scaleNode = (id: string, isRoot: boolean): void => {
+    const n = edit.nodes[id];
+    if (!n) return;
+    const patch: Partial<DesignNode> = {
+      width: Math.max(1, s(n.width)),
+      height: n.type === 'line' ? 0 : Math.max(1, s(n.height)),
+      strokeWidth: n.strokeWidth > 0 ? Math.max(0.5, s(n.strokeWidth)) : 0,
+      strokeDash: n.strokeDash > 0 ? s(n.strokeDash) : 0,
+      radius: n.radius.map((r) => (r > 0 ? s(r) : 0)) as DesignNode['radius'],
+    };
+    if (!isRoot) {
+      patch.x = s(n.x);
+      patch.y = s(n.y);
+    }
+    if (n.minWidth !== undefined) patch.minWidth = Math.max(1, s(n.minWidth));
+    if (n.maxWidth !== undefined) patch.maxWidth = Math.max(1, s(n.maxWidth));
+    if (n.minHeight !== undefined) patch.minHeight = Math.max(1, s(n.minHeight));
+    if (n.maxHeight !== undefined) patch.maxHeight = Math.max(1, s(n.maxHeight));
+    if (n.layout) {
+      patch.layout = {
+        ...n.layout,
+        gap: s(n.layout.gap),
+        padding: n.layout.padding.map((p) => s(p)) as AutoLayout['padding'],
+      };
+    }
+    if (n.effects.length) {
+      patch.effects = n.effects.map((e): Effect =>
+        e.type === 'drop-shadow' || e.type === 'inner-shadow'
+          ? { ...e, x: s(e.x), y: s(e.y), blur: s(e.blur) }
+          : { ...e, blur: s(e.blur) },
+      );
+    }
+    if (n.type === 'text' && n.textStyle) {
+      patch.textStyle = {
+        ...n.textStyle,
+        fontSize: Math.max(1, s(n.textStyle.fontSize)),
+        letterSpacing: s(n.textStyle.letterSpacing),
+      };
+      if (n.textStyleId) patch.textStyleId = undefined;
+      if (n.runs?.length) {
+        patch.runs = n.runs.map((run): TextRun => ({
+          ...run,
+          look: {
+            ...run.look,
+            ...(run.look.fontSize !== undefined ? { fontSize: Math.max(1, s(run.look.fontSize)) } : {}),
+            ...(run.look.letterSpacing !== undefined ? { letterSpacing: s(run.look.letterSpacing) } : {}),
+          },
+        }));
+      }
+    }
+    if (n.tokenRefs) patch.tokenRefs = undefined;
+    edit.patch(id, patch);
+    for (const child of edit.children(id)) scaleNode(child.id, false);
+  };
+
+  for (const id of roots) {
+    const n = edit.nodes[id];
+    const center = applyTo(worldMatrix(edit.nodes, id), { x: n.width / 2, y: n.height / 2 });
+    const target = { x: origin.x + (center.x - origin.x) * k, y: origin.y + (center.y - origin.y) * k };
+    scaleNode(id, true);
+    const updated = edit.nodes[id];
+    const local = applyTo(invert(worldMatrix(edit.nodes, updated.parentId)), target);
+    edit.patch(id, { x: round(local.x - updated.width / 2, 4), y: round(local.y - updated.height / 2, 4) });
+  }
+}
+
+export function addPageGuide(edit: Edit, pageId: string, axis: 'x' | 'y', at: number): string {
+  const page = edit.pages[pageId];
+  if (!page) return '';
+  const id = newId();
+  const guides = [...(page.guides ?? []), { id, axis, at: Math.round(at) }];
+  edit.patchPage(pageId, { guides });
+  return id;
+}
+
+export function movePageGuide(edit: Edit, pageId: string, guideId: string, at: number): void {
+  const page = edit.pages[pageId];
+  if (!page?.guides) return;
+  edit.patchPage(pageId, { guides: page.guides.map((g) => (g.id === guideId ? { ...g, at: Math.round(at) } : g)) });
+}
+
+export function removePageGuide(edit: Edit, pageId: string, guideId: string): void {
+  const page = edit.pages[pageId];
+  if (!page?.guides) return;
+  const next = page.guides.filter((g) => g.id !== guideId);
+  edit.patchPage(pageId, { guides: next.length ? next : undefined });
+}
+
+/** Replaces a solid color hex across all layers in the document (returns count of modified layers). */
+export function replaceColorAcrossDoc(edit: Edit, fromHex: string, toHex: string): number {
+  const src = fromHex.trim().toLowerCase();
+  const dst = toHex.trim().toUpperCase();
+  if (!/^#[0-9a-f]{6}$/.test(src) || !/^#[0-9A-F]{6}$/.test(dst) || src === dst.toLowerCase()) return 0;
+  let count = 0;
+  for (const n of Object.values(edit.nodes)) {
+    let changed = false;
+    const swap = (paints: DesignNode['fills']) =>
+      paints.map((p) => {
+        if (p.type === 'solid' && !p.style && p.color.toLowerCase() === src) {
+          changed = true;
+          return { ...p, color: dst };
+        }
+        return p;
+      });
+    const fills = swap(n.fills);
+    const strokes = swap(n.strokes);
+    let runs = n.runs;
+    if (runs?.some((r) => r.look.color?.toLowerCase() === src)) {
+      changed = true;
+      runs = runs.map((r) => (r.look.color?.toLowerCase() === src ? { ...r, look: { ...r.look, color: dst } } : r));
+    }
+    if (changed) {
+      edit.patch(n.id, { fills, strokes, ...(runs !== n.runs ? { runs } : {}) });
+      count++;
+    }
+  }
+  return count;
+}
+
+/** Replaces a font family across all text layers and named text styles in the document. */
+export function replaceFontAcrossDoc(edit: Edit, fromFont: string, toFont: string): number {
+  if (!fromFont || !toFont || fromFont === toFont) return 0;
+  let count = 0;
+  let stylesChanged = false;
+  const texts = { ...edit.styles.texts };
+  for (const [id, st] of Object.entries(texts)) {
+    if (st.look.fontFamily === fromFont) {
+      texts[id] = { ...st, look: { ...st.look, fontFamily: toFont } };
+      stylesChanged = true;
+    }
+  }
+  if (stylesChanged) edit.styles = { ...edit.styles, texts };
+  for (const n of Object.values(edit.nodes)) {
+    if (n.type !== 'text' || !n.textStyle) continue;
+    let changed = false;
+    const textStyle = n.textStyle.fontFamily === fromFont ? { ...n.textStyle, fontFamily: toFont } : n.textStyle;
+    if (textStyle !== n.textStyle) changed = true;
+    let runs = n.runs;
+    if (runs?.some((r) => r.look.fontFamily === fromFont)) {
+      changed = true;
+      runs = runs.map((r) => (r.look.fontFamily === fromFont ? { ...r, look: { ...r.look, fontFamily: toFont } } : r));
+    }
+    if (changed) {
+      edit.patch(n.id, { textStyle, ...(runs !== n.runs ? { runs } : {}) });
+      count++;
+    }
+  }
+  return count;
 }
 
 /** Turns layers around a point on the page. */

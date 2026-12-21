@@ -11,7 +11,7 @@ import type { DesignNode } from './types.ts';
 
 /** What may differ inside an instance. Position and structure always follow the component. */
 const LOOKS = [
-  'text', 'runs', 'textStyle', 'textStyleId', 'fills', 'strokes', 'strokeWidth', 'strokeAlign', 'strokeDash', 'effects', 'radius', 'opacity', 'blendMode', 'visible', 'vector',
+  'text', 'runs', 'textStyle', 'textStyleId', 'fills', 'strokes', 'strokeWidth', 'strokeAlign', 'strokeDash', 'effects', 'radius', 'opacity', 'blendMode', 'visible', 'vector', 'tokenRefs',
 ] as const satisfies readonly (keyof DesignNode)[];
 /** The instance itself can also be sized. */
 const SIZE = ['width', 'height', 'sizeX', 'sizeY', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'mode'] as const satisfies readonly (keyof DesignNode)[];
@@ -169,6 +169,16 @@ export function resetOverrides(edit: Edit, ids: string[]): void {
   for (const id of ids) {
     for (const n of [edit.nodes[id], ...edit.descendants(id)]) if (n?.overrides) edit.patch(n.id, { overrides: undefined });
   }
+}
+
+/** Resets specific overridden properties on one node inside an instance back to its component values. */
+export function resetNodeOverride(edit: Edit, id: string, keys: (keyof DesignNode)[]): void {
+  const n = edit.nodes[id];
+  if (!n?.overrides?.length) return;
+  const drop = new Set(keys);
+  const next = n.overrides.filter((k) => !drop.has(k));
+  if (next.length === n.overrides.length) return;
+  edit.patch(id, { overrides: next.length ? next : undefined });
 }
 
 /** Adds an instance of a component on top of `parentId`, with its top-left corner at x, y. */

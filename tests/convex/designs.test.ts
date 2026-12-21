@@ -305,4 +305,66 @@ describe('designs', () => {
       Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav });
     }
   });
+
+  test('spaceDesignSystems enforces owner isolation, shared-space access, instant revocation, and payload validation', async () => {
+    const t = convexTest(schema, modules);
+    const ana = await makeUser(t, 'ana');
+    const budi = await makeUser(t, 'budi');
+    const eve = await makeUser(t, 'eve');
+
+    const tokensPayload = JSON.stringify({
+      modes: { base: { id: 'base', name: 'Light', order: 'V' } },
+      colors: { c1: { id: 'c1', name: 'Primary', order: 'V', values: { base: '#2653F5' } } },
+      texts: {},
+      numbers: { n1: { id: 'n1', name: 'md', group: 'spacing', order: 'V', value: 16 } },
+      shadows: {},
+    });
+
+    // Owner saves and reads Space tokens
+    const saved1 = await t.mutation(api.designs.saveSpaceTokens, {
+      sessionToken: ana.sessionToken,
+      spaceId: ana.spaceId,
+      tokensJson: tokensPayload,
+    });
+    expect(saved1.revision).toBe(1);
+    const loaded1 = await t.query(api.designs.getSpaceTokens, { sessionToken: ana.sessionToken, spaceId: ana.spaceId });
+    expect(loaded1).toMatchObject({ revision: 1, tokensJson: tokensPayload });
+
+    // Non-members cannot read or overwrite
+    expect(await t.query(api.designs.getSpaceTokens, { sessionToken: budi.sessionToken, spaceId: ana.spaceId })).toBeNull();
+    await expect(
+      t.mutation(api.designs.saveSpaceTokens, { sessionToken: budi.sessionToken, spaceId: ana.spaceId, tokensJson: tokensPayload }),
+    ).rejects.toThrow('do not have access');
+
+    // Invalid JSON or oversized payload rejected
+    await expect(
+      t.mutation(api.designs.saveSpaceTokens, { sessionToken: ana.sessionToken, spaceId: ana.spaceId, tokensJson: '{bad' }),
+    ).rejects.toThrow('Invalid design tokens');
+    await expect(
+      t.mutation(api.designs.saveSpaceTokens, { sessionToken: ana.sessionToken, spaceId: ana.spaceId, tokensJson: 'x'.repeat(250_001) }),
+    ).rejects.toThrow('too large');
+
+    // Share space with Budi -> Budi can read and update Space tokens
+    const membershipId = await t.run(async (ctx) =>
+      ctx.db.insert('spaceMembers', {
+        spaceOwnerId: ana.userId, spaceClientId: ana.spaceId, memberUserId: budi.userId,
+        memberName: 'Budi', memberEmail: 'budi@design.test', joinedAt: Date.now(),
+      }),
+    );
+    expect(await t.query(api.designs.getSpaceTokens, { sessionToken: budi.sessionToken, spaceId: ana.spaceId })).toMatchObject({ revision: 1 });
+    const saved2 = await t.mutation(api.designs.saveSpaceTokens, {
+      sessionToken: budi.sessionToken,
+      spaceId: ana.spaceId,
+      tokensJson: tokensPayload,
+    });
+    expect(saved2.revision).toBe(2);
+    expect(await t.query(api.designs.getSpaceTokens, { sessionToken: eve.sessionToken, spaceId: ana.spaceId })).toBeNull();
+
+    // Revoke membership -> immediate loss of access
+    await t.run(async (ctx) => ctx.db.delete(membershipId));
+    expect(await t.query(api.designs.getSpaceTokens, { sessionToken: budi.sessionToken, spaceId: ana.spaceId })).toBeNull();
+    await expect(
+      t.mutation(api.designs.saveSpaceTokens, { sessionToken: budi.sessionToken, spaceId: ana.spaceId, tokensJson: tokensPayload }),
+    ).rejects.toThrow('do not have access');
+  });
 });

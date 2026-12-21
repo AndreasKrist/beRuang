@@ -20,16 +20,18 @@ interface PaintBase { id: string; visible: boolean; opacity: number }
 /** `style` links to a named color; `color` always holds the value to draw. */
 export interface SolidPaint extends PaintBase { type: 'solid'; color: string; style?: string }
 export interface GradientPaint extends PaintBase { type: 'linear' | 'radial'; angle: number; stops: GradientStop[] }
+export interface ImageAdjustments { exposure: number; contrast: number; saturation: number }
 /** `zoom`, `panX` and `panY` crop a filled image: pan runs from -1 to 1, 0 is centered. */
 export interface ImagePaint extends PaintBase {
   type: 'image'; imageId: string; fit: ImageFit; zoom: number; panX: number; panY: number;
   flipX?: boolean; flipY?: boolean;
+  adjust?: ImageAdjustments;
 }
 export type Paint = SolidPaint | GradientPaint | ImagePaint;
 
 export type Effect =
   | { id: string; type: 'drop-shadow' | 'inner-shadow'; visible: boolean; color: string; opacity: number; x: number; y: number; blur: number }
-  | { id: string; type: 'layer-blur'; visible: boolean; blur: number };
+  | { id: string; type: 'layer-blur' | 'background-blur'; visible: boolean; blur: number };
 
 export type StrokeAlign = 'inside' | 'center' | 'outside';
 export type HConstraint = 'left' | 'right' | 'left-right' | 'center' | 'scale';
@@ -71,10 +73,23 @@ export interface TextRun { start: number; end: number; look: TextRunLook }
 export interface StyleMode { id: string; name: string; order: string }
 export interface ColorStyle { id: string; name: string; order: string; values: Record<string, string> }
 export interface NamedTextStyle { id: string; name: string; order: string; look: TextLook }
+export type NumberTokenGroup = 'spacing' | 'radius';
+export interface NumberToken { id: string; name: string; group: NumberTokenGroup; order: string; value: number }
+export interface ShadowToken { id: string; name: string; order: string; effects: Effect[] }
 export interface DesignStyles {
   modes: Record<string, StyleMode>;
   colors: Record<string, ColorStyle>;
   texts: Record<string, NamedTextStyle>;
+  numbers?: Record<string, NumberToken>;
+  shadows?: Record<string, ShadowToken>;
+}
+
+/** Optional bindings to spacing, radius, or shadow tokens. Resolved values always stay on the node. */
+export interface NodeTokenRefs {
+  radius?: string;
+  gap?: string;
+  padding?: [string?, string?, string?, string?];
+  shadow?: string;
 }
 
 /** Columns to line things up with. Only a guide, never exported. */
@@ -140,6 +155,8 @@ export interface DesignNode {
   /** Polygons only. `starRatio` below 1 makes a star. */
   sides?: number;
   starRatio?: number;
+  /** Ellipses only: arc/pie/donut slice (`start` & `sweep` in degrees, `innerRatio` 0..0.99). */
+  arc?: { start: number; sweep: number; innerRatio: number };
   /** Lines only. */
   arrowStart?: boolean;
   arrowEnd?: boolean;
@@ -155,6 +172,8 @@ export interface DesignNode {
   /** Named text style this layer follows. */
   textStyleId?: string;
   textResize?: 'auto-width' | 'auto-height' | 'fixed';
+  /** Optional token bindings (spacing, radius, shadow). Resolved values stay on the node. */
+  tokenRefs?: NodeTokenRefs;
 }
 
 /** A point of a drawn shape. The curve handles are offsets from the point. */
@@ -168,7 +187,8 @@ export interface VectorShape {
   evenOdd?: boolean;
 }
 
-export interface DesignPage { id: string; name: string; order: string; background: string }
+export interface PageGuide { id: string; axis: 'x' | 'y'; at: number }
+export interface DesignPage { id: string; name: string; order: string; background: string; guides?: PageGuide[] }
 
 export interface DesignImage {
   id: string;
@@ -187,6 +207,8 @@ export interface DesignDocument {
   nodes: Record<string, DesignNode>;
   images: Record<string, DesignImage>;
   styles: DesignStyles;
+  /** Revision of the Space Design System tokens this file last synced with. */
+  spaceTokensRevision?: number;
 }
 
 export interface Point { x: number; y: number }

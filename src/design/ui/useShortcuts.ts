@@ -9,10 +9,13 @@ interface Extra {
   rename: () => void;
   find: () => void;
   outlineText: () => void;
+  quickActions: () => void;
+  copyStyle: () => void;
+  pasteStyle: () => void;
 }
 
 const TOOLS: Record<string, Tool> = {
-  v: 'select', h: 'hand', f: 'frame', r: 'rectangle', o: 'ellipse', l: 'line', t: 'text', p: 'pen',
+  v: 'select', k: 'scale', h: 'hand', f: 'frame', r: 'rectangle', o: 'ellipse', l: 'line', t: 'text', p: 'pen',
 };
 
 /** Fields keep their own keys; so does anything inside an open dialog or menu. */
@@ -29,10 +32,38 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
       const on = (run: () => void) => { e.preventDefault(); e.stopPropagation(); run(); };
       // Enter and arrows on a focused button should work that button.
       const onButton = e.target instanceof HTMLElement && !!e.target.closest('button');
+      const devMode = editor.state.devMode;
+
+      if (e.shiftKey && !ctrl && !e.altKey && key === 'd') return on(() => editor.setDevMode(!devMode));
+      if (e.shiftKey && !ctrl && !e.altKey && key === 'r') return on(() => editor.set({ showRulers: !editor.state.showRulers }));
+      if (ctrl && (e.code === 'Slash' || key === '/')) return on(extra.quickActions);
+
+      if (devMode) {
+        if (ctrl) {
+          if (key === 'f') return on(extra.find);
+          if (e.code === 'Backslash') return on(() => editor.set({ panelsHidden: !editor.state.panelsHidden }));
+          if (e.code === 'Equal') return on(() => editor.zoomBy(1.25));
+          if (e.code === 'Minus') return on(() => editor.zoomBy(0.8));
+          if (key === '0') return on(() => editor.zoomTo(1));
+          if (key === 's' || (key === 'k' && !e.shiftKey)) return on(() => {});
+          return;
+        }
+        if (e.shiftKey) {
+          if (e.code === 'Digit0') return on(() => editor.zoomTo(1));
+          if (e.code === 'Digit1') return on(() => editor.zoomToFit());
+          if (e.code === 'Digit2') return on(() => editor.zoomToSelection());
+        }
+        if (key === 'escape') return on(() => editor.select([]));
+        if (key === '+' || key === '=') return on(() => editor.zoomBy(1.25));
+        if (key === '-') return on(() => editor.zoomBy(0.8));
+        return;
+      }
 
       if (ctrl) {
         if (key === 'z') return on(() => (e.shiftKey ? editor.redo() : editor.undo()));
         if (key === 'e') return on(actions.isText ? extra.outlineText : actions.flatten);
+        if (e.altKey && key === 'c') return on(extra.copyStyle);
+        if (e.altKey && key === 'v') return on(extra.pasteStyle);
         if (e.altKey && key === 'm') return on(actions.mask);
         if (key === 'f') return on(extra.find);
         if (key === 'y') return on(() => editor.redo());
@@ -68,6 +99,7 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
         if (e.code === 'Digit1') return on(() => editor.zoomToFit());
         if (e.code === 'Digit2') return on(() => editor.zoomToSelection());
         if (key === 'l') return on(() => actions.setTool('arrow'));
+        if (key === 'p') return on(() => actions.setTool('pencil'));
         if (key === 'a') return on(actions.autoLayout);
         if (key === 'h') return on(() => actions.flip('x'));
         if (key === 'v') return on(() => actions.flip('y'));
@@ -102,7 +134,7 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
     };
 
     const onCopy = (e: ClipboardEvent) => {
-      if (busyElsewhere(e.target) || !actions.has) return;
+      if (busyElsewhere(e.target) || !actions.has || editor.state.devMode) return;
       const text = actions.clipboardText();
       if (!text) return;
       e.preventDefault();
@@ -110,7 +142,7 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
       if (e.type === 'cut') actions.delete();
     };
     const onPaste = (e: ClipboardEvent) => {
-      if (busyElsewhere(e.target) || document.querySelector('dialog[open]')) return;
+      if (busyElsewhere(e.target) || document.querySelector('dialog[open]') || editor.state.devMode) return;
       e.preventDefault();
       e.stopPropagation();
       const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));

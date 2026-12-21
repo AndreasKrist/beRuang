@@ -6,7 +6,7 @@ import { Edit, pageOf, sortedPages, worldBounds, type TextMeasure } from './mode
 import { unionRects } from './model/geometry';
 import type { DesignDocument, DesignNode, Rect, VectorPath } from './model/types';
 
-export type Tool = 'select' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen';
+export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil';
 
 interface Snapshot { doc: DesignDocument; selection: string[]; pageId: string }
 
@@ -29,6 +29,10 @@ export interface EditorState {
   /** True while a pointer gesture is changing the document. */
   busy: boolean;
   panelsHidden: boolean;
+  /** Read-only Inspect / Dev mode: locks editing and shows measurements, tokens & code. */
+  devMode: boolean;
+  /** Toggleable Figma-style top & left pixel rulers with draggable guides. */
+  showRulers: boolean;
   canUndo: boolean;
   canRedo: boolean;
 }
@@ -53,8 +57,13 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, editingCrop: null, textRange: null, busy: false, panelsHidden: false, canUndo: false, canRedo: false,
+      editingText: null, editingVector: null, editingCrop: null, textRange: null, busy: false, panelsHidden: false, devMode: false, showRulers: false, canUndo: false, canRedo: false,
     }));
+  }
+
+  setDevMode(devMode: boolean): void {
+    this.commit();
+    this.set({ devMode, tool: 'select', editingText: null, editingVector: null, editingCrop: null, textRange: null });
   }
 
   get state(): EditorState { return this.store.getState(); }

@@ -1,10 +1,11 @@
 import type { Editor, Tool } from '../editorStore';
 import type { Camera } from '../engine/engine';
-import { dropBefore, duplicate, isInFlow, moveBy, reparent, resizeLocal, resizeMany, rotateBy } from '../model/commands';
+import { addPageGuide, dropBefore, duplicate, isInFlow, moveBy, movePageGuide, removePageGuide, reparent, resizeLocal, resizeMany, rotateBy, scaleSelection, setPaths } from '../model/commands';
 import { isInsideInstance } from '../model/components';
-import { childrenOf, createNode, newId, worldBounds, worldMatrix, worldRotation, type Edit } from '../model/document';
+import { childrenOf, createNode, newId, solid, worldBounds, worldMatrix, worldRotation, type Edit } from '../model/document';
 import { applyTo, corners, invert, multiply, normalizeAngle, rectFrom, transformRect, unionRects, type Matrix } from '../model/geometry';
 import { imageOf } from '../model/crop';
+import { smoothFreehandPath } from '../model/pencil';
 import { CropTool } from './crop';
 import { PenTool } from './pen';
 import { frameAt, hitPath, homeOf, marqueePick, pickFrom } from '../model/hit';
@@ -21,8 +22,11 @@ export interface Overlay {
   target: string | null;
   measure: boolean;
   labels: { id: string; rect: Rect }[];
+  /** Live freehand pencil trail in page coordinates. */
+  pencil: Point[] | null;
 }
-export const emptyOverlay = (): Overlay => ({ marquee: null, guides: [], gaps: [], badge: null, target: null, measure: false, labels: [] });
+export const emptyOverlay = (): Overlay => ({ marquee: null, guides: [], gaps: [], badge: null, target: null, measure: false, labels: [], pencil: null });
+export const RULER_SIZE = 20;
 
 /** The box around the selection: `m` maps its own space to the page. */
 export interface SelectionBox { m: Matrix; width: number; height: number; rotation: number; node: DesignNode | null }
@@ -135,11 +139,32 @@ export class PointerTools {
     return path && pickFrom(doc.nodes, path, selection, p.ctrl);
   }
 
+  private guideAt(p: Point): { id: string; axis: 'x' | 'y'; at: number } | null {
+    const { doc, pageId, camera, showRulers } = this.editor.state;
+    if (!showRulers) return null;
+    const guides = doc.pages[pageId]?.guides;
+    if (!guides?.length) return null;
+    const page = this.toPage(p);
+    const tol = 5 / camera.zoom;
+    for (const g of guides) {
+      if (g.axis === 'x' && Math.abs(page.x - g.at) <= tol) return g;
+      if (g.axis === 'y' && Math.abs(page.y - g.at) <= tol) return g;
+    }
+    return null;
+  }
+
   cursor(p: Pointer, touch = false): string {
-    const { tool, camera, editingText } = this.editor.state;
+    const { tool, camera, editingText, devMode, showRulers } = this.editor.state;
     if (this.space || tool === 'hand') return this.gesture ? 'grabbing' : 'grab';
+    if (devMode) return 'default';
+    if (showRulers) {
+      if (p.y < RULER_SIZE && p.x >= RULER_SIZE) return 'ns-resize';
+      if (p.x < RULER_SIZE && p.y >= RULER_SIZE) return 'ew-resize';
+      const hitGuide = this.guideAt(p);
+      if (hitGuide) return hitGuide.axis === 'x' ? 'ew-resize' : 'ns-resize';
+    }
     if (tool === 'text') return 'text';
-    if (tool !== 'select') return 'crosshair';
+    if (tool !== 'select' && tool !== 'scale') return 'crosshair';
     if (this.editor.state.editingCrop) return this.crop.cursor(p) ?? 'default';
     const box = editingText || this.editor.state.editingVector ? null : selectionBox(this.editor);
     const handle = box && handleAt(box, camera, p, touch);
@@ -147,9 +172,16 @@ export class PointerTools {
   }
 
   hover(p: Pointer): void {
-    const { tool, hover } = this.editor.state;
+    const { tool, hover, devMode } = this.editor.state;
+    if (devMode) {
+      const id = !this.space ? this.pick({ ...p, ctrl: true }) : null;
+      this.overlay.measure = true;
+      if (id !== hover) this.editor.set({ hover: id });
+      else this.redraw();
+      return;
+    }
     if (tool === 'pen') this.pen.hover(p);
-    const id = tool === 'select' && !this.space ? this.pick(p) : null;
+    const id = (tool === 'select' || tool === 'scale') && !this.space ? this.pick(p) : null;
     this.overlay.measure = p.alt;
     if (id !== hover) this.editor.set({ hover: id });
     else this.redraw();
@@ -158,11 +190,26 @@ export class PointerTools {
   start(p: Pointer, options: { pan?: boolean; double?: boolean; touch?: boolean } = {}): void {
     this.down = this.last = p;
     this.moved = false;
-    const { tool, camera, editingText } = this.editor.state;
-    if (options.pan || this.space || tool === 'hand') this.gesture = this.panning();
-    else if (tool === 'pen') this.gesture = this.pen.startPoint(p);
+    const { tool, camera, editingText, devMode, showRulers } = this.editor.state;
+    if (options.pan || this.space || tool === 'hand') { this.gesture = this.panning(); return; }
+    if (devMode) {
+      // Read-only inspect mode: click selects any layer directly (deep-select), never mutates.
+      const target = this.pick({ ...p, ctrl: !options.double ? true : false });
+      if (target) this.editor.select([target]);
+      else this.editor.select([]);
+      this.redraw();
+      return;
+    }
+    if (showRulers) {
+      if (p.y < RULER_SIZE && p.x >= RULER_SIZE) { this.gesture = this.draggingGuide('y', null, p); return; }
+      if (p.x < RULER_SIZE && p.y >= RULER_SIZE) { this.gesture = this.draggingGuide('x', null, p); return; }
+      const hitGuide = !options.double ? this.guideAt(p) : null;
+      if (hitGuide) { this.gesture = this.draggingGuide(hitGuide.axis, hitGuide.id, p); return; }
+    }
+    if (tool === 'pen') this.gesture = this.pen.startPoint(p);
+    else if (tool === 'pencil') this.gesture = this.pencilDrawing(p);
     else if (tool === 'text') this.gesture = this.drawing(p, 'text');
-    else if (tool !== 'select') this.gesture = this.drawing(p, tool);
+    else if (tool !== 'select' && tool !== 'scale') this.gesture = this.drawing(p, tool);
     else {
       if (this.editor.state.editingCrop) {
         const crop = options.double ? null : this.crop.start(p);
@@ -179,7 +226,8 @@ export class PointerTools {
       const handle = box && !options.double ? handleAt(box, camera, p, options.touch) : null;
       if (handle?.kind === 'rotate') this.gesture = this.rotating(p, box!);
       else if (handle?.kind === 'resize') {
-        this.gesture = box!.node?.type === 'line' ? this.lineEnd(handle.hx, box!) : this.resizing(p, handle.hx, handle.hy, box!);
+        if (tool === 'scale') this.gesture = this.scaling(p, handle.hx, handle.hy, box!);
+        else this.gesture = box!.node?.type === 'line' ? this.lineEnd(handle.hx, box!) : this.resizing(p, handle.hx, handle.hy, box!);
       } else if (options.double) this.goDeeper(p);
       else this.gesture = this.selecting(p);
     }
@@ -312,9 +360,14 @@ export class PointerTools {
       .map((n) => whole(worldBounds(nodes, n.id)))
       .filter((b) => b.x < view.x + view.width && b.y < view.y + view.height && b.x + b.width > view.x && b.y + b.height > view.y);
     const parent = nodes[parentId];
-    if (!parent) return list;
+    const pageGuides = (doc.pages[this.editor.state.pageId]?.guides ?? []).map((g): Rect =>
+      g.axis === 'x'
+        ? { x: g.at, y: view.y, width: 0, height: view.height }
+        : { x: view.x, y: g.at, width: view.width, height: 0 },
+    );
+    if (!parent) return [...list, ...pageGuides];
     const m = worldMatrix(nodes, parentId);
-    return [whole(worldBounds(nodes, parentId)), ...columnsOf(parent).map((r) => whole(transformRect(m, r))), ...list];
+    return [whole(worldBounds(nodes, parentId)), ...columnsOf(parent).map((r) => whole(transformRect(m, r))), ...list, ...pageGuides];
   }
 
   private moving(p: Pointer): Gesture {
@@ -540,6 +593,101 @@ export class PointerTools {
         }
         editor.commit();
         editor.set({ tool: 'select', ...(type === 'text' ? { editingText: id } : {}) });
+      },
+    };
+  }
+
+  /** Scale tool (K): drags a handle to scale shapes, text sizes, strokes, radii and shadows together. */
+  private scaling(p: Pointer, hx: Side, hy: Side, box: SelectionBox): Gesture {
+    const { editor } = this;
+    const { selection } = editor.state;
+    const back = invert(box.m);
+    const startLocal = applyTo(back, this.toPage(p));
+    const anchorLocal: Point = {
+      x: hx > 0 ? 0 : hx < 0 ? box.width : box.width / 2,
+      y: hy > 0 ? 0 : hy < 0 ? box.height : box.height / 2,
+    };
+    const anchorPage = applyTo(box.m, anchorLocal);
+    const baseDx = startLocal.x - anchorLocal.x;
+    const baseDy = startLocal.y - anchorLocal.y;
+    editor.begin();
+    return {
+      move: (q) => {
+        const curLocal = applyTo(back, this.toPage(q));
+        const kx = hx && Math.abs(baseDx) > 1 ? (curLocal.x - anchorLocal.x) / baseDx : null;
+        const ky = hy && Math.abs(baseDy) > 1 ? (curLocal.y - anchorLocal.y) / baseDy : null;
+        const raw = kx !== null && ky !== null ? Math.max(kx, ky) : (kx ?? ky ?? 1);
+        const factor = Math.max(0.1, Math.min(10, Math.round(raw * 100) / 100));
+        this.overlay.badge = `${factor}×`;
+        editor.preview((e) => scaleSelection(e, selection, factor, anchorPage));
+      },
+      end: () => editor.commit(),
+    };
+  }
+
+  /** Pencil tool (Shift+P): freehand sketch turned into a smooth editable vector layer. */
+  private pencilDrawing(p: Pointer): Gesture {
+    const { editor } = this;
+    const { doc, pageId, camera } = editor.state;
+    const first = this.toPage(p);
+    const trail: Point[] = [first];
+    this.overlay.pencil = trail;
+    return {
+      move: (q) => {
+        const pt = this.toPage(q);
+        const last = trail[trail.length - 1];
+        if (Math.hypot(pt.x - last.x, pt.y - last.y) >= 2 / camera.zoom) trail.push(pt);
+        this.overlay.pencil = trail;
+      },
+      end: (_q, moved) => {
+        this.overlay.pencil = null;
+        if (!moved || trail.length < 2) return;
+        const parentId = frameAt(doc.nodes, pageId, first);
+        const toParent = invert(worldMatrix(doc.nodes, parentId));
+        const localPts = trail.map((pt) => applyTo(toParent, pt));
+        const path = smoothFreehandPath(localPts, Math.max(1.2, 2.2 / camera.zoom));
+        editor.edit((e) => {
+          const v = e.insert(createNode('vector', {
+            parentId,
+            order: e.topOrder(parentId),
+            name: 'Pencil',
+            fills: [],
+            strokes: [solid('#16161A')],
+            strokeWidth: 2,
+            strokeAlign: 'center',
+          }));
+          setPaths(e, v.id, [path], false);
+          return [v.id];
+        });
+      },
+    };
+  }
+
+  /** Creates, moves, or deletes a page guide line dragged from/to the rulers. */
+  private draggingGuide(axis: 'x' | 'y', existingId: string | null, start: Pointer): Gesture {
+    const { editor } = this;
+    const { pageId } = editor.state;
+    editor.begin();
+    const apply = (q: Pointer) => {
+      const offCanvas = axis === 'x' ? q.x < RULER_SIZE : q.y < RULER_SIZE;
+      const at = Math.round(axis === 'x' ? this.toPage(q).x : this.toPage(q).y);
+      this.overlay.badge = offCanvas ? null : `${axis.toUpperCase()} ${at}`;
+      editor.preview((e) => {
+        if (offCanvas) {
+          if (existingId) removePageGuide(e, pageId, existingId);
+          return;
+        }
+        if (existingId) movePageGuide(e, pageId, existingId, at);
+        else addPageGuide(e, pageId, axis, at);
+      });
+    };
+    if (existingId) apply(start);
+    return {
+      move: apply,
+      end: (q, moved) => {
+        if (!moved && !existingId) { editor.cancel(); return; }
+        apply(q);
+        editor.commit();
       },
     };
   }

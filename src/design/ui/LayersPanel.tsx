@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
+import { FONTS } from '../engine/fonts';
 import { addPage, removePage, reparent } from '../model/commands';
 import { instanceRoot } from '../model/components';
 import { ancestorsOf, childrenOf, hasChildren, pageOf, sortedPages } from '../model/document';
@@ -296,37 +297,137 @@ function Components({ actions }: { actions: Actions }) {
 
 const MOST = 60;
 
-/** Finds layers by name or words on every page, and swaps words in text. */
+/** Finds layers by name or words on every page, and swaps text, colors, or fonts across the file. */
 function Find({ actions, onClose }: { actions: Actions; onClose: () => void }) {
   const say = useSay();
   const nodes = useStore(actions.editor.store, (s) => s.doc.nodes);
   const pages = useStore(actions.editor.store, (s) => s.doc.pages);
+  const [mode, setMode] = useState<'text' | 'color' | 'font'>('text');
   const [query, setQuery] = useState('');
   const [by, setBy] = useState('');
-  const [done, setDone] = useState<number | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
+
+  const usedColors = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const n of Object.values(nodes)) {
+      for (const p of [...n.fills, ...n.strokes]) {
+        if (p.type === 'solid' && !p.style) {
+          const hex = p.color.toUpperCase();
+          map.set(hex, (map.get(hex) ?? 0) + 1);
+        }
+      }
+    }
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+  }, [nodes]);
+
+  const usedFonts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const n of Object.values(nodes)) {
+      if (n.type === 'text' && n.textStyle) {
+        const fam = n.textStyle.fontFamily;
+        map.set(fam, (map.get(fam) ?? 0) + 1);
+      }
+    }
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+  }, [nodes]);
+
+  const [fromColor, setFromColor] = useState('');
+  const [toColor, setToColor] = useState('#2653F5');
+  const [fromFont, setFromFont] = useState('');
+  const [toFont, setToFont] = useState(FONTS[0]?.name ?? 'Inter');
+
   const words = query.trim().toLowerCase();
   const found = useMemo(() => (words ? Object.values(nodes).filter((n) => n.name.toLowerCase().includes(words) || n.text?.toLowerCase().includes(words)) : []), [nodes, words]);
   const inText = found.some((n) => n.text?.toLowerCase().includes(words));
+
   return (
     <div className="de-find" role="search" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); focusCanvas(); } }}>
-      <input ref={field} className="de-hex" type="search" autoFocus aria-label={say('find')} placeholder={say('findHint')} value={query} onChange={(e) => { setQuery(e.target.value); setDone(null); }}
-        onKeyDown={(e) => { if (e.key === 'Enter' && found[0]) actions.editor.reveal(found[0].id); }} />
-      {inText && (
-        <div className="de-with-button">
-          <input className="de-hex" type="text" aria-label={say('replaceWith')} placeholder={say('replaceWith')} value={by} onChange={(e) => setBy(e.target.value)} />
-          <button type="button" className="btn btn--secondary btn--sm" onClick={() => { setDone(actions.replaceText(query.trim(), by)); field.current?.focus(); }}>{say('replaceAll')}</button>
-        </div>
+      <div className="de-tabs" role="tablist">
+        {(['text', 'color', 'font'] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            aria-pressed={mode === tab}
+            aria-selected={mode === tab}
+            onClick={() => { setMode(tab); setDone(null); }}
+          >
+            {say(tab === 'text' ? 'findLayers' : tab === 'color' ? 'findColors' : 'findFonts')}
+          </button>
+        ))}
+      </div>
+      {mode === 'text' && (
+        <>
+          <input ref={field} className="de-hex" type="search" autoFocus aria-label={say('find')} placeholder={say('findHint')} value={query} onChange={(e) => { setQuery(e.target.value); setDone(null); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && found[0]) actions.editor.reveal(found[0].id); }} />
+          {inText && (
+            <div className="de-with-button">
+              <input className="de-hex" type="text" aria-label={say('replaceWith')} placeholder={say('replaceWith')} value={by} onChange={(e) => setBy(e.target.value)} />
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => { setDone(say('replaced', { count: actions.replaceText(query.trim(), by) })); field.current?.focus(); }}>{say('replaceAll')}</button>
+            </div>
+          )}
+          <p className="de-hint" role="status">{done ?? (words ? say('foundCount', { count: found.length }) : '')}</p>
+          {found.length > 0 && (
+            <ul>
+              {found.slice(0, MOST).map((n) => (
+                <li key={n.id} className="de-page">
+                  <button type="button" title={pages[pageOf(nodes, n.id)]?.name} onClick={() => actions.editor.reveal(n.id)}><NodeIcon node={n} /><span>{layerName(n)}</span></button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
-      <p className="de-hint" role="status">{done !== null ? say('replaced', { count: done }) : words ? say('foundCount', { count: found.length }) : ''}</p>
-      {found.length > 0 && (
-        <ul>
-          {found.slice(0, MOST).map((n) => (
-            <li key={n.id} className="de-page">
-              <button type="button" title={pages[pageOf(nodes, n.id)]?.name} onClick={() => actions.editor.reveal(n.id)}><NodeIcon node={n} /><span>{layerName(n)}</span></button>
-            </li>
-          ))}
-        </ul>
+      {mode === 'color' && (
+        <>
+          <div className="de-find-swap">
+            <select className="de-hex" aria-label={say('findColors')} value={fromColor || (usedColors[0]?.[0] ?? '')} onChange={(e) => setFromColor(e.target.value)}>
+              {usedColors.map(([hex, count]) => <option key={hex} value={hex}>{hex} ({count})</option>)}
+            </select>
+            <input className="de-hex" type="color" aria-label={say('replaceWith')} value={toColor} onChange={(e) => setToColor(e.target.value.toUpperCase())} />
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              disabled={!usedColors.length}
+              onClick={() => {
+                const src = fromColor || usedColors[0]?.[0];
+                if (!src) return;
+                const count = actions.replaceColor(src, toColor);
+                setDone(say('replacedLayers', { count }));
+              }}
+            >
+              {say('replaceAll')}
+            </button>
+          </div>
+          {done && <p className="de-hint" role="status">{done}</p>}
+        </>
+      )}
+      {mode === 'font' && (
+        <>
+          <div className="de-find-swap">
+            <select className="de-hex" aria-label={say('findFonts')} value={fromFont || (usedFonts[0]?.[0] ?? '')} onChange={(e) => setFromFont(e.target.value)}>
+              {usedFonts.map(([fam, count]) => <option key={fam} value={fam}>{fam} ({count})</option>)}
+            </select>
+            <select className="de-hex" aria-label={say('replaceWith')} value={toFont} onChange={(e) => setToFont(e.target.value)}>
+              {FONTS.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}
+            </select>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              disabled={!usedFonts.length}
+              onClick={() => {
+                const src = fromFont || usedFonts[0]?.[0];
+                if (!src) return;
+                const count = actions.replaceFont(src, toFont);
+                setDone(say('replacedLayers', { count }));
+              }}
+            >
+              {say('replaceAll')}
+            </button>
+          </div>
+          {done && <p className="de-hint" role="status">{done}</p>}
+        </>
       )}
     </div>
   );

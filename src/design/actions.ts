@@ -1,8 +1,8 @@
 import type { Editor, Tool } from './editorStore';
 import {
-  addLayout, align, canCombine, combineShapes, createComponents, maskWith, replaceWithShapes, setText, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
+  addLayout, align, canCombine, combineShapes, createComponents, maskWith, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setText, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
-import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetOverrides } from './model/components';
+import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides } from './model/components';
 import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix } from './model/document';
 import { imageOf } from './model/crop';
 import { flip, quarterTurn, type FlipAxis } from './model/flip';
@@ -22,6 +22,7 @@ export const layerName = (n: DesignNode): string =>
 export class Actions {
   readonly editor: Editor;
   private pastes = 0;
+  private copiedStyle: Partial<DesignNode> | null = null;
   constructor(editor: Editor) { this.editor = editor; }
 
   private get s() { return this.editor.state; }
@@ -44,6 +45,71 @@ export class Actions {
   });
   flip = (axis: FlipAxis) => this.withSelection((ids) => this.editor.edit((e) => flip(e, ids, axis)));
   quarterTurn = () => this.withSelection((ids) => this.editor.edit((e) => quarterTurn(e, ids)));
+  scaleBy = (factor: number) => this.withSelection((ids) => this.editor.edit((e) => scaleSelection(e, ids, factor)));
+  clearGuides = () => this.editor.edit((e) => e.patchPage(this.s.pageId, { guides: undefined }));
+
+  get hasCopiedStyle(): boolean { return this.copiedStyle !== null; }
+
+  copyStyle = (): boolean => {
+    const [id] = this.s.selection;
+    const n = id ? this.s.doc.nodes[id] : undefined;
+    if (!n) return false;
+    this.copiedStyle = {
+      fills: n.fills.map((p) => ({ ...p, id: newId() })),
+      strokes: n.strokes.map((p) => ({ ...p, id: newId() })),
+      strokeWidth: n.strokeWidth,
+      strokeAlign: n.strokeAlign,
+      strokeDash: n.strokeDash,
+      radius: [...n.radius] as DesignNode['radius'],
+      opacity: n.opacity,
+      blendMode: n.blendMode,
+      effects: n.effects.map((e) => ({ ...e, id: newId() })),
+      ...(n.textStyle ? { textStyle: { ...n.textStyle } } : {}),
+      ...(n.textStyleId ? { textStyleId: n.textStyleId } : {}),
+      ...(n.tokenRefs ? { tokenRefs: { ...n.tokenRefs } } : {}),
+    };
+    return true;
+  };
+
+  pasteStyle = (): boolean => {
+    const style = this.copiedStyle;
+    if (!style || !this.has) return false;
+    this.withSelection((ids) => this.editor.edit((e) => {
+      for (const id of ids) {
+        const n = e.nodes[id];
+        if (!n) continue;
+        const patch: Partial<DesignNode> = {
+          opacity: style.opacity,
+          blendMode: style.blendMode,
+          effects: style.effects?.map((fx) => ({ ...fx, id: newId() })),
+          ...(n.type !== 'group' && n.type !== 'line' && style.fills ? { fills: style.fills.map((p) => ({ ...p, id: newId() })) } : {}),
+          ...(n.type !== 'group' && style.strokes ? {
+            strokes: style.strokes.map((p) => ({ ...p, id: newId() })),
+            strokeWidth: style.strokeWidth,
+            strokeAlign: style.strokeAlign,
+            strokeDash: style.strokeDash,
+          } : {}),
+          ...((n.type === 'rectangle' || n.type === 'frame') && style.radius ? { radius: [...style.radius] as DesignNode['radius'] } : {}),
+          ...(n.type === 'text' && style.textStyle ? { textStyle: { ...style.textStyle }, textStyleId: style.textStyleId } : {}),
+          ...(style.tokenRefs ? { tokenRefs: { ...style.tokenRefs } } : {}),
+        };
+        e.patch(id, patch);
+      }
+    }));
+    return true;
+  };
+
+  replaceColor = (fromHex: string, toHex: string): number => {
+    let count = 0;
+    this.editor.edit((e) => { count = replaceColorAcrossDoc(e, fromHex, toHex); });
+    return count;
+  };
+
+  replaceFont = (fromFont: string, toFont: string): number => {
+    let count = 0;
+    this.editor.edit((e) => { count = replaceFontAcrossDoc(e, fromFont, toFont); });
+    return count;
+  };
   get isText(): boolean { return this.has && this.s.selection.every((id) => this.s.doc.nodes[id].type === 'text'); }
 
   /** Turns text into shapes. Resolves to false when a font couldn't be read. */
@@ -122,6 +188,9 @@ export class Actions {
 
   detachInstances = () => this.withSelection((ids) => this.editor.edit((e) => detach(e, ids)));
   resetChanges = () => this.withSelection((ids) => this.editor.edit((e) => resetOverrides(e, ids)));
+  resetProperty = (keys: (keyof DesignNode)[]) => this.withSelection((ids) => this.editor.edit((e) => {
+    for (const id of ids) resetNodeOverride(e, id, keys);
+  }));
 
   /** What the component commands can do with the selection. */
   get components(): { canMake: boolean; canCombine: boolean; isMain: boolean; instances: boolean; changed: boolean; main: string | null } {

@@ -6,16 +6,20 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { friendlyError } from '../utils/friendlyError';
 import { useLanguage } from '../i18n/translations';
 import '../styles/design.css';
-import { DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign } from './files';
+import { DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
 import { childrenOf, sortedPages } from './model/document';
+import type { DesignStyles } from './model/types';
 import { drawPicture } from './engine/picture';
 import { useSay } from './strings';
+import type { SpaceReferences } from './ui/AssetsAndRefsPanel';
 import { EditableName, IconButton, Menu } from './ui/controls';
 import { DesignEditor, type DesignHost } from './ui/DesignEditor';
 
 interface Props {
   files: DesignFiles;
   spaceId: string;
+  spaceName?: string;
+  references?: SpaceReferences;
   /** Design to show in the editor, and the layer to jump to. */
   openId: string | null;
   focusNode: string | null;
@@ -27,7 +31,7 @@ interface Props {
 
 type Listed = DesignSummary & { onlyHere: boolean };
 
-export default function DesignView({ files, spaceId, openId, focusNode, onOpen, liveNodes, toCanvas }: Props) {
+export default function DesignView({ files, spaceId, spaceName, references, openId, focusNode, onOpen, liveNodes, toCanvas }: Props) {
   const say = useSay();
   const [lang] = useLanguage();
   const [designs, setDesigns] = useState<Listed[] | null>(null);
@@ -149,8 +153,18 @@ export default function DesignView({ files, spaceId, openId, focusNode, onOpen, 
         </ConfirmDialog>
       )}
       {openId && createPortal(
-        <OpenDesign key={openId} files={files} id={openId} focusNode={focusNode} onNotice={setNotice} onClose={() => onOpen(null)} liveNodes={() => liveNodes(openId)}
-          toCanvas={toCanvas && ((...args) => toCanvas(openId, ...args))} />,
+        <OpenDesign
+          key={openId}
+          files={files}
+          id={openId}
+          spaceName={spaceName}
+          references={references}
+          focusNode={focusNode}
+          onNotice={setNotice}
+          onClose={() => onOpen(null)}
+          liveNodes={() => liveNodes(openId)}
+          toCanvas={toCanvas && ((...args) => toCanvas(openId, ...args))}
+        />,
         document.body,
       )}
       {notice && createPortal(<Notice text={notice} onDone={() => setNotice(null)} />, document.body)}
@@ -168,11 +182,12 @@ function Notice({ text, onDone }: { text: string; onDone: () => void }) {
   return <div className="studio-toast de-notice" role="status" aria-live="polite"><span>{text}</span></div>;
 }
 
-function OpenDesign({ files, id, focusNode, onClose, onNotice, liveNodes, toCanvas }: {
-  files: DesignFiles; liveNodes: () => string[]; id: string; focusNode: string | null; onClose: () => void; onNotice: (text: string) => void; toCanvas?: DesignHost['toCanvas'];
+function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNotice, liveNodes, toCanvas }: {
+  files: DesignFiles; liveNodes: () => string[]; id: string; spaceName?: string; references?: SpaceReferences; focusNode: string | null; onClose: () => void; onNotice: (text: string) => void; toCanvas?: DesignHost['toCanvas'];
 }) {
   const say = useSay();
   const [opened, setOpened] = useState<(OpenedDesign & { saver: DesignSaver }) | null>(null);
+  const [spaceTokens, setSpaceTokens] = useState<SpaceTokensSnapshot | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
   const words = useRef(say);
@@ -189,6 +204,7 @@ function OpenDesign({ files, id, focusNode, onClose, onNotice, liveNodes, toCanv
       saver = new DesignSaver(files, found.doc, found.spaceId);
       saver.copyName = (name) => words.current('copyOf', { name });
       setOpened({ ...found, saver });
+      void files.loadSpaceTokens(found.spaceId).then((snap) => { if (live) setSpaceTokens(snap); }).catch(() => {});
     }, (e) => {
       if (live) setProblem(words.current(e instanceof Error && e.message === 'newer-version' ? 'newerVersion' : 'openFailed'));
     });
@@ -221,6 +237,13 @@ function OpenDesign({ files, id, focusNode, onClose, onNotice, liveNodes, toCanv
     onClose();
   }, [opened, onClose]);
 
+  const onSaveSpaceTokens = useCallback(async (styles: DesignStyles): Promise<SpaceTokensSnapshot | null> => {
+    if (!opened) return null;
+    const snap = await files.saveSpaceTokens(opened.spaceId, styles);
+    setSpaceTokens(snap);
+    return snap;
+  }, [files, opened]);
+
   const host = useMemo<DesignHost | null>(() => opened && ({
     onChange: (doc) => opened.saver.change(doc),
     onClose: () => void close(),
@@ -229,6 +252,10 @@ function OpenDesign({ files, id, focusNode, onClose, onNotice, liveNodes, toCanv
     loadImage: (image) => files.image(image),
     addImage: (file) => files.addImage(file),
     toCanvas,
+    spaceName,
+    spaceTokens,
+    onSaveSpaceTokens,
+    references,
     onReady: ({ editor, engine }) => {
       const before = editor.state.doc;
       drawCards.current = async () => {
@@ -250,7 +277,7 @@ function OpenDesign({ files, id, focusNode, onClose, onNotice, liveNodes, toCanv
         return engine.exportNode(doc, first.id, scale, 'webp').catch(() => engine.exportNode(doc, first.id, scale, 'jpg'));
       };
     },
-  }), [opened, close, files, onNotice, toCanvas]);
+  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, references]);
 
   if (!opened || !host) {
     return (

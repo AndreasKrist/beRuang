@@ -6,6 +6,7 @@ import { connectCloud } from './cloud';
 import DesignView from './DesignView';
 import { DesignFiles } from './files';
 import { readDesignLink } from './link';
+import type { SpaceReferences } from './ui/AssetsAndRefsPanel';
 
 interface Props {
   space: Space;
@@ -33,9 +34,21 @@ export default function DesignTab({ space, open, onOpen }: Props) {
     return link?.designId === designId ? [link.nodeId] : [];
   }))];
 
+  const references = useMemo<SpaceReferences>(() => {
+    const images = state.canvasItems
+      .filter((c) => c.spaceId === space.id && ((c.kind === 'image' && c.imageUrl) || (c.swatches && c.swatches.length > 0)))
+      .slice(0, 36)
+      .map((c) => ({ id: c.id, title: c.title, imageUrl: c.imageUrl, swatches: c.swatches }));
+    const notes = (state.thoughts ?? [])
+      .filter((t) => t.spaceId === space.id && (t.title || t.body))
+      .slice(0, 30)
+      .map((t) => ({ id: t.id, title: t.title ?? '', body: t.body }));
+    return { images, notes };
+  }, [state.canvasItems, state.thoughts, space.id]);
+
   return (
     <DesignView
-      files={files} spaceId={space.id} openId={open?.id ?? null} focusNode={open?.node ?? null}
+      files={files} spaceId={space.id} spaceName={space.name} references={references} openId={open?.id ?? null} focusNode={open?.node ?? null}
       onOpen={(id) => onOpen(id ? { id, node: null } : null)} liveNodes={liveNodes}
       toCanvas={async (designId, kind, nodeId, name, picture, width, height) => {
         const size = cardSize(width, height);

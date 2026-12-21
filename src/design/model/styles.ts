@@ -1,6 +1,8 @@
 import { ancestorsOf, hasChildren, newId, type Edit, type Nodes } from './document.ts';
 import { byOrder, orderBetween } from './order.ts';
-import type { ColorStyle, DesignNode, DesignStyles, Paint, TextLook } from './types.ts';
+import type {
+  ColorStyle, DesignNode, DesignStyles, Effect, NodeTokenRefs, NumberToken, NumberTokenGroup, Paint, ShadowToken, TextLook,
+} from './types.ts';
 
 /*
  * Named colors and text styles. A layer keeps both the link and the resolved value, so drawing
@@ -13,7 +15,16 @@ export const sorted = <T extends { id: string; order: string }>(map: Record<stri
 const next = (map: Record<string, { order: string }>): string =>
   orderBetween(Object.values(map).map((v) => v.order).sort().at(-1) ?? null, null);
 
-export const emptyStyles = (): DesignStyles => ({ modes: { base: { id: 'base', name: 'Light', order: 'V' } }, colors: {}, texts: {} });
+export const emptyStyles = (): DesignStyles => ({
+  modes: { base: { id: 'base', name: 'Light', order: 'V' } },
+  colors: {},
+  texts: {},
+  numbers: {},
+  shadows: {},
+});
+export const numberTokens = (styles: DesignStyles, group?: NumberTokenGroup): NumberToken[] =>
+  sorted(styles.numbers ?? {}).filter((t) => !group || t.group === group);
+export const shadowTokens = (styles: DesignStyles): ShadowToken[] => sorted(styles.shadows ?? {});
 export const firstMode = (styles: DesignStyles): string => sorted(styles.modes)[0].id;
 
 /** The mode a layer is shown in: its own, or that of the nearest frame that picked one. */
@@ -141,4 +152,186 @@ export function patchTextStyle(edit: Edit, id: string, change: { name?: string; 
   if (style) set(edit, { texts: { ...edit.styles.texts, [id]: { ...style, ...change } } });
 }
 
+/** Resolves spacing, radius, and shadow token bindings before layout settles. */
+export function applyTokens(edit: Edit, ids: Iterable<string>): void {
+  const numbers = edit.styles.numbers ?? {};
+  const shadows = edit.styles.shadows ?? {};
+  const stylesChanged = edit.styles.numbers !== edit.base.styles.numbers || edit.styles.shadows !== edit.base.styles.shadows;
+  for (const id of stylesChanged ? Object.keys(edit.nodes) : ids) {
+    const n = edit.nodes[id];
+    const refs = n?.tokenRefs;
+    if (!n || !refs) continue;
+    const nextRefs: NodeTokenRefs = { ...refs };
+    const patch: Partial<DesignNode> = {};
+    let refsChanged = false;
+
+    if (refs.radius) {
+      const tok = numbers[refs.radius];
+      if (!tok || tok.group !== 'radius') {
+        delete nextRefs.radius;
+        refsChanged = true;
+      } else {
+        const v = Math.max(0, tok.value);
+        if (n.radius.some((r) => r !== v)) patch.radius = [v, v, v, v];
+      }
+    }
+
+    if (refs.gap) {
+      const tok = numbers[refs.gap];
+      if (!n.layout || !tok || tok.group !== 'spacing') {
+        delete nextRefs.gap;
+        refsChanged = true;
+      } else {
+        const v = Math.max(0, tok.value);
+        if (n.layout.gap !== v) patch.layout = { ...(patch.layout ?? n.layout), gap: v };
+      }
+    }
+
+    if (refs.padding) {
+      if (!n.layout) {
+        delete nextRefs.padding;
+        refsChanged = true;
+      } else {
+        const curLayout = patch.layout ?? n.layout;
+        const pad: [number, number, number, number] = [...curLayout.padding];
+        const nextPadRefs: [string?, string?, string?, string?] = [...refs.padding];
+        let padChanged = false;
+        let padRefChanged = false;
+        for (let i = 0; i < 4; i++) {
+          const tid = nextPadRefs[i];
+          if (!tid) continue;
+          const tok = numbers[tid];
+          if (!tok || tok.group !== 'spacing') {
+            nextPadRefs[i] = undefined;
+            padRefChanged = true;
+          } else {
+            const v = Math.max(0, tok.value);
+            if (pad[i] !== v) {
+              pad[i] = v;
+              padChanged = true;
+            }
+          }
+        }
+        if (padChanged) patch.layout = { ...curLayout, padding: pad };
+        if (padRefChanged) {
+          if (nextPadRefs.some(Boolean)) nextRefs.padding = nextPadRefs;
+          else delete nextRefs.padding;
+          refsChanged = true;
+        }
+      }
+    }
+
+    if (refs.shadow) {
+      const tok = shadows[refs.shadow];
+      if (!tok) {
+        delete nextRefs.shadow;
+        refsChanged = true;
+      } else {
+        const cloned = tok.effects.map((e) => ({ ...e }));
+        if (JSON.stringify(n.effects) !== JSON.stringify(cloned)) patch.effects = cloned;
+      }
+    }
+
+    if (refsChanged) {
+      const hasAny = Boolean(nextRefs.radius || nextRefs.gap || nextRefs.shadow || nextRefs.padding?.some(Boolean));
+      patch.tokenRefs = hasAny ? nextRefs : undefined;
+    }
+    if (Object.keys(patch).length) edit.patch(id, patch);
+  }
+}
+
 export const removeTextStyle = (edit: Edit, id: string): void => set(edit, { texts: without(edit.styles.texts, id) });
+
+export function addNumberToken(edit: Edit, name: string, group: NumberTokenGroup, value: number): string {
+  const id = newId();
+  const numbers = edit.styles.numbers ?? {};
+  set(edit, {
+    numbers: {
+      ...numbers,
+      [id]: { id, name: name.trim() || (group === 'radius' ? 'Radius' : 'Space'), group, order: next(numbers), value: Math.max(0, value) },
+    },
+  });
+  return id;
+}
+
+export function patchNumberToken(edit: Edit, id: string, change: { name?: string; value?: number }): void {
+  const numbers = edit.styles.numbers ?? {};
+  const tok = numbers[id];
+  if (!tok) return;
+  set(edit, {
+    numbers: {
+      ...numbers,
+      [id]: {
+        ...tok,
+        name: change.name !== undefined ? (change.name.trim() || tok.name) : tok.name,
+        value: change.value !== undefined ? Math.max(0, change.value) : tok.value,
+      },
+    },
+  });
+}
+
+export function removeNumberToken(edit: Edit, id: string): void {
+  set(edit, { numbers: without(edit.styles.numbers ?? {}, id) });
+}
+
+export function addShadowToken(edit: Edit, name: string, effects: Effect[]): string {
+  const id = newId();
+  const shadows = edit.styles.shadows ?? {};
+  const clean = effects.map((e) => ({ ...e, id: e.id || newId() }));
+  set(edit, {
+    shadows: {
+      ...shadows,
+      [id]: { id, name: name.trim() || 'Shadow', order: next(shadows), effects: clean },
+    },
+  });
+  return id;
+}
+
+export function patchShadowToken(edit: Edit, id: string, change: { name?: string; effects?: Effect[] }): void {
+  const shadows = edit.styles.shadows ?? {};
+  const tok = shadows[id];
+  if (!tok) return;
+  set(edit, {
+    shadows: {
+      ...shadows,
+      [id]: {
+        ...tok,
+        name: change.name !== undefined ? (change.name.trim() || tok.name) : tok.name,
+        effects: change.effects ? change.effects.map((e) => ({ ...e })) : tok.effects,
+      },
+    },
+  });
+}
+
+export function removeShadowToken(edit: Edit, id: string): void {
+  set(edit, { shadows: without(edit.styles.shadows ?? {}, id) });
+}
+
+/** Merges a Space Design System token snapshot into this file in one undoable Edit step. */
+export function syncSpaceTokens(edit: Edit, spaceStyles: DesignStyles, revision?: number): void {
+  const modes = { ...edit.styles.modes, ...spaceStyles.modes };
+  const colors = { ...edit.styles.colors, ...spaceStyles.colors };
+  const texts = { ...edit.styles.texts, ...spaceStyles.texts };
+  const numbers = { ...(edit.styles.numbers ?? {}), ...(spaceStyles.numbers ?? {}) };
+  const shadows = { ...(edit.styles.shadows ?? {}), ...(spaceStyles.shadows ?? {}) };
+  edit.styles = { modes, colors, texts, numbers, shadows };
+  if (revision !== undefined) edit.spaceTokensRevision = revision;
+}
+
+/** Imports hex swatches (e.g. from a Moodboard palette) as named Color styles, skipping exact duplicates. */
+export function importPaletteColors(edit: Edit, swatches: string[], prefix = 'Palette'): string[] {
+  const mode = firstMode(edit.styles);
+  const existingHex = new Set(
+    Object.values(edit.styles.colors).map((c) => colorIn(edit.styles, c, mode).toLowerCase()),
+  );
+  const created: string[] = [];
+  let n = Object.keys(edit.styles.colors).length;
+  for (const raw of swatches) {
+    const hex = raw.trim().toLowerCase();
+    if (!/^#[0-9a-f]{6}$/.test(hex) || existingHex.has(hex)) continue;
+    existingHex.add(hex);
+    n += 1;
+    created.push(addColor(edit, `${prefix} ${n}`, hex.toUpperCase()));
+  }
+  return created;
+}

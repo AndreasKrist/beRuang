@@ -451,6 +451,17 @@ export default defineSchema({
     data: v.string(),
   }).index('by_owner_design_node', ['ownerId', 'designId', 'nodeId']),
 
+  /** Per-space Design System tokens shared across all designs in that space. */
+  spaceDesignSystems: defineTable({
+    ownerId: v.string(),
+    spaceId: v.string(),
+    revision: v.number(),
+    tokensJson: v.string(),
+    updatedAt: v.number(),
+  })
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_spaceId', ['ownerId', 'spaceId']),
+
   connections: defineTable({
     ownerId: v.optional(v.string()),
     clientId: v.string(),

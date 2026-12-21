@@ -7,7 +7,7 @@ import type { Point, Rect } from '../model/types';
 import type { PenView } from './pen';
 import { segmentsOf } from '../model/vector';
 import { placeSizeBadge } from './badgeLayout';
-import { cameraMatrix, selectionBox, type Overlay } from './pointer';
+import { cameraMatrix, RULER_SIZE, selectionBox, type Overlay } from './pointer';
 
 const ACCENT = '#2653F5';
 /** Components and everything in an instance. */
@@ -45,7 +45,7 @@ export function drawOverlay(
   cropView: { image: Point[]; frame: Point[] } | null,
   toolbarRect: Rect | null = null
 ): void {
-  const { doc, pageId, selection, hover, camera, viewport, editingText, panelsHidden, tool } = editor.state;
+  const { doc, pageId, selection, hover, camera, viewport, editingText, panelsHidden, tool, devMode, showRulers } = editor.state;
   const { nodes } = doc;
   const cam = cameraMatrix(camera);
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -122,7 +122,7 @@ export function drawOverlay(
     const color = box.node ? tint(box.node.id) : ACCENT;
     c.strokeStyle = color;
     if (!box.node) { trace(c, pts); c.stroke(); }
-    if (!editingText && tool === 'select' && !overlay.marquee) {
+    if (!devMode && !editingText && (tool === 'select' || tool === 'scale') && !overlay.marquee) {
       const line = box.node?.type === 'line';
       const compact = viewport.width <= 860;
       const hs = compact ? 4.5 : 3.5;
@@ -148,8 +148,8 @@ export function drawOverlay(
     }
   }
 
-  // Distances to whatever is under the pointer while Alt is held.
-  if (overlay.measure && !gesture && box && selection.length) {
+  // Distances to whatever is under the pointer while Alt is held, or always in Inspect / Dev mode.
+  if ((overlay.measure || devMode) && !gesture && box && selection.length) {
     const own = screen(selection.map((id) => worldBounds(nodes, id)).reduce((a, b) => {
       const x = Math.min(a.x, b.x);
       const y = Math.min(a.y, b.y);
@@ -196,6 +196,138 @@ export function drawOverlay(
     c.fillRect(r.x, r.y, r.width, r.height);
     c.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, r.width, r.height);
   }
+
+  if (overlay.pencil && overlay.pencil.length > 1) {
+    c.save();
+    c.strokeStyle = ACCENT;
+    c.lineWidth = 2;
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    c.beginPath();
+    overlay.pencil.forEach((pt, i) => {
+      const s = applyTo(cam, pt);
+      if (i === 0) c.moveTo(s.x, s.y);
+      else c.lineTo(s.x, s.y);
+    });
+    c.stroke();
+    c.restore();
+  }
+
+  if (showRulers && !panelsHidden) {
+    drawRulersAndGuides(c, doc.pages[pageId]?.guides ?? [], camera, viewport, box);
+  }
+}
+
+function drawRulersAndGuides(
+  c: CanvasRenderingContext2D,
+  guides: { id: string; axis: 'x' | 'y'; at: number }[],
+  camera: { x: number; y: number; zoom: number },
+  viewport: { width: number; height: number },
+  box: ReturnType<typeof selectionBox>,
+): void {
+  const cam = cameraMatrix(camera);
+  // Draw user page guides first (behind the ruler strips)
+  c.save();
+  c.strokeStyle = '#06B6D4';
+  c.lineWidth = 1;
+  for (const g of guides) {
+    if (g.axis === 'x') {
+      const sx = Math.round(applyTo(cam, { x: g.at, y: 0 }).x) + 0.5;
+      if (sx >= RULER_SIZE && sx <= viewport.width) {
+        c.beginPath();
+        c.moveTo(sx, RULER_SIZE);
+        c.lineTo(sx, viewport.height);
+        c.stroke();
+      }
+    } else {
+      const sy = Math.round(applyTo(cam, { x: 0, y: g.at }).y) + 0.5;
+      if (sy >= RULER_SIZE && sy <= viewport.height) {
+        c.beginPath();
+        c.moveTo(RULER_SIZE, sy);
+        c.lineTo(viewport.width, sy);
+        c.stroke();
+      }
+    }
+  }
+
+  const dark = typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark';
+  const bg = dark ? '#1D1D22' : '#FAF7F0';
+  const border = dark ? 'rgba(255,255,255,0.12)' : 'rgba(22,22,26,0.14)';
+  const ink = dark ? 'rgba(255,255,255,0.58)' : 'rgba(22,22,26,0.58)';
+
+  // Top & left ruler backgrounds
+  c.fillStyle = bg;
+  c.fillRect(0, 0, viewport.width, RULER_SIZE);
+  c.fillRect(0, 0, RULER_SIZE, viewport.height);
+
+  // Highlight selected layer span on rulers
+  if (box) {
+    const pts = corners({ x: 0, y: 0, width: box.width, height: box.height }).map((p) => applyTo(multiply(cam, box.m), p));
+    const minX = Math.max(RULER_SIZE, Math.min(...pts.map((p) => p.x)));
+    const maxX = Math.min(viewport.width, Math.max(...pts.map((p) => p.x)));
+    const minY = Math.max(RULER_SIZE, Math.min(...pts.map((p) => p.y)));
+    const maxY = Math.min(viewport.height, Math.max(...pts.map((p) => p.y)));
+    c.fillStyle = 'rgba(38, 83, 245, 0.16)';
+    if (maxX > minX) c.fillRect(minX, 0, maxX - minX, RULER_SIZE);
+    if (maxY > minY) c.fillRect(0, minY, RULER_SIZE, maxY - minY);
+  }
+
+  // Adaptive step so major ticks stay ~70–130px apart
+  const steps = [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000];
+  const step = steps.find((s) => s * camera.zoom >= 68) ?? 5000;
+  const sub = step / 5;
+
+  c.strokeStyle = border;
+  c.fillStyle = ink;
+  c.font = '500 9px "Plus Jakarta Sans", system-ui, sans-serif';
+  c.textBaseline = 'top';
+  c.textAlign = 'left';
+
+  // Horizontal ruler ticks
+  const startX = Math.floor(camera.x / sub) * sub;
+  const endX = camera.x + viewport.width / camera.zoom;
+  for (let x = startX; x <= endX; x += sub) {
+    const sx = Math.round((x - camera.x) * camera.zoom) + 0.5;
+    if (sx < RULER_SIZE) continue;
+    const major = Math.abs(Math.round(x / step) * step - x) < 1e-4;
+    c.beginPath();
+    c.moveTo(sx, major ? 4 : 13);
+    c.lineTo(sx, RULER_SIZE);
+    c.stroke();
+    if (major) c.fillText(String(Math.round(x)), sx + 3, 2);
+  }
+
+  // Vertical ruler ticks
+  const startY = Math.floor(camera.y / sub) * sub;
+  const endY = camera.y + viewport.height / camera.zoom;
+  for (let y = startY; y <= endY; y += sub) {
+    const sy = Math.round((y - camera.y) * camera.zoom) + 0.5;
+    if (sy < RULER_SIZE) continue;
+    const major = Math.abs(Math.round(y / step) * step - y) < 1e-4;
+    c.beginPath();
+    c.moveTo(major ? 4 : 13, sy);
+    c.lineTo(RULER_SIZE, sy);
+    c.stroke();
+    if (major) {
+      c.save();
+      c.translate(2, sy + 3);
+      c.rotate(Math.PI / 2);
+      c.fillText(String(Math.round(y)), 0, -9);
+      c.restore();
+    }
+  }
+
+  // Corner square & ruler borders
+  c.fillStyle = bg;
+  c.fillRect(0, 0, RULER_SIZE, RULER_SIZE);
+  c.strokeStyle = border;
+  c.beginPath();
+  c.moveTo(0, RULER_SIZE - 0.5);
+  c.lineTo(viewport.width, RULER_SIZE - 0.5);
+  c.moveTo(RULER_SIZE - 0.5, 0);
+  c.lineTo(RULER_SIZE - 0.5, viewport.height);
+  c.stroke();
+  c.restore();
 }
 
 function drawPen(c: CanvasRenderingContext2D, pen: PenView, cam: Matrix): void {

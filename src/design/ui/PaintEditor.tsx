@@ -186,6 +186,31 @@ export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage }
             </label>
           ))}
           <NumberField label={say('opacity')} icon="%" value={Math.round(paint.opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange({ ...paint, opacity: v / 100 })} />
+          {([['imgExposure', 'exposure'], ['imgContrast', 'contrast'], ['imgSaturation', 'saturation']] as const).map(([labelKey, key]) => {
+            const adj = paint.adjust ?? { exposure: 0, contrast: 0, saturation: 0 };
+            return (
+              <label key={key} className="de-range">
+                <span>{say(labelKey)}</span>
+                <input
+                  type="range"
+                  min={-1}
+                  max={1}
+                  step={0.02}
+                  value={adj[key]}
+                  onChange={(e) => {
+                    const next = { ...adj, [key]: Number(e.target.value) };
+                    const zero = !next.exposure && !next.contrast && !next.saturation;
+                    onChange({ ...paint, adjust: zero ? undefined : next });
+                  }}
+                />
+              </label>
+            );
+          })}
+          {paint.adjust && (
+            <button type="button" className="de-link" onClick={() => onChange({ ...paint, adjust: undefined })}>
+              {say('resetAdjust')}
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -96,12 +96,49 @@ export function outlineOf(n: DesignNode): { paths: VectorPath[]; evenOdd: boolea
   if (n.type === 'vector') return { paths: localPaths(n), evenOdd: !!n.vector!.evenOdd };
   if (n.type === 'polygon') return { evenOdd: false, paths: [{ closed: true, points: polygonPoints(w, h, n.sides ?? 3, n.starRatio) }] };
   if (n.type === 'ellipse') {
-    const x = (w / 2) * ROUND;
-    const y = (h / 2) * ROUND;
-    return { evenOdd: false, paths: [{ closed: true, points: [
-      { x: w / 2, y: 0, in: { x: -x, y: 0 }, out: { x, y: 0 } }, { x: w, y: h / 2, in: { x: 0, y: -y }, out: { x: 0, y } },
-      { x: w / 2, y: h, in: { x, y: 0 }, out: { x: -x, y: 0 } }, { x: 0, y: h / 2, in: { x: 0, y }, out: { x: 0, y: -y } },
-    ] }] };
+    const cx = w / 2;
+    const cy = h / 2;
+    const oval = (rx: number, ry: number): VectorPath => {
+      const kx = rx * ROUND;
+      const ky = ry * ROUND;
+      return {
+        closed: true,
+        points: [
+          { x: cx, y: cy - ry, in: { x: -kx, y: 0 }, out: { x: kx, y: 0 } },
+          { x: cx + rx, y: cy, in: { x: 0, y: -ky }, out: { x: 0, y: ky } },
+          { x: cx, y: cy + ry, in: { x: kx, y: 0 }, out: { x: -kx, y: 0 } },
+          { x: cx - rx, y: cy, in: { x: 0, y: ky }, out: { x: 0, y: -ky } },
+        ],
+      };
+    };
+    const a = n.arc;
+    const sweep = a ? Math.max(1, Math.min(360, a.sweep)) : 360;
+    const inner = a ? Math.max(0, Math.min(0.99, a.innerRatio)) : 0;
+    if (!a || (sweep >= 360 && inner <= 0)) return { evenOdd: false, paths: [oval(cx, cy)] };
+    if (sweep >= 360) return { evenOdd: true, paths: [oval(cx, cy), oval(cx * inner, cy * inner)] };
+
+    const arcPoints = (rx: number, ry: number, startDeg: number, spanDeg: number): VectorPoint[] => {
+      const segs = Math.max(1, Math.ceil(Math.abs(spanDeg) / 90));
+      const step = ((spanDeg * Math.PI) / 180) / segs;
+      const reach = (4 / 3) * Math.tan(step / 4);
+      const pts: VectorPoint[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const t = (startDeg * Math.PI) / 180 + step * i;
+        const cos = Math.cos(t);
+        const sin = Math.sin(t);
+        const pt: VectorPoint = { x: cx + rx * cos, y: cy + ry * sin };
+        if (i > 0) pt.in = { x: reach * rx * sin, y: -reach * ry * cos };
+        if (i < segs) pt.out = { x: -reach * rx * sin, y: reach * ry * cos };
+        pts.push(pt);
+      }
+      return pts;
+    };
+    const outerPts = arcPoints(cx, cy, a.start, sweep);
+    if (inner <= 0) {
+      return { evenOdd: false, paths: [{ closed: true, points: [...outerPts, { x: cx, y: cy }] }] };
+    }
+    const innerPts = arcPoints(cx * inner, cy * inner, a.start + sweep, -sweep);
+    return { evenOdd: false, paths: [{ closed: true, points: [...outerPts, ...innerPts] }] };
   }
   if (n.type !== 'rectangle' && n.type !== 'frame') return null;
   // Too large corners shrink together, like in CSS.

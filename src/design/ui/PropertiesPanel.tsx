@@ -11,7 +11,7 @@ import { isInFlow, setSize } from '../model/commands';
 import { newId } from '../model/document';
 import { normalizeAngle } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
-import { sorted } from '../model/styles';
+import { addShadowToken, numberTokens, shadowTokens, sorted } from '../model/styles';
 import { applyLook, pickedRange } from './TextBox';
 import type { AutoLayout, BlendMode, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, SolidPaint, StrokeAlign, TextStyle, VConstraint } from '../model/types';
 import { useSay, type Say, type StringKey } from '../strings';
@@ -56,6 +56,7 @@ export function PropertiesPanel({ actions, onPickImage, children }: Props) {
     <div className="de-props">
       <h2 className="de-props__title">{title}</h2>
       <ComponentRow actions={actions} say={say} />
+      <OverrideChips actions={actions} nodes={nodes} say={say} />
       <VariantSettings actions={actions} />
       {actions.canCombine && (
         <div className="de-align" role="group" aria-label={say('combine')}>
@@ -66,6 +67,17 @@ export function PropertiesPanel({ actions, onPickImage, children }: Props) {
         </div>
       )}
       <AlignRow actions={actions} count={nodes.length} inFrame={!!nodeMap[nodes[0].parentId]} say={say} />
+      {tool === 'scale' && (
+        <Section title={say('scaleBy')}>
+          <div className="de-scale-bar">
+            {[0.5, 0.75, 1.25, 1.5, 2].map((factor) => (
+              <button key={factor} type="button" className="btn btn--secondary btn--sm" onClick={() => actions.scaleBy(factor)}>
+                {factor}×
+              </button>
+            ))}
+          </div>
+        </Section>
+      )}
       <Layout
         actions={actions} nodes={nodes} say={say}
         inFrame={all((n) => nodeMap[n.parentId]?.type === 'frame' && !isInFlow(nodeMap, n.id))}
@@ -102,6 +114,31 @@ function ComponentRow({ actions, say }: { actions: Actions; say: Say }) {
       {main && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.goToMain}>{say('goToMain')}</button>}
       {changed && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.resetChanges}>{say('resetChanges')}</button>}
       {instances && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.detachInstances}>{say('detach')}</button>}
+    </div>
+  );
+}
+
+/** Shows per-property override badges on a selected instance layer, each resettable in 1 click. */
+function OverrideChips({ actions, nodes, say }: Part) {
+  if (nodes.length !== 1) return null;
+  const [n] = nodes;
+  const overrides = n.overrides;
+  if (!overrides?.length) return null;
+  return (
+    <div className="de-overrides" aria-label={say('inspectOverrides')}>
+      {overrides.map((prop) => (
+        <button
+          key={prop}
+          type="button"
+          className="de-override-chip"
+          title={say('resetProperty', { name: prop })}
+          onClick={() => actions.resetProperty([prop])}
+        >
+          <span className="de-override-dot" aria-hidden="true" />
+          <span>{prop}</span>
+          <RotateCw size={10} aria-hidden="true" />
+        </button>
+      ))}
     </div>
   );
 }
@@ -278,21 +315,49 @@ function FrameExtras({ actions, nodes, say }: Part) {
 function AutoLayoutSettings({ actions, nodes, say }: Part) {
   const mixed = say('mixed');
   const [each, setEach] = useState(false);
+  const styles = useStore(actions.editor.store, (s) => s.doc.styles);
+  const spacings = numberTokens(styles, 'spacing');
   const on = nodes.filter((n) => n.layout);
   if (!on.length) {
     return <Section title={say('autoLayout')} action={<IconButton label={say('addLayout')} hint="Shift+A" onClick={actions.autoLayout}><Plus size={15} /></IconButton>} />;
   }
-  const set = (change: Partial<AutoLayout>, key?: string) => actions.patch((n) => (n.layout ? { layout: { ...n.layout, ...change } } : {}), key);
+  const set = (change: Partial<AutoLayout>, key?: string) => actions.patch((n) => (n.layout ? {
+    layout: { ...n.layout, ...change },
+    ...(change.gap !== undefined && n.tokenRefs?.gap ? { tokenRefs: { ...n.tokenRefs, gap: undefined } } : {}),
+  } : {}), key);
   const pad = (sides: number[], value: number) => actions.patch((n) => {
     if (!n.layout) return {};
     const padding = [...n.layout.padding] as AutoLayout['padding'];
     sides.forEach((i) => { padding[i] = value; });
-    return { layout: { ...n.layout, padding } };
+    let tokenRefs = n.tokenRefs;
+    if (tokenRefs?.padding) {
+      const nextPad: [string?, string?, string?, string?] = [...tokenRefs.padding];
+      sides.forEach((i) => { nextPad[i] = undefined; });
+      tokenRefs = { ...tokenRefs, padding: nextPad.some(Boolean) ? nextPad : undefined };
+    }
+    return { layout: { ...n.layout, padding }, tokenRefs };
   }, `pad${sides}`);
+  const bindGapToken = (tokenId: string) => actions.patch((n) => {
+    if (!n.layout) return {};
+    const nextRefs = { ...(n.tokenRefs ?? {}), gap: tokenId === '-' ? undefined : tokenId };
+    return { tokenRefs: nextRefs };
+  });
+  const bindPadToken = (tokenId: string) => actions.patch((n) => {
+    if (!n.layout) return {};
+    const tid = tokenId === '-' ? undefined : tokenId;
+    const nextRefs = { ...(n.tokenRefs ?? {}), padding: tid ? [tid, tid, tid, tid] as [string, string, string, string] : undefined };
+    return { tokenRefs: nextRefs };
+  });
   const read = <T,>(get: (l: AutoLayout) => T) => shared(on, (n) => get(n.layout!));
   const direction = read((l) => l.direction);
   const justify = read((l) => l.justify);
   const align = read((l) => l.align);
+  const gapTok = shared(on, (n) => n.tokenRefs?.gap ?? '-');
+  const padTok = shared(on, (n) => {
+    const p = n.tokenRefs?.padding;
+    if (!p?.[0]) return '-';
+    return p.every((x) => x === p[0]) ? p[0] : '-';
+  });
   const spots = ['start', 'center', 'end'] as const;
   const padField = (key: StringKey, sides: number[], icon: React.ReactNode) => (
     <NumberField key={key} label={say(key)} icon={icon} min={0} max={2000} mixedLabel={mixed} value={shared(on.flatMap((n) => sides.map((i) => n.layout!.padding[i])), (v) => v)} onChange={(v) => pad(sides, v)} />
@@ -331,6 +396,24 @@ function AutoLayoutSettings({ actions, nodes, say }: Part) {
           {padField('padB', [2], <ArrowDownToLine size={13} />)}{padField('padL', [3], <ArrowLeftToLine size={13} />)}
         </div>
       )}
+      {spacings.length > 0 && (
+        <div className="de-grid">
+          <SelectField
+            label={`${say('gap')} ${say('bindToken')}`}
+            value={gapTok}
+            mixedLabel={mixed}
+            options={[{ value: '-', label: `${say('gap')}: ${say('tokenNone')}` }, ...spacings.map((t) => ({ value: t.id, label: `${t.name} (${t.value}px)` }))]}
+            onChange={bindGapToken}
+          />
+          <SelectField
+            label={`${say('padX')} ${say('bindToken')}`}
+            value={padTok}
+            mixedLabel={mixed}
+            options={[{ value: '-', label: `Pad: ${say('tokenNone')}` }, ...spacings.map((t) => ({ value: t.id, label: `${t.name} (${t.value}px)` }))]}
+            onChange={bindPadToken}
+          />
+        </div>
+      )}
     </Section>
   );
 }
@@ -343,14 +426,18 @@ const BLENDS: [BlendMode, StringKey][] = [
 function Appearance({ actions, nodes, say }: Part) {
   const mixed = say('mixed');
   const [each, setEach] = useState(false);
+  const styles = useStore(actions.editor.store, (s) => s.doc.styles);
+  const radii = numberTokens(styles, 'radius');
   const cornered = nodes.every((n) => n.type === 'rectangle' || n.type === 'frame');
   const polygon = nodes.every((n) => n.type === 'polygon');
   const uniform = shared(nodes.flatMap((n) => n.radius), (r) => r);
+  const radiusTok = shared(nodes, (n) => n.tokenRefs?.radius ?? '-');
   const most = Math.max(...nodes.map((n) => Math.min(n.width, n.height) / 2));
   const set = (i: number, value: number) => actions.patch((n) => {
     const radius = [...n.radius] as DesignNode['radius'];
     radius[i] = value;
-    return { radius };
+    const tokenRefs = n.tokenRefs?.radius ? { ...n.tokenRefs, radius: undefined } : n.tokenRefs;
+    return { radius, tokenRefs };
   }, `radius${i}`);
   return (
     <Section title={say('layer')}>
@@ -362,8 +449,22 @@ function Appearance({ actions, nodes, say }: Part) {
         {cornered && (
           <div className="de-with-button">
             <NumberField label={say('radius')} icon={<Spline size={13} />} min={0} max={Math.max(most, 1)} value={uniform} mixedLabel={mixed}
-              onChange={(r) => actions.patch({ radius: [r, r, r, r] }, 'radius')} />
+              onChange={(r) => actions.patch((n) => ({
+                radius: [r, r, r, r],
+                ...(n.tokenRefs?.radius ? { tokenRefs: { ...n.tokenRefs, radius: undefined } } : {}),
+              }), 'radius')} />
             <IconButton label={say('radiusEach')} on={each} onClick={() => setEach(!each)}><Scan size={14} /></IconButton>
+          </div>
+        )}
+        {cornered && radii.length > 0 && (
+          <div className="de-with-button">
+            <SelectField
+              label={`${say('radius')} ${say('bindToken')}`}
+              value={radiusTok}
+              mixedLabel={mixed}
+              options={[{ value: '-', label: `${say('radius')}: ${say('tokenNone')}` }, ...radii.map((t) => ({ value: t.id, label: `${t.name} (${t.value}px)` }))]}
+              onChange={(id) => actions.patch((n) => ({ tokenRefs: { ...(n.tokenRefs ?? {}), radius: id === '-' ? undefined : id } }))}
+            />
           </div>
         )}
         {polygon && (
@@ -377,6 +478,53 @@ function Appearance({ actions, nodes, say }: Part) {
           </>
         )}
       </div>
+      {nodes.every((n) => n.type === 'ellipse') && (
+        <div className="de-grid de-grid--three">
+          <NumberField
+            label={say('arcStart')}
+            icon="°"
+            min={0}
+            max={360}
+            places={0}
+            value={shared(nodes, (n) => n.arc?.start ?? 0)}
+            mixedLabel={mixed}
+            onChange={(start) => actions.patch((n) => {
+              const cur = n.arc ?? { start: 0, sweep: 360, innerRatio: 0 };
+              const next = { ...cur, start: ((start % 360) + 360) % 360 };
+              return { arc: next.sweep >= 360 && next.innerRatio <= 0 ? undefined : next };
+            }, 'arcStart')}
+          />
+          <NumberField
+            label={say('arcSweep')}
+            icon="◔"
+            min={1}
+            max={360}
+            places={0}
+            value={shared(nodes, (n) => n.arc?.sweep ?? 360)}
+            mixedLabel={mixed}
+            onChange={(sweep) => actions.patch((n) => {
+              const cur = n.arc ?? { start: 0, sweep: 360, innerRatio: 0 };
+              const next = { ...cur, sweep: Math.max(1, Math.min(360, sweep)) };
+              return { arc: next.sweep >= 360 && next.innerRatio <= 0 ? undefined : next };
+            }, 'arcSweep')}
+          />
+          <NumberField
+            label={say('arcInner')}
+            icon="◎"
+            unit="%"
+            min={0}
+            max={99}
+            places={0}
+            value={percent(shared(nodes, (n) => n.arc?.innerRatio ?? 0))}
+            mixedLabel={mixed}
+            onChange={(v) => actions.patch((n) => {
+              const cur = n.arc ?? { start: 0, sweep: 360, innerRatio: 0 };
+              const next = { ...cur, innerRatio: Math.max(0, Math.min(0.99, v / 100)) };
+              return { arc: next.sweep >= 360 && next.innerRatio <= 0 ? undefined : next };
+            }, 'arcInner')}
+          />
+        </div>
+      )}
       {cornered && each && (
         <div className="de-grid">
           {(['radiusTL', 'radiusTR', 'radiusBL', 'radiusBR'] as const).map((key) => {
@@ -586,35 +734,75 @@ type Shadow = Extract<Effect, { color: string }>;
 
 function Effects({ actions, nodes, say }: Part) {
   const [open, setOpen] = useState<{ index: number; anchor: HTMLElement } | null>(null);
+  const styles = useStore(actions.editor.store, (s) => s.doc.styles);
+  const shadows = shadowTokens(styles);
+  const shadowTok = shared(nodes, (n) => n.tokenRefs?.shadow ?? '-');
   const used = useUsedColors(actions.editor);
   const list = nodes[0].effects;
   const same = nodes.every((n) => JSON.stringify(n.effects.map((e) => ({ ...e, id: 0 }))) === JSON.stringify(list.map((e) => ({ ...e, id: 0 }))));
-  const set = (next: Effect[], key?: string) => actions.patch({ effects: next }, key && `effects${key}`);
+  const set = (next: Effect[], key?: string) => actions.patch((n) => ({
+    effects: next,
+    ...(n.tokenRefs?.shadow ? { tokenRefs: { ...n.tokenRefs, shadow: undefined } } : {}),
+  }), key && `effects${key}`);
   const change = (i: number, next: Effect, key?: string) => set(list.map((e, j) => (j === i ? next : e)), key && `${key}${i}`);
   const shadow = (type: Shadow['type']): Shadow => ({ id: newId(), type, visible: true, color: '#000000', opacity: 0.2, x: 0, y: 4, blur: 12 });
-  // Inner shadows need a surface to fall on.
+  // Inner shadows and background blur need a shape surface.
+  const boxed = nodes.every((n) => !['text', 'group', 'line'].includes(n.type));
   const options = [
     { value: 'drop-shadow' as const, label: say('dropShadow') },
-    ...(nodes.every((n) => !['text', 'group', 'line'].includes(n.type)) ? [{ value: 'inner-shadow' as const, label: say('innerShadow') }] : []),
+    ...(boxed ? [{ value: 'inner-shadow' as const, label: say('innerShadow') }] : []),
     { value: 'layer-blur' as const, label: say('layerBlur') },
+    ...(boxed ? [{ value: 'background-blur' as const, label: say('backgroundBlur') }] : []),
   ];
+  const isBlur = (e: Effect): e is Extract<Effect, { type: 'layer-blur' | 'background-blur' }> =>
+    e.type === 'layer-blur' || e.type === 'background-blur';
   return (
     <Section title={say('effects')} action={(
       <IconButton label={say('addEffect')} onClick={() => set([...(same ? list : []), shadow('drop-shadow')])}><Plus size={15} /></IconButton>
     )}>
+      {(shadows.length > 0 || (nodes.length === 1 && list.length > 0 && shadowTok === '-')) && (
+        <div className="de-with-button">
+          {shadows.length > 0 && (
+            <SelectField
+              label={say('shadowTokens')}
+              value={shadowTok}
+              mixedLabel={say('mixed')}
+              options={[{ value: '-', label: say('tokenNone') }, ...shadows.map((t) => ({ value: t.id, label: t.name }))]}
+              onChange={(id) => actions.patch((n) => ({ tokenRefs: { ...(n.tokenRefs ?? {}), shadow: id === '-' ? undefined : id } }))}
+            />
+          )}
+          {nodes.length === 1 && list.length > 0 && shadowTok === '-' && (
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={() => {
+                const [n] = nodes;
+                actions.editor.edit((e) => {
+                  const id = addShadowToken(e, `${n.name} shadow`, n.effects);
+                  e.patch(n.id, { tokenRefs: { ...(n.tokenRefs ?? {}), shadow: id } });
+                });
+              }}
+            >
+              {say('saveShadowToken')}
+            </button>
+          )}
+        </div>
+      )}
       {!same && <p className="de-hint">{say('mixedPaints')}</p>}
       {same && list.map((e, i) => (
         <div className="de-effect" key={e.id} data-off={!e.visible || undefined}>
           <div className="de-paint-row">
             <SelectField<Effect['type']> label={say('effectType')} value={e.type} options={options} onChange={(type) => {
               if (type === e.type) return;
-              change(i, type === 'layer-blur' ? { id: e.id, type, visible: e.visible, blur: e.blur } : { ...shadow(type), ...(e.type === 'layer-blur' ? { blur: e.blur } : e), id: e.id, type });
+              change(i, type === 'layer-blur' || type === 'background-blur'
+                ? { id: e.id, type, visible: e.visible, blur: e.blur }
+                : { ...shadow(type), ...(isBlur(e) ? { blur: e.blur } : e), id: e.id, type });
             }} />
             <IconButton label={say(e.visible ? 'hide' : 'show')} onClick={() => change(i, { ...e, visible: !e.visible })}>{e.visible ? <Eye size={14} /> : <EyeOff size={14} />}</IconButton>
             <IconButton label={say('remove')} onClick={() => { setOpen(null); set(list.filter((_, j) => j !== i)); }}><Minus size={14} /></IconButton>
           </div>
           <div className="de-effect__values">
-            {e.type !== 'layer-blur' && (
+            {!isBlur(e) && (
               <>
                 <button type="button" className="de-chip" aria-label={say('editColor', { name: say('effects') })} aria-expanded={open?.index === i} style={{ background: e.color }}
                   onClick={(ev) => setOpen(open?.index === i ? null : { index: i, anchor: ev.currentTarget })} />
@@ -626,7 +814,7 @@ function Effects({ actions, nodes, say }: Part) {
           </div>
         </div>
       ))}
-      {open && same && list[open.index] && list[open.index].type !== 'layer-blur' && (
+      {open && same && list[open.index] && !isBlur(list[open.index]) && (
         <Popover anchor={open.anchor} label={say('effects')} onClose={() => setOpen(null)}>
           <ColorArea color={(list[open.index] as Shadow).color} opacity={(list[open.index] as Shadow).opacity} used={used}
             onChange={(color, opacity) => change(open.index, { ...(list[open.index] as Shadow), color, opacity }, 'c')} />

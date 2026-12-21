@@ -1,7 +1,7 @@
 import { followComponents, instanceRoot, recordOverrides } from './components.ts';
 import { arrangeFrame } from './layout.ts';
 import { byOrder, orderBetween } from './order.ts';
-import { applyColors, applyTextStyles, emptyStyles } from './styles.ts';
+import { applyColors, applyTextStyles, applyTokens, emptyStyles } from './styles.ts';
 import { IDENTITY, localMatrix, multiply, transformRect, type Matrix } from './geometry.ts';
 import {
   SCHEMA_VERSION,
@@ -178,11 +178,15 @@ export function parseDocument(input: unknown): DesignDocument {
     if (hasChildren(n)) walk(n.id);
   });
   Object.keys(raw.pages).forEach(walk);
+  const rawStyles = raw.styles && Object.keys(raw.styles.modes ?? {}).length
+    ? { ...emptyStyles(), ...raw.styles, numbers: raw.styles.numbers ?? {}, shadows: raw.styles.shadows ?? {} }
+    : emptyStyles();
   const doc: DesignDocument = {
     schemaVersion: SCHEMA_VERSION, id: raw.id, name: raw.name || 'Untitled', pages: raw.pages, nodes: reachable, images: raw.images ?? {},
-    styles: raw.styles && Object.keys(raw.styles.modes ?? {}).length ? { ...emptyStyles(), ...raw.styles } : emptyStyles(),
+    styles: rawStyles,
+    ...(typeof raw.spaceTokensRevision === 'number' && Number.isFinite(raw.spaceTokensRevision) ? { spaceTokensRevision: raw.spaceTokensRevision } : {}),
   };
-  return Object.keys(doc.pages).length ? doc : { ...createDocument(doc.name, doc.id), images: doc.images, styles: doc.styles };
+  return Object.keys(doc.pages).length ? doc : { ...createDocument(doc.name, doc.id), images: doc.images, styles: doc.styles, ...(doc.spaceTokensRevision !== undefined ? { spaceTokensRevision: doc.spaceTokensRevision } : {}) };
 }
 
 export type TextMeasure = (node: DesignNode) => { width: number; height: number } | null;
@@ -198,6 +202,7 @@ export class Edit {
   images: DesignDocument['images'];
   styles: DesignDocument['styles'];
   name: string;
+  spaceTokensRevision?: number;
   readonly base: DesignDocument;
   readonly measure?: TextMeasure;
   private touched = new Set<string>();
@@ -212,6 +217,7 @@ export class Edit {
     this.images = base.images;
     this.styles = base.styles;
     this.name = base.name;
+    this.spaceTokensRevision = base.spaceTokensRevision;
   }
 
   children(parentId: string): DesignNode[] {
@@ -270,6 +276,7 @@ export class Edit {
     this.dropStaleSizing();
     recordOverrides(this, [...this.touched]);
     applyTextStyles(this, [...this.touched]);
+    applyTokens(this, [...this.touched]);
     this.settle();
     // Instances follow their component, which can in turn change a component they are part of.
     let recent = this.touched;
@@ -288,8 +295,16 @@ export class Edit {
     applyColors(this, [...this.touched]);
     const { base } = this;
     const sameNodes = [...this.touched].every((id) => this.nodes[id] === base.nodes[id]);
-    if (sameNodes && this.pages === base.pages && this.images === base.images && this.styles === base.styles && this.name === base.name) return base;
-    return { ...base, name: this.name, pages: this.pages, images: this.images, styles: this.styles, nodes: sameNodes ? base.nodes : this.nodes };
+    if (sameNodes && this.pages === base.pages && this.images === base.images && this.styles === base.styles && this.name === base.name && this.spaceTokensRevision === base.spaceTokensRevision) return base;
+    return {
+      ...base,
+      name: this.name,
+      pages: this.pages,
+      images: this.images,
+      styles: this.styles,
+      nodes: sameNodes ? base.nodes : this.nodes,
+      ...(this.spaceTokensRevision !== undefined ? { spaceTokensRevision: this.spaceTokensRevision } : {}),
+    };
   }
 
   private settle(): void {

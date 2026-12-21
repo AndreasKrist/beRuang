@@ -32,5 +32,7 @@ export function connectCloud(sessionToken: string): DesignCloud {
     imageUrl: (storageId) => ask<string | null>('imageUrl', { storageId }),
     savePictures: async (id, pictures) => { await tell('savePictures', { id, pictures }); },
     cardPicture: (cardId, spaceId) => ask<string | null>('cardPicture', { cardId, spaceId }),
+    getSpaceTokens: (spaceId) => ask<{ revision: number; tokensJson: string; updatedAt: number } | null>('getSpaceTokens', { spaceId }),
+    saveSpaceTokens: (spaceId, tokensJson) => tell<{ revision: number; updatedAt: number }>('saveSpaceTokens', { spaceId, tokensJson }),
   };
 }

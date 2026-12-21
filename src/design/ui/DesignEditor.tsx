@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, ChevronDown, Circle, Download, Frame, Hand, Image as ImageIcon, Layers, Maximize2, Minus, MousePointer2, MoveRight, PenTool, Plus, Redo2, RotateCw, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, X,
+  ArrowLeft, ChevronDown, Circle, Code2, Download, Frame, Hand, Image as ImageIcon, Layers, Maximize2, Minus, MousePointer2, MoveRight, Pencil, PenTool, Plus, Redo2, RotateCw, Scaling, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, X,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
@@ -8,12 +8,17 @@ import { Editor, type Tool } from '../editorStore';
 import { Engine, type ExportFormat } from '../engine/engine';
 import { readSvg } from '../engine/svgImport';
 import { drawPicture } from '../engine/picture';
-import type { DesignDocument, DesignImage, Point } from '../model/types';
+import type { SpaceTokensSnapshot } from '../files';
+import type { DesignDocument, DesignImage, DesignStyles, Point } from '../model/types';
 import { useSay, type StringKey } from '../strings';
+import { AssetsPanel, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
+import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { EditableName, focusCanvas, IconButton, Menu, Section, SelectField, type MenuItem } from './controls';
 import { DesignCanvas } from './DesignCanvas';
+import { InspectPanel } from './InspectPanel';
 import { LayersPanel } from './LayersPanel';
 import { PropertiesPanel } from './PropertiesPanel';
+import { TokensPanel } from './TokensPanel';
 import { useShortcuts } from './useShortcuts';
 
 export type SaveStatus = 'saved' | 'local' | 'saving' | 'offline' | 'failed' | 'too-large';
@@ -32,12 +37,21 @@ export interface DesignHost {
   toCanvas?: (kind: 'live' | 'image', nodeId: string, name: string, picture: Blob, width: number, height: number) => Promise<void>;
   /** Hands the host a way to draw previews of the open design. */
   onReady?: (tools: { editor: Editor; engine: Engine }) => void;
+  /** Current space name for AI handoff context. */
+  spaceName?: string;
+  /** Latest synced Space Design System tokens snapshot. */
+  spaceTokens?: SpaceTokensSnapshot | null;
+  /** Promotes/saves current styles to the Space Design System. */
+  onSaveSpaceTokens?: (styles: DesignStyles) => Promise<SpaceTokensSnapshot | null>;
+  /** Current Space moodboard images, palettes, and notes for the Refs panel. */
+  references?: SpaceReferences;
 }
 
 interface Props { doc: DesignDocument; status: SaveStatus; host: DesignHost; focusNode?: string | null }
 
 const TOOLBAR: { tool: Tool; icon: typeof Square; key: string; primary?: boolean }[] = [
   { tool: 'select', icon: MousePointer2, key: 'V', primary: true },
+  { tool: 'scale', icon: Scaling, key: 'K' },
   { tool: 'hand', icon: Hand, key: 'H', primary: true },
   { tool: 'frame', icon: Frame, key: 'F', primary: true },
   { tool: 'rectangle', icon: Square, key: 'R', primary: true },
@@ -47,6 +61,7 @@ const TOOLBAR: { tool: Tool; icon: typeof Square; key: string; primary?: boolean
   { tool: 'line', icon: Minus, key: 'L' },
   { tool: 'arrow', icon: MoveRight, key: 'Shift+L' },
   { tool: 'pen', icon: PenTool, key: 'P' },
+  { tool: 'pencil', icon: Pencil, key: 'Shift+P' },
   { tool: 'text', icon: Type, key: 'T', primary: true },
 ];
 const SECONDARY_TOOLS = TOOLBAR.filter((t) => !t.primary);
@@ -64,6 +79,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [finding, setFinding] = useState(false);
   const [renamingFile, setRenamingFile] = useState(false);
   const [mobileSheet, setMobileSheet] = useState<'layers' | 'props' | null>(null);
+  const [leftTab, setLeftTab] = useState<'layers' | 'tokens' | 'assets' | 'refs'>('layers');
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [moreToolsMenu, setMoreToolsMenu] = useState<Point | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const useImage = useRef<((imageId: string) => void) | null>(null);
@@ -73,10 +90,15 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const tool = useStore(editor.store, (s) => s.tool);
   const zoom = useStore(editor.store, (s) => s.camera.zoom);
   const hidden = useStore(editor.store, (s) => s.panelsHidden);
+  const devMode = useStore(editor.store, (s) => s.devMode);
+  const showRulers = useStore(editor.store, (s) => s.showRulers);
+  const hasGuides = useStore(editor.store, (s) => (s.doc.pages[s.pageId]?.guides?.length ?? 0) > 0);
   const canUndo = useStore(editor.store, (s) => s.canUndo);
   const canRedo = useStore(editor.store, (s) => s.canRedo);
   const hasSelection = useStore(editor.store, (s) => s.selection.length > 0);
   const name = useStore(editor.store, (s) => s.doc.name);
+  const syncedSpaceRev = useStore(editor.store, (s) => s.doc.spaceTokensRevision ?? 0);
+  const hasSpaceTokenUpdate = Boolean(host.spaceTokens && host.spaceTokens.revision > syncedSpaceRev);
   const canRetry = (status === 'failed' || status === 'offline') && !!host.onRetry;
   const secondaryActive = SECONDARY_TOOLS.some((t) => t.tool === tool);
 
@@ -146,8 +168,20 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
 
   const find = useCallback(() => {
     editor.set({ panelsHidden: false });
+    setLeftTab('layers');
     setFinding(true);
   }, [editor]);
+
+  const insertUrlImage = useCallback(async (url: string, title: string) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('fetch-failed');
+    const blob = await res.blob();
+    const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
+    const file = new File([blob], `${title.slice(0, 60) || 'reference'}.${ext}`, { type: blob.type || 'image/jpeg' });
+    const image = await hostRef.current.addImage(file);
+    if (!image) throw new Error('add-failed');
+    actions.addImages([image]);
+  }, [actions]);
 
   const rename = useCallback(() => {
     const [id] = editor.state.selection;
@@ -156,8 +190,86 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     setRenaming(id);
   }, [editor]);
 
-  const extra = useMemo(() => ({ pickImage: () => pickImage(), addFiles: (files: File[]) => void addFiles(files), rename, find, outlineText }), [pickImage, addFiles, rename, find, outlineText]);
+  const quickActions = useCallback(() => setPaletteOpen((o) => !o), []);
+  const copyStyle = useCallback(() => {
+    if (actions.copyStyle()) hostRef.current.onNotice(say('styleCopied'));
+  }, [actions, say]);
+  const pasteStyle = useCallback(() => { actions.pasteStyle(); }, [actions]);
+  const copyAsSvg = useCallback(async () => {
+    const [id] = editor.state.selection;
+    if (!engine || !id) return;
+    try {
+      const blob = await engine.exportSvg(editor.state.doc, id);
+      await navigator.clipboard.writeText(await blob.text());
+      hostRef.current.onNotice(say('copied'));
+    } catch {
+      hostRef.current.onNotice(say('copyFailed'));
+    }
+  }, [editor, engine, say]);
+  const copyAsPng = useCallback(async () => {
+    const [id] = editor.state.selection;
+    if (!engine || !id) return;
+    try {
+      const blob = await engine.exportNode(editor.state.doc, id, 2, 'png');
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        hostRef.current.onNotice(say('copied'));
+      } else {
+        hostRef.current.onNotice(say('copyFailed'));
+      }
+    } catch {
+      hostRef.current.onNotice(say('copyFailed'));
+    }
+  }, [editor, engine, say]);
+  const extra = useMemo(() => ({ pickImage: () => pickImage(), addFiles: (files: File[]) => void addFiles(files), rename, find, outlineText, quickActions, copyStyle, pasteStyle }), [pickImage, addFiles, rename, find, outlineText, quickActions, copyStyle, pasteStyle]);
   useShortcuts(actions, extra);
+
+  const paletteCommands = useMemo((): PaletteCommand[] => {
+    if (!paletteOpen) return [];
+    const none = !actions.has;
+    const { canMake, instances, changed } = actions.components;
+    return [
+      { id: 'dev', label: say('devModeTitle'), group: say('inspectTitle'), keys: 'Shift+D', run: () => editor.setDevMode(!editor.state.devMode) },
+      { id: 'rulers', label: say('rulers'), group: say('canvas'), keys: 'Shift+R', run: () => editor.set({ showRulers: !editor.state.showRulers }) },
+      { id: 'clear-guides', label: say('clearGuides'), group: say('canvas'), disabled: !hasGuides || devMode, run: actions.clearGuides },
+      { id: 'tab-tokens', label: say('tokens'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('tokens'); } },
+      { id: 'tab-assets', label: say('tabAssets'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); } },
+      { id: 'tab-refs', label: say('refsTitle'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('refs'); } },
+      { id: 'find', label: say('find'), group: say('layersPanel'), keys: 'Ctrl+F', run: find },
+      { id: 'zoom-fit', label: say('zoomFit'), group: say('zoom'), keys: 'Shift+1', run: () => editor.zoomToFit() },
+      { id: 'zoom-100', label: say('zoom100'), group: say('zoom'), keys: 'Shift+0', run: () => editor.zoomTo(1) },
+      { id: 'zoom-sel', label: say('zoomSelection'), group: say('zoom'), keys: 'Shift+2', disabled: none, run: () => editor.zoomToSelection() },
+      { id: 'tool-select', label: say('select'), group: say('tools'), keys: 'V', disabled: devMode, run: () => actions.setTool('select') },
+      { id: 'tool-scale', label: say('scale'), group: say('tools'), keys: 'K', disabled: devMode, run: () => actions.setTool('scale') },
+      { id: 'tool-frame', label: say('frame'), group: say('tools'), keys: 'F', disabled: devMode, run: () => actions.setTool('frame') },
+      { id: 'tool-rect', label: say('rectangle'), group: say('tools'), keys: 'R', disabled: devMode, run: () => actions.setTool('rectangle') },
+      { id: 'tool-ellipse', label: say('ellipse'), group: say('tools'), keys: 'O', disabled: devMode, run: () => actions.setTool('ellipse') },
+      { id: 'tool-pen', label: say('pen'), group: say('tools'), keys: 'P', disabled: devMode, run: () => actions.setTool('pen') },
+      { id: 'tool-pencil', label: say('pencil'), group: say('tools'), keys: 'Shift+P', disabled: devMode, run: () => actions.setTool('pencil') },
+      { id: 'tool-text', label: say('text'), group: say('tools'), keys: 'T', disabled: devMode, run: () => actions.setTool('text') },
+      { id: 'auto-layout', label: say('addLayout'), group: say('autoLayout'), keys: 'Shift+A', disabled: none || devMode, run: actions.autoLayout },
+      { id: 'group', label: say('groupIt'), group: say('layer'), keys: 'Ctrl+G', disabled: none || devMode, run: actions.group },
+      { id: 'frame-sel', label: say('frameIt'), group: say('layer'), keys: 'Ctrl+Alt+G', disabled: none || devMode, run: actions.frame },
+      { id: 'ungroup', label: say('ungroup'), group: say('layer'), keys: 'Ctrl+Shift+G', disabled: none || !actions.canUngroup || devMode, run: actions.ungroup },
+      { id: 'make-comp', label: say('makeComponent'), group: say('component'), keys: 'Ctrl+Alt+K', disabled: !canMake || devMode, run: actions.makeComponents },
+      { id: 'detach', label: say('detach'), group: say('component'), keys: 'Ctrl+Alt+B', disabled: !instances || devMode, run: actions.detachInstances },
+      { id: 'reset-changes', label: say('resetChanges'), group: say('component'), disabled: !changed || devMode, run: actions.resetChanges },
+      { id: 'mask', label: say('mask'), group: say('layer'), keys: 'Ctrl+Alt+M', disabled: none || devMode, run: actions.mask },
+      { id: 'flatten', label: say('flatten'), group: say('vector'), keys: 'Ctrl+E', disabled: none || devMode, run: actions.flatten },
+      { id: 'outline', label: say('outlineText'), group: say('text'), keys: 'Ctrl+E', disabled: !actions.isText || devMode, run: outlineText },
+      { id: 'flip-x', label: say('flipX'), group: say('turnAndFlip'), keys: 'Shift+H', disabled: none || devMode, run: () => actions.flip('x') },
+      { id: 'flip-y', label: say('flipY'), group: say('turnAndFlip'), keys: 'Shift+V', disabled: none || devMode, run: () => actions.flip('y') },
+      { id: 'turn-90', label: say('quarterTurn'), group: say('turnAndFlip'), disabled: none || devMode, run: actions.quarterTurn },
+      { id: 'copy-style', label: say('copyStyle'), group: say('layer'), keys: 'Ctrl+Alt+C', disabled: none || devMode, run: copyStyle },
+      { id: 'paste-style', label: say('pasteStyle'), group: say('layer'), keys: 'Ctrl+Alt+V', disabled: none || !actions.hasCopiedStyle || devMode, run: pasteStyle },
+      { id: 'copy-png', label: say('copyAsPng'), group: say('export'), disabled: none || !engine, run: () => void copyAsPng() },
+      { id: 'copy-svg', label: say('copyAsSvg'), group: say('export'), disabled: none || !engine, run: () => void copyAsSvg() },
+      { id: 'preset-phone', label: `${say('frame')}: ${say('presetPhone')} (390 × 844)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetPhone'), 390, 844) },
+      { id: 'preset-desktop', label: `${say('frame')}: ${say('presetDesktop')} (1440 × 900)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetDesktop'), 1440, 900) },
+      { id: 'preset-post', label: `${say('frame')}: ${say('presetPost')} (1080 × 1080)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetPost'), 1080, 1080) },
+      { id: 'preset-slide', label: `${say('frame')}: ${say('presetSlide')} (1920 × 1080)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetSlide'), 1920, 1080) },
+    ];
+  }, [paletteOpen, actions, editor, say, find, outlineText, hasGuides, devMode, copyStyle, pasteStyle, copyAsPng, copyAsSvg, engine]);
 
   const statusText = say(({
     saved: 'saved', local: 'savedHere', saving: 'saving', offline: 'savedOffline', failed: 'saveFailed', 'too-large': 'tooLarge',
@@ -184,6 +296,10 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
         },
       },
       { label: say('duplicate'), keys: 'Ctrl+D', disabled: none, run: actions.duplicate },
+      { label: say('copyStyle'), keys: 'Ctrl+Alt+C', disabled: none, run: copyStyle },
+      { label: say('pasteStyle'), keys: 'Ctrl+Alt+V', disabled: none || !actions.hasCopiedStyle, run: pasteStyle },
+      { label: say('copyAsPng'), disabled: none || !engine, run: () => void copyAsPng() },
+      { label: say('copyAsSvg'), disabled: none || !engine, run: () => void copyAsSvg() },
       'line',
       { label: say('groupIt'), keys: 'Ctrl+G', disabled: none, run: actions.group },
       { label: say('frameIt'), keys: 'Ctrl+Alt+G', disabled: none, run: actions.frame },
@@ -216,7 +332,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   };
 
   return (
-    <div className="de-root" data-hidden={hidden || undefined} data-sheet={mobileSheet ?? undefined}>
+    <div className="de-root" data-hidden={hidden || undefined} data-sheet={mobileSheet ?? undefined} data-dev={devMode || undefined}>
       <header className="de-mobile-bar" aria-label={say('fileName')}>
         <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>
         <div className="de-mobile-bar__title">
@@ -232,8 +348,19 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
           </div>
         </div>
         <div className="de-mobile-bar__actions">
-          <IconButton label={say('undo')} disabled={!canUndo} onClick={() => editor.undo()}><Undo2 size={17} /></IconButton>
-          <IconButton label={say('redo')} disabled={!canRedo} onClick={() => editor.redo()}><Redo2 size={17} /></IconButton>
+          {!devMode && (
+            <>
+              <IconButton label={say('undo')} disabled={!canUndo} onClick={() => editor.undo()}><Undo2 size={17} /></IconButton>
+              <IconButton label={say('redo')} disabled={!canRedo} onClick={() => editor.redo()}><Redo2 size={17} /></IconButton>
+            </>
+          )}
+          <IconButton
+            label={say('devModeTitle')}
+            on={devMode}
+            onClick={() => editor.setDevMode(!devMode)}
+          >
+            <Code2 size={17} />
+          </IconButton>
           <IconButton label={say('fitScreen')} onClick={() => editor.zoomToFit()}><Maximize2 size={16} /></IconButton>
           <IconButton
             label={say('layers')}
@@ -243,7 +370,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             <Layers size={17} />
           </IconButton>
           <IconButton
-            label={say('properties')}
+            label={devMode ? say('inspectTitle') : say('properties')}
             on={mobileSheet === 'props'}
             className={hasSelection ? 'de-has-selection' : undefined}
             onClick={() => setMobileSheet((s) => (s === 'props' ? null : 'props'))}
@@ -289,7 +416,43 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             <strong>{say('layersPanel')}</strong>
             <IconButton label={say('close')} onClick={() => setMobileSheet(null)}><X size={16} /></IconButton>
           </div>
-          <LayersPanel actions={actions} renaming={renaming} onRenaming={setRenaming} finding={finding} onFinding={setFinding} onMenu={(x, y) => setMenu({ x, y })} />
+          <div className="de-left-tabs" role="tablist" aria-label={say('layersPanel')}>
+            {(['layers', 'tokens', 'assets', 'refs'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={leftTab === tab}
+                aria-pressed={leftTab === tab}
+                className={tab === 'tokens' && hasSpaceTokenUpdate ? 'de-tab-dot' : undefined}
+                onClick={() => setLeftTab(tab)}
+              >
+                {say(tab === 'layers' ? 'tabLayers' : tab === 'tokens' ? 'tabTokens' : tab === 'assets' ? 'tabAssets' : 'tabRefs')}
+              </button>
+            ))}
+          </div>
+          {leftTab === 'layers' && (
+            <LayersPanel actions={actions} renaming={renaming} onRenaming={setRenaming} finding={finding} onFinding={setFinding} onMenu={(x, y) => { if (!editor.state.devMode) setMenu({ x, y }); }} />
+          )}
+          {leftTab === 'tokens' && (
+            <TokensPanel
+              actions={actions}
+              spaceTokens={host.spaceTokens ?? null}
+              onSaveSpaceTokens={host.onSaveSpaceTokens}
+              onNotice={host.onNotice}
+              readOnly={devMode}
+            />
+          )}
+          {leftTab === 'assets' && <AssetsPanel actions={actions} readOnly={devMode} />}
+          {leftTab === 'refs' && (
+            <RefsPanel
+              actions={actions}
+              refs={host.references}
+              onInsertUrlImage={insertUrlImage}
+              onNotice={host.onNotice}
+              readOnly={devMode}
+            />
+          )}
         </aside>
       )}
 
@@ -297,7 +460,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
         {engine ? (
           <DesignCanvas
             editor={editor} engine={engine} label={say('canvas')}
-            onContextMenu={(x, y) => setMenu({ x, y })} onDropFiles={(files, at) => void addFiles(files, at)}
+            onContextMenu={(x, y) => { if (!editor.state.devMode) setMenu({ x, y }); }}
+            onDropFiles={(files, at) => { if (!editor.state.devMode) void addFiles(files, at); }}
           />
         ) : (
           <div className="de-wait" role="status">
@@ -310,51 +474,60 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             ) : say('loading')}
           </div>
         )}
-        <div className="de-toolbar" role="toolbar" aria-label={say('tools')}>
-          {hidden && <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>}
-          {TOOLBAR.map(({ tool: t, icon: Icon, key, primary }) => (
+        {devMode ? (
+          <div className="de-toolbar de-toolbar--dev" role="status">
+            {hidden && <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>}
+            <Code2 size={15} aria-hidden="true" />
+            <span className="de-dev-pill-label">{say('devModeHint')}</span>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => editor.setDevMode(false)}>{say('close')}</button>
+          </div>
+        ) : (
+          <div className="de-toolbar" role="toolbar" aria-label={say('tools')}>
+            {hidden && <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>}
+            {TOOLBAR.map(({ tool: t, icon: Icon, key, primary }) => (
+              <IconButton
+                key={t}
+                label={say(t)}
+                hint={key || undefined}
+                on={tool === t}
+                className={primary ? undefined : 'de-tool-desktop-only'}
+                onClick={() => { actions.setTool(t); focusCanvas(); }}
+              >
+                <Icon size={18} />
+              </IconButton>
+            ))}
             <IconButton
-              key={t}
-              label={say(t)}
-              hint={key || undefined}
-              on={tool === t}
-              className={primary ? undefined : 'de-tool-desktop-only'}
-              onClick={() => { actions.setTool(t); focusCanvas(); }}
+              label={say('moreTools')}
+              on={secondaryActive || !!moreToolsMenu}
+              className="de-tool-mobile-only"
+              aria-haspopup="menu"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setMoreToolsMenu({ x: Math.max(8, r.left - 80), y: Math.max(56, r.top - 220) });
+              }}
             >
-              <Icon size={18} />
+              <Plus size={18} />
             </IconButton>
-          ))}
-          <IconButton
-            label={say('moreTools')}
-            on={secondaryActive || !!moreToolsMenu}
-            className="de-tool-mobile-only"
-            aria-haspopup="menu"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setMoreToolsMenu({ x: Math.max(8, r.left - 80), y: Math.max(56, r.top - 220) });
-            }}
-          >
-            <Plus size={18} />
-          </IconButton>
-          <IconButton label={say('image')} hint="Ctrl+Shift+K" onClick={() => pickImage()}><ImageIcon size={18} /></IconButton>
-          <span className="de-toolbar__line de-tool-desktop-only" />
-          <IconButton label={say('undo')} hint="Ctrl+Z" className="de-tool-desktop-only" disabled={!canUndo} onClick={() => editor.undo()}><Undo2 size={18} /></IconButton>
-          <IconButton label={say('redo')} hint="Ctrl+Shift+Z" className="de-tool-desktop-only" disabled={!canRedo} onClick={() => editor.redo()}><Redo2 size={18} /></IconButton>
-        </div>
+            <IconButton label={say('image')} hint="Ctrl+Shift+K" onClick={() => pickImage()}><ImageIcon size={18} /></IconButton>
+            <span className="de-toolbar__line de-tool-desktop-only" />
+            <IconButton label={say('undo')} hint="Ctrl+Z" className="de-tool-desktop-only" disabled={!canUndo} onClick={() => editor.undo()}><Undo2 size={18} /></IconButton>
+            <IconButton label={say('redo')} hint="Ctrl+Shift+Z" className="de-tool-desktop-only" disabled={!canRedo} onClick={() => editor.redo()}><Redo2 size={18} /></IconButton>
+          </div>
+        )}
       </main>
 
       {!hidden && (
         <aside
           className="de-side de-side--right"
           data-mobile-open={mobileSheet === 'props' || undefined}
-          aria-label={say('properties')}
+          aria-label={devMode ? say('inspectTitle') : say('properties')}
           onMouseDown={(e) => {
             // Buttons shouldn't take the selection away from the words they style; fields have to.
             if (editor.state.editingText && !(e.target as HTMLElement).closest('input, select')) e.preventDefault();
           }}
         >
           <div className="de-sheet-head">
-            <strong>{say('properties')}</strong>
+            <strong>{devMode ? say('inspectTitle') : say('properties')}</strong>
             <div className="de-sheet-head__right">
               <button
                 type="button"
@@ -367,14 +540,30 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             </div>
           </div>
           <header className="de-zoom">
+            <button
+              type="button"
+              className="de-dev-toggle"
+              aria-pressed={devMode}
+              title={`${say('devModeTitle')} (Shift+D)`}
+              onClick={() => editor.setDevMode(!devMode)}
+            >
+              <Code2 size={14} />
+              <span>{say('devMode')}</span>
+            </button>
             <button type="button" aria-haspopup="menu" aria-label={`${say('zoom')} ${Math.round(zoom * 100)}%`} onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               setZoomMenu({ x: r.left, y: r.bottom + 4 });
             }}>{Math.round(zoom * 100)}%<ChevronDown size={13} /></button>
           </header>
-          <PropertiesPanel actions={actions} onPickImage={pickImage}>
-            {engine && <ExportSection actions={actions} engine={engine} host={host} />}
-          </PropertiesPanel>
+          {devMode ? (
+            <InspectPanel actions={actions} spaceName={host.spaceName} onNotice={host.onNotice}>
+              {engine && hasSelection && <ExportSection actions={actions} engine={engine} host={host} inspectOnly />}
+            </InspectPanel>
+          ) : (
+            <PropertiesPanel actions={actions} onPickImage={pickImage}>
+              {engine && <ExportSection actions={actions} engine={engine} host={host} />}
+            </PropertiesPanel>
+          )}
         </aside>
       )}
 
@@ -409,6 +598,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
         }}
       />
       {menu && <Menu x={menu.x} y={menu.y} label={say('layer')} items={menuItems()} onClose={() => setMenu(null)} />}
+      {paletteOpen && <CommandPalette commands={paletteCommands} onClose={() => setPaletteOpen(false)} />}
       {zoomMenu && (
         <Menu x={zoomMenu.x} y={zoomMenu.y} label={say('zoom')} onClose={() => setZoomMenu(null)} items={[
           { label: say('zoomIn'), keys: '+', run: () => editor.zoomBy(1.25) },
@@ -417,6 +607,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
           { label: say('zoomFit'), keys: 'Shift+1', run: () => editor.zoomToFit() },
           { label: say('zoomSelection'), keys: 'Shift+2', disabled: !actions.has, run: () => editor.zoomToSelection() },
           'line',
+          { label: `${showRulers ? '✓ ' : ''}${say('rulers')}`, keys: 'Shift+R', run: () => editor.set({ showRulers: !showRulers }) },
+          ...(hasGuides && !devMode ? [{ label: say('clearGuides'), run: actions.clearGuides }] : []),
+          { label: say('quickActions'), keys: 'Ctrl+/', run: () => setPaletteOpen(true) },
           { label: say('hidePanels'), keys: 'Ctrl+\\', run: () => editor.set({ panelsHidden: true }) },
         ]} />
       )}
@@ -435,7 +628,7 @@ function saveFile(blob: Blob, name: string): void {
 
 const fileName = (name: string): string => name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').trim().slice(0, 80) || 'design';
 
-function ExportSection({ actions, engine, host }: { actions: Actions; engine: Engine; host: DesignHost }) {
+function ExportSection({ actions, engine, host, inspectOnly }: { actions: Actions; engine: Engine; host: DesignHost; inspectOnly?: boolean }) {
   const say = useSay();
   const { editor } = actions;
   const selection = useStore(editor.store, (s) => s.selection);
@@ -493,7 +686,7 @@ function ExportSection({ actions, engine, host }: { actions: Actions; engine: En
           <span>{selection.length > 1 && format !== 'pdf' ? say('downloadMany', { count: selection.length }) : say('download', { name: nodes[selection[0]] ? layerName(nodes[selection[0]]) : '' })}</span>
         </button>
       </Section>
-      {selection.length === 1 && (
+      {!inspectOnly && selection.length === 1 && (
         <Section title={say('code')}>
           <div className="de-grid">
             <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void copyCode('brief')}>{say('copyForAi')}</button>
@@ -502,7 +695,7 @@ function ExportSection({ actions, engine, host }: { actions: Actions; engine: En
           <p className="de-hint">{say('codeHint')}</p>
         </Section>
       )}
-      {host.toCanvas && (
+      {!inspectOnly && host.toCanvas && (
         <Section title={say('toCanvas')}>
           <div className="de-grid">
             <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void place('live')}>{say('toCanvasLive')}</button>

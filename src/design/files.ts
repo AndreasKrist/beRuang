@@ -3,8 +3,15 @@ import { compressImageToWebP } from '../utils/imageCompress';
 import { localDesigns, localImages, type LocalDesign } from './localDb';
 import { pictureKey } from './link';
 import { createDocument, newId, packDocument, parseDocument } from './model/document';
-import type { DesignDocument, DesignImage } from './model/types';
+import { emptyStyles } from './model/styles';
+import type { DesignDocument, DesignImage, DesignStyles } from './model/types';
 import type { SaveStatus } from './ui/DesignEditor';
+
+export interface SpaceTokensSnapshot {
+  revision: number;
+  styles: DesignStyles;
+  updatedAt: number;
+}
 
 export interface DesignSummary {
   id: string;
@@ -29,6 +36,8 @@ export interface DesignCloud {
   imageUrl: (storageId: string) => Promise<string | null>;
   savePictures: (id: string, pictures: { nodeId: string; data: string }[]) => Promise<void>;
   cardPicture: (cardId: string, spaceId: string) => Promise<string | null>;
+  getSpaceTokens?: (spaceId: string) => Promise<{ revision: number; tokensJson: string; updatedAt: number } | null>;
+  saveSpaceTokens?: (spaceId: string, tokensJson: string) => Promise<{ revision: number; updatedAt: number }>;
 }
 
 export interface OpenedDesign { doc: DesignDocument; spaceId: string }
@@ -226,6 +235,75 @@ export class DesignFiles {
       if (save.status.getState().status === 'saved') synced += 1;
     }
     return synced;
+  }
+
+  private spaceTokensKey(spaceId: string): string {
+    return `beruang:space-tokens:${this.owner}:${spaceId}`;
+  }
+
+  private readLocalSpaceTokens(spaceId: string): SpaceTokensSnapshot | null {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(this.spaceTokensKey(spaceId)) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<SpaceTokensSnapshot>;
+      if (!parsed?.styles || typeof parsed.revision !== 'number') return null;
+      return {
+        revision: parsed.revision,
+        updatedAt: parsed.updatedAt ?? 0,
+        styles: { ...emptyStyles(), ...parsed.styles, numbers: parsed.styles.numbers ?? {}, shadows: parsed.styles.shadows ?? {} },
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private writeLocalSpaceTokens(spaceId: string, snap: SpaceTokensSnapshot): void {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(this.spaceTokensKey(spaceId), JSON.stringify(snap));
+    } catch {
+      // Ignore storage quota errors in private browsing.
+    }
+  }
+
+  async loadSpaceTokens(spaceId: string): Promise<SpaceTokensSnapshot | null> {
+    if (this.cloud?.getSpaceTokens) {
+      try {
+        const remote = await this.cloud.getSpaceTokens(spaceId);
+        if (remote) {
+          const parsed = JSON.parse(remote.tokensJson) as DesignStyles;
+          const snap: SpaceTokensSnapshot = {
+            revision: remote.revision,
+            updatedAt: remote.updatedAt,
+            styles: { ...emptyStyles(), ...parsed, numbers: parsed.numbers ?? {}, shadows: parsed.shadows ?? {} },
+          };
+          this.writeLocalSpaceTokens(spaceId, snap);
+          return snap;
+        }
+      } catch {
+        // Offline fallback to cached local space tokens.
+      }
+    }
+    return this.readLocalSpaceTokens(spaceId);
+  }
+
+  async saveSpaceTokens(spaceId: string, styles: DesignStyles): Promise<SpaceTokensSnapshot> {
+    const clean: DesignStyles = {
+      modes: styles.modes,
+      colors: styles.colors,
+      texts: styles.texts,
+      numbers: styles.numbers ?? {},
+      shadows: styles.shadows ?? {},
+    };
+    if (this.cloud?.saveSpaceTokens) {
+      const res = await this.cloud.saveSpaceTokens(spaceId, JSON.stringify(clean));
+      const snap: SpaceTokensSnapshot = { revision: res.revision, styles: clean, updatedAt: res.updatedAt };
+      this.writeLocalSpaceTokens(spaceId, snap);
+      return snap;
+    }
+    const prev = this.readLocalSpaceTokens(spaceId);
+    const snap: SpaceTokensSnapshot = { revision: (prev?.revision ?? 0) + 1, styles: clean, updatedAt: Date.now() };
+    this.writeLocalSpaceTokens(spaceId, snap);
+    return snap;
   }
 }
 

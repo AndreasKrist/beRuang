@@ -58,7 +58,7 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
 
   /** The shape as an element without its ending, so paint attributes can follow. */
   const shape = (n: DesignNode): string => {
-    if (n.type === 'ellipse') return `<ellipse cx="${num(n.width / 2)}" cy="${num(n.height / 2)}" rx="${num(n.width / 2)}" ry="${num(n.height / 2)}"`;
+    if (n.type === 'ellipse' && !(n.arc && (n.arc.sweep < 360 || n.arc.innerRatio > 0))) return `<ellipse cx="${num(n.width / 2)}" cy="${num(n.height / 2)}" rx="${num(n.width / 2)}" ry="${num(n.height / 2)}"`;
     const [r] = n.radius;
     if ((n.type === 'rectangle' || n.type === 'frame') && n.radius.every((v) => v === r)) {
       const round = Math.min(r, n.width / 2, n.height / 2);
@@ -130,7 +130,7 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
       if (!e.visible) continue;
       if (e.type === 'drop-shadow') steps.push(`<feDropShadow dx="${num(e.x)}" dy="${num(e.y)}" stdDeviation="${num(e.blur / 2)}" flood-color="${e.color}" flood-opacity="${num(e.opacity)}"/>`);
       else if (e.type === 'layer-blur') steps.push(`<feGaussianBlur stdDeviation="${num(e.blur / 2)}"/>`);
-      else {
+      else if (e.type === 'inner-shadow') {
         steps.push(
           `<feComponentTransfer in="SourceAlpha" result="out"><feFuncA type="linear" slope="-1" intercept="1"/></feComponentTransfer>`
           + `<feGaussianBlur in="out" stdDeviation="${num(e.blur / 2)}"/><feOffset dx="${num(e.x)}" dy="${num(e.y)}" result="soft"/>`

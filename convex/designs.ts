@@ -299,6 +299,11 @@ async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: string)
 export async function deleteDesignsForSpace(ctx: MutationCtx, ownerId: string, spaceId: string): Promise<void> {
   const designs = await ctx.db.query('designs').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerId).eq('spaceId', spaceId)).collect();
   for (const d of designs) await deleteDesign(ctx, ownerId, d.clientId);
+  const spaceSystem = await ctx.db
+    .query('spaceDesignSystems')
+    .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerId).eq('spaceId', spaceId))
+    .collect();
+  for (const row of spaceSystem) await ctx.db.delete(row._id);
 }
 
 export const remove = mutation({
@@ -411,5 +416,68 @@ export const cardPicture = query({
       return picture?.data ?? null;
     }
     return null;
+  },
+});
+
+const MAX_TOKENS_CHARS = 250_000;
+
+/** Reads the per-space Design System tokens for a space owned by or shared with the caller. */
+export const getSpaceTokens = query({
+  args: { sessionToken: v.string(), spaceId: v.string() },
+  handler: async (ctx, { sessionToken, spaceId }) => {
+    const { userId } = await requireSessionUser(ctx, sessionToken);
+    const access = await resolveSpaceAccess(ctx, userId, spaceId);
+    if (!access) return null;
+    const row = await ctx.db
+      .query('spaceDesignSystems')
+      .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
+      .unique();
+    if (!row) return null;
+    return { revision: row.revision, tokensJson: row.tokensJson, updatedAt: row.updatedAt };
+  },
+});
+
+/** Saves/updates the per-space Design System tokens (strictly scoped by ownerId + shared-space membership). */
+export const saveSpaceTokens = mutation({
+  args: { sessionToken: v.string(), spaceId: v.string(), tokensJson: v.string() },
+  handler: async (ctx, { sessionToken, spaceId, tokensJson }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    assertId(spaceId);
+    const access = await resolveSpaceAccess(ctx, user.userId, spaceId);
+    if (!access) throw new ConvexError('You do not have access to this space.');
+    if (tokensJson.length > MAX_TOKENS_CHARS) throw new ConvexError('Design System tokens are too large.');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(tokensJson);
+    } catch {
+      throw new ConvexError('Invalid design tokens payload.');
+    }
+    if (
+      !parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+      || typeof (parsed as Record<string, unknown>).modes !== 'object'
+      || typeof (parsed as Record<string, unknown>).colors !== 'object'
+      || typeof (parsed as Record<string, unknown>).texts !== 'object'
+    ) {
+      throw new ConvexError('Invalid design tokens structure.');
+    }
+    const existing = await ctx.db
+      .query('spaceDesignSystems')
+      .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
+      .unique();
+    const updatedAt = Date.now();
+    const revision = (existing?.revision ?? 0) + 1;
+    if (existing) {
+      await ctx.db.patch(existing._id, { tokensJson, revision, updatedAt });
+    } else {
+      await ctx.db.insert('spaceDesignSystems', {
+        ownerId: access.spaceOwnerId,
+        spaceId,
+        revision,
+        tokensJson,
+        updatedAt,
+      });
+    }
+    return { revision, updatedAt };
   },
 });

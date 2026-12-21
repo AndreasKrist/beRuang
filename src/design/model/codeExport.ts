@@ -1,8 +1,9 @@
 import { childrenOf } from './document.ts';
 import { inFlow } from './layout.ts';
-import { colorIn, firstMode, sorted } from './styles.ts';
+import { colorIn, firstMode, numberTokens, shadowTokens, sorted } from './styles.ts';
 import { toSvg, type SvgHelp } from './svgExport.ts';
 import { piecesOf, styleWith } from './richText.ts';
+import { effectsToBoxShadow, tokenMapsOf } from './tokenExport.ts';
 import type { DesignDocument, DesignNode, Paint, TextRunLook } from './types.ts';
 
 /*
@@ -43,7 +44,10 @@ function variablesOf(doc: DesignDocument): Map<string, string> {
 export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExport {
   const { nodes, styles } = doc;
   const variables = variablesOf(doc);
+  const tokenMaps = tokenMapsOf(styles);
   const usedVariables = new Set<string>();
+  const usedNumbers = new Set<string>();
+  const usedShadows = new Set<string>();
   const fonts = new Map<string, Set<number>>();
   const images = new Set<string>();
   const taken = new Set<string>();
@@ -125,20 +129,42 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     const strokes = visible(n.strokes).filter((p) => p.type === 'solid');
     if (fills.length) out.push(`background: ${fills.map((p) => background(p, fills.length === 1)).join(', ')}`);
     if (n.type === 'ellipse') out.push('border-radius: 50%');
-    else if (n.radius.some((r) => r > 0)) out.push(`border-radius: ${n.radius.every((r) => r === n.radius[0]) ? px(n.radius[0]) : n.radius.map(px).join(' ')}`);
+    else if (n.tokenRefs?.radius && tokenMaps.radius.has(n.tokenRefs.radius)) {
+      const rTok = tokenMaps.radius.get(n.tokenRefs.radius)!;
+      usedNumbers.add(n.tokenRefs.radius);
+      out.push(`border-radius: var(${rTok.css})`);
+    } else if (n.radius.some((r) => r > 0)) out.push(`border-radius: ${n.radius.every((r) => r === n.radius[0]) ? px(n.radius[0]) : n.radius.map(px).join(' ')}`);
     if (strokes.length && n.strokeWidth > 0) {
       // Outlines never move the content, just like strokes in the design.
       const last = strokes[strokes.length - 1] as Extract<Paint, { type: 'solid' }>;
       out.push(`outline: ${px(n.strokeWidth)} ${n.strokeDash > 0 ? 'dashed' : 'solid'} ${color(last)}`);
       if (n.strokeAlign !== 'outside') out.push(`outline-offset: ${px(n.strokeAlign === 'inside' ? -n.strokeWidth : -n.strokeWidth / 2)}`);
     }
-    const shadows = n.effects.flatMap((e) => (e.visible && e.type !== 'layer-blur' ? [`${e.type === 'inner-shadow' ? 'inset ' : ''}${px(e.x)} ${px(e.y)} ${px(e.blur)} ${withAlpha(e.color, e.opacity)}`] : []));
-    if (shadows.length) out.push(`box-shadow: ${shadows.join(', ')}`);
+    if (n.tokenRefs?.shadow && tokenMaps.shadows.has(n.tokenRefs.shadow)) {
+      const shTok = tokenMaps.shadows.get(n.tokenRefs.shadow)!;
+      usedShadows.add(n.tokenRefs.shadow);
+      out.push(`box-shadow: var(${shTok.css})`);
+    } else {
+      const shadows = n.effects.flatMap((e) => (e.visible && (e.type === 'drop-shadow' || e.type === 'inner-shadow') ? [`${e.type === 'inner-shadow' ? 'inset ' : ''}${px(e.x)} ${px(e.y)} ${px(e.blur)} ${withAlpha(e.color, e.opacity)}`] : []));
+      if (shadows.length) out.push(`box-shadow: ${shadows.join(', ')}`);
+    }
     return out.concat(blurOf(n));
   };
   const blurOf = (n: DesignNode): string[] => {
+    const out: string[] = [];
+    const filters: string[] = [];
     const blur = n.effects.reduce((sum, e) => (e.visible && e.type === 'layer-blur' ? sum + e.blur / 2 : sum), 0);
-    return blur ? [`filter: blur(${px(blur)})`] : [];
+    if (blur) filters.push(`blur(${px(blur)})`);
+    const img = n.fills.find((p) => p.type === 'image' && p.visible && p.adjust);
+    if (img?.type === 'image' && img.adjust) {
+      if (img.adjust.exposure) filters.push(`brightness(${Math.round(Math.pow(2, img.adjust.exposure) * 100)}%)`);
+      if (img.adjust.contrast) filters.push(`contrast(${Math.round((1 + img.adjust.contrast) * 100)}%)`);
+      if (img.adjust.saturation) filters.push(`saturate(${Math.round((1 + img.adjust.saturation) * 100)}%)`);
+    }
+    if (filters.length) out.push(`filter: ${filters.join(' ')}`);
+    const bgBlur = n.effects.reduce((sum, e) => (e.visible && e.type === 'background-blur' ? sum + e.blur / 2 : sum), 0);
+    if (bgBlur) out.push(`backdrop-filter: blur(${px(bgBlur)})`, `-webkit-backdrop-filter: blur(${px(bgBlur)})`);
+    return out;
   };
 
   const runCss = (n: DesignNode, look: TextRunLook): string[] => {
@@ -185,7 +211,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       .replace(/(id="|url\(#)d/g, `$1${slug(n.id)}-d`);
   };
   const needsDrawing = (n: DesignNode): boolean => n.type === 'line' || n.type === 'polygon' || n.type === 'vector' || childrenOf(nodes, n.id).some((k) => k.mask && k.visible)
-    || (n.type === 'ellipse' && n.strokeDash > 0);
+    || (n.type === 'ellipse' && (n.strokeDash > 0 || !!(n.arc && (n.arc.sweep < 360 || n.arc.innerRatio > 0))));
 
   const write = (n: DesignNode, depth: number, root: boolean): string => {
     const pad = '  '.repeat(depth);
@@ -211,12 +237,25 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     const extra = n.type === 'group' ? blurOf(n) : looks(n);
     const l = n.layout;
     if (l) {
-      const [t, r, b, left] = l.padding;
       extra.push('display: flex');
       if (l.direction === 'column') extra.push('flex-direction: column');
       if (l.wrap) extra.push('flex-wrap: wrap', 'align-content: flex-start');
-      if (l.gap) extra.push(`gap: ${px(l.gap)}`);
-      if (l.padding.some((v) => v)) extra.push(`padding: ${t === b && left === r ? (t === r ? px(t) : `${px(t)} ${px(r)}`) : l.padding.map(px).join(' ')}`);
+      if (l.gap) {
+        const gTok = n.tokenRefs?.gap ? tokenMaps.spacing.get(n.tokenRefs.gap) : undefined;
+        if (gTok) { usedNumbers.add(n.tokenRefs!.gap!); extra.push(`gap: var(${gTok.css})`); }
+        else extra.push(`gap: ${px(l.gap)}`);
+      }
+      if (l.padding.some((v) => v)) {
+        const padParts = l.padding.map((v, i) => {
+          const tid = n.tokenRefs?.padding?.[i];
+          const sp = tid ? tokenMaps.spacing.get(tid) : undefined;
+          if (sp) { usedNumbers.add(tid!); return `var(${sp.css})`; }
+          return px(v);
+        });
+        const allSame = padParts.every((p) => p === padParts[0]);
+        const sym = padParts[0] === padParts[2] && padParts[1] === padParts[3];
+        extra.push(`padding: ${allSame ? padParts[0] : sym ? `${padParts[0]} ${padParts[1]}` : padParts.join(' ')}`);
+      }
       if (l.justify !== 'start') extra.push(`justify-content: ${{ center: 'center', end: 'flex-end', between: 'space-between' }[l.justify]}`);
       extra.push(`align-items: ${{ start: 'flex-start', center: 'center', end: 'flex-end' }[l.align]}`);
     }
@@ -228,12 +267,23 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
 
   const html = write({ ...nodes[id], visible: true }, 0, true);
   const colors = sorted(styles.colors).filter((c) => usedVariables.has(c.id));
+  const usedNums = numberTokens(styles).filter((t) => usedNumbers.has(t.id));
+  const usedShads = shadowTokens(styles).filter((t) => usedShadows.has(t.id));
   const modes = sorted(styles.modes);
   const start = nodes[id];
   const rootMode = [start, ...chain(doc, id)].find((n) => n.mode && styles.modes[n.mode])?.mode ?? firstMode(styles);
-  const block = (selector: string, mode: string) => `${selector} {\n${colors.map((c) => `  ${variables.get(c.id)}: ${colorIn(styles, c, mode).toLowerCase()};`).join('\n')}\n}`;
-  const head = colors.length
-    ? [block(':root', rootMode), ...(modes.length > 1 ? modes.filter((m) => m.id !== rootMode).map((m) => block(`[data-mode="${slug(m.name) || m.id}"]`, m.id)) : [])] : [];
+  const rootDecls = [
+    ...colors.map((c) => `  ${variables.get(c.id)}: ${colorIn(styles, c, rootMode).toLowerCase()};`),
+    ...usedNums.map((t) => {
+      const css = (t.group === 'radius' ? tokenMaps.radius.get(t.id) : tokenMaps.spacing.get(t.id))!.css;
+      return `  ${css}: ${px(t.value)};`;
+    }),
+    ...usedShads.map((t) => `  ${tokenMaps.shadows.get(t.id)!.css}: ${effectsToBoxShadow(t.effects) || 'none'};`),
+  ];
+  const modeBlock = (selector: string, mode: string) => `${selector} {\n${colors.map((c) => `  ${variables.get(c.id)}: ${colorIn(styles, c, mode).toLowerCase()};`).join('\n')}\n}`;
+  const head = rootDecls.length
+    ? [`:root {\n${rootDecls.join('\n')}\n}`, ...(colors.length && modes.length > 1 ? modes.filter((m) => m.id !== rootMode).map((m) => modeBlock(`[data-mode="${slug(m.name) || m.id}"]`, m.id)) : [])]
+    : [];
   const css = [...head, '*, *::before, *::after {\n  box-sizing: border-box;\n}', 'p {\n  margin: 0;\n}', ...rules].join('\n\n');
   return { html, css, images: [...images], fonts: [...fonts].map(([family, weights]) => `${family}: ${[...weights].sort((a, b) => a - b).join(', ')}`) };
 }
@@ -276,6 +326,12 @@ export function toBrief(doc: DesignDocument, id: string, code: CodeExport): stri
     parts.push('## Colors', [`| Name | ${modes.map((m) => m.name).join(' | ')} |`, `|---|${modes.map(() => '---').join('|')}|`, ...colors.map((c) => `| ${c.name} | ${modes.map((m) => colorIn(styles, c, m.id)).join(' | ')} |`)].join('\n'));
   }
   if (texts.length) parts.push('## Text styles', texts.map((t) => `- ${t.name}: ${t.look.fontFamily} ${t.look.fontWeight}${t.look.italic ? ' italic' : ''}, ${t.look.fontSize}px, line height ${t.look.lineHeight}, letter spacing ${t.look.letterSpacing}px`).join('\n'));
+  const spacings = numberTokens(styles, 'spacing');
+  if (spacings.length) parts.push('## Spacing tokens', spacings.map((t) => `- ${t.name}: ${px(t.value)}`).join('\n'));
+  const radii = numberTokens(styles, 'radius');
+  if (radii.length) parts.push('## Radius tokens', radii.map((t) => `- ${t.name}: ${px(t.value)}`).join('\n'));
+  const shads = shadowTokens(styles);
+  if (shads.length) parts.push('## Shadow tokens', shads.map((t) => `- ${t.name}: ${effectsToBoxShadow(t.effects) || 'none'}`).join('\n'));
   if (code.fonts.length) parts.push('## Fonts', code.fonts.map((f) => `- ${f}`).join('\n'));
   if (code.images.length) parts.push('## Images', `Not included here. Ask for these files or use placeholders:\n${code.images.map((i) => `- ${i}`).join('\n')}`);
   parts.push('## HTML', `\`\`\`html\n${code.html}\n\`\`\``, '## CSS', `\`\`\`css\n${code.css}\n\`\`\``);

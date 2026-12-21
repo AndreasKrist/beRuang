@@ -8,7 +8,7 @@ import { intersects, localMatrix, multiply, polygonPoints, transformRect, type M
 import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, ImagePaint, Paint, Rect, TextRunLook, TextStyle, VectorPath, VectorShape } from '../model/types';
 import { imageBox, imageOf } from '../model/crop';
 import { piecesOf, styleWith } from '../model/richText';
-import { fromPathText, isStraight, localPaths, segmentsOf, transformPaths } from '../model/vector';
+import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
 import type { CombineShapes } from '../model/commands';
 import { writePdf, type PdfPage } from '../model/pdf';
 import { toBrief, toCode, toPage } from '../model/codeExport';
@@ -253,7 +253,7 @@ export class Engine {
   // ---------------------------------------------------------------- shapes
 
   private pathFor(n: DesignNode): Path {
-    const key = `${n.type},${n.width},${n.height},${n.radius},${n.sides},${n.starRatio}`;
+    const key = `${n.type},${n.width},${n.height},${n.radius},${n.sides},${n.starRatio},${n.arc ? `${n.arc.start},${n.arc.sweep},${n.arc.innerRatio}` : ''}`;
     const old = this.paths.get(n.id);
     if (old?.key === key && old.shape === n.vector) return old.path;
     old?.path.delete();
@@ -265,6 +265,10 @@ export class Engine {
   private makePath(n: DesignNode): Path {
     const { ck } = this;
     if (n.type === 'vector') return this.tracePaths(localPaths(n), !!n.vector!.evenOdd);
+    if (n.type === 'ellipse' && n.arc && (n.arc.sweep < 360 || n.arc.innerRatio > 0)) {
+      const o = outlineOf(n)!;
+      return this.tracePaths(o.paths, o.evenOdd);
+    }
     const b = new ck.PathBuilder();
     const box = ck.LTRBRect(0, 0, n.width, n.height);
     if (n.type === 'ellipse') b.addOval(box);
@@ -354,6 +358,24 @@ export class Engine {
       c.drawRect(ck.LTRBRect(0, 0, n.width, n.height), paint);
     } else {
       paint.setAlphaf(p.opacity);
+      let colorFilter = null;
+      if (p.adjust && (p.adjust.exposure || p.adjust.contrast || p.adjust.saturation)) {
+        const exp = Math.pow(2, p.adjust.exposure);
+        const con = 1 + p.adjust.contrast;
+        const sat = 1 + p.adjust.saturation;
+        const lr = 0.2126 * (1 - sat);
+        const lg = 0.7152 * (1 - sat);
+        const lb = 0.0722 * (1 - sat);
+        const scale = exp * con;
+        const shift = 0.5 * (1 - con);
+        colorFilter = ck.ColorFilter.MakeMatrix(new Float32Array([
+          (lr + sat) * scale, lg * scale, lb * scale, 0, shift,
+          lr * scale, (lg + sat) * scale, lb * scale, 0, shift,
+          lr * scale, lg * scale, (lb + sat) * scale, 0, shift,
+          0, 0, 0, 1, 0,
+        ]));
+        paint.setColorFilter(colorFilter);
+      }
       const r = imageBox(p, image.width(), image.height(), n.width, n.height);
       c.save();
       if (p.flipX || p.flipY) {
@@ -365,6 +387,7 @@ export class Engine {
         ck.FilterMode.Linear, ck.MipmapMode.Linear, paint,
       );
       c.restore();
+      colorFilter?.delete();
     }
     paint.delete();
   }
@@ -502,6 +525,7 @@ export class Engine {
     const effects = n.effects.filter((e) => e.visible);
     const boxShadow = !!path && n.type !== 'line' && visiblePaints(n.fills).length > 0;
     const blur = effects.reduce((sum, e) => (e.type === 'layer-blur' ? sum + e.blur : sum), 0);
+    const bgBlur = effects.reduce((sum, e) => (e.type === 'background-blur' ? sum + e.blur : sum), 0);
     const castShadows = boxShadow ? [] : effects.filter((e) => e.type === 'drop-shadow');
 
     c.save();
@@ -531,6 +555,15 @@ export class Engine {
 
     if (path) {
       if (boxShadow) for (const e of effects) if (e.type === 'drop-shadow') this.drawBoxShadow(c, n, path, e);
+      if (bgBlur > 0 && n.type !== 'line') {
+        c.save();
+        c.clipPath(path, ck.ClipOp.Intersect, true);
+        const backdrop = ck.ImageFilter.MakeBlur(bgBlur / 2, bgBlur / 2, ck.TileMode.Clamp, null);
+        c.saveLayer(undefined, undefined, backdrop);
+        c.restore();
+        backdrop.delete();
+        c.restore();
+      }
       this.drawFills(c, n, path);
       if (n.type !== 'line') for (const e of effects) if (e.type === 'inner-shadow') this.drawBoxShadow(c, n, path, e);
     } else if (n.type === 'text') this.drawText(c, n);
