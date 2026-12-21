@@ -1,0 +1,170 @@
+import React, { useEffect, useState } from 'react';
+import { Check, Copy, ExternalLink, Globe, Link2, Trash2, X } from 'lucide-react';
+import type { DesignShareLink } from '../files';
+import { useSay } from '../strings';
+import { IconButton } from './controls';
+
+interface Props {
+  getLink: () => Promise<DesignShareLink | null>;
+  saveLink: (mode: 'design' | 'prototype') => Promise<DesignShareLink>;
+  revokeLink: () => Promise<void>;
+  onNotice: (message: string) => void;
+  onClose: () => void;
+}
+
+export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onClose }: Props) {
+  const say = useSay();
+  const [link, setLink] = useState<DesignShareLink | null | undefined>(undefined);
+  const [mode, setMode] = useState<'design' | 'prototype'>('design');
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void getLink()
+      .then((found) => {
+        if (!live) return;
+        setLink(found);
+        if (found) setMode(found.mode);
+      })
+      .catch(() => {
+        if (live) setLink(null);
+      });
+    return () => { live = false; };
+  }, [getLink]);
+
+  const shareUrl = link ? `${window.location.origin}/design-share/${link.token}` : '';
+
+  const handleSave = async (nextMode: 'design' | 'prototype') => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const saved = await saveLink(nextMode);
+      setLink(saved);
+      setMode(saved.mode);
+    } catch {
+      onNotice(say('shareFailed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      onNotice(say('shareCopied'));
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      onNotice(say('shareFailed'));
+    }
+  };
+
+  const handleRevoke = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await revokeLink();
+      setLink(null);
+      onNotice(say('shareRevoked'));
+    } catch {
+      onNotice(say('shareFailed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="de-palette-backdrop" role="presentation" onClick={onClose}>
+      <div
+        className="de-palette de-share-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={say('shareLinkTitle')}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="de-versions__head">
+          <div>
+            <Globe size={15} aria-hidden="true" />
+            <strong>{say('shareLinkTitle')}</strong>
+          </div>
+          <IconButton label={say('close')} onClick={onClose}><X size={15} /></IconButton>
+        </div>
+
+        <div className="de-share-modal__body">
+          <p className="de-hint">{say('shareLinkHint')}</p>
+
+          <div className="de-share-modal__mode">
+            <span>{say('shareDefaultView')}</span>
+            <div className="de-share-modal__seg" role="group" aria-label={say('shareDefaultView')}>
+              <button
+                type="button"
+                className={mode === 'design' ? 'is-on' : undefined}
+                disabled={busy}
+                onClick={() => {
+                  setMode('design');
+                  if (link && link.mode !== 'design') void handleSave('design');
+                }}
+              >
+                {say('shareViewDesign')}
+              </button>
+              <button
+                type="button"
+                className={mode === 'prototype' ? 'is-on' : undefined}
+                disabled={busy}
+                onClick={() => {
+                  setMode('prototype');
+                  if (link && link.mode !== 'prototype') void handleSave('prototype');
+                }}
+              >
+                {say('shareViewProto')}
+              </button>
+            </div>
+          </div>
+
+          {link === undefined ? (
+            <p className="de-hint">{say('loading')}</p>
+          ) : !link ? (
+            <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void handleSave(mode)}>
+              <Link2 size={14} />
+              <span>{say('shareCreate')}</span>
+            </button>
+          ) : (
+            <>
+              <div className="de-share-modal__url">
+                <input
+                  type="text"
+                  readOnly
+                  className="de-hex"
+                  value={shareUrl}
+                  aria-label={say('shareLinkTitle')}
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                <button type="button" className="btn btn--primary btn--sm" onClick={() => void handleCopy()}>
+                  {copied ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{say('shareCopy')}</span>
+                </button>
+              </div>
+              <div className="de-share-modal__foot">
+                <a
+                  href={shareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn--secondary btn--sm"
+                >
+                  <ExternalLink size={13} />
+                  <span>{say('shareOpenLink')}</span>
+                </a>
+                <button type="button" className="btn btn--ghost btn--sm de-danger-btn" disabled={busy} onClick={() => void handleRevoke()}>
+                  <Trash2 size={13} />
+                  <span>{say('shareRevoke')}</span>
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignCenterHorizontal, AlignLeft, AlignRight, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignHorizontalSpaceBetween, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, Columns3, Eye, EyeOff, FlipHorizontal2, FlipVertical2, FoldVertical,
-  Italic, Minus, MoveHorizontal, MoveVertical, Plus, Proportions, RotateCw, RotateCwSquare, Scan, Spline, Square, Strikethrough, Triangle, Type, Underline, WrapText,
+  Italic, LayoutGrid, Minus, MoveHorizontal, MoveVertical, Plus, Proportions, RotateCw, RotateCwSquare, Scan, Spline, Square, Strikethrough, Triangle, Type, Underline, WrapText,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
@@ -350,6 +350,8 @@ function AutoLayoutSettings({ actions, nodes, say }: Part) {
     return { tokenRefs: nextRefs };
   });
   const read = <T,>(get: (l: AutoLayout) => T) => shared(on, (n) => get(n.layout!));
+  const layoutMode = read((l) => l.mode ?? 'flex');
+  const isGridMode = layoutMode === 'grid';
   const direction = read((l) => l.direction);
   const justify = read((l) => l.justify);
   const align = read((l) => l.align);
@@ -368,24 +370,35 @@ function AutoLayoutSettings({ actions, nodes, say }: Part) {
       <div className="de-auto">
         <div className="de-spots" role="group" aria-label={say('place')}>
           {spots.flatMap((y) => spots.map((x) => {
-            const [j, a] = direction === 'column' ? [y, x] : [x, y];
-            const picked = align === a && (justify === j || justify === 'between');
+            const [j, a] = !isGridMode && direction === 'column' ? [y, x] : [x, y];
+            const picked = align === a && (justify === j || (!isGridMode && justify === 'between'));
             const name = `${say(({ start: 'alignLeft', center: 'alignCenter', end: 'alignRight' } as const)[x])}, ${say(({ start: 'alignTop', center: 'alignMiddle', end: 'alignBottom' } as const)[y])}`;
-            return <button key={`${x}${y}`} type="button" aria-label={name} title={name} aria-pressed={picked} onClick={() => set({ justify: justify === 'between' ? 'between' : j, align: a })}><i /></button>;
+            return <button key={`${x}${y}`} type="button" aria-label={name} title={name} aria-pressed={picked} onClick={() => set({ justify: !isGridMode && justify === 'between' ? 'between' : j, align: a })}><i /></button>;
           }))}
         </div>
         <div className="de-auto__side">
           <div className="de-buttons">
             <div role="group" aria-label={say('autoLayout')}>
-              <IconButton label={say('row')} on={direction === 'row'} onClick={() => set({ direction: 'row' })}><ArrowRight size={15} /></IconButton>
-              <IconButton label={say('column')} on={direction === 'column'} onClick={() => set({ direction: 'column', wrap: false })}><ArrowDown size={15} /></IconButton>
-              <IconButton label={say('wrap')} on={read((l) => l.wrap) === true} disabled={direction !== 'row'} onClick={() => set({ wrap: read((l) => l.wrap) !== true })}><WrapText size={15} /></IconButton>
-              <IconButton label={say('spread')} on={justify === 'between'} onClick={() => set({ justify: justify === 'between' ? 'start' : 'between' })}><AlignHorizontalSpaceBetween size={15} /></IconButton>
+              <IconButton label={say('row')} on={!isGridMode && direction === 'row'} onClick={() => set({ mode: 'flex', direction: 'row' })}><ArrowRight size={15} /></IconButton>
+              <IconButton label={say('column')} on={!isGridMode && direction === 'column'} onClick={() => set({ mode: 'flex', direction: 'column', wrap: false })}><ArrowDown size={15} /></IconButton>
+              <IconButton label={say('gridLayout')} on={isGridMode} onClick={() => set({ mode: 'grid', columns: 2, wrap: false })}><LayoutGrid size={15} /></IconButton>
+              {!isGridMode && (
+                <>
+                  <IconButton label={say('wrap')} on={read((l) => l.wrap) === true} disabled={direction !== 'row'} onClick={() => set({ wrap: read((l) => l.wrap) !== true })}><WrapText size={15} /></IconButton>
+                  <IconButton label={say('spread')} on={justify === 'between'} onClick={() => set({ justify: justify === 'between' ? 'start' : 'between' })}><AlignHorizontalSpaceBetween size={15} /></IconButton>
+                </>
+              )}
             </div>
           </div>
           <NumberField label={say('gap')} icon={<AlignHorizontalSpaceAround size={13} />} min={0} max={2000} value={read((l) => l.gap)} mixedLabel={mixed} onChange={(gap) => set({ gap }, 'gap')} />
         </div>
       </div>
+      {isGridMode && (
+        <div className="de-grid">
+          <NumberField label={say('gridCols')} icon={<Columns3 size={13} />} min={1} max={24} places={0} value={read((l) => l.columns ?? 2)} mixedLabel={mixed} onChange={(columns) => set({ columns }, 'gridCols')} />
+          <NumberField label={say('rowGap')} icon={<AlignVerticalSpaceAround size={13} />} min={0} max={2000} value={read((l) => l.rowGap ?? l.gap)} mixedLabel={mixed} onChange={(rowGap) => set({ rowGap }, 'rowGap')} />
+        </div>
+      )}
       <div className="de-with-button">
         {padField('padX', [1, 3], <MoveHorizontal size={13} />)}
         {padField('padY', [0, 2], <MoveVertical size={13} />)}

@@ -1,6 +1,6 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { Camera } from './engine/engine';
-import { copyNodes, type Clip, type CombineShapes } from './model/commands';
+import { copyNodes, type Clip, type CombineShapes, type OutlineStroke } from './model/commands';
 import { imageOf } from './model/crop';
 import { Edit, pageOf, sortedPages, worldBounds, type TextMeasure } from './model/document';
 import { unionRects } from './model/geometry';
@@ -52,6 +52,7 @@ export class Editor {
   measure?: TextMeasure;
   combine?: CombineShapes;
   outline?: (n: DesignNode) => Promise<{ color?: string; paths: VectorPath[] }[] | null>;
+  outlineStroke?: OutlineStroke;
   private past: Snapshot[] = [];
   private future: Snapshot[] = [];
   private merge: { key: string; at: number } | null = null;

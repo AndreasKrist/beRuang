@@ -173,6 +173,14 @@ const en = {
   componentProps: 'Component properties', exposeTextProp: 'Expose text', exposeBoolProp: 'Expose show/hide',
   contrastLabel: 'Contrast', contrastLow: 'Low',
   textCase: 'Text case', caseNone: 'As typed', caseUpper: 'UPPERCASE', caseLower: 'lowercase', caseTitle: 'Title Case',
+  // sprint 4: auto layout 2d grid, outline stroke, tidy up, public share link
+  gridLayout: '2D Grid', gridCols: 'Columns', rowGap: 'Row gap',
+  outlineStroke: 'Outline stroke', tidyUp: 'Tidy up',
+  shareDesign: 'Share', shareLinkTitle: 'Share design link', shareLinkHint: 'Anyone with this link can inspect the design or play its prototype (read-only).',
+  shareCreate: 'Create public link', shareCopy: 'Copy link', shareCopied: 'Share link copied', shareRevoke: 'Revoke link', shareRevoked: 'Share link revoked',
+  shareFailed: 'Could not update share link. Try again.', shareDefaultView: 'Default view', shareViewDesign: 'Design & Inspect', shareViewProto: 'Prototype player',
+  shareOpenLink: 'Open preview', shareLoading: 'Loading shared design…', shareNotFound: 'Shared design not found',
+  shareNotFoundHint: 'This link may have been revoked or the design was deleted.', shareReadOnlyBadge: 'Shared view · read-only', shareOpenInBeruang: 'Open beRuang',
 };
 
 export type StringKey = keyof typeof en;
@@ -341,6 +349,13 @@ const id: Record<StringKey, string> = {
   componentProps: 'Properti komponen', exposeTextProp: 'Jadikan properti teks', exposeBoolProp: 'Jadikan properti tampil/sembunyi',
   contrastLabel: 'Kontras', contrastLow: 'Rendah',
   textCase: 'Huruf kapital', caseNone: 'Normal', caseUpper: 'BESAR SEMUA', caseLower: 'kecil semua', caseTitle: 'Huruf Judul',
+  gridLayout: 'Grid 2D', gridCols: 'Kolom', rowGap: 'Jarak baris',
+  outlineStroke: 'Ubah garis jadi bentuk', tidyUp: 'Rapikan otomatis',
+  shareDesign: 'Bagikan', shareLinkTitle: 'Bagikan link desain', shareLinkHint: 'Siapa pun dengan link ini bisa melihat & inspect desain atau mainkan prototipe (hanya baca).',
+  shareCreate: 'Buat link publik', shareCopy: 'Salin link', shareCopied: 'Link desain tersalin', shareRevoke: 'Cabut link', shareRevoked: 'Link bagikan dicabut',
+  shareFailed: 'Gagal memperbarui link bagikan. Coba lagi.', shareDefaultView: 'Tampilan awal', shareViewDesign: 'Desain & Inspect', shareViewProto: 'Pemutar prototipe',
+  shareOpenLink: 'Buka pratinjau', shareLoading: 'Memuat desain yang dibagikan…', shareNotFound: 'Desain tidak ditemukan',
+  shareNotFoundHint: 'Link ini mungkin sudah dicabut atau desainnya telah dihapus.', shareReadOnlyBadge: 'Tampilan bersama · hanya baca', shareOpenInBeruang: 'Buka beRuang',
 };
 
 export const tables = { en, id };

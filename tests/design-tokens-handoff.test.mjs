@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDocument, createNode, Edit, parseDocument, solid } from '../src/design/model/document.ts';
-import { addLayout, addPageGuide, movePageGuide, removePageGuide, replaceColorAcrossDoc, replaceFontAcrossDoc, scaleSelection } from '../src/design/model/commands.ts';
+import { addLayout, addPageGuide, movePageGuide, outlineStroke, removePageGuide, replaceColorAcrossDoc, replaceFontAcrossDoc, scaleSelection, tidyUpSelection } from '../src/design/model/commands.ts';
+import { extractDesignShareToken, resolvePathname } from '../src/utils/routes.ts';
 import { outlineOf } from '../src/design/model/vector.ts';
 import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
@@ -510,4 +511,131 @@ test('Component boolean/text props, deterministic React export, WCAG contrast, a
 
   doc = runEdit(doc, (e) => removeComponentProp(e, mainId, boolPropId));
   assert.equal(doc.nodes[mainId].componentProps?.length, 1);
+});
+
+test('Auto Layout 2D Grid arranges items in columns/rows and exports CSS Grid + Tailwind', () => {
+  let doc = createDocument('Grid Test');
+  const pageId = Object.keys(doc.pages)[0];
+  let gridId = '';
+  const items = [];
+
+  doc = runEdit(doc, (e) => {
+    const frame = e.insert(createNode('frame', {
+      parentId: pageId,
+      order: e.topOrder(pageId),
+      name: 'Card Grid',
+      width: 340,
+      height: 200,
+      sizeY: 'hug',
+      layout: {
+        mode: 'grid',
+        direction: 'row',
+        columns: 2,
+        gap: 20,
+        rowGap: 16,
+        padding: [10, 10, 10, 10],
+        justify: 'start',
+        align: 'start',
+        wrap: false,
+      },
+    }));
+    gridId = frame.id;
+    for (let i = 0; i < 4; i++) {
+      const card = e.insert(createNode('rectangle', {
+        parentId: gridId,
+        order: e.topOrder(gridId),
+        name: `Card ${i + 1}`,
+        width: 80,
+        height: i < 2 ? 60 : 80,
+        sizeX: 'fill',
+      }));
+      items.push(card.id);
+    }
+  });
+
+  // Inner width = 340 - 20 = 320; 2 cols with 20px col gap -> each col = 150px
+  assert.equal(doc.nodes[items[0]].width, 150);
+  assert.equal(doc.nodes[items[0]].x, 10);
+  assert.equal(doc.nodes[items[0]].y, 10);
+  assert.equal(doc.nodes[items[1]].x, 180); // 10 + 150 + 20
+  assert.equal(doc.nodes[items[2]].x, 10);
+  assert.equal(doc.nodes[items[2]].y, 86); // 10 + 60 + 16
+  assert.equal(doc.nodes[gridId].height, 176); // 10 + 60 + 16 + 80 + 10
+
+  const nodeCss = toNodeCss(doc, gridId);
+  assert.match(nodeCss, /display: grid;/);
+  assert.match(nodeCss, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
+  assert.match(nodeCss, /column-gap: 20px;/);
+  assert.match(nodeCss, /row-gap: 16px;/);
+
+  const tw = toTailwindClasses(doc, gridId);
+  assert.match(tw, /\bgrid\b/);
+  assert.match(tw, /\bgrid-cols-2\b/);
+  assert.match(tw, /\bgap-x-5\b/);
+  assert.match(tw, /\bgap-y-4\b/);
+
+  const code = toCode(doc, gridId, noopSvgHelp);
+  assert.match(code.css, /display: grid;/);
+  assert.match(code.css, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
+
+  const handoff = JSON.parse(toHandoffJson(doc, gridId));
+  assert.match(handoff.node.layout, /^grid 2 cols/);
+});
+
+test('outlineStroke converts strokes to filled vector paths and tidyUpSelection aligns evenly', () => {
+  let doc = createDocument('Vector & Tidy');
+  const pageId = Object.keys(doc.pages)[0];
+  let lineId = '';
+  let boxId = '';
+  let aId = '';
+  let bId = '';
+  let cId = '';
+
+  doc = runEdit(doc, (e) => {
+    lineId = e.insert(createNode('line', {
+      parentId: pageId, order: e.topOrder(pageId), width: 100, height: 0,
+      strokes: [solid('#111827')], strokeWidth: 4,
+    })).id;
+    boxId = e.insert(createNode('rectangle', {
+      parentId: pageId, order: e.topOrder(pageId), x: 20, y: 40, width: 80, height: 50,
+      fills: [solid('#FFFFFF')], strokes: [solid('#2563EB')], strokeWidth: 3,
+    })).id;
+    aId = e.insert(createNode('rectangle', { parentId: pageId, order: e.topOrder(pageId), x: 0, y: 200, width: 40, height: 40 })).id;
+    bId = e.insert(createNode('rectangle', { parentId: pageId, order: e.topOrder(pageId), x: 60, y: 215, width: 40, height: 40 })).id;
+    cId = e.insert(createNode('rectangle', { parentId: pageId, order: e.topOrder(pageId), x: 150, y: 195, width: 40, height: 40 })).id;
+  });
+
+  const fakeStroke = () => ({
+    paths: [{ closed: true, points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 4 }, { x: 0, y: 4 }] }],
+    evenOdd: false,
+  });
+
+  // Stroke-only line becomes a filled vector in place
+  doc = runEdit(doc, (e) => { outlineStroke(e, [lineId], fakeStroke); });
+  assert.equal(doc.nodes[lineId].type, 'vector');
+  assert.equal(doc.nodes[lineId].strokeWidth, 0);
+  assert.equal(doc.nodes[lineId].fills[0]?.color, '#111827');
+
+  // Filled+stroked box gets a separate stroke vector sibling and clears stroke on original
+  let createdStrokeIds = [];
+  doc = runEdit(doc, (e) => { createdStrokeIds = outlineStroke(e, [boxId], fakeStroke); });
+  assert.equal(doc.nodes[boxId].strokeWidth, 0);
+  assert.equal(createdStrokeIds.length, 1);
+  assert.notEqual(createdStrokeIds[0], boxId);
+  assert.equal(doc.nodes[createdStrokeIds[0]].fills[0]?.color, '#2563EB');
+
+  // Tidy up aligns horizontally with uniform gap and aligned vertical centers
+  doc = runEdit(doc, (e) => tidyUpSelection(e, [aId, bId, cId]));
+  const gap1 = doc.nodes[bId].x - (doc.nodes[aId].x + doc.nodes[aId].width);
+  const gap2 = doc.nodes[cId].x - (doc.nodes[bId].x + doc.nodes[bId].width);
+  assert.equal(Math.round(gap1), Math.round(gap2));
+  assert.equal(Math.round(doc.nodes[aId].y), Math.round(doc.nodes[bId].y));
+  assert.equal(Math.round(doc.nodes[bId].y), Math.round(doc.nodes[cId].y));
+});
+
+test('Public design share route matcher parses valid tokens and rejects short/invalid paths', () => {
+  assert.equal(resolvePathname('/design-share/AbCdEfGh1234567890_-xyz'), 'design_share');
+  assert.equal(extractDesignShareToken('/design-share/AbCdEfGh1234567890_-xyz'), 'AbCdEfGh1234567890_-xyz');
+  assert.equal(resolvePathname('/design-share/short'), 'not_found');
+  assert.equal(extractDesignShareToken('/design-share/short'), null);
 });

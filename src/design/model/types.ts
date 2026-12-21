@@ -74,10 +74,15 @@ export interface ComponentPropDef {
 
 export type Sizing = 'fixed' | 'hug' | 'fill';
 
-/** Same meaning as CSS flexbox: justify runs along the direction, align across it. */
+/** Same meaning as CSS flexbox (`mode: 'flex'` or omitted) or 2D CSS grid (`mode: 'grid'`). */
 export interface AutoLayout {
+  mode?: 'flex' | 'grid';
   direction: 'row' | 'column';
+  /** Number of equal columns when `mode === 'grid'` (default 2, 1..24). */
+  columns?: number;
   gap: number;
+  /** Vertical row gap when `mode === 'grid'` (defaults to `gap`). */
+  rowGap?: number;
   /** Top, right, bottom, left. */
   padding: [number, number, number, number];
   justify: 'start' | 'center' | 'end' | 'between';

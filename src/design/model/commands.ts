@@ -119,6 +119,7 @@ export function scaleSelection(edit: Edit, ids: string[], factor: number, anchor
       patch.layout = {
         ...n.layout,
         gap: s(n.layout.gap),
+        ...(n.layout.rowGap !== undefined ? { rowGap: s(n.layout.rowGap) } : {}),
         padding: n.layout.padding.map((p) => s(p)) as AutoLayout['padding'],
       };
     }
@@ -502,6 +503,10 @@ export function dropBefore(nodes: Nodes, frameId: string, point: Point, moving: 
   const l = nodes[frameId].layout!;
   const kids = childrenOf(nodes, frameId).filter((k) => !moving.has(k.id) && k.visible && !k.absolute);
   const hit = kids.find((k) => {
+    if (l.mode === 'grid') {
+      const rg = l.rowGap ?? l.gap;
+      return point.y < k.y - rg / 2 || (point.y <= k.y + k.height + rg / 2 && point.x < k.x + k.width / 2);
+    }
     if (l.direction === 'column') return point.y < k.y + k.height / 2;
     if (!l.wrap) return point.x < k.x + k.width / 2;
     return point.y < k.y - l.gap / 2 || (point.y <= k.y + k.height + l.gap / 2 && point.x < k.x + k.width / 2);
@@ -546,6 +551,8 @@ export function toVector(edit: Edit, id: string): boolean {
 export type BooleanOp = 'union' | 'subtract' | 'intersect' | 'exclude';
 /** Combines outlines given as page-space paths, back to front. */
 export type CombineShapes = (shapes: { paths: VectorPath[]; evenOdd: boolean }[], op: BooleanOp) => { paths: VectorPath[]; evenOdd: boolean } | null;
+/** Converts a layer's stroke into filled vector paths in the layer's local space. */
+export type OutlineStroke = (n: DesignNode) => { paths: VectorPath[]; evenOdd: boolean } | null;
 
 export const canCombine = (nodes: Nodes, ids: string[]): boolean => {
   const items = topLevel(nodes, ids);
@@ -610,4 +617,100 @@ export function replaceWithShapes(edit: Edit, id: string, shapes: { color?: stri
   });
   edit.remove(id);
   return made.length > 1 ? wrap(edit, made, 'group') : made[0];
+}
+
+export const canOutlineStroke = (nodes: Nodes, ids: string[]): boolean =>
+  topLevel(nodes, ids).some((id) => {
+    const n = nodes[id];
+    return !!n && !isInsideInstance(nodes, id)
+      && ['rectangle', 'ellipse', 'polygon', 'line', 'vector'].includes(n.type)
+      && n.strokeWidth > 0 && n.strokes.some((p) => p.visible && p.opacity > 0);
+  });
+
+/** Converts strokes of selected layers into filled vector paths (like Figma Outline Stroke). */
+export function outlineStroke(edit: Edit, ids: string[], toStrokePaths: OutlineStroke): string[] {
+  const out: string[] = [];
+  for (const id of topLevel(edit.nodes, ids)) {
+    const n = edit.nodes[id];
+    if (!n || isInsideInstance(edit.nodes, id) || n.strokeWidth <= 0) continue;
+    const strokes = n.strokes.filter((p) => p.visible && p.opacity > 0);
+    if (!strokes.length) continue;
+    const result = toStrokePaths(n);
+    if (!result?.paths.length) continue;
+    const hasFill = n.type !== 'line' && n.fills.some((p) => p.visible && p.opacity > 0);
+    const strokeFills = strokes.map((p) => ({ ...p, id: newId() }));
+    if (!hasFill) {
+      edit.patch(id, {
+        type: 'vector',
+        fills: strokeFills,
+        strokes: [],
+        strokeWidth: 0,
+        strokeDash: 0,
+        arrowStart: undefined,
+        arrowEnd: undefined,
+        radius: [0, 0, 0, 0],
+        sides: undefined,
+        starRatio: undefined,
+        arc: undefined,
+      });
+      setPaths(edit, id, result.paths, result.evenOdd);
+      out.push(id);
+    } else {
+      const siblings = edit.children(n.parentId);
+      const nextSibling = siblings[siblings.findIndex((k) => k.id === id) + 1];
+      const order = orderBetween(n.order, nextSibling?.order ?? null);
+      const made = edit.insert(createNode('vector', {
+        parentId: n.parentId,
+        order,
+        name: `${n.name} (Stroke)`,
+        x: n.x,
+        y: n.y,
+        width: Math.max(1, n.width),
+        height: Math.max(1, n.height),
+        rotation: n.rotation,
+        opacity: n.opacity,
+        blendMode: n.blendMode,
+        fills: strokeFills,
+        strokes: [],
+        strokeWidth: 0,
+        strokeDash: 0,
+      }));
+      setPaths(edit, made.id, result.paths, result.evenOdd);
+      edit.patch(id, { strokes: [], strokeWidth: 0, strokeDash: 0 });
+      out.push(made.id);
+    }
+  }
+  return out.length ? out : ids;
+}
+
+/** Smart Tidy Up: aligns 2+ selected layers along their dominant axis with clean uniform spacing. */
+export function tidyUpSelection(edit: Edit, ids: string[]): void {
+  const items = topLevel(edit.nodes, ids).filter((id) => !inFlow(edit, edit.nodes[id]));
+  if (items.length < 2) return;
+  const boxes = items.map((id) => ({ id, b: worldBounds(edit.nodes, id) }));
+  const total = unionRects(boxes.map((x) => x.b));
+  if (!total) return;
+  const horizontal = total.width >= total.height;
+  boxes.sort((a, b) => (horizontal ? a.b.x - b.b.x : a.b.y - b.b.y));
+
+  // Median positive gap between consecutive layers (fallback 16px when overlapping)
+  const rawGaps: number[] = [];
+  for (let i = 1; i < boxes.length; i++) {
+    const prev = boxes[i - 1].b;
+    const cur = boxes[i].b;
+    const g = horizontal ? cur.x - (prev.x + prev.width) : cur.y - (prev.y + prev.height);
+    if (g >= 0) rawGaps.push(g);
+  }
+  rawGaps.sort((a, b) => a - b);
+  const gap = rawGaps.length ? Math.round(rawGaps[Math.floor(rawGaps.length / 2)]) : 16;
+
+  // Align cross-axis centers to the average center of all selected items
+  const avgCross = boxes.reduce((s, x) => s + (horizontal ? x.b.y + x.b.height / 2 : x.b.x + x.b.width / 2), 0) / boxes.length;
+  let cursor = horizontal ? boxes[0].b.x : boxes[0].b.y;
+  for (const { id, b } of boxes) {
+    const dx = horizontal ? cursor - b.x : (avgCross - b.width / 2) - b.x;
+    const dy = horizontal ? (avgCross - b.height / 2) - b.y : cursor - b.y;
+    if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) moveBy(edit, [id], { x: round(dx, 2), y: round(dy, 2) });
+    cursor += (horizontal ? b.width : b.height) + gap;
+  }
 }

@@ -93,14 +93,21 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       if (ownHeight) out.push(`height: ${px(n.height)}`);
     } else if (inFlow(doc, n)) {
       out.push('position: relative');
-      const row = parent.layout!.direction === 'row';
-      const main = row ? n.sizeX : n.sizeY;
-      const cross = row ? n.sizeY : n.sizeX;
-      if (main === 'fill' && !parent.layout!.wrap) out.push('flex: 1 1 0', row ? 'min-width: 0' : 'min-height: 0');
-      else out.push('flex: none');
-      if (cross === 'fill') out.push('align-self: stretch');
-      if (ownWidth && n.sizeX !== 'fill') out.push(`width: ${px(n.width)}`);
-      if (ownHeight && n.sizeY !== 'fill') out.push(`height: ${px(n.height)}`);
+      if (parent.layout!.mode === 'grid') {
+        if (n.sizeX === 'fill') out.push('width: 100%');
+        else if (ownWidth) out.push(`width: ${px(n.width)}`);
+        if (n.sizeY === 'fill') out.push('height: 100%');
+        else if (ownHeight) out.push(`height: ${px(n.height)}`);
+      } else {
+        const row = parent.layout!.direction === 'row';
+        const main = row ? n.sizeX : n.sizeY;
+        const cross = row ? n.sizeY : n.sizeX;
+        if (main === 'fill' && !parent.layout!.wrap) out.push('flex: 1 1 0', row ? 'min-width: 0' : 'min-height: 0');
+        else out.push('flex: none');
+        if (cross === 'fill') out.push('align-self: stretch');
+        if (ownWidth && n.sizeX !== 'fill') out.push(`width: ${px(n.width)}`);
+        if (ownHeight && n.sizeY !== 'fill') out.push(`height: ${px(n.height)}`);
+      }
     } else {
       out.push('position: absolute');
       const frame = parent.type === 'frame';
@@ -240,15 +247,8 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     const extra = n.type === 'group' ? blurOf(n) : looks(n);
     const l = n.layout;
     if (l) {
-      extra.push('display: flex');
-      if (l.direction === 'column') extra.push('flex-direction: column');
-      if (l.wrap) extra.push('flex-wrap: wrap', 'align-content: flex-start');
-      if (l.gap) {
-        const gTok = n.tokenRefs?.gap ? tokenMaps.spacing.get(n.tokenRefs.gap) : undefined;
-        if (gTok) { usedNumbers.add(n.tokenRefs!.gap!); extra.push(`gap: var(${gTok.css})`); }
-        else extra.push(`gap: ${px(l.gap)}`);
-      }
-      if (l.padding.some((v) => v)) {
+      const pushPadding = () => {
+        if (!l.padding.some((v) => v)) return;
         const padParts = l.padding.map((v, i) => {
           const tid = n.tokenRefs?.padding?.[i];
           const sp = tid ? tokenMaps.spacing.get(tid) : undefined;
@@ -258,9 +258,37 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
         const allSame = padParts.every((p) => p === padParts[0]);
         const sym = padParts[0] === padParts[2] && padParts[1] === padParts[3];
         extra.push(`padding: ${allSame ? padParts[0] : sym ? `${padParts[0]} ${padParts[1]}` : padParts.join(' ')}`);
+      };
+      if (l.mode === 'grid') {
+        const cols = Math.max(1, Math.min(24, Math.round(l.columns ?? 2)));
+        extra.push('display: grid', `grid-template-columns: repeat(${cols}, minmax(0, 1fr))`);
+        const rg = l.rowGap ?? l.gap;
+        const gTok = n.tokenRefs?.gap ? tokenMaps.spacing.get(n.tokenRefs.gap) : undefined;
+        if (gTok && rg === l.gap) {
+          usedNumbers.add(n.tokenRefs!.gap!);
+          extra.push(`gap: var(${gTok.css})`);
+        } else if (rg === l.gap) {
+          if (l.gap) extra.push(`gap: ${px(l.gap)}`);
+        } else {
+          if (l.gap) extra.push(`column-gap: ${gTok ? `var(${gTok.css})` : px(l.gap)}`);
+          if (rg) extra.push(`row-gap: ${px(rg)}`);
+        }
+        pushPadding();
+        if (l.justify !== 'start' && l.justify !== 'between') extra.push(`justify-items: ${{ center: 'center', end: 'end' }[l.justify]}`);
+        extra.push(`align-items: ${{ start: 'start', center: 'center', end: 'end' }[l.align]}`);
+      } else {
+        extra.push('display: flex');
+        if (l.direction === 'column') extra.push('flex-direction: column');
+        if (l.wrap) extra.push('flex-wrap: wrap', 'align-content: flex-start');
+        if (l.gap) {
+          const gTok = n.tokenRefs?.gap ? tokenMaps.spacing.get(n.tokenRefs.gap) : undefined;
+          if (gTok) { usedNumbers.add(n.tokenRefs!.gap!); extra.push(`gap: var(${gTok.css})`); }
+          else extra.push(`gap: ${px(l.gap)}`);
+        }
+        pushPadding();
+        if (l.justify !== 'start') extra.push(`justify-content: ${{ center: 'center', end: 'flex-end', between: 'space-between' }[l.justify]}`);
+        extra.push(`align-items: ${{ start: 'flex-start', center: 'center', end: 'flex-end' }[l.align]}`);
       }
-      if (l.justify !== 'start') extra.push(`justify-content: ${{ center: 'center', end: 'flex-end', between: 'space-between' }[l.justify]}`);
-      extra.push(`align-items: ${{ start: 'flex-start', center: 'center', end: 'flex-end' }[l.align]}`);
     }
     if (n.clip && n.type === 'frame') extra.push('overflow: hidden');
     rule(extra);

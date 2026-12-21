@@ -422,16 +422,34 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
 
   if (n.layout) {
     const l = n.layout;
-    lines.push('display: flex;');
-    lines.push(`flex-direction: ${l.direction};`);
-    if (l.wrap) lines.push('flex-wrap: wrap;');
-    if (l.justify !== 'start') {
-      lines.push(`justify-content: ${{ center: 'center', end: 'flex-end', between: 'space-between' }[l.justify]};`);
-    }
-    lines.push(`align-items: ${{ start: 'flex-start', center: 'center', end: 'flex-end' }[l.align]};`);
-    if (l.gap) {
+    if (l.mode === 'grid') {
+      const cols = Math.max(1, Math.min(24, Math.round(l.columns ?? 2)));
+      lines.push('display: grid;');
+      lines.push(`grid-template-columns: repeat(${cols}, minmax(0, 1fr));`);
+      if (l.justify !== 'start' && l.justify !== 'between') {
+        lines.push(`justify-items: ${{ center: 'center', end: 'end' }[l.justify]};`);
+      }
+      lines.push(`align-items: ${{ start: 'start', center: 'center', end: 'end' }[l.align]};`);
+      const rg = l.rowGap ?? l.gap;
       const gTok = n.tokenRefs?.gap ? maps.spacing.get(n.tokenRefs.gap) : undefined;
-      lines.push(`gap: ${gTok ? `var(${gTok.css}, ${px(l.gap)})` : px(l.gap)};`);
+      if (rg === l.gap) {
+        if (l.gap) lines.push(`gap: ${gTok ? `var(${gTok.css}, ${px(l.gap)})` : px(l.gap)};`);
+      } else {
+        if (l.gap) lines.push(`column-gap: ${gTok ? `var(${gTok.css}, ${px(l.gap)})` : px(l.gap)};`);
+        if (rg) lines.push(`row-gap: ${px(rg)};`);
+      }
+    } else {
+      lines.push('display: flex;');
+      lines.push(`flex-direction: ${l.direction};`);
+      if (l.wrap) lines.push('flex-wrap: wrap;');
+      if (l.justify !== 'start') {
+        lines.push(`justify-content: ${{ center: 'center', end: 'flex-end', between: 'space-between' }[l.justify]};`);
+      }
+      lines.push(`align-items: ${{ start: 'flex-start', center: 'center', end: 'flex-end' }[l.align]};`);
+      if (l.gap) {
+        const gTok = n.tokenRefs?.gap ? maps.spacing.get(n.tokenRefs.gap) : undefined;
+        lines.push(`gap: ${gTok ? `var(${gTok.css}, ${px(l.gap)})` : px(l.gap)};`);
+      }
     }
     if (l.padding.some((v) => v > 0)) {
       const parts = l.padding.map((v, i) => {
@@ -539,15 +557,31 @@ export function toTailwindClasses(doc: DesignDocument, id: string): string {
 
   if (n.layout) {
     const l = n.layout;
-    cls.push('flex', l.direction === 'column' ? 'flex-col' : 'flex-row');
-    if (l.wrap) cls.push('flex-wrap');
-    if (l.justify === 'center') cls.push('justify-center');
-    else if (l.justify === 'end') cls.push('justify-end');
-    else if (l.justify === 'between') cls.push('justify-between');
-    cls.push({ start: 'items-start', center: 'items-center', end: 'items-end' }[l.align]);
-    if (l.gap) {
+    if (l.mode === 'grid') {
+      const cols = Math.max(1, Math.min(24, Math.round(l.columns ?? 2)));
+      cls.push('grid', `grid-cols-${cols}`);
+      if (l.justify === 'center') cls.push('justify-items-center');
+      else if (l.justify === 'end') cls.push('justify-items-end');
+      cls.push({ start: 'items-start', center: 'items-center', end: 'items-end' }[l.align]);
+      const rg = l.rowGap ?? l.gap;
       const gTok = n.tokenRefs?.gap ? maps.spacing.get(n.tokenRefs.gap) : undefined;
-      cls.push(gTok ? `gap-(${gTok.css})` : `gap-${twVal(l.gap)}`);
+      if (rg === l.gap) {
+        if (l.gap) cls.push(gTok ? `gap-(${gTok.css})` : `gap-${twVal(l.gap)}`);
+      } else {
+        if (l.gap) cls.push(gTok ? `gap-x-(${gTok.css})` : `gap-x-${twVal(l.gap)}`);
+        if (rg) cls.push(`gap-y-${twVal(rg)}`);
+      }
+    } else {
+      cls.push('flex', l.direction === 'column' ? 'flex-col' : 'flex-row');
+      if (l.wrap) cls.push('flex-wrap');
+      if (l.justify === 'center') cls.push('justify-center');
+      else if (l.justify === 'end') cls.push('justify-end');
+      else if (l.justify === 'between') cls.push('justify-between');
+      cls.push({ start: 'items-start', center: 'items-center', end: 'items-end' }[l.align]);
+      if (l.gap) {
+        const gTok = n.tokenRefs?.gap ? maps.spacing.get(n.tokenRefs.gap) : undefined;
+        cls.push(gTok ? `gap-(${gTok.css})` : `gap-${twVal(l.gap)}`);
+      }
     }
     const [t, r, b, left] = l.padding;
     if (l.padding.some((v) => v > 0)) {
@@ -704,7 +738,9 @@ export function toHandoffJson(
     };
 
     if (n.layout) {
-      out.layout = `${n.layout.direction}${n.layout.wrap ? ' wrap' : ''} justify-${n.layout.justify} items-${n.layout.align}`;
+      out.layout = n.layout.mode === 'grid'
+        ? `grid ${Math.max(1, Math.min(24, Math.round(n.layout.columns ?? 2)))} cols justify-${n.layout.justify} items-${n.layout.align}`
+        : `${n.layout.direction}${n.layout.wrap ? ' wrap' : ''} justify-${n.layout.justify} items-${n.layout.align}`;
       if (n.layout.gap) {
         const gTok = n.tokenRefs?.gap ? maps.spacing.get(n.tokenRefs.gap) : undefined;
         if (gTok) {

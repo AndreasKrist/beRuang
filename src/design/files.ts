@@ -40,6 +40,12 @@ export interface DesignCommentThread {
   createdAt: number;
 }
 
+export interface DesignShareLink {
+  token: string;
+  mode: 'design' | 'prototype';
+  updatedAt: number;
+}
+
 export interface DesignSummary {
   id: string;
   spaceId: string;
@@ -76,6 +82,9 @@ export interface DesignCloud {
   replyComment?: (designId: string, commentId: string, text: string) => Promise<DesignCommentReply>;
   resolveComment?: (designId: string, commentId: string, resolved: boolean) => Promise<void>;
   deleteComment?: (designId: string, commentId: string) => Promise<void>;
+  getShareLink?: (designId: string) => Promise<DesignShareLink | null>;
+  createOrUpdateShareLink?: (designId: string, mode: 'design' | 'prototype') => Promise<DesignShareLink>;
+  revokeShareLink?: (designId: string) => Promise<void>;
 }
 
 export interface OpenedDesign { doc: DesignDocument; spaceId: string }
@@ -499,6 +508,21 @@ export class DesignFiles {
       return;
     }
     this.writeLocalComments(designId, this.readLocalComments(designId).filter((c) => c.id !== commentId));
+  }
+
+  async getShareLink(designId: string): Promise<DesignShareLink | null> {
+    if (!this.cloud?.getShareLink) return null;
+    return await this.cloud.getShareLink(designId);
+  }
+
+  async createOrUpdateShareLink(designId: string, mode: 'design' | 'prototype'): Promise<DesignShareLink> {
+    if (!this.cloud?.createOrUpdateShareLink) throw new Error('Cloud sync is required for public share links.');
+    return await this.cloud.createOrUpdateShareLink(designId, mode);
+  }
+
+  async revokeShareLink(designId: string): Promise<void> {
+    if (!this.cloud?.revokeShareLink) return;
+    await this.cloud.revokeShareLink(designId);
   }
 }
 

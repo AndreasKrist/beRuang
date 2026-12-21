@@ -1,6 +1,6 @@
 import type { Editor, Tool } from './editorStore';
 import {
-  addLayout, align, canCombine, combineShapes, createComponents, maskWith, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setText, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
+  addLayout, align, canCombine, canOutlineStroke, combineShapes, createComponents, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setText, tidyUpSelection, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
 import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides } from './model/components';
 import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix } from './model/document';
@@ -131,6 +131,13 @@ export class Actions {
   };
   mask = () => this.withSelection((ids) => this.editor.edit((e) => maskWith(e, ids)));
   get canCombine(): boolean { return canCombine(this.s.doc.nodes, this.s.selection); }
+  get canOutlineStroke(): boolean { return !!this.editor.outlineStroke && canOutlineStroke(this.s.doc.nodes, this.s.selection); }
+  outlineStroke = () => this.withSelection((ids) => {
+    const fn = this.editor.outlineStroke;
+    if (!fn) return;
+    this.editor.edit((e) => outlineStroke(e, ids, fn));
+  });
+  tidyUp = () => this.withSelection((ids) => this.editor.edit((e) => tidyUpSelection(e, ids)));
 
 
   delete = () => this.withSelection((ids) => this.editor.edit((e) => { removeAll(e, ids); return []; }));

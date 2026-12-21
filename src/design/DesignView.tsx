@@ -269,6 +269,12 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     remove: (commentId: string) => files.deleteComment(opened.doc.id, commentId),
   } : undefined), [files, opened]);
 
+  const share = useMemo(() => (opened && files.cloud ? {
+    get: () => files.getShareLink(opened.doc.id),
+    save: (mode: 'design' | 'prototype') => files.createOrUpdateShareLink(opened.doc.id, mode),
+    revoke: () => files.revokeShareLink(opened.doc.id),
+  } : undefined), [files, opened]);
+
   const host = useMemo<DesignHost | null>(() => opened && ({
     onChange: (doc) => opened.saver.change(doc),
     onClose: () => void close(),
@@ -284,6 +290,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     onSaveSpaceLibrary,
     versions,
     comments,
+    share,
     references,
     onReady: ({ editor, engine }) => {
       const before = editor.state.doc;
@@ -306,7 +313,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
         return engine.exportNode(doc, first.id, scale, 'webp').catch(() => engine.exportNode(doc, first.id, scale, 'jpg'));
       };
     },
-  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, comments, references]);
+  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, comments, share, references]);
 
   if (!opened || !host) {
     return (

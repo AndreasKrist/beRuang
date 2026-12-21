@@ -118,7 +118,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 
 **Selesai kalau:** orang bisa membangun UI satu aplikasi dengan komponen yang dipakai ulang.
 
-- ✅ 2.01 Auto layout: arah, gap, padding, perataan, wrap
+- ✅ 2.01 Auto layout: arah (Row, Column, **2D Grid**), kolom, gap, row-gap, padding, perataan, wrap, dan export CSS Grid + Tailwind
 - ✅ 2.02 Ukuran fixed, hug, dan fill, termasuk min/max
 - ✅ 2.03 Posisi absolute di dalam auto layout
 - ✅ 2.04 Layout grid dan ruler/guides (Shift+R, tarik guide dari penggaris, snap ke guide)
@@ -145,7 +145,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 3.03 Boolean: gabung, potong, iris, exclude
 - ✅ 3.04 Masking
 - 🧪 3.05 Blend mode: _12 mode tersedia, baru Multiply yang dicek_
-- 🟡 3.06 Outline stroke, flatten, dan ubah teks jadi path: _flatten dan teks jadi path sudah; outline stroke belum_
+- ✅ 3.06 Outline stroke (`Ctrl+Shift+O` via Skia path stroking), flatten (`Ctrl+E`), ubah teks jadi path, dan **Tidy Up** otomatis
 - ⬜ 3.07 Teks mengikuti path
 - ⬜ 3.08 Tipografi lanjutan: OpenType dan variable font
 - ⬜ 3.09 Upload font sendiri
@@ -167,7 +167,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 4.02 Palet warna dari moodboard jadi token warna dengan 1 klik (tab Ref)
 - ✅ 4.03 Panel referensi di samping editor (tab Ref: moodboard, palet, dan catatan ruang)
 - ⬜ 4.04 Hubungkan desain dengan catatan, todo, dan connections
-- ⬜ 4.05 Desain ikut muncul di pencarian beRuang
+- ✅ 4.05 Desain ikut muncul di pencarian global beRuang (`Ctrl+K`) lintas ruang + draf lokal offline
 - ✅ 4.06 Riwayat versi bernama: simpan milestone, lihat daftar, hapus, dan pulihkan (undoable)
 - ✅ 4.07 Mode presentasi & pemutar prototipe layar penuh (navigasi panah / hotspot klik & hover)
 - ⬜ 4.08 Template buatan sendiri
@@ -200,7 +200,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 6.01 Prototype: mode Prototipe dengan panah alur, tarik konektor `+` antar frame, klik, hover, kembali
 - ✅ 6.02 Transisi (instant, dissolve, slide kiri/kanan/atas) dan overlay
 - ✅ 6.03 Preview prototype dengan bingkai Ponsel, Tablet, Desktop, dan langsung bisa diputar di HP
-- ⬜ 6.04 Share link dengan izin lihat, komentar, atau edit
+- 🟡 6.04 Share link dengan izin lihat, komentar, atau edit: _share link publik read-only & pemutar prototipe (`/design-share/<token>`, bisa dicabut kapan saja) sudah; izin komentar/edit tamu belum_
 - ✅ 6.05 Komentar pin di kanvas (`C`), balas thread, resolve/reopen, dan hapus (sinkron Convex + ruang bersama)
 - ⬜ 6.06 Multiplayer: edit bareng secara real-time
 - ⬜ 6.07 Kursor dan selection orang lain

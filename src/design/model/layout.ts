@@ -69,6 +69,16 @@ export function keepTextSize(edit: Edit, before: DesignNode, width: number, heig
 const flowOf = (edit: Edit, id: string) => edit.children(id).filter((k) => k.visible && !k.absolute);
 const paddingAlong = (l: AutoLayout, a: Axis) => (a === 'x' ? l.padding[3] + l.padding[1] : l.padding[0] + l.padding[2]);
 const mainAxis = (l: AutoLayout): Axis => (l.direction === 'row' ? 'x' : 'y');
+const isGrid = (l: AutoLayout): boolean => l.mode === 'grid';
+const gridCols = (l: AutoLayout): number => Math.max(1, Math.min(24, Math.round(l.columns ?? 2)));
+const rowGapOf = (l: AutoLayout): number => l.rowGap ?? l.gap;
+
+function gridRowsOf(l: AutoLayout, kids: DesignNode[]): DesignNode[][] {
+  const cols = gridCols(l);
+  const rows: DesignNode[][] = [];
+  for (let i = 0; i < kids.length; i += cols) rows.push(kids.slice(i, i + cols));
+  return rows;
+}
 
 /** Splits a wrapping row into lines that fit. Everything else is a single line. */
 function linesOf(l: AutoLayout, kids: DesignNode[], room: number): DesignNode[][] {
@@ -121,6 +131,18 @@ function ownSize(edit: Edit, id: string, a: Axis): number {
   if (!kids.length) return n[sizeOf(a)];
   const sizes = (list: DesignNode[]) => list.map((k) => wanted(edit, k.id, a));
   const sum = (list: number[]) => list.reduce((s, v) => s + v, 0);
+  if (isGrid(l)) {
+    const rows = gridRowsOf(l, kids);
+    if (a === 'x') {
+      const cols = Math.min(gridCols(l), kids.length);
+      const colWidths = Array.from({ length: cols }, (_, ci) =>
+        Math.max(...rows.map((r) => (r[ci] ? wanted(edit, r[ci].id, 'x') : 0))),
+      );
+      return Math.max(1, sum(colWidths) + l.gap * Math.max(0, cols - 1) + paddingAlong(l, 'x'));
+    }
+    const rowHeights = rows.map((row) => Math.max(...sizes(row)));
+    return Math.max(1, sum(rowHeights) + rowGapOf(l) * Math.max(0, rows.length - 1) + paddingAlong(l, 'y'));
+  }
   let content: number;
   if (mainAxis(l) === a) content = sum(sizes(kids)) + l.gap * (kids.length - 1);
   else {
@@ -142,6 +164,22 @@ function assign(edit: Edit, id: string, a: Axis, size: number): void {
   if (!l) return;
   const kids = flowOf(edit, id);
   const inner = Math.max(0, size - paddingAlong(l, a));
+  if (isGrid(l)) {
+    const cols = gridCols(l);
+    if (a === 'x') {
+      const colW = Math.max(1, (inner - l.gap * (cols - 1)) / cols);
+      for (const k of kids) assign(edit, k.id, 'x', sizingOf(k, 'x') === 'fill' ? limit(k, 'x', colW) : wanted(edit, k.id, 'x'));
+      return;
+    }
+    const rows = gridRowsOf(l, kids);
+    for (const row of rows) {
+      const room = rows.length === 1 && sizingOf(n, 'y') !== 'hug'
+        ? inner
+        : Math.max(1, ...row.map((k) => wanted(edit, k.id, 'y')));
+      for (const k of row) assign(edit, k.id, 'y', sizingOf(k, 'y') === 'fill' ? limit(k, 'y', room) : wanted(edit, k.id, 'y'));
+    }
+    return;
+  }
   if (mainAxis(l) !== a) {
     const lines = linesOf(l, kids, edit.nodes[id].width - paddingAlong(l, 'x'));
     for (const line of lines) {
@@ -161,11 +199,33 @@ function place(edit: Edit, id: string): void {
   const n = edit.nodes[id];
   const l = n.layout;
   if (!l) return;
-  const main = mainAxis(l);
-  const cross: Axis = main === 'x' ? 'y' : 'x';
   const start = { x: l.padding[3], y: l.padding[0] };
   const room = { x: n.width - paddingAlong(l, 'x'), y: n.height - paddingAlong(l, 'y') };
   const share = { start: 0, center: 0.5, end: 1 };
+  if (isGrid(l)) {
+    const cols = gridCols(l);
+    const colW = Math.max(1, (room.x - l.gap * (cols - 1)) / cols);
+    const rGap = rowGapOf(l);
+    const rows = gridRowsOf(l, flowOf(edit, id));
+    const j = l.justify === 'between' ? 'start' : l.justify;
+    let yAt = start.y;
+    for (const row of rows) {
+      const rowH = rows.length === 1 && sizingOf(n, 'y') !== 'hug'
+        ? room.y
+        : Math.max(1, ...row.map((k) => k.height));
+      for (let ci = 0; ci < row.length; ci++) {
+        const k = row[ci];
+        const x = start.x + ci * (colW + l.gap) + (colW - k.width) * share[j];
+        const y = yAt + (rowH - k.height) * share[l.align];
+        edit.patch(k.id, { x, y });
+        place(edit, k.id);
+      }
+      yAt += rowH + rGap;
+    }
+    return;
+  }
+  const main = mainAxis(l);
+  const cross: Axis = main === 'x' ? 'y' : 'x';
   const lines = linesOf(l, flowOf(edit, id), room.x);
   let crossAt = start[cross];
   for (const line of lines) {

@@ -10,7 +10,7 @@ import { imageBox, imageOf } from '../model/crop';
 import { piecesOf, styleWith } from '../model/richText';
 import { applyTextCase } from '../model/contrast';
 import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
-import type { CombineShapes } from '../model/commands';
+import type { CombineShapes, OutlineStroke } from '../model/commands';
 import { writePdf, type PdfPage } from '../model/pdf';
 import { toBrief, toCode, toPage } from '../model/codeExport';
 import { toSvg, type SvgHelp, type TextLine } from '../model/svgExport';
@@ -316,6 +316,22 @@ export class Engine {
     const result = { paths: fromPathText(out.toSVGString()), evenOdd: out.getFillType() === ck.FillType.EvenOdd };
     out.delete();
     return result;
+  };
+
+  /** Turns a layer's stroke into a filled vector outline using Skia path stroking. */
+  outlineStroke: OutlineStroke = (n) => {
+    if (n.strokeWidth <= 0 || !n.strokes.some((s) => s.visible && s.opacity > 0)) return null;
+    if (!['rectangle', 'ellipse', 'polygon', 'line', 'vector'].includes(n.type)) return null;
+    const { ck } = this;
+    const base = this.makePath(n);
+    const cap = { butt: ck.StrokeCap.Butt, round: ck.StrokeCap.Round, square: ck.StrokeCap.Square }[n.strokeCap ?? 'butt'];
+    const join = { miter: ck.StrokeJoin.Miter, round: ck.StrokeJoin.Round, bevel: ck.StrokeJoin.Bevel }[n.strokeJoin ?? 'miter'];
+    const stroked = base.makeStroked({ width: n.strokeWidth, cap, join, miter_limit: 4 });
+    base.delete();
+    if (!stroked) return null;
+    const result = { paths: fromPathText(stroked.toSVGString()), evenOdd: stroked.getFillType() === ck.FillType.EvenOdd };
+    stroked.delete();
+    return result.paths.length ? result : null;
   };
 
   private gradient(p: GradientPaint, w: number, h: number): Shader {

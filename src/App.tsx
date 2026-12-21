@@ -63,13 +63,14 @@ import {
   isPlanLimitMessage,
 } from './utils/planLimits';
 import { readUrl } from './utils/safeUrl';
-import { extractInviteToken, resolvePathname } from './utils/routes';
+import { extractDesignShareToken, extractInviteToken, resolvePathname } from './utils/routes';
 import { smoothly } from './utils/smoothly';
 import type { Spotlight } from './utils/useSpotlight';
 import { useStoredFlag } from './utils/useStoredFlag';
 
 // The editor is large, so it only loads when someone opens the Design tab.
 const DesignTab = lazy(() => import('./design/DesignTab'));
+const PublicDesignSharePage = lazy(() => import('./design/PublicDesignSharePage'));
 
 const VALID_VIEWS: ViewMode[] = views.map((t) => t.id);
 
@@ -532,6 +533,17 @@ export const App: React.FC = () => {
     }
   };
 
+  if (route === 'design_share') {
+    const shareToken = extractDesignShareToken(pathname);
+    if (shareToken) {
+      return (
+        <Suspense fallback={<div className="vault-screen"><div className="vault-checking"><BrandMark /></div></div>}>
+          <PublicDesignSharePage token={shareToken} onOpenApp={goHome} />
+        </Suspense>
+      );
+    }
+  }
+
   if (route === 'not_found') {
     return (
       <StudioStatusPage
@@ -852,8 +864,19 @@ export const App: React.FC = () => {
         <FindDialog
           state={state}
           spaceName={activeSpace?.name ?? 'My space'}
+          ownerId={auth.user?.id ?? 'local'}
           sessionToken={syncMode === 'convex' ? auth.sessionToken : null}
           onOpen={(item) => openItem(item.kind, item.id, item.spaceId)}
+          onOpenDesign={(designId, spaceId) => {
+            setHomeOpen(false);
+            setSettingsOpen(false);
+            setAdminOpen(false);
+            setFindOpen(false);
+            setSidebarOpen(false);
+            setActiveSpaceId(spaceId);
+            setOpenDesign({ id: designId, node: null });
+            setViewMode('design');
+          }}
           onSave={handleQuickSave}
           onClose={() => setFindOpen(false)}
         />

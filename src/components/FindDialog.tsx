@@ -1,7 +1,9 @@
 import { StudioDialog } from './StudioDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckSquare, FileText, Image as ImageIcon, Link2, MessageSquareText, Palette, Quote, Search, StickyNote, X } from 'lucide-react';
+import { CheckSquare, FileText, Frame, Image as ImageIcon, Link2, MessageSquareText, Palette, Quote, Search, StickyNote, X } from 'lucide-react';
 import type { EntityKind, WorkspaceState } from '../types/workspace';
+import { cleanConvexArgs, queryConvexOverHttp } from '../utils/convexHttpFallback';
+import { localDesigns } from '../design/localDb';
 import { readUrl } from '../utils/safeUrl';
 import { searchWorkspace } from '../utils/workspaceText';
 import type { Found } from '../utils/workspaceText';
@@ -41,21 +43,54 @@ const SAVES: { kind: SaveKind; label: string; Icon: typeof FileText }[] = [
   { kind: 'link', label: 'Link', Icon: Link2 },
 ];
 
+interface DesignSearchEntry {
+  id: string;
+  spaceId: string;
+  name: string;
+  updatedAt: number;
+}
+
 interface FindDialogProps {
   state: WorkspaceState;
   spaceName: string;
+  ownerId?: string;
   sessionToken?: string | null;
   onOpen: (item: Found) => void;
+  onOpenDesign?: (designId: string, spaceId: string) => void;
   onSave: (kind: SaveKind, text: string) => void;
   onClose: () => void;
 }
 
-export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onClose }: FindDialogProps) {
+export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, onOpen, onOpenDesign, onSave, onClose }: FindDialogProps) {
   const tr = useT();
   const list = useRef<HTMLDivElement>(null);
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
+  const [designs, setDesigns] = useState<DesignSearchEntry[]>([]);
   const query = text.trim();
+
+  useEffect(() => {
+    let live = true;
+    const merge = (incoming: DesignSearchEntry[]) => {
+      setDesigns((prev) => {
+        const map = new Map<string, DesignSearchEntry>();
+        for (const item of [...prev, ...incoming]) {
+          const cur = map.get(item.id);
+          if (!cur || item.updatedAt > cur.updatedAt) map.set(item.id, item);
+        }
+        return [...map.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+      });
+    };
+    void localDesigns.byOwner(ownerId).then((rows) => {
+      if (live && rows.length) merge(rows.map((d) => ({ id: d.id, spaceId: d.spaceId, name: d.name, updatedAt: d.updatedAt })));
+    }).catch(() => {});
+    if (sessionToken) {
+      void queryConvexOverHttp<DesignSearchEntry[]>('designs:listAll', cleanConvexArgs({ sessionToken }), 8_000)
+        .then((res) => { if (live && res.ok && Array.isArray(res.value)) merge(res.value); })
+        .catch(() => {});
+    }
+    return () => { live = false; };
+  }, [ownerId, sessionToken]);
 
   const saveLabels: Record<SaveKind, string> = {
     thought: tr('find.kindThought'),
@@ -65,9 +100,20 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
   };
 
   const results = useMemo(() => searchWorkspace(state, query, query ? 30 : 6), [state, query]);
+  const designResults = useMemo(() => {
+    if (!onOpenDesign || !designs.length) return [];
+    const q = query.toLowerCase();
+    const matched = q
+      ? designs.filter((d) => {
+        const spaceLabel = state.spaces.find((s) => s.id === d.spaceId)?.name.toLowerCase() ?? '';
+        return d.name.toLowerCase().includes(q) || spaceLabel.includes(q) || 'design'.includes(q) || 'desain'.includes(q);
+      })
+      : designs;
+    return matched.slice(0, query ? 8 : 3);
+  }, [designs, onOpenDesign, query, state.spaces]);
   const saves = !query ? [] : SAVES.filter((s) => s.kind !== 'link' || readUrl(query));
-  const total = results.length + saves.length;
-  const current = Math.min(active, total - 1);
+  const total = results.length + designResults.length + saves.length;
+  const current = Math.min(active, Math.max(0, total - 1));
 
   useEffect(() => {
     list.current?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest' });
@@ -75,7 +121,12 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
 
   const choose = (index: number) => {
     if (index < results.length) onOpen(results[index]);
-    else if (saves[index - results.length]) onSave(saves[index - results.length].kind, query);
+    else if (index < results.length + designResults.length) {
+      const d = designResults[index - results.length];
+      onOpenDesign?.(d.id, d.spaceId);
+    } else if (saves[index - results.length - designResults.length]) {
+      onSave(saves[index - results.length - designResults.length].kind, query);
+    }
   };
 
   const optionProps = (index: number) => ({
@@ -127,8 +178,8 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
 
         <div className="find-results" ref={list}>
           <p className="find-heading" role="status">
-            {!query ? (results.length ? tr('find.recent') : tr('find.empty'))
-              : results.length ? tr('find.found') : tr('find.nothingFound')}
+            {!query ? ((results.length || designResults.length) ? tr('find.recent') : tr('find.empty'))
+              : (results.length || designResults.length) ? tr('find.found') : tr('find.nothingFound')}
           </p>
           {results.map((item, i) => {
             const Icon = iconForFound(item);
@@ -145,6 +196,18 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
               </button>
             );
           })}
+          {designResults.map((d, i) => (
+            <button key={`design:${d.id}`} className="find-item" {...optionProps(results.length + i)}>
+              <Frame size={18} aria-hidden="true" />
+              <span className="find-item__text">
+                <strong>{d.name}</strong>
+                <span>{tr('nav.design')}</span>
+              </span>
+              <span className="find-item__space">
+                {state.spaces.find((s) => s.id === d.spaceId)?.name}
+              </span>
+            </button>
+          ))}
         </div>
 
         {sessionToken && query.length >= 2 && (
@@ -160,7 +223,7 @@ export function FindDialog({ state, spaceName, sessionToken, onOpen, onSave, onC
             <span className="find-heading">{tr('find.saveInAs', { space: spaceName })}</span>
             <div>
               {saves.map(({ kind, Icon }, i) => (
-                <button key={kind} className="find-chip" {...optionProps(results.length + i)}>
+                <button key={kind} className="find-chip" {...optionProps(results.length + designResults.length + i)}>
                   <Icon size={17} aria-hidden="true" /> {saveLabels[kind]}
                 </button>
               ))}

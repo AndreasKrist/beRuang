@@ -45,5 +45,8 @@ export function connectCloud(sessionToken: string): DesignCloud {
     replyComment: (designId, commentId, text) => tell('replyComment', { designId, commentId, text }),
     resolveComment: async (designId, commentId, resolved) => { await tell('resolveComment', { designId, commentId, resolved }); },
     deleteComment: async (designId, commentId) => { await tell('deleteComment', { designId, commentId }); },
+    getShareLink: (designId) => ask('getShareLink', { designId }),
+    createOrUpdateShareLink: (designId, mode) => tell('createOrUpdateShareLink', { designId, mode }),
+    revokeShareLink: async (designId) => { await tell('revokeShareLink', { designId }); },
   };
 }

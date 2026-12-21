@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, ChevronDown, Circle, Code2, Download, Frame, Hand, History, Image as ImageIcon, Layers, Maximize2, MessageSquare, Minus, MousePointer2, MoveRight, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, Waypoints, X,
+  ArrowLeft, ChevronDown, Circle, Code2, Download, Frame, Hand, History, Image as ImageIcon, Layers, Maximize2, MessageSquare, Minus, MousePointer2, MoveRight, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Share2, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, Waypoints, X,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
@@ -8,7 +8,7 @@ import { Editor, type Tool } from '../editorStore';
 import { Engine, type ExportFormat } from '../engine/engine';
 import { readSvg } from '../engine/svgImport';
 import { drawPicture } from '../engine/picture';
-import type { DesignCommentReply, DesignCommentThread, DesignVersionSummary, SpaceTokensSnapshot } from '../files';
+import type { DesignCommentReply, DesignCommentThread, DesignShareLink, DesignVersionSummary, SpaceTokensSnapshot } from '../files';
 import type { SpaceComponentLibrary } from '../model/library';
 import type { DesignDocument, DesignImage, DesignStyles, Point } from '../model/types';
 import { useSay, type StringKey } from '../strings';
@@ -22,6 +22,7 @@ import { LayersPanel } from './LayersPanel';
 import { PropertiesPanel } from './PropertiesPanel';
 import { PrototypePanel, type PreviewDevice } from './PrototypePanel';
 import { PrototypePlayer } from './PrototypePlayer';
+import { ShareDesignModal } from './ShareDesignModal';
 import { TokensPanel } from './TokensPanel';
 import { VersionHistoryModal } from './VersionHistoryModal';
 import { useShortcuts } from './useShortcuts';
@@ -69,6 +70,12 @@ export interface DesignHost {
     resolve: (commentId: string, resolved: boolean) => Promise<void>;
     remove: (commentId: string) => Promise<void>;
   };
+  /** Public read-only share link APIs for this design. */
+  share?: {
+    get: () => Promise<DesignShareLink | null>;
+    save: (mode: 'design' | 'prototype') => Promise<DesignShareLink>;
+    revoke: () => Promise<void>;
+  };
 }
 
 interface Props { doc: DesignDocument; status: SaveStatus; host: DesignHost; focusNode?: string | null }
@@ -107,6 +114,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [leftTab, setLeftTab] = useState<'layers' | 'tokens' | 'assets' | 'refs'>('layers');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('none');
   const [comments, setComments] = useState<DesignCommentThread[]>([]);
@@ -147,6 +155,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       editor.measure = e.measureText;
       editor.combine = e.combine;
       editor.outline = (n) => e.outlineText(n);
+      editor.outlineStroke = e.outlineStroke;
       setEngine(e);
       hostRef.current.onReady?.({ editor, engine: e });
     }).catch(() => { if (!gone) setFailed(true); });
@@ -155,6 +164,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       editor.measure = undefined;
       editor.combine = undefined;
       editor.outline = undefined;
+      editor.outlineStroke = undefined;
       setEngine(null);
       made?.dispose();
     };
@@ -271,6 +281,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'proto-play', label: say('protoPlay'), group: say('protoMode'), disabled: !engine, run: () => setPlaying(true) },
       { id: 'proto-mode', label: say('protoMode'), group: say('protoMode'), run: () => editor.setProtoMode(!editor.state.protoMode) },
       { id: 'versions', label: say('versions'), group: say('fileName'), disabled: !host.versions, run: () => setVersionsOpen(true) },
+      { id: 'share-design', label: say('shareLinkTitle'), group: say('fileName'), disabled: !host.share, run: () => setShareOpen(true) },
       { id: 'dev', label: say('devModeTitle'), group: say('inspectTitle'), keys: 'Shift+D', run: () => editor.setDevMode(!editor.state.devMode) },
       { id: 'rulers', label: say('rulers'), group: say('canvas'), keys: 'Shift+R', run: () => editor.set({ showRulers: !editor.state.showRulers }) },
       { id: 'clear-guides', label: say('clearGuides'), group: say('canvas'), disabled: !hasGuides || devMode, run: actions.clearGuides },
@@ -299,7 +310,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'reset-changes', label: say('resetChanges'), group: say('component'), disabled: !changed || devMode, run: actions.resetChanges },
       { id: 'mask', label: say('mask'), group: say('layer'), keys: 'Ctrl+Alt+M', disabled: none || devMode, run: actions.mask },
       { id: 'flatten', label: say('flatten'), group: say('vector'), keys: 'Ctrl+E', disabled: none || devMode, run: actions.flatten },
+      { id: 'outline-stroke', label: say('outlineStroke'), group: say('vector'), keys: 'Ctrl+Shift+O', disabled: !actions.canOutlineStroke || devMode, run: actions.outlineStroke },
       { id: 'outline', label: say('outlineText'), group: say('text'), keys: 'Ctrl+E', disabled: !actions.isText || devMode, run: outlineText },
+      { id: 'tidy-up', label: say('tidyUp'), group: say('place'), disabled: editor.state.selection.length < 2 || devMode, run: actions.tidyUp },
       { id: 'flip-x', label: say('flipX'), group: say('turnAndFlip'), keys: 'Shift+H', disabled: none || devMode, run: () => actions.flip('x') },
       { id: 'flip-y', label: say('flipY'), group: say('turnAndFlip'), keys: 'Shift+V', disabled: none || devMode, run: () => actions.flip('y') },
       { id: 'turn-90', label: say('quarterTurn'), group: say('turnAndFlip'), disabled: none || devMode, run: actions.quarterTurn },
@@ -348,6 +361,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { label: say('frameIt'), keys: 'Ctrl+Alt+G', disabled: none, run: actions.frame },
       { label: say('mask'), keys: 'Ctrl+Alt+M', disabled: none, run: actions.mask },
       actions.isText ? { label: say('outlineText'), keys: 'Ctrl+E', run: outlineText } : { label: say('flatten'), keys: 'Ctrl+E', disabled: none, run: actions.flatten },
+      ...(actions.canOutlineStroke ? [{ label: say('outlineStroke'), keys: 'Ctrl+Shift+O', run: actions.outlineStroke }] : []),
+      ...(editor.state.selection.length >= 2 ? [{ label: say('tidyUp'), run: actions.tidyUp }] : []),
       { label: say('flipX'), keys: 'Shift+H', disabled: none, run: () => actions.flip('x') },
       { label: say('flipY'), keys: 'Shift+V', disabled: none, run: () => actions.flip('y') },
       { label: say('addLayout'), keys: 'Shift+A', disabled: none, run: actions.autoLayout },
@@ -679,6 +694,14 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
                   <History size={15} />
                 </IconButton>
               )}
+              {host.share && (
+                <IconButton
+                  label={say('shareDesign')}
+                  onClick={() => setShareOpen(true)}
+                >
+                  <Share2 size={15} />
+                </IconButton>
+              )}
             </div>
             <button type="button" aria-haspopup="menu" aria-label={`${say('zoom')} ${Math.round(zoom * 100)}%`} onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
@@ -740,6 +763,15 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
           onRestoreDoc={(restored) => editor.replaceDocument(restored)}
           onNotice={host.onNotice}
           onClose={() => setVersionsOpen(false)}
+        />
+      )}
+      {shareOpen && host.share && (
+        <ShareDesignModal
+          getLink={host.share.get}
+          saveLink={host.share.save}
+          revokeLink={host.share.revoke}
+          onNotice={host.onNotice}
+          onClose={() => setShareOpen(false)}
         />
       )}
       {playing && engine && (

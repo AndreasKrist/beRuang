@@ -462,4 +462,58 @@ describe('designs', () => {
     const remaining = await t.run(async (ctx) => ctx.db.query('designComments').collect());
     expect(remaining).toHaveLength(0);
   });
+
+  test('manages public read-only design share links securely and cascades on delete + powers listAll', async () => {
+    const t = convexTest(schema, modules);
+    const ana = await makeUser(t, 'ana');
+    const budi = await makeUser(t, 'budi');
+
+    await save(t, ana, { id: 'd-pub', name: 'Landing Hero', parts: ['{"name":"Landing Hero"}'] });
+    await save(t, budi, { id: 'd-budi', name: 'Budi Draft', parts: ['{"name":"Budi Draft"}'] });
+
+    // listAll only returns caller's accessible designs
+    const anaList = await t.query(api.designs.listAll, { sessionToken: ana.sessionToken });
+    expect(anaList.map((d) => d.id)).toEqual(['d-pub']);
+
+    // Stranger cannot create or inspect share link for Ana's design
+    expect(await t.query(api.designs.getShareLink, { sessionToken: budi.sessionToken, designId: 'd-pub' })).toBeNull();
+    await expect(
+      t.mutation(api.designs.createOrUpdateShareLink, { sessionToken: budi.sessionToken, designId: 'd-pub', mode: 'design' }),
+    ).rejects.toThrow('gone');
+
+    // Owner creates public share link
+    const link = await t.mutation(api.designs.createOrUpdateShareLink, {
+      sessionToken: ana.sessionToken, designId: 'd-pub', mode: 'prototype',
+    });
+    expect(link.token.length).toBeGreaterThanOrEqual(24);
+    expect(link.mode).toBe('prototype');
+
+    // Public viewer can load design WITHOUT authentication and sees no ownerId/spaceId
+    const pub = await t.query(api.designs.getPublicSharedDesign, { token: link.token });
+    expect(pub?.name).toBe('Landing Hero');
+    expect(pub?.mode).toBe('prototype');
+    expect(pub?.parts).toEqual(['{"name":"Landing Hero"}']);
+    expect((pub as Record<string, unknown>)?.ownerId).toBeUndefined();
+    expect((pub as Record<string, unknown>)?.spaceId).toBeUndefined();
+
+    // Updating mode keeps same token
+    const updated = await t.mutation(api.designs.createOrUpdateShareLink, {
+      sessionToken: ana.sessionToken, designId: 'd-pub', mode: 'design',
+    });
+    expect(updated.token).toBe(link.token);
+    expect(updated.mode).toBe('design');
+
+    // Revoking immediately disables public viewer
+    await t.mutation(api.designs.revokeShareLink, { sessionToken: ana.sessionToken, designId: 'd-pub' });
+    expect(await t.query(api.designs.getPublicSharedDesign, { token: link.token })).toBeNull();
+
+    // Recreate and verify deleting design cascades to designShares
+    const link2 = await t.mutation(api.designs.createOrUpdateShareLink, {
+      sessionToken: ana.sessionToken, designId: 'd-pub', mode: 'design',
+    });
+    await t.mutation(api.designs.remove, { sessionToken: ana.sessionToken, id: 'd-pub' });
+    expect(await t.query(api.designs.getPublicSharedDesign, { token: link2.token })).toBeNull();
+    const shares = await t.run(async (ctx) => ctx.db.query('designShares').collect());
+    expect(shares).toHaveLength(0);
+  });
 });

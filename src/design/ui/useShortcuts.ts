@@ -61,6 +61,7 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
 
       if (ctrl) {
         if (key === 'z') return on(() => (e.shiftKey ? editor.redo() : editor.undo()));
+        if (e.shiftKey && key === 'o') return on(actions.outlineStroke);
         if (key === 'e') return on(actions.isText ? extra.outlineText : actions.flatten);
         if (e.altKey && key === 'c') return on(extra.copyStyle);
         if (e.altKey && key === 'v') return on(extra.pasteStyle);

@@ -118,6 +118,37 @@ export const list = query({
   },
 });
 
+/** Lightweight index of all designs accessible to the caller (owned + shared spaces) for Global Find. */
+export const listAll = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const { userId } = await requireSessionUser(ctx, sessionToken);
+    const own = await ctx.db
+      .query('designs')
+      .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+      .take(250);
+    const out = own.map((d) => ({ id: d.clientId, spaceId: d.spaceId, name: d.name, updatedAt: d.updatedAt }));
+    const seen = new Set(out.map((d) => `${d.spaceId}:${d.id}`));
+    const memberships = await ctx.db
+      .query('spaceMembers')
+      .withIndex('by_memberUserId', (q) => q.eq('memberUserId', userId))
+      .collect();
+    for (const m of memberships) {
+      const sharedRows = await ctx.db
+        .query('designs')
+        .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('spaceId', m.spaceClientId))
+        .take(50);
+      for (const d of sharedRows) {
+        const key = `${d.spaceId}:${d.clientId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ id: d.clientId, spaceId: d.spaceId, name: d.name, updatedAt: d.updatedAt });
+      }
+    }
+    return out.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 250);
+  },
+});
+
 export const load = query({
   args: { sessionToken: v.string(), id: v.string() },
   handler: async (ctx, { sessionToken, id }) => {
@@ -302,6 +333,11 @@ async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: string)
     .withIndex('by_owner_design', (q) => q.eq('ownerId', ownerId).eq('designId', clientId))
     .collect();
   for (const row of comments) await ctx.db.delete(row._id);
+  const shares = await ctx.db
+    .query('designShares')
+    .withIndex('by_owner_design', (q) => q.eq('ownerId', ownerId).eq('designId', clientId))
+    .collect();
+  for (const row of shares) await ctx.db.delete(row._id);
   await ctx.db.delete(design._id);
   await releaseImages(ctx, ownerId, design.imageStorageIds, clientId);
 }
@@ -730,5 +766,110 @@ export const deleteComment = mutation({
     const row = await ctx.db.get(commentId);
     if (!row || row.ownerId !== found.spaceOwnerId || row.designId !== designId) return;
     await ctx.db.delete(commentId);
+  },
+});
+
+const SHARE_TOKEN_RE = /^[a-zA-Z0-9_-]{16,96}$/;
+
+function generateShareToken(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    out += alphabet[(n >> 18) & 63] + alphabet[(n >> 12) & 63] + alphabet[(n >> 6) & 63] + alphabet[n & 63];
+  }
+  return out;
+}
+
+/** Reads the active public share link for a design (owner or shared-space member). */
+export const getShareLink = query({
+  args: { sessionToken: v.string(), designId: v.string() },
+  handler: async (ctx, { sessionToken, designId }) => {
+    const { userId } = await requireSessionUser(ctx, sessionToken);
+    const found = await findAccessibleDesign(ctx, userId, designId);
+    if (!found) return null;
+    const row = await ctx.db
+      .query('designShares')
+      .withIndex('by_owner_design', (q) => q.eq('ownerId', found.spaceOwnerId).eq('designId', designId))
+      .first();
+    if (!row) return null;
+    return { token: row.token, mode: row.mode, updatedAt: row.updatedAt };
+  },
+});
+
+/** Creates or updates the public read-only share link for a design. */
+export const createOrUpdateShareLink = mutation({
+  args: { sessionToken: v.string(), designId: v.string(), mode: v.union(v.literal('design'), v.literal('prototype')) },
+  handler: async (ctx, { sessionToken, designId, mode }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    const found = await findAccessibleDesign(ctx, user.userId, designId);
+    if (!found) throw new ConvexError('That design is gone.');
+    const existing = await ctx.db
+      .query('designShares')
+      .withIndex('by_owner_design', (q) => q.eq('ownerId', found.spaceOwnerId).eq('designId', designId))
+      .first();
+    const now = Date.now();
+    if (existing) {
+      await ctx.db.patch(existing._id, { mode, updatedAt: now });
+      return { token: existing.token, mode, updatedAt: now };
+    }
+    const token = generateShareToken();
+    await ctx.db.insert('designShares', {
+      token,
+      ownerId: found.spaceOwnerId,
+      designId,
+      spaceId: found.design.spaceId,
+      mode,
+      createdAt: now,
+      updatedAt: now,
+    });
+    return { token, mode, updatedAt: now };
+  },
+});
+
+/** Revokes any active public share link for a design. */
+export const revokeShareLink = mutation({
+  args: { sessionToken: v.string(), designId: v.string() },
+  handler: async (ctx, { sessionToken, designId }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    const found = await findAccessibleDesign(ctx, user.userId, designId);
+    if (!found) return;
+    const rows = await ctx.db
+      .query('designShares')
+      .withIndex('by_owner_design', (q) => q.eq('ownerId', found.spaceOwnerId).eq('designId', designId))
+      .collect();
+    for (const row of rows) await ctx.db.delete(row._id);
+  },
+});
+
+/** Public read-only viewer query by opaque share token. Returns ONLY design document + its own image URLs. */
+export const getPublicSharedDesign = query({
+  args: { token: v.string() },
+  handler: async (ctx, { token }) => {
+    if (!SHARE_TOKEN_RE.test(token)) return null;
+    const share = await ctx.db
+      .query('designShares')
+      .withIndex('by_token', (q) => q.eq('token', token))
+      .unique();
+    if (!share) return null;
+    const design = await findDesign(ctx, share.ownerId, share.designId);
+    if (!design) return null;
+    const parts = (await partsOf(ctx, share.ownerId, share.designId)).map((p) => p.data);
+    const imageUrls: Record<string, string> = {};
+    for (const storageId of design.imageStorageIds) {
+      const url = await ctx.storage.getUrl(storageId);
+      if (url) imageUrls[String(storageId)] = url;
+    }
+    return {
+      name: design.name,
+      mode: share.mode,
+      updatedAt: design.updatedAt,
+      parts,
+      imageUrls,
+    };
   },
 });
