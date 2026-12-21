@@ -2,6 +2,7 @@ import { internalMutation, mutation, query } from './_generated/server';
 import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
 import { requireAdminUser } from './auth';
+import { getMonthKey } from './aiRecapHelpers';
 import { enforceRateLimit } from './rateLimit';
 import {
   FALLBACK_LIMITS,
@@ -684,5 +685,49 @@ export const ensureFreePlan16Mb = internalMutation({
       updatedAt: Date.now(),
     });
     return { updated: true, maxStorageMb: nextMb, maxFiles: nextFiles, maxFileSizeKb: nextFileKb };
+  },
+});
+
+/** CLI-only helper to clear Bear AI rate-limit counters for one user by email. */
+export const resetAiCountersForEmail = internalMutation({
+  args: {
+    email: v.string(),
+    includeGlobal: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { email, includeGlobal }) => {
+    const clean = email.trim().toLowerCase();
+    const user = await ctx.db
+      .query('users')
+      .withIndex('by_email', (q) => q.eq('email', clean))
+      .first();
+    if (!user) throw new ConvexError(`No user found with email ${clean}`);
+
+    const userId = String(user._id);
+    const monthKey = getMonthKey();
+    const allRows = await ctx.db.query('rateLimits').collect();
+
+    const userAiPrefixes = ['ai:chat:user:', 'ai:user:', 'ai:recall:', 'bear:daily:'];
+    const globalKeys = new Set([`ai:chat:global:${monthKey}`, `ai:global:${monthKey}`]);
+
+    const deleted: Array<{ key: string; count: number; resetAt: number }> = [];
+    for (const row of allRows) {
+      const isTargetUserAi =
+        row.key.includes(userId) &&
+        userAiPrefixes.some((prefix) => row.key.startsWith(prefix));
+      const isTargetGlobal = Boolean(includeGlobal) && globalKeys.has(row.key);
+
+      if (isTargetUserAi || isTargetGlobal) {
+        await ctx.db.delete('rateLimits', row._id);
+        deleted.push({ key: row.key, count: row.count, resetAt: row.resetAt });
+      }
+    }
+
+    return {
+      email: clean,
+      userId,
+      monthKey,
+      includeGlobal: Boolean(includeGlobal),
+      deleted,
+    };
   },
 });
