@@ -258,6 +258,14 @@ const en = {
   pathCenter: 'Center',
   pathEnd: 'End',
   pathFlip: 'Flip side',
+  advancedType: 'OpenType & Variable',
+  otLigatures: 'Ligatures',
+  otTabularNums: 'Tabular nums',
+  otOldstyleNums: 'Oldstyle nums',
+  otSmallCaps: 'Small caps',
+  otStylisticSet: 'Stylistic set',
+  variableAxes: 'Variable axes',
+  resetAxes: 'Reset',
 };
 
 export type StringKey = keyof typeof en;
@@ -510,6 +518,14 @@ const id: Record<StringKey, string> = {
   pathCenter: 'Tengah',
   pathEnd: 'Akhir',
   pathFlip: 'Balik sisi',
+  advancedType: 'OpenType & Variabel',
+  otLigatures: 'Ligatur',
+  otTabularNums: 'Angka tabular',
+  otOldstyleNums: 'Angka klasik',
+  otSmallCaps: 'Small caps',
+  otStylisticSet: 'Set gaya',
+  variableAxes: 'Sumbu variabel',
+  resetAxes: 'Reset',
 };
 
 export const tables = { en, id };

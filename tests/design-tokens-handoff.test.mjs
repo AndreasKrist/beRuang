@@ -19,6 +19,7 @@ import {
 import { readFileSync } from 'node:fs';
 import { addPointAfter, deleteVectorPoint, joinPaths, outlineOf, setPointMode, splitPathAt } from '../src/design/model/vector.ts';
 import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace } from '../src/design/model/textPath.ts';
+import { fontFeatureSettingsCss, fontVariationSettingsCss, fontVariationsList, openTypeFeatureList } from '../src/design/model/typography.ts';
 import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
 import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
@@ -1785,4 +1786,42 @@ test('B6 text on path lays out graphemes along vector/ellipse with offset, align
   const svg = toSvg(doc, textId, { x: 0, y: 0, width: 400, height: 400 }, noopSvgHelp);
   assert.match(svg, /<textPath href="#d\d+"/);
   assert.match(svg, /BERUANG/);
+});
+
+test('B7 advanced typography maps OpenType features and variable font axes to Skia and CSS', () => {
+  const ot = { ligatures: true, tabularNums: true, oldstyleNums: false, smallCaps: true, stylisticSet: 3 };
+  const feats = openTypeFeatureList(ot);
+  assert.ok(feats.some((f) => f.name === 'liga' && f.value === 1));
+  assert.ok(feats.some((f) => f.name === 'tnum' && f.value === 1));
+  assert.ok(feats.some((f) => f.name === 'smcp' && f.value === 1));
+  assert.ok(feats.some((f) => f.name === 'ss03' && f.value === 1));
+  assert.match(fontFeatureSettingsCss(ot), /"tnum" 1/);
+  assert.match(fontFeatureSettingsCss(ot), /"ss03" 1/);
+
+  const vars = fontVariationsList({ fontWeight: 500, fontAxes: { wdth: 85, slnt: -8 } });
+  assert.ok(vars.some((v) => v.axis === 'wght' && v.value === 500));
+  assert.ok(vars.some((v) => v.axis === 'wdth' && v.value === 85));
+  assert.ok(vars.some((v) => v.axis === 'slnt' && v.value === -8));
+  assert.equal(fontVariationSettingsCss({ wdth: 85, slnt: -8 }), '"wdth" 85, "slnt" -8');
+
+  let doc = createDocument('Typo');
+  const pageId = Object.keys(doc.pages)[0];
+  let tid = '';
+  doc = runEdit(doc, (e) => {
+    const t = e.insert(createNode('text', {
+      parentId: pageId, order: 'V', name: 'Numeric', text: '12345',
+      textStyle: {
+        fontFamily: 'Inter', fontWeight: 600, fontSize: 24, lineHeight: 1.2, letterSpacing: 0,
+        align: 'left', verticalAlign: 'top', italic: false, decoration: 'none',
+        openType: ot, fontAxes: { wdth: 90, opsz: 24 },
+      },
+    }));
+    tid = t.id;
+  });
+  const css = toNodeCss(doc, tid);
+  assert.match(css, /font-feature-settings: .*"tnum" 1/);
+  assert.match(css, /font-variation-settings: "wdth" 90, "opsz" 24;/);
+  const exported = toCode(doc, tid, noopSvgHelp);
+  assert.match(exported.css, /font-feature-settings:/);
+  assert.match(exported.css, /font-variation-settings:/);
 });

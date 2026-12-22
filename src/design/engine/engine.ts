@@ -11,6 +11,7 @@ import { piecesOf, styleWith } from '../model/richText';
 import { applyTextCase } from '../model/contrast';
 import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
 import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
+import { fontVariationsList, openTypeFeatureList } from '../model/typography';
 import type { CombineShapes, OutlineStroke } from '../model/commands';
 import { writePdf, type PdfPage } from '../model/pdf';
 import { toBrief, toCode, toPage } from '../model/codeExport';
@@ -334,6 +335,7 @@ export class Engine {
     const styleOf = (look: TextRunLook) => {
       const s = styleWith(base, look);
       const color = solid ? ck.Color4f(...rgb(look.color ?? solid.color), solid.opacity) : ck.BLACK;
+      const features = openTypeFeatureList(s.openType);
       return {
         color,
         fontFamilies: this.familyFor(s, text),
@@ -341,7 +343,8 @@ export class Engine {
         heightMultiplier: s.lineHeight,
         halfLeading: true,
         letterSpacing: s.letterSpacing,
-        fontVariations: [{ axis: 'wght', value: s.fontWeight }],
+        fontVariations: fontVariationsList(s),
+        ...(features.length ? { fontFeatures: features } : {}),
         decoration: s.decoration === 'underline' ? ck.UnderlineDecoration : s.decoration === 'line-through' ? ck.LineThroughDecoration : ck.NoDecoration,
         decorationColor: color,
         decorationThickness: 1,

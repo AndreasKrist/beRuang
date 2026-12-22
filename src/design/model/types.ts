@@ -83,6 +83,14 @@ export interface TextPathConfig {
   /** Reverses path direction to flip text onto the opposite side. */
   flip: boolean;
 }
+export interface OpenTypeFeatures {
+  ligatures?: boolean;
+  tabularNums?: boolean;
+  oldstyleNums?: boolean;
+  smallCaps?: boolean;
+  /** Stylistic set index 1..20 (ss01..ss20). */
+  stylisticSet?: number;
+}
 export interface TextStyle {
   fontFamily: string;
   fontWeight: number;
@@ -95,6 +103,10 @@ export interface TextStyle {
   italic: boolean;
   decoration: 'none' | 'underline' | 'line-through';
   textCase?: TextCase;
+  /** OpenType feature toggles (ligatures, tabular/oldstyle figures, small caps, stylistic sets). */
+  openType?: OpenTypeFeatures;
+  /** Variable font axis values keyed by 4-letter OpenType tag (wght, wdth, slnt, opsz, custom). */
+  fontAxes?: Record<string, number>;
 }
 
 export interface ComponentPropDef {

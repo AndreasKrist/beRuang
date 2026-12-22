@@ -1,4 +1,5 @@
 import { applyTextCase, compositeHex, contrastRatio, worstContrastRatio, type ContrastResult } from './contrast.ts';
+import { fontFeatureSettingsCss, fontVariationSettingsCss } from './typography.ts';
 import { childrenOf } from './document.ts';
 import { inFlow } from './layout.ts';
 import {
@@ -709,6 +710,10 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
     if (s.textCase && s.textCase !== 'none') {
       lines.push(`text-transform: ${{ upper: 'uppercase', lower: 'lowercase', title: 'capitalize' }[s.textCase]};`);
     }
+    const ffs = fontFeatureSettingsCss(s.openType);
+    if (ffs) lines.push(`font-feature-settings: ${ffs};`);
+    const fvs = fontVariationSettingsCss(s.fontAxes);
+    if (fvs) lines.push(`font-variation-settings: ${fvs};`);
     const fills = visiblePaints(n.fills).reverse();
     if (fills[0]?.type === 'solid') lines.push(`color: ${paintColor(fills[0])};`);
   } else {

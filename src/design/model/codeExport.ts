@@ -6,6 +6,7 @@ import {
 } from './styles.ts';
 import { toSvg, type SvgHelp } from './svgExport.ts';
 import { piecesOf, styleWith } from './richText.ts';
+import { fontFeatureSettingsCss, fontVariationSettingsCss } from './typography.ts';
 import { effectsToBoxShadow, tokenMapsOf } from './tokenExport.ts';
 import type { DesignDocument, DesignNode, Paint, TextRunLook } from './types.ts';
 
@@ -224,6 +225,10 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     if (s.textCase && s.textCase !== 'none') {
       out.push(`text-transform: ${{ upper: 'uppercase', lower: 'lowercase', title: 'capitalize' }[s.textCase]}`);
     }
+    const ffs = fontFeatureSettingsCss(s.openType);
+    if (ffs) out.push(`font-feature-settings: ${ffs}`);
+    const fvs = fontVariationSettingsCss(s.fontAxes);
+    if (fvs) out.push(`font-variation-settings: ${fvs}`);
     if (n.textResize === 'fixed' && s.verticalAlign !== 'top') out.push('display: flex', 'flex-direction: column', `justify-content: ${s.verticalAlign === 'middle' ? 'center' : 'flex-end'}`);
     const fills = visible(n.fills).reverse();
     if (fills.length === 1 && fills[0].type === 'solid') out.push(`color: ${color(fills[0])}`);

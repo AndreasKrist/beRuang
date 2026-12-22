@@ -1,19 +1,23 @@
 import * as fontkit from 'fontkit';
 import type { TextStyle, VectorPath } from '../model/types';
+import { AXIS_LABELS, type FontAxisMeta, type FontTypographyInfo } from '../model/typography';
 import { fromPathText } from '../model/vector';
 import { FALLBACK_FONT, fetchFont, hasItalic, isBundledFont } from './fonts';
 
-/* Reads letter shapes out of font files. Large, so it only loads when text is turned into shapes. */
+/* Reads letter shapes and OpenType/variable-font metadata out of font files. */
 
+type VariationAxisSpec = { name?: string; min?: number; default?: number; max?: number };
 type Font = {
   unitsPerEm: number;
   hasGlyphForCodePoint: (c: number) => boolean;
   getGlyph: (id: number) => { path: { toSVG: () => string } };
   getVariation?: (axes: Record<string, number>) => Font;
-  variationAxes?: Record<string, unknown>;
+  variationAxes?: Record<string, VariationAxisSpec>;
+  availableFeatures?: string[];
 };
 const files = new Map<string, Promise<Font[]>>();
-const cut = new WeakMap<Font, Map<number, Font>>();
+const cut = new WeakMap<Font, Map<string, Font>>();
+const typoCache = new Map<string, Promise<FontTypographyInfo>>();
 
 function open(family: string, italic: boolean, weight = 400): Promise<Font[]> {
   const key = `${family}|${italic}|${isBundledFont(family) ? 0 : weight}`;
@@ -26,17 +30,67 @@ function open(family: string, italic: boolean, weight = 400): Promise<Font[]> {
   return found;
 }
 
+/** Reads available OpenType features, stylistic sets (ss01-ss20), and variable font axes for a font family. */
+export function inspectFontTypography(family: string, italic: boolean, weight = 400): Promise<FontTypographyInfo> {
+  const key = `${family}|${italic && hasItalic(family)}|${isBundledFont(family) ? 0 : weight}`;
+  let pending = typoCache.get(key);
+  if (!pending) {
+    pending = open(family, italic && hasItalic(family), weight)
+      .then((fonts) => {
+        const featureSet = new Set<string>();
+        const axisMap = new Map<string, FontAxisMeta>();
+        for (const f of fonts) {
+          for (const feat of f.availableFeatures ?? []) featureSet.add(feat);
+          for (const [tag, spec] of Object.entries(f.variationAxes ?? {})) {
+            if (tag.length !== 4 || axisMap.has(tag)) continue;
+            const min = typeof spec?.min === 'number' ? spec.min : 0;
+            const max = typeof spec?.max === 'number' ? spec.max : 1000;
+            const def = typeof spec?.default === 'number' ? spec.default : min;
+            if (max > min) {
+              axisMap.set(tag, {
+                tag,
+                name: spec?.name || AXIS_LABELS[tag] || tag,
+                min,
+                default: def,
+                max,
+              });
+            }
+          }
+        }
+        const features = [...featureSet].sort();
+        const stylisticSets = features
+          .map((t) => /^ss(\d{2})$/.exec(t))
+          .filter((m): m is RegExpExecArray => !!m)
+          .map((m) => Number(m[1]))
+          .filter((n) => n >= 1 && n <= 20)
+          .sort((a, b) => a - b);
+        return { features, stylisticSets, axes: [...axisMap.values()] };
+      })
+      .catch(() => ({ features: [], stylisticSets: [], axes: [] }));
+    typoCache.set(key, pending);
+  }
+  return pending;
+}
+
 /** The glyph Skia chose for a character, from the same file it took it from. */
 export async function openGlyphs(style: TextStyle, character: number, glyph: number): Promise<{ unitsPerEm: number; paths: VectorPath[] } | null> {
   const own = await open(style.fontFamily, style.italic && hasItalic(style.fontFamily), style.fontWeight);
   const font = own.find((f) => f.hasGlyphForCodePoint(character)) ?? (await open(FALLBACK_FONT, false)).find((f) => f.hasGlyphForCodePoint(character)) ?? own[0];
   if (!font) return null;
-  let weight = font;
-  if (font.variationAxes && 'wght' in font.variationAxes && typeof font.getVariation === 'function') {
-    const weights = cut.get(font) ?? new Map<number, Font>();
-    cut.set(font, weights);
-    weight = weights.get(style.fontWeight) ?? font.getVariation({ wght: style.fontWeight });
-    weights.set(style.fontWeight, weight);
+  let variant = font;
+  if (font.variationAxes && typeof font.getVariation === 'function') {
+    const coords: Record<string, number> = {};
+    if ('wght' in font.variationAxes) coords.wght = style.fontAxes?.wght ?? style.fontWeight;
+    for (const [tag, val] of Object.entries(style.fontAxes ?? {})) {
+      if (tag in font.variationAxes && Number.isFinite(val)) coords[tag] = val;
+    }
+    const vKey = JSON.stringify(coords);
+    if (Object.keys(coords).length > 0) {
+      const cache = cut.get(font) ?? new Map<string, Font>();
+      cut.set(font, cache);
+      variant = cache.get(vKey) ?? font.getVariation(coords);
+      cache.set(vKey, variant);
+    }
   }
-  return { unitsPerEm: font.unitsPerEm, paths: fromPathText(weight.getGlyph(glyph).path.toSVG()) };
+  return { unitsPerEm: font.unitsPerEm, paths: fromPathText(variant.getGlyph(glyph).path.toSVG()) };
 }

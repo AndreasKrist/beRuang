@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 import type { Editor } from '../editorStore';
 import { fontAlias, hasItalic } from '../engine/fonts';
 import { isRtlText } from '../model/fontCatalog';
+import { fontFeatureSettingsCss, fontVariationSettingsCss } from '../model/typography';
 import { setText } from '../model/commands';
 import { worldMatrix } from '../model/document';
 import { multiply } from '../model/geometry';
@@ -197,6 +198,8 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
         style={{
           fontFamily: familyCss(s), fontWeight: s.fontWeight, fontSize: s.fontSize, lineHeight: s.lineHeight, letterSpacing: s.letterSpacing,
           textAlign: s.align, textDecoration: s.decoration, whiteSpace: single ? 'pre' : 'pre-wrap', color: fill?.type === 'solid' ? fill.color : '#16161A',
+          fontFeatureSettings: fontFeatureSettingsCss(s.openType) ?? undefined,
+          fontVariationSettings: fontVariationSettingsCss(s.fontAxes) ?? undefined,
         }}
         onInput={() => { if (!composing.current) read(); }}
         onCompositionStart={() => { composing.current = true; }}

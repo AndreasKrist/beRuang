@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignCenterHorizontal, AlignLeft, AlignRight, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignHorizontalSpaceBetween, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, Columns3, Eye, EyeOff, FlipHorizontal2, FlipVertical2, FoldVertical,
@@ -12,6 +12,7 @@ import { isInFlow, setSize } from '../model/commands';
 import { canMarkSlot, isInstanceSlot, slotsInInstance } from '../model/components';
 import { newId, pageOf } from '../model/document';
 import { isTextPathTarget } from '../model/textPath';
+import type { FontTypographyInfo } from '../model/typography';
 import { normalizeAngle } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
 import { addShadowToken, booleanIn, booleanTokens, firstMode, numberTokens, resolveNumberToken, shadowTokens, sorted } from '../model/styles';
@@ -840,7 +841,114 @@ function TextSettings({ actions, nodes, say }: Part) {
         />
       )}
       {!picked && nodes.length === 1 && <TextPathControls actions={actions} node={nodes[0]} say={say} />}
+      {!picked && nodes.length === 1 && <AdvancedTypographyControls actions={actions} node={nodes[0]} say={say} />}
     </Section>
+  );
+}
+
+function AdvancedTypographyControls({ actions, node, say }: { actions: Actions; node: DesignNode; say: Say }) {
+  const [open, setOpen] = useState(false);
+  const [info, setInfo] = useState<FontTypographyInfo | null>(null);
+  const style = node.textStyle;
+  useEffect(() => {
+    if (!open || !style) return;
+    let alive = true;
+    import('../engine/glyphs')
+      .then((m) => m.inspectFontTypography(style.fontFamily, style.italic, style.fontWeight))
+      .then((res) => { if (alive) setInfo(res); })
+      .catch(() => { if (alive) setInfo({ features: [], stylisticSets: [], axes: [] }); });
+    return () => { alive = false; };
+  }, [open, style?.fontFamily, style?.italic, style?.fontWeight]);
+
+  if (!style) return null;
+  const ot = style.openType ?? {};
+  const axes = style.fontAxes ?? {};
+  const setOt = (patch: Partial<NonNullable<TextStyle['openType']>>) => {
+    const next = { ...ot, ...patch };
+    const clean = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined));
+    actions.patch({ textStyle: { ...style, openType: Object.keys(clean).length ? clean : undefined } });
+  };
+  const setAxis = (tag: string, value: number) => {
+    const nextAxes = { ...axes, [tag]: value };
+    actions.patch({
+      textStyle: {
+        ...style,
+        ...(tag === 'wght' ? { fontWeight: Math.round(value) } : {}),
+        fontAxes: nextAxes,
+      },
+    }, `axis:${tag}`);
+  };
+  const resetAxes = () => actions.patch({ textStyle: { ...style, fontAxes: undefined } });
+
+  return (
+    <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
+      <button type="button" className="btn btn--secondary btn--sm" onClick={() => setOpen((v) => !v)}>
+        {say('advancedType')} {open ? '▾' : '▸'}
+      </button>
+      {open && (
+        <div style={{ display: 'grid', gap: 6, padding: '6px 0 2px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
+              <input type="checkbox" checked={ot.ligatures !== false} onChange={(e) => setOt({ ligatures: e.target.checked })} />
+              {say('otLigatures')}
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
+              <input type="checkbox" checked={!!ot.tabularNums} onChange={(e) => setOt({ tabularNums: e.target.checked || undefined })} />
+              {say('otTabularNums')}
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
+              <input type="checkbox" checked={!!ot.oldstyleNums} onChange={(e) => setOt({ oldstyleNums: e.target.checked || undefined })} />
+              {say('otOldstyleNums')}
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
+              <input type="checkbox" checked={!!ot.smallCaps} onChange={(e) => setOt({ smallCaps: e.target.checked || undefined })} />
+              {say('otSmallCaps')}
+            </label>
+          </div>
+          {info && info.stylisticSets.length > 0 && (
+            <SelectField
+              label={say('otStylisticSet')}
+              value={ot.stylisticSet ? String(ot.stylisticSet) : '-'}
+              options={[
+                { value: '-', label: say('tokenNone') },
+                ...info.stylisticSets.map((n) => ({ value: String(n), label: `ss${String(n).padStart(2, '0')}` })),
+              ]}
+              onChange={(v) => setOt({ stylisticSet: v === '-' ? undefined : Number(v) })}
+            />
+          )}
+          {info && info.axes.length > 0 && (
+            <div style={{ display: 'grid', gap: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, opacity: 0.8 }}>
+                <span>{say('variableAxes')}</span>
+                {Object.keys(axes).length > 0 && (
+                  <button type="button" className="btn btn--secondary btn--sm" onClick={resetAxes}>{say('resetAxes')}</button>
+                )}
+              </div>
+              {info.axes.map((ax) => {
+                const current = axes[ax.tag] ?? (ax.tag === 'wght' ? style.fontWeight : ax.default);
+                const step = ax.max - ax.min <= 20 ? 0.5 : 1;
+                return (
+                  <label key={ax.tag} style={{ display: 'grid', gap: 2, fontSize: 11 }}>
+                    <span style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>{ax.name} ({ax.tag})</span>
+                      <span>{Math.round(current * 10) / 10}</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={ax.min}
+                      max={ax.max}
+                      step={step}
+                      value={Math.max(ax.min, Math.min(ax.max, current))}
+                      onChange={(e) => setAxis(ax.tag, Number(e.target.value))}
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
