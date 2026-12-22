@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import { Copy, Link2, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import { makeFunctionReference } from 'convex/server';
 import type { ShowToast, Space } from '../types/workspace';
+import { appOriginForHost } from '../utils/routes';
 import { friendlyError } from '../utils/friendlyError';
 import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
 import { useLanguage, useT } from '../i18n/translations';
@@ -129,7 +130,7 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
 
   const activeInvite = info?.invite ?? localToken;
   const inviteUrl = activeInvite?.token
-    ? `${window.location.origin}/invite/${activeInvite.token}`
+    ? `${appOriginForHost()}/invite/${activeInvite.token}`
     : '';
 
   const [pending, setPending] = useState<SharingInfo['members'][number] | 'all' | null>(null);

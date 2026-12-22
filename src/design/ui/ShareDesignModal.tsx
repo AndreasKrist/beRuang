@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, ExternalLink, Globe, Link2, Trash2, X } from 'lucide-react';
+import { designShareOrigin } from '../../utils/routes';
 import type { DesignShareLink } from '../files';
 import { useSay } from '../strings';
 import { IconButton } from './controls';
@@ -36,7 +37,7 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
     return () => { live = false; };
   }, [getLink]);
 
-  const shareUrl = link ? `${window.location.origin}/design-share/${link.token}` : '';
+  const shareUrl = link ? `${designShareOrigin()}/design-share/${link.token}` : '';
 
   const handleSave = async (nextMode: 'design' | 'prototype') => {
     if (busy) return;

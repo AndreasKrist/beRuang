@@ -33,7 +33,14 @@ import {
   FALLBACK_PLAN,
 } from '../convex/plansHelper.ts';
 import { friendlyError } from '../src/utils/friendlyError.ts';
-import { resolvePathname } from '../src/utils/routes.ts';
+import {
+  appOriginForHost,
+  cookieDomainForHost,
+  designShareOrigin,
+  resolveHostSurface,
+  resolvePathname,
+  surfaceUrl,
+} from '../src/utils/routes.ts';
 
 test('primary owner becomes admin only when email is verified or explicitly promoted', () => {
   assert.equal(isPrimaryOwnerEmail(PRIMARY_OWNER_EMAIL), true);
@@ -117,6 +124,28 @@ test('unknown pathnames resolve cleanly to not_found while known routes stay int
   assert.equal(resolvePathname('/404'), 'not_found');
   assert.equal(resolvePathname('/missing/page'), 'not_found');
   assert.equal(resolvePathname('/admin/extra'), 'not_found');
+});
+
+test('getberuang.com subdomains resolve into landing, app, design, admin surfaces with shared cookie domain', () => {
+  assert.equal(resolveHostSurface('getberuang.com'), 'landing');
+  assert.equal(resolveHostSurface('www.getberuang.com'), 'landing');
+  assert.equal(resolveHostSurface('app.getberuang.com'), 'app');
+  assert.equal(resolveHostSurface('design.getberuang.com'), 'design');
+  assert.equal(resolveHostSurface('admin.getberuang.com'), 'admin');
+  assert.equal(resolveHostSurface('localhost'), 'unified');
+  assert.equal(resolveHostSurface('beruang-d4h.pages.dev'), 'unified');
+
+  assert.equal(cookieDomainForHost('app.getberuang.com'), '.getberuang.com');
+  assert.equal(cookieDomainForHost('design.getberuang.com'), '.getberuang.com');
+  assert.equal(cookieDomainForHost('localhost'), null);
+
+  assert.equal(surfaceUrl('design', '/?space=s1&design=d1', 'app.getberuang.com'), 'https://design.getberuang.com/?space=s1&design=d1');
+  assert.equal(surfaceUrl('admin', '/', 'app.getberuang.com'), 'https://admin.getberuang.com/');
+  assert.equal(surfaceUrl('design', '/?space=s1', 'localhost'), null);
+
+  assert.equal(designShareOrigin('app.getberuang.com', 'https://app.getberuang.com'), 'https://design.getberuang.com');
+  assert.equal(designShareOrigin('localhost', 'http://localhost:5173'), 'http://localhost:5173');
+  assert.equal(appOriginForHost('design.getberuang.com', 'https://design.getberuang.com'), 'https://app.getberuang.com');
 });
 
 test('dummy test account stays strictly hard-capped even on an Unlimited tier and can never be admin', () => {

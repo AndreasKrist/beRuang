@@ -14,6 +14,7 @@ const LiveProductDemo = React.lazy(async () => ({
 
 interface LandingPageProps {
   onOpenAuth: (mode: 'signin' | 'signup') => void;
+  authenticated?: boolean;
 }
 
 const questions = [
@@ -40,7 +41,7 @@ function Question({ question, answer }: { question: string; answer: string }) {
   );
 }
 
-function LandingNav({ onOpenAuth, hasPricing }: LandingPageProps & { hasPricing: boolean }) {
+function LandingNav({ onOpenAuth, hasPricing, authenticated }: LandingPageProps & { hasPricing: boolean }) {
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [section, setSection] = React.useState('');
   const menuButton = React.useRef<HTMLButtonElement>(null);
@@ -98,10 +99,18 @@ function LandingNav({ onOpenAuth, hasPricing }: LandingPageProps & { hasPricing:
           <a href="#faq" aria-current={section === 'faq' ? 'location' : undefined}>FAQ</a>
         </nav>
         <div className="landing-nav__actions">
-          <button type="button" className="landing-login" onClick={() => onOpenAuth('signin')}>Sign in</button>
-          <button type="button" className="landing-button landing-button--dark" onClick={() => onOpenAuth('signup')}>
-            Start free <ArrowRight size={17} />
-          </button>
+          {authenticated ? (
+            <button type="button" className="landing-button landing-button--dark" onClick={() => onOpenAuth('signin')}>
+              Open app <ArrowRight size={17} />
+            </button>
+          ) : (
+            <>
+              <button type="button" className="landing-login" onClick={() => onOpenAuth('signin')}>Sign in</button>
+              <button type="button" className="landing-button landing-button--dark" onClick={() => onOpenAuth('signup')}>
+                Start free <ArrowRight size={17} />
+              </button>
+            </>
+          )}
           <button ref={menuButton} type="button" className="landing-menu" aria-label="Navigation menu"
             aria-controls="landing-links" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
             {menuOpen ? <X /> : <Menu />}
@@ -112,7 +121,7 @@ function LandingNav({ onOpenAuth, hasPricing }: LandingPageProps & { hasPricing:
   );
 }
 
-export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
+export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, authenticated }) => {
   usePaperTheme();
   const [project, setProject] = React.useState(0);
   const plans = usePublicPlans();
@@ -121,7 +130,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth }) => {
   return (
     <div className="landing-page" id="top">
       <a href="#workspace" className="landing-skip-link">Skip to live demo</a>
-      <LandingNav onOpenAuth={onOpenAuth} hasPricing={plans.length > 0} />
+      <LandingNav onOpenAuth={onOpenAuth} hasPricing={plans.length > 0} authenticated={authenticated} />
       <main>
         <LocalWorkspaceProvider key={project} initialState={createLandingDemoWorkspace} persist={false}>
           <ScrollFeatureStory onStart={start} />

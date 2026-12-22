@@ -9,13 +9,16 @@ import {
   ChevronRight,
   Copy,
   Crown,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderKanban,
   HardDrive,
   Layers,
   Lock,
+  LogOut,
   Pencil,
+  PenTool,
   Plus,
   RotateCcw,
   Search,
@@ -28,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AccentColor, ShowToast } from '../types/workspace';
+import { BrandMark } from './BrandMark';
 import { ConfirmDialog } from './ConfirmDialog';
 import { friendlyError } from '../utils/friendlyError';
 import {
@@ -299,6 +303,11 @@ function formatDate(ts: number): string {
 interface AdminViewProps {
   sessionToken: string;
   currentUserId?: string;
+  standalone?: boolean;
+  adminUser?: { name: string; email: string; avatarUrl?: string } | null;
+  appUrl?: string;
+  designUrl?: string;
+  onSignOut?: () => void;
   onClose: () => void;
   onToast: ShowToast;
 }
@@ -306,6 +315,11 @@ interface AdminViewProps {
 export const AdminView: React.FC<AdminViewProps> = ({
   sessionToken,
   currentUserId,
+  standalone = false,
+  adminUser,
+  appUrl,
+  designUrl,
+  onSignOut,
   onClose,
   onToast,
 }) => {
@@ -776,14 +790,63 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   return (
-    <div className="admin-view">
+    <div className={`admin-view ${standalone ? 'admin-view--standalone' : ''}`}>
+      {standalone && (
+        <nav className="admin-topbar" aria-label="Admin navigation">
+          <div className="admin-topbar__brand">
+            <BrandMark />
+            <span className="admin-env-pill">
+              <Shield size={12} />
+              Admin
+            </span>
+            <span className="admin-topbar__host">admin.getberuang.com</span>
+          </div>
+          <div className="admin-topbar__actions">
+            {appUrl && (
+              <a href={appUrl} className="btn btn--secondary btn--sm">
+                <ExternalLink size={13} />
+                <span>Open App</span>
+              </a>
+            )}
+            {designUrl && (
+              <a href={designUrl} className="btn btn--secondary btn--sm">
+                <PenTool size={13} />
+                <span>Design</span>
+              </a>
+            )}
+            {adminUser && (
+              <div className="admin-topbar__user" title={adminUser.email}>
+                {adminUser.avatarUrl ? (
+                  <img src={adminUser.avatarUrl} alt="" className="admin-topbar__avatar" referrerPolicy="no-referrer" />
+                ) : (
+                  <span className="admin-topbar__initial" aria-hidden="true">
+                    {(adminUser.name[0] || 'A').toUpperCase()}
+                  </span>
+                )}
+                <div className="admin-topbar__meta">
+                  <strong>{adminUser.name}</strong>
+                  <span>{adminUser.email}</span>
+                </div>
+              </div>
+            )}
+            {onSignOut && (
+              <button type="button" className="btn btn--ghost btn--sm" onClick={onSignOut}>
+                <LogOut size={14} />
+                <span>Sign out</span>
+              </button>
+            )}
+          </div>
+        </nav>
+      )}
       {/* Header */}
       <header className="admin-header">
         <div className="admin-header__left">
-          <button type="button" className="btn btn--secondary btn--sm" onClick={onClose}>
-            <ArrowLeft size={14} />
-            <span>Back to studio</span>
-          </button>
+          {!standalone && (
+            <button type="button" className="btn btn--secondary btn--sm" onClick={onClose}>
+              <ArrowLeft size={14} />
+              <span>Back to studio</span>
+            </button>
+          )}
           <div className="admin-title-group">
             <span className="admin-kicker">
               <Shield size={13} />

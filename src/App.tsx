@@ -64,7 +64,16 @@ import {
   isPlanLimitMessage,
 } from './utils/planLimits';
 import { readUrl } from './utils/safeUrl';
-import { extractDesignShareToken, extractInviteToken, resolvePathname, shouldSyncWorkspaceUrl } from './utils/routes';
+import {
+  extractDesignShareToken,
+  extractInviteToken,
+  resolveHostSurface,
+  resolvePathname,
+  shouldSyncWorkspaceUrl,
+  SURFACE_ORIGINS,
+  surfaceUrl,
+  type AppSurface,
+} from './utils/routes';
 import {
   canAttemptChunkReload,
   consumePageDesignAutoRetry,
@@ -201,12 +210,12 @@ const VALID_VIEWS: ViewMode[] = views.map((t) => t.id);
 
 const PLACE_KEY = 'beruang:last-place';
 
-interface Place { spaceId: string | null; view: ViewMode; noteId: string | null; designId: string | null; home: boolean }
+interface Place { spaceId: string | null; view: ViewMode; noteId: string | null; designId: string | null; nodeId: string | null; home: boolean }
 
 /** Where to open: Home opens first unless the address bar points directly into a space/view. */
-function readPlace(): Place {
+function readPlace(surface: AppSurface): Place {
   const urlParams = new URLSearchParams(window.location.search);
-  const hasExplicitSpaceOrView = urlParams.has('space') || urlParams.has('view');
+  const hasExplicitSpaceOrView = urlParams.has('space') || urlParams.has('view') || urlParams.has('design');
   let params = urlParams;
   if (!hasExplicitSpaceOrView) {
     try { params = new URLSearchParams(localStorage.getItem(PLACE_KEY) ?? ''); }
@@ -219,11 +228,23 @@ function readPlace(): Place {
       : rawView === 'connections'
         ? 'canvas'
         : rawView;
+  if (surface === 'design') {
+    return {
+      spaceId: params.get('space'),
+      view: 'design',
+      noteId: null,
+      designId: params.get('design'),
+      nodeId: params.get('node'),
+      home: false,
+    };
+  }
+  const resolvedView = normalizedView && VALID_VIEWS.includes(normalizedView) ? normalizedView : 'canvas';
   return {
     spaceId: params.get('space'),
-    view: normalizedView && VALID_VIEWS.includes(normalizedView) ? normalizedView : 'canvas',
+    view: surface === 'app' && resolvedView === 'design' ? 'canvas' : resolvedView,
     noteId: params.get('note'),
     designId: params.get('design'),
+    nodeId: params.get('node'),
     home: !hasExplicitSpaceOrView && urlParams.get('home') !== '0',
   };
 }
@@ -261,7 +282,8 @@ export const App: React.FC = () => {
     importBackup,
   } = useWorkspace();
 
-  const initial = useMemo(readPlace, []);
+  const surface = useMemo<AppSurface>(() => resolveHostSurface(window.location.hostname), []);
+  const initial = useMemo(() => readPlace(surface), [surface]);
   const [homeOpen, setHomeOpen] = useState<boolean>(initial.home);
   const [activeSpaceId, setActiveSpaceId] = useState<string>(initial.spaceId ?? '');
   const [viewMode, setViewMode] = useState<ViewMode>(initial.view);
@@ -271,7 +293,7 @@ export const App: React.FC = () => {
   const [localOnboardingDone, setLocalOnboardingDone] = useStoredFlag('beruang:onboarding-done');
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(initial.noteId);
   const [openDesign, setOpenDesign] = useState<{ id: string; node: string | null } | null>(
-    initial.designId ? { id: initial.designId, node: null } : null
+    initial.designId ? { id: initial.designId, node: initial.nodeId } : null
   );
   const [designTabAttempt, setDesignTabAttempt] = useState(0);
   const DesignTabComponent = useMemo(() => loadDesignTab(), [designTabAttempt]);
@@ -356,10 +378,28 @@ export const App: React.FC = () => {
   const [pathname, setPathname] = useState<string>(() => window.location.pathname);
   const route = resolvePathname(pathname);
   const [adminOpen, setAdminOpen] = useState<boolean>(() => {
+    if (surface === 'admin') return true;
     const p = new URLSearchParams(window.location.search);
     return resolvePathname(window.location.pathname) === 'admin' || p.get('admin') === '1';
   });
   const isAdmin = syncMode === 'convex' && auth.user?.role === 'admin';
+
+  useEffect(() => {
+    if (surface === 'design') document.title = 'beRuang Design — Vector & UI Studio';
+    else if (surface === 'admin') document.title = 'beRuang Admin — Control Center';
+  }, [surface]);
+
+  useEffect(() => {
+    if (surface === 'landing') {
+      if (route === 'invite' || route === 'share') {
+        window.location.replace(`${SURFACE_ORIGINS.app}${window.location.pathname}${window.location.search}`);
+      } else if (route === 'admin') {
+        window.location.replace(SURFACE_ORIGINS.admin);
+      }
+    } else if ((surface === 'app' || surface === 'design') && route === 'admin') {
+      window.location.replace(SURFACE_ORIGINS.admin);
+    }
+  }, [surface, route]);
 
   const [toast, setToast] = useState<{ message: string; action?: () => void; label: string; onDismiss?: () => void } | null>(null);
   const toastRef = useRef<{ message: string; action?: () => void; label: string; onDismiss?: () => void } | null>(null);
@@ -420,6 +460,7 @@ export const App: React.FC = () => {
   // view or note instead of leaving the app.
   const placed = useRef(false);
   useEffect(() => {
+    if (surface === 'landing' || surface === 'admin') return;
     if (!shouldSyncWorkspaceUrl(route) || isLoading || !auth.authenticated) return;
     if (adminOpen || route === 'admin') {
       if (!isAdmin) return;
@@ -452,8 +493,14 @@ export const App: React.FC = () => {
     params.set('view', viewMode);
     if (viewMode === 'thoughts' && selectedNoteId) params.set('note', selectedNoteId);
     else params.delete('note');
-    if (viewMode === 'design' && openDesign) params.set('design', openDesign.id);
-    else params.delete('design');
+    if (viewMode === 'design' && openDesign) {
+      params.set('design', openDesign.id);
+      if (openDesign.node) params.set('node', openDesign.node);
+      else params.delete('node');
+    } else {
+      params.delete('design');
+      params.delete('node');
+    }
     const next = params.toString();
     try { localStorage.setItem(PLACE_KEY, next); }
     catch { /* Private browsing can disable storage. */ }
@@ -473,12 +520,12 @@ export const App: React.FC = () => {
       const params = new URLSearchParams(window.location.search);
       const wantsAdmin = resolvePathname(nextPath) === 'admin' || params.get('admin') === '1';
       setAdminOpen(wantsAdmin);
-      const place = readPlace();
+      const place = readPlace(surface);
       setHomeOpen(place.home && !wantsAdmin);
       if (place.spaceId) setActiveSpaceId(place.spaceId);
       setViewMode(place.view);
       setSelectedNoteId(place.noteId);
-      setOpenDesign(place.designId ? { id: place.designId, node: null } : null);
+      setOpenDesign(place.designId ? { id: place.designId, node: place.nodeId } : null);
       setCanvasTarget(null);
       setSpotlight(null);
       setSidebarOpen(false);
@@ -657,6 +704,10 @@ export const App: React.FC = () => {
   }, []);
 
   const goHome = () => {
+    if (surface === 'admin' || surface === 'design' || (surface === 'app' && !auth.authenticated)) {
+      window.location.href = auth.authenticated ? SURFACE_ORIGINS.app : SURFACE_ORIGINS.landing;
+      return;
+    }
     smoothly(() => {
       setPathname('/');
       setAdminOpen(false);
@@ -679,10 +730,42 @@ export const App: React.FC = () => {
     if (shareToken) {
       return (
         <Suspense fallback={<div className="vault-screen"><div className="vault-checking"><BrandMark /></div></div>}>
-          <PublicDesignSharePage token={shareToken} onOpenApp={goHome} />
+          <PublicDesignSharePage
+            token={shareToken}
+            onOpenApp={() => {
+              const target = surfaceUrl('app', '/');
+              if (target) window.location.href = target;
+              else goHome();
+            }}
+          />
         </Suspense>
       );
     }
+  }
+
+  // Dedicated marketing landing domain (getberuang.com)
+  if (surface === 'landing') {
+    if (route === 'not_found') {
+      return (
+        <StudioStatusPage
+          kind="404"
+          pathname={pathname}
+          authenticated={auth.authenticated}
+          onPrimaryAction={() => { window.location.href = SURFACE_ORIGINS.landing; }}
+          onSecondaryAction={goBack}
+        />
+      );
+    }
+    return (
+      <LandingPage
+        authenticated={auth.authenticated}
+        onOpenAuth={(mode) => {
+          window.location.href = auth.authenticated
+            ? SURFACE_ORIGINS.app
+            : `${SURFACE_ORIGINS.app}/?auth=${mode}`;
+        }}
+      />
+    );
   }
 
   if (route === 'not_found') {
@@ -763,11 +846,25 @@ export const App: React.FC = () => {
         />
       );
     }
-    if (authModalTab || route === 'admin' || route === 'share' || route === 'invite' || sharedPayload || pendingInviteToken) {
+    if (
+      surface === 'app' ||
+      surface === 'design' ||
+      surface === 'admin' ||
+      authModalTab ||
+      route === 'admin' ||
+      route === 'share' ||
+      route === 'invite' ||
+      sharedPayload ||
+      pendingInviteToken
+    ) {
       return (
         <VaultLockScreen
-          initialTab={authModalTab ?? 'signin'}
-          onBack={goHome}
+          initialTab={surface === 'admin' ? 'signin' : (authModalTab ?? 'signin')}
+          onBack={() => {
+            const landingUrl = surfaceUrl('landing', '/');
+            if (landingUrl) window.location.href = landingUrl;
+            else goHome();
+          }}
           onRegister={auth.registerWithEmail}
           onLogin={auth.loginWithEmail}
           onLoginWithGoogle={auth.loginWithGoogle}
@@ -784,14 +881,54 @@ export const App: React.FC = () => {
     );
   }
 
-  if ((route === 'admin' || adminOpen) && !isAdmin) {
+  if ((surface === 'admin' || route === 'admin' || adminOpen) && !isAdmin) {
     return (
       <StudioStatusPage
         kind="403"
         authenticated
-        onPrimaryAction={goHome}
+        onPrimaryAction={() => {
+          const appTarget = surfaceUrl('app', '/');
+          if (appTarget) window.location.href = appTarget;
+          else goHome();
+        }}
         onSecondaryAction={goBack}
       />
+    );
+  }
+
+  // Dedicated standalone Admin Console domain (admin.getberuang.com)
+  if (surface === 'admin' && isAdmin) {
+    return (
+      <>
+        <AdminView
+          standalone
+          sessionToken={auth.sessionToken}
+          currentUserId={auth.user?.id}
+          adminUser={auth.user}
+          appUrl={SURFACE_ORIGINS.app}
+          designUrl={SURFACE_ORIGINS.design}
+          onSignOut={() => { void auth.logout(); }}
+          onClose={() => { window.location.href = SURFACE_ORIGINS.app; }}
+          onToast={showToast}
+        />
+        {toast && (
+          <NoticeHost>
+            <div className={`studio-toast ${toast.action ? 'has-action' : ''}`} role="status" aria-live="polite">
+              <span>{toast.message}</span>
+              {toast.action && (
+                <button type="button" onClick={() => {
+                  const run = toast.action;
+                  toastRef.current = null;
+                  setToast(null);
+                  run?.();
+                }}>
+                  {toast.label}
+                </button>
+              )}
+            </div>
+          </NoticeHost>
+        )}
+      </>
     );
   }
 
@@ -831,7 +968,43 @@ export const App: React.FC = () => {
     );
   };
 
+  const navigateToDesignSurface = (spaceId: string, designId?: string | null, nodeId?: string | null) => {
+    const params = new URLSearchParams();
+    if (spaceId) params.set('space', spaceId);
+    params.set('view', 'design');
+    if (designId) params.set('design', designId);
+    if (nodeId) params.set('node', nodeId);
+    const external = surface === 'app' ? surfaceUrl('design', `/?${params.toString()}`) : null;
+    if (external) {
+      window.location.href = external;
+      return;
+    }
+    setHomeOpen(false);
+    setSettingsOpen(false);
+    setAdminOpen(false);
+    setFindOpen(false);
+    setSidebarOpen(false);
+    setCanvasTarget(null);
+    if (spaceId) setActiveSpaceId(spaceId);
+    setOpenDesign(designId ? { id: designId, node: nodeId ?? null } : null);
+    setViewMode('design');
+  };
+
   const chooseView = (id: ViewMode) => {
+    if (id === 'design' && surface === 'app') {
+      navigateToDesignSurface(activeSpace?.id ?? '');
+      return;
+    }
+    if (id !== 'design' && surface === 'design') {
+      const params = new URLSearchParams();
+      if (activeSpace?.id) params.set('space', activeSpace.id);
+      params.set('view', id);
+      const external = surfaceUrl('app', `/?${params.toString()}`);
+      if (external) {
+        window.location.href = external;
+        return;
+      }
+    }
     setGuideOpen(false);
     setHomeOpen(false);
     setSettingsOpen(false);
@@ -843,6 +1016,13 @@ export const App: React.FC = () => {
   };
 
   const openHome = () => {
+    if (surface === 'design') {
+      const external = surfaceUrl('app', '/');
+      if (external) {
+        window.location.href = external;
+        return;
+      }
+    }
     setGuideOpen(false);
     setAdminOpen(false);
     setSettingsOpen(false);
@@ -856,15 +1036,7 @@ export const App: React.FC = () => {
       const parsed = parseDesignTarget(id);
       const home = spaceId ?? activeSpace?.id;
       if (!home) return;
-      setHomeOpen(false);
-      setSettingsOpen(false);
-      setActiveSpaceId(home);
-      setAdminOpen(false);
-      setFindOpen(false);
-      setSidebarOpen(false);
-      setCanvasTarget(null);
-      setOpenDesign({ id: parsed.designId, node: parsed.nodeId });
-      setViewMode('design');
+      navigateToDesignSurface(home, parsed.designId, parsed.nodeId);
       return;
     }
     const lists: Record<Exclude<EntityKind, 'design'>, Array<{ id: string; spaceId: string }>> = {
@@ -876,6 +1048,23 @@ export const App: React.FC = () => {
     };
     const home = spaceId ?? lists[kind].find((item) => item.id === id)?.spaceId;
     if (!home) return;
+    if (surface === 'design') {
+      const params = new URLSearchParams();
+      params.set('space', home);
+      if (kind === 'thought' || kind === 'note' || kind === 'commonplace') {
+        params.set('view', 'thoughts');
+        params.set('note', id);
+      } else if (kind === 'canvas_item') {
+        params.set('view', 'canvas');
+      } else {
+        params.set('view', 'todos');
+      }
+      const external = surfaceUrl('app', `/?${params.toString()}`);
+      if (external) {
+        window.location.href = external;
+        return;
+      }
+    }
     setHomeOpen(false);
     setSettingsOpen(false);
     setActiveSpaceId(home);
@@ -1043,16 +1232,7 @@ export const App: React.FC = () => {
           ownerId={auth.user?.id ?? 'local'}
           sessionToken={syncMode === 'convex' ? auth.sessionToken : null}
           onOpen={(item) => openItem(item.kind, item.id, item.spaceId)}
-          onOpenDesign={(designId, spaceId) => {
-            setHomeOpen(false);
-            setSettingsOpen(false);
-            setAdminOpen(false);
-            setFindOpen(false);
-            setSidebarOpen(false);
-            setActiveSpaceId(spaceId);
-            setOpenDesign({ id: designId, node: null });
-            setViewMode('design');
-          }}
+          onOpenDesign={(designId, spaceId) => navigateToDesignSurface(spaceId, designId, null)}
           onSave={handleQuickSave}
           onClose={() => setFindOpen(false)}
         />
@@ -1381,6 +1561,11 @@ export const App: React.FC = () => {
               aria-label="Admin Console"
               aria-current={adminOpen ? 'page' : undefined}
               onClick={() => {
+                const adminTarget = surfaceUrl('admin', '/');
+                if (adminTarget) {
+                  window.location.href = adminTarget;
+                  return;
+                }
                 setAdminOpen((v) => !v);
                 setSidebarOpen(false);
               }}
@@ -1724,10 +1909,7 @@ export const App: React.FC = () => {
                   spaceId={activeSpace.id}
                   onOpenNote={handleOpenNote}
                   onOpenItem={openItem}
-                  onOpenDesign={(link) => {
-                    setOpenDesign({ id: link.designId, node: link.nodeId });
-                    setViewMode('design');
-                  }}
+                  onOpenDesign={(link) => navigateToDesignSurface(activeSpace.id, link.designId, link.nodeId)}
                   onToast={showToast}
                 />
               )}

@@ -49,10 +49,11 @@ import type {
   WorkspaceState,
 } from '../types/workspace';
 
+import { clearSessionToken, readSessionToken, writeSessionToken } from '../utils/sessionStorage';
+
 const LOCAL_DB_NAME = 'beruang_workspace_v3';
 const LOCAL_STORE_NAME = 'snapshot';
 const LOCAL_KEY = 'state';
-const SESSION_STORAGE_KEY = 'beruang_session_token_v1';
 const CACHED_SNAPSHOT_KEY = 'beruang_cached_snapshot_v1';
 
 interface CachedSnapshotEnvelope {
@@ -1170,13 +1171,7 @@ export const ConvexWorkspaceProvider: React.FC<{
   children: React.ReactNode;
   onReconnectClient?: () => void;
 }> = ({ children, onReconnectClient }) => {
-  const [sessionToken, setSessionToken] = useState<string>(() => {
-    try {
-      return localStorage.getItem(SESSION_STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
+  const [sessionToken, setSessionToken] = useState<string>(() => readSessionToken());
 
   const connState = useConvexConnectionState();
   const isWsConnected = Boolean(connState.isWebSocketConnected);
@@ -1207,8 +1202,8 @@ export const ConvexWorkspaceProvider: React.FC<{
     );
     if (res.ok && res.value) {
       if (!res.value.authenticated) {
+        clearSessionToken();
         try {
-          localStorage.removeItem(SESSION_STORAGE_KEY);
           localStorage.removeItem(CACHED_SNAPSHOT_KEY);
         } catch {
           // ignore
@@ -1551,11 +1546,11 @@ export const ConvexWorkspaceProvider: React.FC<{
     setSessionToken(token);
     try {
       localStorage.removeItem(CACHED_SNAPSHOT_KEY);
-      if (token) localStorage.setItem(SESSION_STORAGE_KEY, token);
-      else localStorage.removeItem(SESSION_STORAGE_KEY);
     } catch {
       // ignore storage errors
     }
+    if (token) writeSessionToken(token);
+    else clearSessionToken();
   }, []);
 
   const registerWithEmail = useCallback(
@@ -1606,8 +1601,8 @@ export const ConvexWorkspaceProvider: React.FC<{
   const logout = useCallback(async () => {
     const tokenToRevoke = sessionToken;
     // Clear local session synchronously FIRST so Sign out works instantly even if Convex WebSocket is stalled/offline.
+    clearSessionToken();
     try {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
       localStorage.removeItem(CACHED_SNAPSHOT_KEY);
     } catch {
       // ignore
