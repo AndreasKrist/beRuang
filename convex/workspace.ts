@@ -6,11 +6,14 @@ import { enforceRateLimit } from './rateLimit';
 import { starterContent } from './starterContent';
 import {
   TEST_ACCOUNT_RATE_LIMITS,
+  countPhotos,
+  isFontFile,
   resolveEffectivePlanForUser,
   storageLimitError,
 } from './plansHelper';
 import { canUsePhoto, hasConcurrentEditConflict } from './sharingRules';
 import { deleteDesignsForSpace } from './designs';
+import { isDeleted, markDeleted } from './deletedItems';
 import { deleteRecallForSource, deleteRecallForSpace, markRecallSourceEdited } from './recall';
 
 const ALLOWED_IMAGE_MIME = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
@@ -190,6 +193,19 @@ export async function resolveWritableSpaceOwner(
     .first();
   if (!sharedSpace) return null;
   return { spaceOwnerId: match.spaceOwnerId, isSharedMember: true };
+}
+
+async function deleteConnectionsOf(ctx: MutationCtx, ownerId: string, id: string): Promise<void> {
+  const [from, to] = await Promise.all([
+    ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', ownerId).eq('fromId', id)).collect(),
+    ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', ownerId).eq('toId', id)).collect(),
+  ]);
+  const seen = new Set<string>();
+  for (const c of [...from, ...to]) {
+    if (seen.has(c._id)) continue;
+    seen.add(c._id);
+    await ctx.db.delete(c._id);
+  }
 }
 
 /** Whether a photo is already on a card or thought in this space (or on the item being saved). */
@@ -577,6 +593,7 @@ export const upsertSpace = mutation({
     accent: vAccent,
     motif: vMotif,
     createdAt: v.number(),
+    restore: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
@@ -598,6 +615,7 @@ export const upsertSpace = mutation({
         motif: args.motif,
       });
     } else {
+      if (await isDeleted(ctx, [userId], 'space', args.id, args.restore)) return;
       const [plan, current] = await Promise.all([
         resolveEffectivePlanForUser(ctx, userPlanInput(user)),
         ctx.db
@@ -633,6 +651,7 @@ export const deleteSpace = mutation({
       .query('spaces')
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id))
       .first();
+    await markDeleted(ctx, userId, 'space', id);
     if (!space) return;
     await ctx.db.delete(space._id);
 
@@ -707,6 +726,7 @@ export const upsertNote = mutation({
     tags: v.array(v.string()),
     pinned: v.boolean(),
     updatedAt: v.number(),
+    restore: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
@@ -738,6 +758,7 @@ export const upsertNote = mutation({
     if (existing) {
       await ctx.db.patch(existing._id, payload);
     } else {
+      if (await isDeleted(ctx, [userId], 'note', args.id, args.restore)) return;
       const [plan, current] = await Promise.all([
         resolveEffectivePlanForUser(ctx, userPlanInput(user)),
         ctx.db
@@ -767,12 +788,9 @@ export const deleteNote = mutation({
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id))
       .first();
     if (existing) await ctx.db.delete(existing._id);
+    await markDeleted(ctx, userId, 'note', id);
 
-    const [fromConns, toConns] = await Promise.all([
-      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', userId).eq('fromId', id)).collect(),
-      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', userId).eq('toId', id)).collect(),
-    ]);
-    for (const c of [...fromConns, ...toConns]) await ctx.db.delete(c._id);
+    await deleteConnectionsOf(ctx, userId, id);
   },
 });
 
@@ -787,6 +805,7 @@ export const upsertTodo = mutation({
     dueDate: v.optional(v.string()),
     linkedNoteId: v.optional(v.string()),
     createdAt: v.number(),
+    restore: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
@@ -817,6 +836,7 @@ export const upsertTodo = mutation({
     if (existing) {
       await ctx.db.patch(existing._id, payload);
     } else {
+      if (await isDeleted(ctx, [targetOwnerId, userId], 'todo', args.id, args.restore)) return;
       const [plan, current] = await Promise.all([
         resolveEffectivePlanForUser(ctx, userPlanInput(user)),
         ctx.db
@@ -849,14 +869,11 @@ export const deleteTodo = mutation({
     const found = await findWritableDoc(ctx, userId, (ownerId) =>
       ctx.db.query('todos').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first()
     );
+    await markDeleted(ctx, found?.targetOwnerId ?? userId, 'todo', id);
     if (!found) return;
     await ctx.db.delete(found.doc._id);
 
-    const [fromConns, toConns] = await Promise.all([
-      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', found.targetOwnerId).eq('fromId', id)).collect(),
-      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', found.targetOwnerId).eq('toId', id)).collect(),
-    ]);
-    for (const c of [...fromConns, ...toConns]) await ctx.db.delete(c._id);
+    await deleteConnectionsOf(ctx, found.targetOwnerId, id);
   },
 });
 
@@ -886,6 +903,7 @@ export const upsertCanvasItem = mutation({
     collection: v.optional(v.string()),
     metaJson: v.optional(v.string()),
     updatedAt: v.number(),
+    restore: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
@@ -906,6 +924,12 @@ export const upsertCanvasItem = mutation({
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
       .first();
     assertItemInSharedSpace(existing, access, args.spaceId);
+    if (!existing) {
+      if (await isDeleted(ctx, [targetOwnerId, userId], 'canvas_item', args.id, args.restore)) return;
+      // A card for a thought that was just deleted would only be an empty card.
+      if (args.kind === 'note_ref' && args.refNoteId
+        && (await isDeleted(ctx, [targetOwnerId, userId], 'thought', args.refNoteId))) return;
+    }
 
     // Strict storageId ownership + file size & MIME validation (blocks IDOR & storage DoS!)
     let validatedStorageId = args.storageId;
@@ -957,7 +981,7 @@ export const upsertCanvasItem = mutation({
         const maxStorageBytes =
           plan.limits.maxStorageMb !== null ? plan.limits.maxStorageMb * 1024 * 1024 : null;
         const overFileCount =
-          plan.limits.maxFiles !== null && userFiles.length >= plan.limits.maxFiles;
+          plan.limits.maxFiles !== null && countPhotos(userFiles) >= plan.limits.maxFiles;
         const overStorageBytes =
           maxStorageBytes !== null && totalBytes + meta.size > maxStorageBytes;
         if (overFileCount || overStorageBytes) {
@@ -1043,6 +1067,7 @@ export const deleteCanvasItem = mutation({
     const found = await findWritableDoc(ctx, userId, (ownerId) =>
       ctx.db.query('canvasItems').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first()
     );
+    await markDeleted(ctx, found?.targetOwnerId ?? userId, 'canvas_item', id);
     if (!found) return;
     const existing = found.doc;
 
@@ -1059,11 +1084,7 @@ export const deleteCanvasItem = mutation({
     await ctx.db.delete(existing._id);
     await deleteRecallForSource(ctx, found.targetOwnerId, 'canvas_item', id);
 
-    const [fromConns, toConns] = await Promise.all([
-      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', found.targetOwnerId).eq('fromId', id)).collect(),
-      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', found.targetOwnerId).eq('toId', id)).collect(),
-    ]);
-    for (const c of [...fromConns, ...toConns]) await ctx.db.delete(c._id);
+    await deleteConnectionsOf(ctx, found.targetOwnerId, id);
   },
 });
 
@@ -1077,6 +1098,7 @@ export const addDrawing = mutation({
     size: v.number(),
     pointsJson: v.string(),
     createdAt: v.number(),
+    restore: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
@@ -1122,6 +1144,7 @@ export const addDrawing = mutation({
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
       .first();
     if (dup) return;
+    if (await isDeleted(ctx, [targetOwnerId, userId], 'drawing', args.id, args.restore)) return;
 
     const [plan, current] = await Promise.all([
       resolveEffectivePlanForUser(ctx, userPlanInput(user)),
@@ -1159,6 +1182,7 @@ export const deleteDrawing = mutation({
     const found = await findWritableDoc(ctx, userId, (ownerId) =>
       ctx.db.query('drawings').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first()
     );
+    await markDeleted(ctx, found?.targetOwnerId ?? userId, 'drawing', id);
     if (found) await ctx.db.delete(found.doc._id);
   },
 });
@@ -1197,6 +1221,7 @@ export const upsertCommonplace = mutation({
     tone: vTone,
     linkedNoteId: v.optional(v.string()),
     createdAt: v.number(),
+    restore: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
@@ -1234,6 +1259,7 @@ export const upsertCommonplace = mutation({
     if (existing) {
       await ctx.db.patch(existing._id, payload);
     } else {
+      if (await isDeleted(ctx, [userId], 'commonplace', args.id, args.restore)) return;
       const [plan, current] = await Promise.all([
         resolveEffectivePlanForUser(ctx, userPlanInput(user)),
         ctx.db
@@ -1267,12 +1293,9 @@ export const deleteCommonplace = mutation({
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id))
       .first();
     if (existing) await ctx.db.delete(existing._id);
+    await markDeleted(ctx, userId, 'commonplace', id);
 
-    const [fromConns, toConns] = await Promise.all([
-      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', userId).eq('fromId', id)).collect(),
-      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', userId).eq('toId', id)).collect(),
-    ]);
-    for (const c of [...fromConns, ...toConns]) await ctx.db.delete(c._id);
+    await deleteConnectionsOf(ctx, userId, id);
   },
 });
 
@@ -1287,6 +1310,7 @@ export const createConnection = mutation({
     toType: vEntityKind,
     label: v.optional(v.string()),
     createdAt: v.number(),
+    restore: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
@@ -1305,6 +1329,7 @@ export const createConnection = mutation({
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
       .first();
     if (dup) return;
+    if (await isDeleted(ctx, [targetOwnerId, userId], 'connection', args.id, args.restore)) return;
 
     const [plan, current] = await Promise.all([
       resolveEffectivePlanForUser(ctx, userPlanInput(user)),
@@ -1313,6 +1338,9 @@ export const createConnection = mutation({
         .withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId))
         .collect(),
     ]);
+    // The same two items are only ever linked once, whichever way round.
+    if (current.some((c) =>
+      (c.fromId === args.fromId && c.toId === args.toId) || (c.fromId === args.toId && c.toId === args.fromId))) return;
     if (plan.limits.maxConnections !== null && current.length >= plan.limits.maxConnections) {
       throw new ConvexError(
         `You’ve reached your ${plan.name} plan limit of ${plan.limits.maxConnections} connections. Delete some to make room.`
@@ -1343,6 +1371,7 @@ export const deleteConnection = mutation({
     const found = await findWritableDoc(ctx, userId, (ownerId) =>
       ctx.db.query('connections').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first()
     );
+    await markDeleted(ctx, found?.targetOwnerId ?? userId, 'connection', id);
     if (found) await ctx.db.delete(found.doc._id);
   },
 });
@@ -1382,7 +1411,7 @@ export const generateUploadUrl = mutation({
     const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
     const maxStorageBytes =
       plan.limits.maxStorageMb !== null ? plan.limits.maxStorageMb * 1024 * 1024 : null;
-    const overFileCount = plan.limits.maxFiles !== null && userFiles.length >= plan.limits.maxFiles;
+    const overFileCount = plan.limits.maxFiles !== null && countPhotos(userFiles) >= plan.limits.maxFiles;
     const overStorageBytes = maxStorageBytes !== null && totalBytes >= maxStorageBytes;
     if (overFileCount || overStorageBytes) {
       throw new ConvexError(storageLimitError(plan));
@@ -1422,6 +1451,7 @@ export const listUserFiles = query({
           originalSizeBytes: f.originalSizeBytes ?? null,
           fileName: f.fileName ?? '',
           contentType: f.contentType,
+          kind: isFontFile(f) ? ('font' as const) : ('image' as const),
           createdAt: f.createdAt,
           url,
         };
@@ -1455,6 +1485,12 @@ export const deleteUserFile = mutation({
         await ctx.db.patch(card._id, { storageId: undefined, imageUrl: undefined, updatedAt: Date.now() });
       }
     }
+    // Deleting a font file here also takes the font out of its space.
+    const fonts = await ctx.db
+      .query('spaceFonts')
+      .withIndex('by_storageId', (q) => q.eq('storageId', storageId))
+      .collect();
+    for (const font of fonts) await ctx.db.delete(font._id);
 
     try {
       await ctx.storage.delete(storageId);
@@ -1518,6 +1554,7 @@ export const upsertThought = mutation({
     createdAt: v.optional(v.number()),
     updatedAt: v.optional(v.number()),
     expectedUpdatedAt: v.optional(v.number()),
+    restore: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
@@ -1538,6 +1575,7 @@ export const upsertThought = mutation({
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', targetOwnerId).eq('clientId', args.id))
       .first();
     assertItemInSharedSpace(existing, access, args.spaceId);
+    if (!existing && (await isDeleted(ctx, [targetOwnerId, userId], 'thought', args.id, args.restore))) return;
 
     // Validate ownership & register any uploaded attachment storageIds
     const cleanAttachments: Array<{
@@ -1587,7 +1625,7 @@ export const upsertThought = mutation({
             const maxStorageBytes =
               plan.limits.maxStorageMb !== null ? plan.limits.maxStorageMb * 1024 * 1024 : null;
             if (
-              (plan.limits.maxFiles !== null && userFiles.length >= plan.limits.maxFiles) ||
+              (plan.limits.maxFiles !== null && countPhotos(userFiles) >= plan.limits.maxFiles) ||
               (maxStorageBytes !== null && totalBytes + meta.size > maxStorageBytes)
             ) {
               await ctx.storage.delete(validStorageId);
@@ -1714,13 +1752,33 @@ export const deleteThought = mutation({
       }
       await ctx.db.delete(existing._id);
       await deleteRecallForSource(ctx, ownerForDelete, 'thought', id);
+
+      // Its cards on the canvas would stay behind empty. A guest only reaches the shared space.
+      const cards = ownerForDelete === userId
+        ? await ctx.db.query('canvasItems').withIndex('by_ownerId', (q) => q.eq('ownerId', ownerForDelete)).collect()
+        : await ctx.db.query('canvasItems').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerForDelete).eq('spaceId', existing.spaceId)).collect();
+      for (const card of cards) {
+        if (card.kind !== 'note_ref' || card.refNoteId !== id) continue;
+        await ctx.db.delete(card._id);
+        await markDeleted(ctx, ownerForDelete, 'canvas_item', card.clientId);
+        await deleteRecallForSource(ctx, ownerForDelete, 'canvas_item', card.clientId);
+        await deleteConnectionsOf(ctx, ownerForDelete, card.clientId);
+      }
+    }
+    await markDeleted(ctx, ownerForDelete, 'thought', id);
+
+    // The old note or quote this thought came from has the same id. Left in place, the
+    // migration into Thoughts would bring the thought back on the next visit.
+    if (ownerForDelete === userId) {
+      const [note, quote] = await Promise.all([
+        ctx.db.query('notes').withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id)).first(),
+        ctx.db.query('commonplace').withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id)).first(),
+      ]);
+      if (note) await ctx.db.delete(note._id);
+      if (quote) await ctx.db.delete(quote._id);
     }
 
-    const [fromConns, toConns] = await Promise.all([
-      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', ownerForDelete).eq('fromId', id)).collect(),
-      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', ownerForDelete).eq('toId', id)).collect(),
-    ]);
-    for (const c of [...fromConns, ...toConns]) await ctx.db.delete(c._id);
+    await deleteConnectionsOf(ctx, ownerForDelete, id);
   },
 });
 
@@ -1748,6 +1806,10 @@ export const migrateLegacyToThoughts = mutation({
     for (const n of notes) {
       if (seen.has(n.clientId)) continue;
       seen.add(n.clientId);
+      if (await isDeleted(ctx, [userId], 'thought', n.clientId)) {
+        await ctx.db.delete(n._id);
+        continue;
+      }
       notesIn++;
       await ctx.db.insert('thoughts', {
         ownerId: userId,
@@ -1766,6 +1828,10 @@ export const migrateLegacyToThoughts = mutation({
     for (const cp of commonplace) {
       if (seen.has(cp.clientId)) continue;
       seen.add(cp.clientId);
+      if (await isDeleted(ctx, [userId], 'thought', cp.clientId)) {
+        await ctx.db.delete(cp._id);
+        continue;
+      }
       quotesIn++;
       const isPersonalThought = cp.kind === 'thought';
       const body = isPersonalThought

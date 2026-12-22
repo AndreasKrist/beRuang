@@ -347,5 +347,5 @@ test('A3: Backup & restore copy accurately describes merge behavior and shows sp
   assert.ok(!trSrc.includes('Replace this workspace?'), 'Restore warning must not say workspace will be replaced');
   assert.ok(!trSrc.includes('Ganti seluruh ruang kerjamu?'), 'ID restore warning must not say workspace will be replaced');
   assert.match(trSrc, /'settings\.backupSummary':.*\{spaces\}.*\{items\}.*\{designs\}/);
-  assert.match(trSrc, /'settings\.restoreSummary':.*\{spaces\}.*\{items\}.*\{designs\}/);
+  assert.match(trSrc, /'restore\.done':.*\{spaces\}.*\{items\}.*\{designs\}/);
 });

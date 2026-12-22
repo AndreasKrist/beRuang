@@ -5,10 +5,13 @@ import type {
   BackupDesignImage,
   BackupDesignSystem,
   BackupDesignVersion,
+  RestoreKind,
+  SkippedItem,
   WorkspaceDesignBackup,
 } from '../types/workspace';
 import { FONT_MIME_BY_FORMAT, SAFE_FONT_DATA_URL_RE, type CustomFontFormat } from './model/customFonts';
-import { friendlyError } from '../utils/friendlyError';
+import { skip } from '../utils/backupClean';
+import { saveOne } from '../utils/restoreRunner';
 import { connectCloud } from './cloud';
 import { DesignFiles, type DesignCloud } from './files';
 import { pictureKey } from './link';
@@ -136,18 +139,6 @@ function writeLocalCommentsRaw(owner: string, designId: string, comments: Backup
     localStorage.setItem(`beruang:design-comments:${owner}:${designId}`, JSON.stringify(rows));
   } catch {
     // Ignore storage quota errors.
-  }
-}
-
-async function runWithRateRetry<T>(work: () => Promise<T>): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await work();
-    } catch (err) {
-      const wait = /Too many changes at once\. Try again in (\d+) seconds/.exec(friendlyError(err));
-      if (!wait || attempt > 2) throw err;
-      await new Promise((done) => setTimeout(done, (Number(wait[1]) + 1) * 1000));
-    }
   }
 }
 
@@ -333,9 +324,16 @@ export async function restoreDesignBackup(options: {
   designBackup?: WorkspaceDesignBackup;
   sessionToken?: string | null;
   cloudOverride?: DesignCloud | null;
-}): Promise<{ designs: number; designSystems: number; designImages: number }> {
+}): Promise<{ designs: number; designSystems: number; designImages: number; skipped: SkippedItem[] }> {
   const { ownerId, designBackup, sessionToken, cloudOverride } = options;
-  if (!designBackup) return { designs: 0, designSystems: 0, designImages: 0 };
+  const skipped: SkippedItem[] = [];
+  if (!designBackup) return { designs: 0, designSystems: 0, designImages: 0, skipped };
+  /** Saves one thing. What can't be saved is listed, and the rest goes on. */
+  const attempt = async (kind: RestoreKind, label: string, work: () => Promise<unknown>): Promise<boolean> => {
+    const reason = await saveOne(work);
+    if (reason) skipped.push(skip(kind, { title: label }, reason));
+    return !reason;
+  };
 
   const cloud = cloudOverride !== undefined ? cloudOverride : sessionToken ? connectCloud(sessionToken) : null;
   const files = new DesignFiles(ownerId, cloud);
@@ -355,42 +353,34 @@ export async function restoreDesignBackup(options: {
     let savedAny = false;
     try {
       const parsedTokens = JSON.parse(ds.tokensJson) as DesignStyles;
-      await runWithRateRetry(() => files.saveSpaceTokens(ds.spaceId, parsedTokens));
-      savedAny = true;
-    } catch {
-      // Skip corrupted or inaccessible space tokens without aborting rest of restore.
-    }
-    if (ds.libraryJson) {
-      try {
-        const parsedLib = JSON.parse(ds.libraryJson) as SpaceComponentLibrary;
-        await runWithRateRetry(() => files.saveSpaceLibrary(ds.spaceId, parsedLib));
-        savedAny = true;
-      } catch {
-        // Skip corrupted library entry.
-      }
+      const parsedLib = ds.libraryJson ? (JSON.parse(ds.libraryJson) as SpaceComponentLibrary) : null;
+      savedAny = await attempt('design-system', 'Design System', () => files.saveSpaceTokens(ds.spaceId, parsedTokens));
+      if (parsedLib && (await attempt('design-system', 'Design System', () => files.saveSpaceLibrary(ds.spaceId, parsedLib)))) savedAny = true;
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      skipped.push(skip('design-system', { title: 'Design System' }, 'broken'));
     }
     if (savedAny) restoredSystems += 1;
   }
 
   // 2b. Restore uploaded custom fonts (optional in older backups)
+  const fontsHere = new Map<string, Set<string>>();
   for (const font of designBackup.customFonts ?? []) {
     const blob = fontDataUrlToBlob(font.dataUrl, font.format);
-    if (!blob) continue;
+    if (!blob) {
+      skipped.push(skip('font', { title: font.family }, 'broken'));
+      continue;
+    }
     await localImages.put(`font:${font.id}`, blob).catch(() => {});
     if (cloud?.uploadSpaceFont) {
-      try {
-        await runWithRateRetry(() =>
-          cloud.uploadSpaceFont!({
-            spaceId: font.spaceId,
-            id: font.id,
-            family: font.family,
-            format: font.format,
-            blob,
-          }),
-        );
-      } catch {
-        // Plan limit or transient upload failure: font remains cached in IndexedDB.
+      // Restoring twice shouldn't upload the same file twice.
+      if (!fontsHere.has(font.spaceId)) {
+        const rows = (await cloud.listSpaceFonts?.(font.spaceId).catch(() => [])) ?? [];
+        fontsHere.set(font.spaceId, new Set(rows.map((f) => f.id)));
       }
+      if (fontsHere.get(font.spaceId)!.has(font.id)) continue;
+      await attempt('font', font.family, () =>
+        cloud.uploadSpaceFont!({ spaceId: font.spaceId, id: font.id, family: font.family, format: font.format, blob }));
     } else {
       try {
         const key = `beruang:space-fonts:${ownerId}:${font.spaceId}`;
@@ -413,8 +403,13 @@ export async function restoreDesignBackup(options: {
     for (const entry of designBackup.designs) {
       try {
         const doc = parseDocument(entry.doc);
+        // Images this account's copy of the design already has are used again.
+        const here = await cloud.load(entry.id).catch(() => null);
+        for (const img of here ? Object.values(parseDocument(here.doc).images) : []) {
+          if (img.storageId && doc.images[img.id]) uploadedStorageIds.set(img.id, img.storageId);
+        }
         for (const id of usedImageIds(doc)) {
-          if (restoredBlobs.has(id)) needed.add(id);
+          if (restoredBlobs.has(id) && !uploadedStorageIds.has(id)) needed.add(id);
         }
       } catch {
         // Handled per-design below.
@@ -423,12 +418,10 @@ export async function restoreDesignBackup(options: {
     for (const imageId of needed) {
       const blob = restoredBlobs.get(imageId);
       if (!blob) continue;
-      try {
-        const storageId = await runWithRateRetry(() => cloud.uploadImage(blob));
-        uploadedStorageIds.set(imageId, storageId);
-      } catch {
-        // Storage quota or transient error: keep image in IndexedDB and still restore the design.
-      }
+      // Without room for the image the design is still restored, and the image stays on this device.
+      await attempt('image', designBackup.designImages.find((i) => i.id === imageId)?.name ?? '', async () => {
+        uploadedStorageIds.set(imageId, await cloud.uploadImage(blob));
+      });
     }
   }
 
@@ -439,6 +432,7 @@ export async function restoreDesignBackup(options: {
     try {
       doc = parseDocument(entry.doc);
     } catch {
+      skipped.push(skip('design', entry, 'broken'));
       continue;
     }
     // Rebind image storageIds to newly uploaded blobs (never trust foreign storageIds from backup)
@@ -458,8 +452,8 @@ export async function restoreDesignBackup(options: {
       const imageStorageIds = Object.values(doc.images)
         .filter((i) => i.storageId && used.has(i.id))
         .map((i) => i.storageId!);
-      const res = await runWithRateRetry(() =>
-        cloud.restoreDesignFromBackup!({
+      const saved = await attempt('design', entry.name, async () => {
+        const res = await cloud.restoreDesignFromBackup!({
           id: entry.id,
           spaceId: entry.spaceId,
           name: doc.name,
@@ -472,9 +466,10 @@ export async function restoreDesignBackup(options: {
           comments: entry.comments,
           pictures: entry.pictures,
           shareSettings: entry.shareSettings,
-        }),
-      );
-      revision = res.revision;
+        });
+        revision = res.revision;
+      });
+      if (!saved) continue;
       dirty = false;
     } else {
       if (entry.versions?.length) writeLocalVersionsRaw(ownerId, entry.id, entry.versions);
@@ -507,5 +502,6 @@ export async function restoreDesignBackup(options: {
     designs: restoredDesigns,
     designSystems: restoredSystems,
     designImages: restoredBlobs.size,
+    skipped,
   };
 }

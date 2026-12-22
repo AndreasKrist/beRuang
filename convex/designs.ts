@@ -2,7 +2,8 @@ import { ConvexError, v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { requireSessionUser, type SessionUser } from './auth';
-import { resolveEffectivePlanForUser, storageLimitError } from './plansHelper';
+import { collectFontFamilies, deleteFont, planFontSweep } from './fontCleanup';
+import { countPhotos, resolveEffectivePlanForUser, storageLimitError } from './plansHelper';
 import { enforceRateLimit } from './rateLimit';
 import { canUsePhoto } from './sharingRules';
 
@@ -261,7 +262,7 @@ async function claimImages(
     ctx.db.query('userFiles').withIndex('by_ownerId', (q) => q.eq('ownerId', user.userId)).collect(),
   ]);
   const { maxFileSizeKb, maxFiles, maxStorageMb } = plan.limits;
-  let count = files.length;
+  let count = countPhotos(files);
   let bytes = files.reduce((sum, f) => sum + f.sizeBytes, 0);
   for (const f of fresh) {
     if (!IMAGE_MIME.has(f.type) || f.size > maxFileSizeKb * 1024) {
@@ -347,6 +348,7 @@ export const save = mutation({
       revision: (existing?.revision ?? 0) + 1,
       saveId: args.saveId,
       imageStorageIds,
+      fontFamilies: collectFontFamilies(args.parts.join('')),
       preview,
       updatedAt: Date.now(),
     };
@@ -383,7 +385,9 @@ export const save = mutation({
 async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: string): Promise<void> {
   const design = await findDesign(ctx, ownerId, clientId);
   if (!design) return;
-  for (const row of await partsOf(ctx, ownerId, clientId)) await ctx.db.delete(row._id);
+  const parts = await partsOf(ctx, ownerId, clientId);
+  const fonts = design.fontFamilies ?? collectFontFamilies(parts.map((p) => p.data).join(''));
+  for (const row of parts) await ctx.db.delete(row._id);
   for (const row of await picturesOf(ctx, ownerId, clientId)) await ctx.db.delete(row._id);
   const versions = await ctx.db
     .query('designVersions')
@@ -402,9 +406,16 @@ async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: string)
   for (const row of shares) await ctx.db.delete(row._id);
   await ctx.db.delete(design._id);
   await releaseImages(ctx, ownerId, design.imageStorageIds, clientId);
+  if (fonts.length) await planFontSweep(ctx, ownerId, design.spaceId, fonts);
 }
 
 export async function deleteDesignsForSpace(ctx: MutationCtx, ownerId: string, spaceId: string): Promise<void> {
+  // Fonts first: deleting a design would otherwise plan a check of fonts that are going anyway.
+  const spaceFonts = await ctx.db
+    .query('spaceFonts')
+    .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerId).eq('spaceId', spaceId))
+    .collect();
+  for (const font of spaceFonts) await deleteFont(ctx, font);
   const designs = await ctx.db.query('designs').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerId).eq('spaceId', spaceId)).collect();
   for (const d of designs) await deleteDesign(ctx, ownerId, d.clientId);
   const spaceSystem = await ctx.db
@@ -412,16 +423,6 @@ export async function deleteDesignsForSpace(ctx: MutationCtx, ownerId: string, s
     .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerId).eq('spaceId', spaceId))
     .collect();
   for (const row of spaceSystem) await ctx.db.delete(row._id);
-  const spaceFonts = await ctx.db
-    .query('spaceFonts')
-    .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerId).eq('spaceId', spaceId))
-    .collect();
-  for (const font of spaceFonts) {
-    await ctx.db.delete(font._id);
-    const uf = await fileOf(ctx, font.storageId);
-    if (uf && uf.ownerId === ownerId) await ctx.db.delete(uf._id);
-    await ctx.storage.delete(font.storageId).catch(() => {});
-  }
 }
 
 export const remove = mutation({
@@ -446,7 +447,7 @@ export const uploadUrl = mutation({
     ]);
     const { maxFiles, maxStorageMb } = plan.limits;
     const bytes = files.reduce((sum, f) => sum + f.sizeBytes, 0);
-    if ((maxFiles !== null && files.length >= maxFiles) || (maxStorageMb !== null && bytes >= maxStorageMb * 1024 * 1024)) {
+    if ((maxFiles !== null && countPhotos(files) >= maxFiles) || (maxStorageMb !== null && bytes >= maxStorageMb * 1024 * 1024)) {
       throw new ConvexError(storageLimitError(plan));
     }
     return await ctx.storage.generateUploadUrl();
@@ -733,6 +734,7 @@ export const saveVersion = mutation({
       designId,
       name: cleanName,
       docJson,
+      fontFamilies: collectFontFamilies(docJson),
       createdByName: user.name,
       createdAt,
     });
@@ -1166,6 +1168,7 @@ export const restoreDesignFromBackup = mutation({
       revision: (existing?.revision ?? 0) + 1,
       saveId: `restore-${now.toString(36)}`,
       imageStorageIds,
+      fontFamilies: collectFontFamilies(args.parts.join('')),
       preview,
       updatedAt: args.updatedAt && Number.isFinite(args.updatedAt) ? args.updatedAt : now,
     };
@@ -1227,6 +1230,7 @@ export const restoreDesignFromBackup = mutation({
           designId: args.id,
           name: ver.name.trim().slice(0, 80) || 'Snapshot',
           docJson: ver.docJson,
+          fontFamilies: collectFontFamilies(ver.docJson),
           createdByName: ver.createdByName?.slice(0, 80) || user.name,
           createdAt: Number.isFinite(ver.createdAt) ? ver.createdAt : now,
         });
@@ -1371,6 +1375,7 @@ export const saveTemplate = mutation({
         width: Math.max(1, Math.round(args.width)),
         height: Math.max(1, Math.round(args.height)),
         payloadJson: args.payloadJson,
+        fontFamilies: collectFontFamilies(args.payloadJson),
         ...(preview ? { preview } : {}),
         createdAt: now,
         updatedAt: now,
@@ -1381,6 +1386,7 @@ export const saveTemplate = mutation({
         width: Math.max(1, Math.round(args.width)),
         height: Math.max(1, Math.round(args.height)),
         payloadJson: args.payloadJson,
+        fontFamilies: collectFontFamilies(args.payloadJson),
         ...(preview ? { preview } : {}),
         updatedAt: now,
       });
@@ -1474,6 +1480,8 @@ export const registerSpaceFont = mutation({
     const meta = await ctx.db.system.get(storageId);
     if (!meta) throw new ConvexError('Uploaded font file could not be found.');
     const actualSize = meta.size;
+    // An upload nobody claimed yet has no record. Anything else already belongs to something.
+    if (await fileOf(ctx, storageId)) throw new ConvexError('That font file is already in use.');
 
     const [plan, existingFonts, userFiles] = await Promise.all([
       resolveEffectivePlanForUser(ctx, {
@@ -1492,17 +1500,18 @@ export const registerSpaceFont = mutation({
       throw new ConvexError(`Font file exceeds your ${plan.name} plan file size limit (${Math.round(maxFileBytes / 1024)} KB).`);
     }
 
-    const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+    const cleanFamily = family.trim().slice(0, 60) || 'Custom Font';
+    const existing = existingFonts.find((r) => r.clientId === cleanId && r.spaceId === spaceId);
+    // Replacing a font gives its old space back.
+    const replaced = existing ? userFiles.find((f) => f.storageId === existing.storageId)?.sizeBytes ?? 0 : 0;
+    const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0) - replaced;
     if (
-      (plan.limits.maxFiles !== null && userFiles.length >= plan.limits.maxFiles) ||
       (plan.limits.maxStorageMb !== null && totalBytes + actualSize > plan.limits.maxStorageMb * 1024 * 1024)
     ) {
       await ctx.storage.delete(storageId).catch(() => {});
       throw new ConvexError(storageLimitError(plan));
     }
 
-    const cleanFamily = family.trim().slice(0, 60) || 'Custom Font';
-    const existing = existingFonts.find((r) => r.clientId === cleanId && r.spaceId === spaceId);
     const cap = plan.limits.maxCustomFonts;
     if (!existing && cap !== null && cap !== undefined && existingFonts.length >= cap) {
       await ctx.storage.delete(storageId).catch(() => {});
@@ -1528,10 +1537,11 @@ export const registerSpaceFont = mutation({
         format,
         storageId,
         sizeBytes: actualSize,
+        unusedSince: undefined,
       });
       if (oldStorage !== storageId) {
         const oldFile = await fileOf(ctx, oldStorage);
-        if (oldFile && oldFile.ownerId === user.userId) await ctx.db.delete(oldFile._id);
+        if (oldFile) await ctx.db.delete(oldFile._id);
         await ctx.storage.delete(oldStorage).catch(() => {});
       }
     } else {
@@ -1573,14 +1583,7 @@ export const deleteSpaceFont = mutation({
       .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
       .collect();
     const target = rows.find((r) => r.clientId === id);
-    if (target) {
-      await ctx.db.delete(target._id);
-      const uf = await fileOf(ctx, target.storageId);
-      if (uf && (uf.ownerId === user.userId || uf.ownerId === access.spaceOwnerId)) {
-        await ctx.db.delete(uf._id);
-      }
-      await ctx.storage.delete(target.storageId).catch(() => {});
-    }
+    if (target) await deleteFont(ctx, target);
     return { ok: true as const };
   },
 });

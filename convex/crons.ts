@@ -11,4 +11,6 @@ crons.interval(
 
 crons.daily('expire-bear-batches', { hourUTC: 2, minuteUTC: 10 }, internal.bear.expire, {});
 
+crons.daily('font-and-delete-mark-cleanup', { hourUTC: 3, minuteUTC: 20 }, internal.fontCleanup.daily, {});
+
 export default crons;

@@ -1,3 +1,4 @@
+import { spaceCards } from '../utils/spaceItems';
 import { copyText } from '../utils/clipboard';
 import { ColorPicker } from './ColorPicker';
 import { StudioSelect } from './StudioSelect';
@@ -206,8 +207,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   }, [cancelGesture]);
 
   const spaceItems = useMemo(() => {
-    return state.canvasItems
-      .filter((c) => c.spaceId === spaceId)
+    return spaceCards(state, spaceId)
       .map((item) =>
         dragOverride && dragOverride.id === item.id
           ? {

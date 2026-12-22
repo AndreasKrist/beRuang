@@ -41,6 +41,8 @@ export interface UserPlanSummary {
 export interface UserUsageSummary {
   spacesCount: number;
   filesCount: number;
+  fontsCount?: number;
+  fontBytes?: number;
   storageBytes: number;
   designsCount?: number;
   designSystemsCount?: number;

@@ -24,6 +24,7 @@ import { StudioGuide, views } from './components/StudioGuide';
 import { FindDialog } from './components/FindDialog';
 import type { SaveKind } from './components/FindDialog';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { RestoreSummaryDialog } from './components/RestoreSummaryDialog';
 import { SpaceForm } from './components/SpaceForm';
 import { ViewIcon } from './components/ViewIcon';
 import { BrandMark } from './components/BrandMark';
@@ -52,7 +53,7 @@ import {
   type SharedPayload,
 } from './utils/shareTarget';
 import { downloadWorkspaceJson, readCachedSnapshot, useWorkspace } from './store/WorkspaceContext';
-import type { EntityKind, Space, ShowToast, ViewMode } from './types/workspace';
+import type { BackupSummary, EntityKind, Space, ShowToast, ViewMode } from './types/workspace';
 import { freeSpot } from './utils/canvasGeometry';
 import { friendlyError } from './utils/friendlyError';
 import { encodeDesignTarget, parseDesignTarget } from './design/model/workspaceLinks';
@@ -83,6 +84,7 @@ import {
   isChunkLoadError,
   markChunkReloadAttempt,
 } from './utils/lazyRetry';
+import { countSpaceItems } from './utils/spaceItems';
 import { smoothly } from './utils/smoothly';
 import type { Spotlight } from './utils/useSpotlight';
 import { useStoredFlag } from './utils/useStoredFlag';
@@ -368,7 +370,8 @@ export const App: React.FC = () => {
   });
   const [restoring, setRestoring] = useState(false);
   const [backupFile, setBackupFile] = useState<File | null>(null);
-  const [backupPreview, setBackupPreview] = useState<{ spaces: number; items: number; designs: number } | null>(null);
+  const [backupPreview, setBackupPreview] = useState<{ spaces: number; items: number; designs: number; skipped: number } | null>(null);
+  const [restoreSummary, setRestoreSummary] = useState<BackupSummary | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [upgradeFor, setUpgradeFor] = useState<'spaces' | 'anything' | null>(null);
   const [sharingSpace, setSharingSpace] = useState<Space | null>(null);
@@ -1122,7 +1125,7 @@ export const App: React.FC = () => {
       try {
         const { parseBackup, summarizeBackup } = await import('./utils/workspaceText');
         const summary = summarizeBackup(parseBackup(text));
-        setBackupPreview({ spaces: summary.spaces, items: summary.items, designs: summary.designs });
+        setBackupPreview({ spaces: summary.spaces, items: summary.items, designs: summary.designs, skipped: summary.skipped?.length ?? 0 });
       } catch {
         setBackupPreview(null);
       }
@@ -1135,7 +1138,8 @@ export const App: React.FC = () => {
     setRestoring(true);
     try {
       const summary = await importBackup(file);
-      showToast(tr('settings.restoreSummary', { spaces: summary.spaces, items: summary.items, designs: summary.designs }));
+      if (summary.stopped || summary.skipped?.length) setRestoreSummary(summary);
+      else showToast(tr('restore.done', { spaces: summary.spaces, items: summary.items, designs: summary.designs }));
     } catch (err) {
       showToast(friendlyError(err, tr('settings.restoreFailed')));
     } finally {
@@ -1252,17 +1256,19 @@ export const App: React.FC = () => {
               ? tr('settings.restoreConfirmLocal')
               : tr('settings.restoreConfirmCloud')}
             {backupPreview && (
-              <p style={{ marginTop: 8, fontWeight: 600 }}>
+              <span style={{ display: 'block', marginTop: 8, fontWeight: 600 }}>
                 {tr('settings.restorePreviewSummary', {
                   spaces: backupPreview.spaces,
                   items: backupPreview.items,
                   designs: backupPreview.designs,
                 })}
-              </p>
+                {backupPreview.skipped > 0 && ` ${tr('restore.previewSkipped', { count: backupPreview.skipped })}`}
+              </span>
             )}
           </>
         </ConfirmDialog>
       )}
+      {restoreSummary && <RestoreSummaryDialog summary={restoreSummary} onClose={() => setRestoreSummary(null)} />}
       {upgradeFor && auth.user?.plan && (
         <UpgradeDialog
           plan={auth.user.plan}
@@ -1418,17 +1424,7 @@ export const App: React.FC = () => {
           <nav className="space-list" aria-label={tr('nav.spaces')}>
             {state.spaces.map((space) => {
               const isCurrent = !homeOpen && !adminOpen && !settingsOpen && activeSpace?.id === space.id;
-              const spaceThoughtIds = new Set(
-                (state.thoughts ?? []).filter((t) => t.spaceId === space.id).map((t) => t.id)
-              );
-              const itemCount =
-                spaceThoughtIds.size +
-                state.canvasItems.filter(
-                  (c) =>
-                    c.spaceId === space.id &&
-                    !(c.kind === 'note_ref' && c.refNoteId && spaceThoughtIds.has(c.refNoteId))
-                ).length +
-                state.todos.filter((t) => t.spaceId === space.id && !t.done).length;
+              const itemCount = countSpaceItems(state, space.id);
 
               if (editingSpaceId === space.id) {
                 return (

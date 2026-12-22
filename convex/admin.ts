@@ -5,6 +5,8 @@ import { requireAdminUser } from './auth';
 import { getMonthKey } from './aiRecapHelpers';
 import { enforceRateLimit } from './rateLimit';
 import {
+  countPhotos,
+  isFontFile,
   FALLBACK_LIMITS,
   PRIMARY_OWNER_EMAIL,
   applyTestAccountHardCaps,
@@ -157,12 +159,13 @@ export const getOverview = query({
       if (s.ownerId) spacesByOwner.set(s.ownerId, (spacesByOwner.get(s.ownerId) ?? 0) + 1);
     }
 
-    const filesByOwner = new Map<string, { count: number; bytes: number }>();
+    const filesByOwner = new Map<string, { count: number; fonts: number; bytes: number }>();
     let totalStorageBytes = 0;
     for (const f of userFiles) {
       totalStorageBytes += f.sizeBytes;
-      const cur = filesByOwner.get(f.ownerId) ?? { count: 0, bytes: 0 };
-      cur.count += 1;
+      const cur = filesByOwner.get(f.ownerId) ?? { count: 0, fonts: 0, bytes: 0 };
+      if (isFontFile(f)) cur.fonts += 1;
+      else cur.count += 1;
       cur.bytes += f.sizeBytes;
       filesByOwner.set(f.ownerId, cur);
     }
@@ -206,7 +209,7 @@ export const getOverview = query({
         const isTest = isRestrictedTestAccount(u);
         const rawLimits = effective ? planDocToEffective(effective).limits : FALLBACK_LIMITS;
         const effectiveLimits = isTest ? applyTestAccountHardCaps(rawLimits) : rawLimits;
-        const fileStats = filesByOwner.get(uid) ?? { count: 0, bytes: 0 };
+        const fileStats = filesByOwner.get(uid) ?? { count: 0, fonts: 0, bytes: 0 };
 
         return {
           id: uid,
@@ -232,6 +235,7 @@ export const getOverview = query({
           usage: {
             spacesCount: spacesByOwner.get(uid) ?? 0,
             filesCount: fileStats.count,
+            fontsCount: fileStats.fonts,
             storageBytes: fileStats.bytes,
             notesCount: notesByOwner.get(uid) ?? 0,
             todosCount: todosByOwner.get(uid) ?? 0,
@@ -292,7 +296,7 @@ export const getOverview = query({
         totalUsers: userRows.length,
         adminCount,
         totalSpaces: spaces.length,
-        totalFiles: userFiles.length,
+        totalFiles: countPhotos(userFiles),
         totalStorageBytes,
         totalPlans: planRows.length,
         landingPlansCount: planRows.filter((p) => p.showOnLanding).length,

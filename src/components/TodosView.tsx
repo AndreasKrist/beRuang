@@ -1,3 +1,4 @@
+import { spaceTasks } from '../utils/spaceItems';
 import { DatePicker } from './DatePicker';
 import { StudioSelect } from './StudioSelect';
 import React, { useMemo, useRef, useState } from 'react';
@@ -68,7 +69,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
   useSpotlight(spotlight);
 
   const todos = useMemo(
-    () => state.todos.filter((t) => everywhere || t.spaceId === spaceId),
+    () => (everywhere ? state.todos : spaceTasks(state, spaceId)),
     [state.todos, spaceId, everywhere]
   );
   const groups = groupTodos(todos);

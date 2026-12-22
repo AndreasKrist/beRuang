@@ -195,7 +195,7 @@ export const getAuthStatus = query({
     try {
       const user = await requireSessionUser(ctx, sessionToken);
       let plan = FALLBACK_PLAN;
-      let usage = { spacesCount: 0, filesCount: 0, storageBytes: 0, designsCount: 0, designSystemsCount: 0 };
+      let usage = { spacesCount: 0, filesCount: 0, fontsCount: 0, fontBytes: 0, storageBytes: 0, designsCount: 0, designSystemsCount: 0 };
       try {
         plan = await resolveEffectivePlanForUser(ctx, {
           userDocId: user.userDocId,
@@ -209,7 +209,7 @@ export const getAuthStatus = query({
       try {
         usage = await resolveUserUsage(ctx, user.userId);
       } catch {
-        usage = { spacesCount: 0, filesCount: 0, storageBytes: 0, designsCount: 0, designSystemsCount: 0 };
+        usage = { spacesCount: 0, filesCount: 0, fontsCount: 0, fontBytes: 0, storageBytes: 0, designsCount: 0, designSystemsCount: 0 };
       }
       return {
         authenticated: true,

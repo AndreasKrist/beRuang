@@ -1,5 +1,16 @@
 import type { Doc, Id } from './_generated/dataModel';
 
+/** Uploaded fonts share the storage quota with photos, but they are not photos. */
+export const isFontFile = (file: { contentType: string }): boolean => /^(font\/|application\/(x-)?font)/.test(file.contentType);
+
+export const countPhotos = (files: { contentType: string }[]): number =>
+  files.reduce((n, f) => (isFontFile(f) ? n : n + 1), 0);
+
+export function fontStats(files: { contentType: string; sizeBytes: number }[]): { count: number; bytes: number } {
+  const fonts = files.filter(isFontFile);
+  return { count: fonts.length, bytes: fonts.reduce((sum, f) => sum + f.sizeBytes, 0) };
+}
+
 export const PRIMARY_OWNER_EMAIL = 'andreaskrist2004@gmail.com';
 export const DUMMY_TEST_EMAIL = 'testing@testing.testing';
 
@@ -91,7 +102,10 @@ export interface EffectivePlan {
 
 export interface UserUsage {
   spacesCount: number;
+  /** Photos only. Fonts share the storage but are counted apart. */
   filesCount: number;
+  fontsCount: number;
+  fontBytes: number;
   storageBytes: number;
   designsCount: number;
   designSystemsCount: number;
@@ -661,9 +675,12 @@ export async function resolveUserUsage(
     (sum, f) => sum + f.sizeBytes,
     0
   );
+  const fonts = fontStats(userFiles);
   return {
     spacesCount: spaces.length,
-    filesCount: userFiles.length,
+    filesCount: countPhotos(userFiles),
+    fontsCount: fonts.count,
+    fontBytes: fonts.bytes,
     storageBytes,
     designsCount: designs.length,
     designSystemsCount: designSystems.length,

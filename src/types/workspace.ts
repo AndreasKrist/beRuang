@@ -247,6 +247,27 @@ export interface WorkspaceDesignBackup {
   customFonts?: BackupCustomFont[];
 }
 
+export type RestoreKind =
+  | 'space' | 'thought' | 'note' | 'task' | 'card' | 'drawing' | 'quote' | 'link'
+  | 'design' | 'design-system' | 'image' | 'font';
+
+export type SkipReason =
+  /** The item itself can't be read. */
+  | 'broken'
+  | 'no-space'
+  | 'no-thought'
+  /** Belongs to a space a friend shares. */
+  | 'shared'
+  | 'limit'
+  /** The server said no for another reason. */
+  | 'refused';
+
+export interface SkippedItem {
+  kind: RestoreKind;
+  label: string;
+  reason: SkipReason;
+}
+
 export interface BackupSummary {
   spaces: number;
   thoughts: number;
@@ -256,6 +277,10 @@ export interface BackupSummary {
   designs: number;
   designSystems: number;
   designImages: number;
+  /** What was left out of a restore. */
+  skipped?: SkippedItem[];
+  /** The connection was lost before everything was restored. */
+  stopped?: boolean;
 }
 
 export interface WorkspaceState {
@@ -271,6 +296,8 @@ export interface WorkspaceState {
 
 export interface WorkspaceBackup extends WorkspaceState {
   designBackup?: WorkspaceDesignBackup;
+  /** Filled in when a backup file is read: items that couldn't be read. */
+  skipped?: SkippedItem[];
 }
 
 /** Shows a short message. Pass an action to add a button, labelled Undo by default. */

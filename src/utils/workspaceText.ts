@@ -11,11 +11,13 @@ import type {
   CanvasItem,
   CommonplaceEntry,
   EntityKind,
+  SkippedItem,
   WorkspaceBackup,
   WorkspaceDesignBackup,
   WorkspaceState,
 } from '../types/workspace';
 import { SAFE_FONT_DATA_URL_RE } from '../design/model/customFonts.ts';
+import { cleanLists, skip } from './backupClean.ts';
 import { notePreview } from './noteBlocks.ts';
 import { mergeLegacyToThoughts, normalizeSearchTokens, thoughtHeadline } from './thoughtsMigration.ts';
 import { stripWikiBrackets } from './wikiLinks.ts';
@@ -153,17 +155,18 @@ function sanitizeShareSettings(raw: unknown): BackupDesignShareSettings | undefi
   return { enabled, mode };
 }
 
-function sanitizeDesignBackup(raw: unknown): WorkspaceDesignBackup | undefined {
+function sanitizeDesignBackup(raw: unknown, skipped: SkippedItem[]): WorkspaceDesignBackup | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const obj = raw as Record<string, unknown>;
 
   const designs: BackupDesignEntry[] = [];
   if (Array.isArray(obj.designs)) {
     for (const item of obj.designs) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const d = item as Record<string, unknown>;
-      if (typeof d.id !== 'string' || !d.id || typeof d.spaceId !== 'string' || !d.spaceId) continue;
-      if (!d.doc || typeof d.doc !== 'object') continue;
+      const d = (item && typeof item === 'object' && !Array.isArray(item) ? item : {}) as Record<string, unknown>;
+      if (typeof d.id !== 'string' || !d.id || typeof d.spaceId !== 'string' || !d.spaceId || !d.doc || typeof d.doc !== 'object') {
+        skipped.push(skip('design', item, 'broken'));
+        continue;
+      }
       const versions: BackupDesignVersion[] = Array.isArray(d.versions)
         ? d.versions
             .filter((v): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v))
@@ -232,9 +235,11 @@ function sanitizeDesignBackup(raw: unknown): WorkspaceDesignBackup | undefined {
   const designSystems: BackupDesignSystem[] = [];
   if (Array.isArray(obj.designSystems)) {
     for (const item of obj.designSystems) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const s = item as Record<string, unknown>;
-      if (typeof s.spaceId !== 'string' || !s.spaceId || typeof s.tokensJson !== 'string') continue;
+      const s = (item && typeof item === 'object' && !Array.isArray(item) ? item : {}) as Record<string, unknown>;
+      if (typeof s.spaceId !== 'string' || !s.spaceId || typeof s.tokensJson !== 'string') {
+        skipped.push(skip('design-system', item, 'broken'));
+        continue;
+      }
       designSystems.push({
         spaceId: s.spaceId.slice(0, 64),
         tokensJson: s.tokensJson,
@@ -247,10 +252,11 @@ function sanitizeDesignBackup(raw: unknown): WorkspaceDesignBackup | undefined {
   const designImages: BackupDesignImage[] = [];
   if (Array.isArray(obj.designImages)) {
     for (const item of obj.designImages) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const img = item as Record<string, unknown>;
-      if (typeof img.id !== 'string' || !img.id || typeof img.dataUrl !== 'string') continue;
-      if (!SAFE_BACKUP_IMAGE_RE.test(img.dataUrl)) continue;
+      const img = (item && typeof item === 'object' && !Array.isArray(item) ? item : {}) as Record<string, unknown>;
+      if (typeof img.id !== 'string' || !img.id || typeof img.dataUrl !== 'string' || !SAFE_BACKUP_IMAGE_RE.test(img.dataUrl)) {
+        skipped.push(skip('image', item, 'broken'));
+        continue;
+      }
       designImages.push({
         id: img.id.slice(0, 64),
         dataUrl: img.dataUrl,
@@ -263,12 +269,16 @@ function sanitizeDesignBackup(raw: unknown): WorkspaceDesignBackup | undefined {
   const customFonts: BackupCustomFont[] = [];
   if (Array.isArray(obj.customFonts)) {
     for (const item of obj.customFonts) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const f = item as Record<string, unknown>;
-      if (typeof f.id !== 'string' || !f.id || typeof f.spaceId !== 'string' || !f.spaceId) continue;
-      if (typeof f.family !== 'string' || !f.family || typeof f.dataUrl !== 'string') continue;
-      if (f.format !== 'woff2' && f.format !== 'ttf' && f.format !== 'otf') continue;
-      if (!SAFE_FONT_DATA_URL_RE.test(f.dataUrl)) continue;
+      const f = (item && typeof item === 'object' && !Array.isArray(item) ? item : {}) as Record<string, unknown>;
+      if (
+        typeof f.id !== 'string' || !f.id || typeof f.spaceId !== 'string' || !f.spaceId ||
+        typeof f.family !== 'string' || !f.family || typeof f.dataUrl !== 'string' ||
+        (f.format !== 'woff2' && f.format !== 'ttf' && f.format !== 'otf') ||
+        !SAFE_FONT_DATA_URL_RE.test(f.dataUrl)
+      ) {
+        skipped.push(skip('font', { title: f.family }, 'broken'));
+        continue;
+      }
       customFonts.push({
         id: f.id.slice(0, 64),
         spaceId: f.spaceId.slice(0, 64),
@@ -301,6 +311,7 @@ export function summarizeBackup(backup: WorkspaceBackup): BackupSummary {
     designs,
     designSystems,
     designImages,
+    ...(backup.skipped?.length ? { skipped: backup.skipped } : {}),
   };
 }
 
@@ -311,22 +322,14 @@ export function parseBackup(text: string): WorkspaceBackup {
   if (!data || !Array.isArray(data.spaces) || !data.spaces.length) {
     throw new Error('That isn’t a beRuang backup. Choose the .json file you saved with Back up.');
   }
-  const list = <T,>(value: T[] | undefined) => (Array.isArray(value) ? value : []);
-  const notes = list(data.notes);
-  const commonplace = list(data.commonplace);
-  const connections = list(data.connections);
-  const rawThoughts = Array.isArray(data.thoughts) ? data.thoughts : [];
-  const merged = mergeLegacyToThoughts(notes, commonplace, rawThoughts, connections);
-  const designBackup = sanitizeDesignBackup(data.designBackup);
+  const { state, skipped } = cleanLists(data);
+  const merged = mergeLegacyToThoughts(state.notes, state.commonplace, state.thoughts, state.connections);
+  const designBackup = sanitizeDesignBackup(data.designBackup, skipped);
   return {
-    spaces: data.spaces,
+    ...state,
     thoughts: merged.thoughts,
-    notes,
-    todos: list(data.todos),
-    canvasItems: list(data.canvasItems),
-    drawings: list(data.drawings),
-    commonplace,
-    connections: [...connections, ...merged.newConnections],
+    connections: [...state.connections, ...merged.newConnections],
     ...(designBackup ? { designBackup } : {}),
+    ...(skipped.length ? { skipped } : {}),
   };
 }

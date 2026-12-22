@@ -34,6 +34,8 @@ export function resolveResilientDisplay<T>(
   }
   const sameArgs = prev.argsKey === argsKey;
   if (live !== undefined) {
+    // Same value, same object. A new one each time would make the hook render forever.
+    if (sameArgs && Object.is(prev.value, live)) return prev;
     return {
       argsKey,
       value: live,

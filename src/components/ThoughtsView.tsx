@@ -1,3 +1,4 @@
+import { spaceThoughts as thoughtsIn } from '../utils/spaceItems';
 import { StudioSelect } from './StudioSelect';
 import React, { useMemo, useRef, useState } from 'react';
 import {
@@ -76,8 +77,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
   const promotedDraftKeyRef = useRef<{ realId: string; stableKey: string } | null>(null);
 
   const spaceThoughts = useMemo(() => {
-    return (state.thoughts ?? [])
-      .filter((t) => t.spaceId === spaceId)
+    return thoughtsIn(state, spaceId)
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
   }, [state.thoughts, spaceId]);
 

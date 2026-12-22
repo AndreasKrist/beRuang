@@ -48,6 +48,7 @@ interface UserFileRow {
   originalSizeBytes: number | null;
   fileName: string;
   contentType: string;
+  kind?: 'image' | 'font';
   createdAt: number;
   url: string | null;
 }
@@ -456,6 +457,8 @@ function friendlyImageLabel(
   return raw.replace(/\.[a-z0-9]{2,5}$/i, '') || photoFallback;
 }
 
+const isFont = (row: UserFileRow) => row.kind === 'font' || row.contentType.startsWith('font/');
+
 const ConvexImagesManager: React.FC<{
   sessionToken: string;
   onToast: ShowToast;
@@ -488,7 +491,13 @@ const ConvexImagesManager: React.FC<{
     };
   }, [liveFiles, sessionToken, connectionHealth]);
 
-  const files = liveFiles ?? httpFiles;
+  const allFiles = liveFiles ?? httpFiles;
+  const files = useMemo(() => allFiles?.filter((f) => !isFont(f)), [allFiles]);
+  const fonts = useMemo(() => allFiles?.filter(isFont) ?? [], [allFiles]);
+  const nameOf = (row: UserFileRow) =>
+    isFont(row)
+      ? row.fileName.replace(/\.(woff2|ttf|otf)$/i, '') || tr('restore.kind.font')
+      : friendlyImageLabel(row, titleByStorageId, tr('board.photoTitle'));
 
   const titleByStorageId = useMemo(() => {
     const map = new Map<string, string>();
@@ -531,14 +540,14 @@ const ConvexImagesManager: React.FC<{
           sessionToken,
           storageId: row.storageId,
         });
-        if (!res.ok) throw new Error(res.error || 'Could not delete image.');
+        if (!res.ok) throw new Error(res.error);
         setHttpFiles((prev) => prev?.filter((f) => f.storageId !== row.storageId));
       } else {
         await deleteFileMut({ sessionToken, storageId: row.storageId });
       }
-      onToast('Image deleted');
+      onToast(tr(isFont(row) ? 'settings.fontDeleted' : 'settings.imageDeleted'));
     } catch (err) {
-      onToast(friendlyError(err, 'Could not delete image.'));
+      onToast(friendlyError(err, tr(isFont(row) ? 'settings.fontDeleteFailed' : 'settings.imageDeleteFailed')));
     } finally {
       setDeletingId(null);
     }
@@ -548,7 +557,7 @@ const ConvexImagesManager: React.FC<{
     return (
       <div className="settings-images-wrap">
         <h4 className="settings-subheading">{tr('settings.yourImages')}</h4>
-        <p className="muted-hint">Loading…</p>
+        <p className="muted-hint">{tr('common.loading')}</p>
       </div>
     );
   }
@@ -556,10 +565,12 @@ const ConvexImagesManager: React.FC<{
   return (
     <div className="settings-images-wrap">
       {pendingImage && (
-        <ConfirmDialog title="Delete this image?" action="Delete image"
+        <ConfirmDialog
+          title={tr(isFont(pendingImage) ? 'settings.fontDeleteTitle' : 'settings.imageDeleteTitle')}
+          action={tr(isFont(pendingImage) ? 'settings.fontDeleteAction' : 'settings.imageDeleteAction')}
           onClose={() => setPendingImage(null)}
           onConfirm={() => { setPendingImage(null); void handleDelete(pendingImage); }}>
-          {friendlyImageLabel(pendingImage, titleByStorageId, tr('board.photoTitle'))} will be removed from storage. This cannot be undone.
+          {tr(isFont(pendingImage) ? 'settings.fontDeleteBody' : 'settings.imageDeleteBody', { name: nameOf(pendingImage) })}
         </ConfirmDialog>
       )}
       {compressionStats && (
@@ -623,6 +634,34 @@ const ConvexImagesManager: React.FC<{
           ))}
         </ul>
       )}
+      {fonts.length > 0 && (
+        <>
+          <h4 className="settings-subheading">{tr('settings.fontsHeading')}</h4>
+          <p className="muted-hint">{tr('settings.fontsHint')}</p>
+          <ul className="settings-file-list">
+            {fonts.map((row) => (
+              <li key={row.id} className="settings-file-row">
+                <div className="settings-file-thumb settings-file-thumb--font" aria-hidden="true">Aa</div>
+                <div className="settings-file-meta">
+                  <strong>{nameOf(row)}</strong>
+                  <span>{formatBytes(row.sizeBytes)}</span>
+                </div>
+                <div className="settings-file-actions">
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--danger btn--sm"
+                    disabled={deletingId === row.storageId}
+                    onClick={() => setPendingImage(row)}
+                  >
+                    <Trash2 size={13} />
+                    <span>{tr('settings.deleteImage')}</span>
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 };
@@ -671,6 +710,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const usedBytes = auth.user?.usage?.storageBytes ?? 0;
+  const fontBytes = auth.user?.usage?.fontBytes ?? 0;
   const maxMb = auth.user?.plan?.limits.maxStorageMb ?? 16;
   const maxBytes = maxMb !== null ? maxMb * 1024 * 1024 : null;
   const pct = Math.round(usageRatio(usedBytes, maxBytes) * 100);
@@ -877,6 +917,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="settings-storage-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
               <div className="settings-storage-bar__fill" style={{ width: `${Math.min(100, pct)}%` }} />
             </div>
+            {fontBytes > 0 && (
+              <p className="muted-hint" style={{ margin: '6px 0 0' }}>
+                {tr('settings.storageSplit', {
+                  images: formatBytes(Math.max(0, usedBytes - fontBytes)),
+                  fonts: formatBytes(fontBytes),
+                })}
+              </p>
+            )}
           </div>
 
           {syncMode === 'convex' && auth.user?.plan && (

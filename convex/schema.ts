@@ -104,6 +104,16 @@ export default defineSchema({
     .index('by_userId', ['userId'])
     .index('by_expiresAt', ['expiresAt']),
 
+  /** Items the owner deleted recently, so a late save can't bring them back. */
+  deletedItems: defineTable({
+    ownerId: v.string(),
+    kind: v.string(),
+    clientId: v.string(),
+    deletedAt: v.number(),
+  })
+    .index('by_owner_item', ['ownerId', 'kind', 'clientId'])
+    .index('by_deletedAt', ['deletedAt']),
+
   userFiles: defineTable({
     ownerId: v.string(),
     storageId: v.id('_storage'),
@@ -439,6 +449,8 @@ export default defineSchema({
     revision: v.number(),
     saveId: v.string(),
     imageStorageIds: v.array(v.id('_storage')),
+    /** Font families its text uses. Missing on designs saved before this existed. */
+    fontFamilies: v.optional(v.array(v.string())),
     /** Small data: picture for the list. */
     preview: v.optional(v.string()),
     createdAt: v.number(),
@@ -482,6 +494,7 @@ export default defineSchema({
     designId: v.string(),
     name: v.string(),
     docJson: v.string(),
+    fontFamilies: v.optional(v.array(v.string())),
     createdByName: v.optional(v.string()),
     createdAt: v.number(),
   }).index('by_owner_design', ['ownerId', 'designId']),
@@ -530,6 +543,7 @@ export default defineSchema({
     width: v.number(),
     height: v.number(),
     payloadJson: v.string(),
+    fontFamilies: v.optional(v.array(v.string())),
     preview: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -546,11 +560,14 @@ export default defineSchema({
     format: v.union(v.literal('woff2'), v.literal('ttf'), v.literal('otf')),
     storageId: v.id('_storage'),
     sizeBytes: v.number(),
+    /** Since when no design uses it. The file is removed after a grace period. */
+    unusedSince: v.optional(v.number()),
     createdAt: v.number(),
   })
     .index('by_ownerId', ['ownerId'])
     .index('by_owner_spaceId', ['ownerId', 'spaceId'])
-    .index('by_owner_clientId', ['ownerId', 'clientId']),
+    .index('by_owner_clientId', ['ownerId', 'clientId'])
+    .index('by_storageId', ['storageId']),
 
   connections: defineTable({
     ownerId: v.optional(v.string()),
