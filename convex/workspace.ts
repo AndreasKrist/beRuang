@@ -96,7 +96,8 @@ const vEntityKind = v.union(
   v.literal('thought'),
   v.literal('note'),
   v.literal('todo'),
-  v.literal('commonplace')
+  v.literal('commonplace'),
+  v.literal('design')
 );
 
 const vThoughtAttachment = v.object({
@@ -1326,7 +1327,7 @@ export const createConnection = mutation({
       fromType: args.fromType,
       toId: clampStr(args.toId, 64),
       toType: args.toType,
-      label: args.label ? clampStr(args.label, 48) : undefined,
+      label: args.label ? clampStr(args.label, 120) : undefined,
       createdAt: Date.now(),
     });
   },

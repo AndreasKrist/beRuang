@@ -23,6 +23,7 @@ import { useSay } from './strings';
 import type { SpaceReferences } from './ui/AssetsAndRefsPanel';
 import { EditableName, IconButton, Menu } from './ui/controls';
 import { DesignEditor, type DesignHost } from './ui/DesignEditor';
+import type { WorkspaceLinksApi } from './ui/LayerLinksOverlay';
 
 export interface DesignQuotaInfo {
   used: number;
@@ -43,13 +44,14 @@ interface Props {
   onOpen: (id: string | null) => void;
   /** Layers of a design that have a live card, so their pictures can be kept fresh. */
   liveNodes: (designId: string) => string[];
+  buildWorkspaceLinks?: (designId: string, designName: string) => WorkspaceLinksApi;
   onDesignsChanged?: (delta?: number) => void;
   toCanvas?: (designId: string, ...rest: Parameters<NonNullable<DesignHost['toCanvas']>>) => Promise<void>;
 }
 
 type Listed = DesignSummary & { onlyHere: boolean };
 
-export default function DesignView({ files, spaceId, spaceName, references, quota, openId, focusNode, onOpen, liveNodes, onDesignsChanged, toCanvas }: Props) {
+export default function DesignView({ files, spaceId, spaceName, references, quota, openId, focusNode, onOpen, liveNodes, buildWorkspaceLinks, onDesignsChanged, toCanvas }: Props) {
   const say = useSay();
   const [lang] = useLanguage();
   const [designs, setDesigns] = useState<Listed[] | null>(null);
@@ -408,6 +410,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
           onNotice={setNotice}
           onClose={() => onOpen(null)}
           liveNodes={() => liveNodes(openId)}
+          buildWorkspaceLinks={buildWorkspaceLinks}
           toCanvas={toCanvas && ((...args) => toCanvas(openId, ...args))}
         />,
         document.body,
@@ -427,8 +430,8 @@ function Notice({ text, onDone }: { text: string; onDone: () => void }) {
   return <div className="studio-toast de-notice" role="status" aria-live="polite"><span>{text}</span></div>;
 }
 
-function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNotice, liveNodes, toCanvas }: {
-  files: DesignFiles; liveNodes: () => string[]; id: string; spaceName?: string; references?: SpaceReferences; focusNode: string | null; onClose: () => void; onNotice: (text: string) => void; toCanvas?: DesignHost['toCanvas'];
+function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNotice, liveNodes, buildWorkspaceLinks, toCanvas }: {
+  files: DesignFiles; liveNodes: () => string[]; buildWorkspaceLinks?: (designId: string, designName: string) => WorkspaceLinksApi; id: string; spaceName?: string; references?: SpaceReferences; focusNode: string | null; onClose: () => void; onNotice: (text: string) => void; toCanvas?: DesignHost['toCanvas'];
 }) {
   const say = useSay();
   const [opened, setOpened] = useState<(OpenedDesign & { saver: DesignSaver }) | null>(null);
@@ -532,6 +535,11 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     remove: (fontId: string) => files.deleteSpaceFont(opened.spaceId, fontId),
   } : undefined), [files, opened]);
 
+  const workspaceLinks = useMemo(
+    () => (opened && buildWorkspaceLinks ? buildWorkspaceLinks(opened.doc.id, opened.doc.name) : undefined),
+    [opened, buildWorkspaceLinks],
+  );
+
   const host = useMemo<DesignHost | null>(() => opened && ({
     onChange: (doc) => opened.saver.change(doc),
     onClose: () => void close(),
@@ -550,6 +558,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     share,
     templates: templatesApi,
     customFonts: customFontsApi,
+    workspaceLinks,
     references,
     onReady: ({ editor, engine }) => {
       const before = editor.state.doc;
@@ -572,7 +581,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
         return engine.exportNode(doc, first.id, scale, 'webp').catch(() => engine.exportNode(doc, first.id, scale, 'jpg'));
       };
     },
-  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, comments, share, templatesApi, customFontsApi, references]);
+  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, comments, share, templatesApi, customFontsApi, workspaceLinks, references]);
 
   if (!opened || !host) {
     return (

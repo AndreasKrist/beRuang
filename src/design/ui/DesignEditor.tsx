@@ -19,6 +19,7 @@ import { useSay, type StringKey } from '../strings';
 import { AssetsPanel, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { CommentsOverlay } from './CommentsOverlay';
+import { LayerLinksOverlay, type WorkspaceLinksApi } from './LayerLinksOverlay';
 import { EditableName, focusCanvas, IconButton, Menu, Section, SelectField, type MenuItem } from './controls';
 import { DesignCanvas } from './DesignCanvas';
 import { InspectPanel } from './InspectPanel';
@@ -93,6 +94,8 @@ export interface DesignHost {
     upload: (file: File) => Promise<CustomFontRecord>;
     remove: (id: string) => Promise<void>;
   };
+  /** Bidirectional note & todo links for layers/frames (4.04). */
+  workspaceLinks?: WorkspaceLinksApi;
 }
 
 interface Props { doc: DesignDocument; status: SaveStatus; host: DesignHost; focusNode?: string | null }
@@ -670,6 +673,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               onDropFiles={(files, at) => { if (!editor.state.devMode) void addFiles(files, at); }}
               onCommentAt={(at) => { setActiveCommentId(null); setCommentDraft(at); }}
             />
+            {host.workspaceLinks && (
+              <LayerLinksOverlay editor={editor} workspaceLinks={host.workspaceLinks} />
+            )}
             {host.comments && (
               <CommentsOverlay
                 editor={editor}
@@ -853,6 +859,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               customFonts={customFonts}
               onUploadFont={host.customFonts ? handleUploadCustomFont : undefined}
               onDeleteFont={host.customFonts ? handleDeleteCustomFont : undefined}
+              workspaceLinks={host.workspaceLinks}
             >
               {engine && <ExportSection actions={actions} engine={engine} host={host} />}
             </PropertiesPanel>

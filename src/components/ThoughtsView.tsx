@@ -9,6 +9,7 @@ import {
   Link2,
   PanelLeftClose,
   PanelLeftOpen,
+  PenTool,
   Pin,
   Plus,
   Quote,
@@ -24,6 +25,7 @@ import { notePreview } from '../utils/noteBlocks';
 import { safeImageUrl } from '../utils/safeUrl';
 import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
 import { thoughtHasSource, thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
+import { encodeDesignTarget, parseDesignLinkLabel } from '../design/model/workspaceLinks';
 import { resolveThoughtBacklinks, stripWikiBrackets } from '../utils/wikiLinks';
 import { useStoredFlag } from '../utils/useStoredFlag';
 import { cardLabel } from '../utils/workspaceText';
@@ -236,6 +238,17 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
           const td = state.todos.find((x) => x.id === otherId);
           if (!td) continue;
           label = td.title;
+        } else if (otherType === 'design') {
+          const parsed = parseDesignLinkLabel(c.label);
+          results.push({
+            key: c.id,
+            connectionId: c.id,
+            kind: 'design',
+            id: encodeDesignTarget(otherId, parsed.nodeId),
+            label: parsed.display,
+            reason: parsed.nodeId ? 'layer' : 'design',
+          });
+          continue;
         } else {
           const ci = state.canvasItems.find((x) => x.id === otherId);
           if (!ci) continue;
@@ -576,6 +589,8 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                       >
                         {item.kind === 'todo' ? (
                           <CheckSquare size={14} />
+                        ) : item.kind === 'design' ? (
+                          <PenTool size={14} />
                         ) : item.kind === 'canvas_item' ? (
                           <LayoutGrid size={14} />
                         ) : (

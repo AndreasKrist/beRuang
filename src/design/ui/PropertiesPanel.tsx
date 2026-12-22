@@ -1,14 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignCenterHorizontal, AlignLeft, AlignRight, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignHorizontalSpaceBetween, AlignStartHorizontal,
-  AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, Columns3, Eye, EyeOff, FlipHorizontal2, FlipVertical2, FoldVertical,
-  Italic, LayoutGrid, Minus, MoveHorizontal, MoveVertical, Plus, Proportions, RotateCw, RotateCwSquare, Scan, Spline, Square, SquareDashed, Strikethrough, Triangle, Type, Underline, WrapText,
+  AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, CheckSquare, Columns3, ExternalLink, Eye, EyeOff, FileText, FlipHorizontal2, FlipVertical2, FoldVertical,
+  Italic, LayoutGrid, Minus, MoveHorizontal, MoveVertical, Plus, Proportions, RotateCw, RotateCwSquare, Scan, Spline, Square, SquareDashed, Strikethrough, Trash2, Triangle, Type, Underline, WrapText,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
 import { findFont, hasItalic } from '../engine/fonts';
 import { FontPicker } from './FontPicker';
 import type { CustomFontRecord } from '../model/customFonts';
+import type { WorkspaceLinksApi } from './LayerLinksOverlay';
 import { isInFlow, setSize } from '../model/commands';
 import { canMarkSlot, isInstanceSlot, slotsInInstance } from '../model/components';
 import { newId, pageOf } from '../model/document';
@@ -31,6 +32,7 @@ interface Props {
   customFonts?: CustomFontRecord[];
   onUploadFont?: (file: File) => Promise<string | null>;
   onDeleteFont?: (id: string) => Promise<void>;
+  workspaceLinks?: WorkspaceLinksApi;
   children?: React.ReactNode;
 }
 
@@ -40,7 +42,7 @@ const PRESETS: [StringKey, number, number][] = [
   ['presetSlide', 1920, 1080], ['presetA4', 794, 1123], ['presetA3', 1123, 1587],
 ];
 
-export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFont, onDeleteFont, children }: Props) {
+export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFont, onDeleteFont, workspaceLinks, children }: Props) {
   const say = useSay();
   const { editor } = actions;
   const nodeMap = useStore(editor.store, (s) => s.doc.nodes);
@@ -131,8 +133,98 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
         </Paints>
       )}
       <Effects actions={actions} nodes={nodes} say={say} />
+      {workspaceLinks && nodes.length === 1 && (
+        <LayerLinksSection node={nodes[0]} workspaceLinks={workspaceLinks} say={say} />
+      )}
       {children}
     </div>
+  );
+}
+
+function LayerLinksSection({ node, workspaceLinks, say }: { node: DesignNode; workspaceLinks: WorkspaceLinksApi; say: Say }) {
+  const [newTask, setNewTask] = useState('');
+  const nodeLinks = workspaceLinks.links.filter((l) => l.nodeId === node.id);
+  const linkedKeys = new Set(nodeLinks.map((l) => `${l.targetKind}:${l.targetId}`));
+  const candidates = [
+    ...workspaceLinks.notes
+      .filter((n) => !linkedKeys.has(`thought:${n.id}`))
+      .map((n) => ({ value: `thought:${n.id}`, label: `${say('linkedNote')}: ${n.title}` })),
+    ...workspaceLinks.todos
+      .filter((t) => !linkedKeys.has(`todo:${t.id}`))
+      .map((t) => ({ value: `todo:${t.id}`, label: `${say('linkedTask')}: ${t.title}` })),
+  ];
+  const titleFor = (l: WorkspaceLinksApi['links'][number]) =>
+    l.targetKind === 'todo'
+      ? (workspaceLinks.todos.find((t) => t.id === l.targetId)?.title ?? say('linkedTask'))
+      : (workspaceLinks.notes.find((n) => n.id === l.targetId)?.title ?? say('linkedNote'));
+
+  return (
+    <Section title={say('linkedItems')}>
+      {nodeLinks.length > 0 && (
+        <div style={{ display: 'grid', gap: 4, marginBottom: 6 }}>
+          {nodeLinks.map((l) => (
+            <div key={l.connectionId} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                style={{ flex: 1, justifyContent: 'flex-start', gap: 5, overflow: 'hidden' }}
+                title={say('openLinked')}
+                onClick={() => workspaceLinks.onOpenTarget(l.targetKind, l.targetId)}
+              >
+                {l.targetKind === 'todo' ? <CheckSquare size={12} /> : <FileText size={12} />}
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{titleFor(l)}</span>
+                <ExternalLink size={11} style={{ marginLeft: 'auto', flexShrink: 0 }} />
+              </button>
+              <button
+                type="button"
+                className="de-icon-btn"
+                title={say('unlinkItem')}
+                aria-label={say('unlinkItem')}
+                onClick={() => workspaceLinks.onUnlink(l.connectionId)}
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {candidates.length > 0 && (
+        <SelectField
+          label={say('linkExisting')}
+          value="-"
+          options={[{ value: '-', label: say('linkExisting') }, ...candidates]}
+          onChange={(val) => {
+            if (val === '-') return;
+            const sep = val.indexOf(':');
+            const kind = val.slice(0, sep) as 'thought' | 'todo';
+            const targetId = val.slice(sep + 1);
+            workspaceLinks.onLink(node.id, node.name, kind, targetId);
+          }}
+        />
+      )}
+      <form
+        style={{ display: 'flex', gap: 4, marginTop: 6 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!newTask.trim()) return;
+          workspaceLinks.onCreateTodoAndLink(node.id, node.name, newTask);
+          setNewTask('');
+        }}
+      >
+        <input
+          type="text"
+          className="de-hex"
+          style={{ flex: 1, textAlign: 'left', padding: '4px 6px' }}
+          placeholder={say('addLinkedTask')}
+          aria-label={say('addLinkedTask')}
+          value={newTask}
+          onChange={(e) => setNewTask(e.target.value)}
+        />
+        <button type="submit" className="btn btn--secondary btn--sm" disabled={!newTask.trim()}>
+          <Plus size={12} />
+        </button>
+      </form>
+    </Section>
   );
 }
 

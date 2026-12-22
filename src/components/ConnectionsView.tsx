@@ -1,7 +1,10 @@
 import { StudioSelect } from './StudioSelect';
-import React, { useMemo, useState } from 'react';
-import { BookOpen, CheckSquare, FileText, LayoutGrid, Link2, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { BookOpen, CheckSquare, FileText, LayoutGrid, Link2, PenTool, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
+import { connectCloud } from '../design/cloud';
+import { DesignFiles, type DesignSummary } from '../design/files';
+import { parseDesignLinkLabel } from '../design/model/workspaceLinks';
 import type { EntityKind, ShowToast } from '../types/workspace';
 import { cardLabel } from '../utils/workspaceText';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
@@ -32,11 +35,23 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   onToast,
 }) => {
   const tr = useT();
-  const { state, addConnection, deleteConnection } = useWorkspace();
+  const { auth, syncMode, state, addConnection, deleteConnection } = useWorkspace();
   const [fromKey, setFromKey] = useState('');
   const [toKey, setToKey] = useState('');
   const [label, setLabel] = useState('');
   const [showDoneTasks, setShowDoneTasks] = useState(false);
+  const [designs, setDesigns] = useState<DesignSummary[]>([]);
+
+  const owner = auth.user?.id ?? 'local';
+  const token = syncMode === 'convex' ? auth.sessionToken : null;
+  useEffect(() => {
+    let alive = true;
+    const files = new DesignFiles(owner, token ? connectCloud(token) : null);
+    files.list(spaceId)
+      .then((res) => { if (alive) setDesigns(res.designs); })
+      .catch(() => { if (alive) setDesigns([]); });
+    return () => { alive = false; };
+  }, [owner, token, spaceId]);
 
   const doneTaskCount = useMemo(
     () => state.todos.filter((t) => t.spaceId === spaceId && t.done).length,
@@ -67,6 +82,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         tone: c.tone,
       })),
       ...todos.map((t) => ({ id: t.id, type: 'todo' as const, title: stripWikiBrackets(t.title), tone: 'mint' })),
+      ...designs.map((d) => ({ id: d.id, type: 'design' as const, title: d.name || tr('nav.design'), tone: 'orchid' })),
     ];
 
     // Preserve readable targets on narrow screens and avoid crowding a single ring.
@@ -97,7 +113,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         };
       }),
     };
-  }, [state.thoughts, state.canvasItems, state.todos, spaceId, compact, showDoneTasks, tr]);
+  }, [state.thoughts, state.canvasItems, state.todos, designs, spaceId, compact, showDoneTasks, tr]);
 
   const columns = compact || nodes.length > 10;
   const graphHeight = columns ? Math.ceil(nodes.length / 2) * 64 : 470;
@@ -174,7 +190,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   const handleNodeClick = (node: GraphNode) => onOpenItem(node.type, node.id);
 
   const options = ([
-    ['thought', tr('nav.thoughts')], ['todo', tr('nav.tasks')], ['canvas_item', tr('nav.canvas')],
+    ['thought', tr('nav.thoughts')], ['todo', tr('nav.tasks')], ['canvas_item', tr('nav.canvas')], ['design', tr('nav.design')],
   ] as [EntityKind, string][]).flatMap(([type, group]) => nodes.filter(n => n.type === type)
     .map(n => ({ value: n.id, label: n.title, group })));
 
@@ -312,6 +328,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                     ? FileText
                     : a.type === 'todo'
                     ? CheckSquare
+                    : a.type === 'design'
+                    ? PenTool
                     : a.type === 'commonplace'
                     ? BookOpen
                     : LayoutGrid;
@@ -320,9 +338,15 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                     ? FileText
                     : b.type === 'todo'
                     ? CheckSquare
+                    : b.type === 'design'
+                    ? PenTool
                     : b.type === 'commonplace'
                     ? BookOpen
                     : LayoutGrid;
+
+                const cleanBadge = !edge.label || edge.label === 'linked'
+                  ? tr('map.linkedChip')
+                  : parseDesignLinkLabel(edge.label).display;
 
                 return (
                   <li key={edge.id} className="connection-row">
@@ -331,7 +355,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                       <span>{a.title}</span>
                     </button>
                     <span className="connection-badge">
-                      {!edge.label || edge.label === 'linked' ? tr('map.linkedChip') : edge.label}
+                      {cleanBadge}
                     </span>
                     <button type="button" className="connection-entity" onClick={() => handleNodeClick(b)}>
                       <IconB size={14} />

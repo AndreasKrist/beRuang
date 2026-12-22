@@ -289,6 +289,13 @@ const en = {
   pdfBleedNone: 'No bleed',
   pdfCropMarks: 'Include crop marks',
   pdfCmyk: 'DeviceCMYK colors (unprofiled)',
+  linkedItems: 'Linked notes & tasks',
+  linkedNote: 'Note',
+  linkedTask: 'Task',
+  linkExisting: 'Link note or task…',
+  addLinkedTask: 'New task for this layer…',
+  unlinkItem: 'Remove link',
+  openLinked: 'Open in space',
 };
 
 export type StringKey = keyof typeof en;
@@ -572,6 +579,13 @@ const id: Record<StringKey, string> = {
   pdfBleedNone: 'Tanpa bleed',
   pdfCropMarks: 'Sertakan tanda potong (crop marks)',
   pdfCmyk: 'Warna DeviceCMYK (tanpa profil ICC)',
+  linkedItems: 'Catatan & tugas tertaut',
+  linkedNote: 'Catatan',
+  linkedTask: 'Tugas',
+  linkExisting: 'Tautkan catatan atau tugas…',
+  addLinkedTask: 'Tugas baru untuk layer ini…',
+  unlinkItem: 'Lepas tautan',
+  openLinked: 'Buka di ruang',
 };
 
 export const tables = { en, id };

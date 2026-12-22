@@ -55,6 +55,7 @@ import { downloadWorkspaceJson, readCachedSnapshot, useWorkspace } from './store
 import type { EntityKind, Space, ShowToast, ViewMode } from './types/workspace';
 import { freeSpot } from './utils/canvasGeometry';
 import { friendlyError } from './utils/friendlyError';
+import { encodeDesignTarget, parseDesignTarget } from './design/model/workspaceLinks';
 import {
   formatBytes,
   formatCountCap,
@@ -851,7 +852,22 @@ export const App: React.FC = () => {
   };
 
   const openItem = (kind: EntityKind, id: string, spaceId?: string) => {
-    const lists: Record<EntityKind, Array<{ id: string; spaceId: string }>> = {
+    if (kind === 'design') {
+      const parsed = parseDesignTarget(id);
+      const home = spaceId ?? activeSpace?.id;
+      if (!home) return;
+      setHomeOpen(false);
+      setSettingsOpen(false);
+      setActiveSpaceId(home);
+      setAdminOpen(false);
+      setFindOpen(false);
+      setSidebarOpen(false);
+      setCanvasTarget(null);
+      setOpenDesign({ id: parsed.designId, node: parsed.nodeId });
+      setViewMode('design');
+      return;
+    }
+    const lists: Record<Exclude<EntityKind, 'design'>, Array<{ id: string; spaceId: string }>> = {
       thought: state.thoughts ?? [],
       note: state.thoughts ?? state.notes,
       todo: state.todos,
@@ -1754,7 +1770,12 @@ export const App: React.FC = () => {
                       />
                     }
                   >
-                    <DesignTabComponent space={activeSpace} open={openDesign} onOpen={setOpenDesign} />
+                    <DesignTabComponent
+                      space={activeSpace}
+                      open={openDesign}
+                      onOpen={setOpenDesign}
+                      onOpenItem={openItem}
+                    />
                   </Suspense>
                 </DesignTabErrorBoundary>
               )}
@@ -1763,6 +1784,7 @@ export const App: React.FC = () => {
                   spaceId={activeSpace.id}
                   spotlight={spotlight}
                   onOpenNote={handleOpenNote}
+                  onOpenDesign={(designId, nodeId) => openItem('design', encodeDesignTarget(designId, nodeId), activeSpace.id)}
                   onToast={showToast}
                 />
               )}

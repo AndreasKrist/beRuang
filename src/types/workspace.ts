@@ -154,7 +154,7 @@ export interface Thought {
   updatedAt: number;
 }
 
-export type EntityKind = 'canvas_item' | 'thought' | 'note' | 'todo' | 'commonplace';
+export type EntityKind = 'canvas_item' | 'thought' | 'note' | 'todo' | 'commonplace' | 'design';
 
 export interface Connection {
   id: string;

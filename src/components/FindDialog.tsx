@@ -18,6 +18,7 @@ const ICONS: Record<EntityKind, typeof FileText> = {
   todo: CheckSquare,
   commonplace: Quote,
   canvas_item: StickyNote,
+  design: Frame,
 };
 
 function iconForFound(item: Found): typeof FileText {

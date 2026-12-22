@@ -166,7 +166,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 4.01 Tarik/masukkan gambar dari moodboard/canvas langsung ke editor (tab Ref)
 - ✅ 4.02 Palet warna dari moodboard jadi token warna dengan 1 klik (tab Ref)
 - ✅ 4.03 Panel referensi di samping editor (tab Ref: moodboard, palet, dan catatan ruang)
-- ⬜ 4.04 Hubungkan desain dengan catatan, todo, dan connections
+- ✅ 4.04 Hubungkan desain dengan catatan, todo, dan connections (layer/frame bisa ditautkan ke catatan & tugas dan tampil sebagai pin marker di kanvas, desain ikut muncul di Peta Koneksi, dan klik tautan di Catatan/Tugas/Peta langsung melompat ke layer terkait)
 - ✅ 4.05 Desain ikut muncul di pencarian global beRuang (`Ctrl+K`) lintas ruang + draf lokal offline
 - ✅ 4.06 Riwayat versi bernama: simpan milestone, lihat daftar, hapus, dan pulihkan (undoable)
 - ✅ 4.07 Mode presentasi & pemutar prototipe layar penuh (navigasi panah / hotspot klik & hover)

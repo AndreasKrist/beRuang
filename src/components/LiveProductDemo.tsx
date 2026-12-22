@@ -123,6 +123,7 @@ export const LiveProductDemo: React.FC<{
       todo: state.todos,
       commonplace: state.thoughts ?? state.commonplace,
       canvas_item: state.canvasItems,
+      design: [],
     };
     const home = spaceId ?? lists[kind].find((i) => i.id === id)?.spaceId;
     if (home) setActiveSpaceId(home);

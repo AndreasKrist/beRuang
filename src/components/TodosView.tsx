@@ -1,7 +1,8 @@
 import { DatePicker } from './DatePicker';
 import { StudioSelect } from './StudioSelect';
 import React, { useMemo, useRef, useState } from 'react';
-import { Calendar, Check, ChevronDown, Ellipsis, FileText, Flag, Plus, Trash2 } from 'lucide-react';
+import { Calendar, Check, ChevronDown, Ellipsis, FileText, Flag, PenTool, Plus, Trash2 } from 'lucide-react';
+import { designLinksForEntity } from '../design/model/workspaceLinks';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { ShowToast, TodoItem, TodoPriority } from '../types/workspace';
 import { dayKey, dueLabel, groupTodos, nextMonday } from '../utils/dueDates';
@@ -16,6 +17,7 @@ interface TodosViewProps {
   spaceId: string;
   spotlight: Spotlight | null;
   onOpenNote: (noteId: string) => void;
+  onOpenDesign?: (designId: string, nodeId: string | null) => void;
   onToast: ShowToast;
 }
 
@@ -45,7 +47,7 @@ function DuePicker({ value, onChange }: { value: string; onChange: (due: string)
   );
 }
 
-export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpenNote, onToast }) => {
+export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpenNote, onOpenDesign, onToast }) => {
   const tr = useT();
   const [lang] = useLanguage();
   const { state, addTodo, updateTodo, deleteTodo } = useWorkspace();
@@ -105,6 +107,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
 
   const renderTask = (todo: TodoItem, late = false) => {
     const linkedThought = (state.thoughts ?? []).find((t) => t.id === todo.linkedNoteId);
+    const linkedDesigns = designLinksForEntity(state.connections, todo.id, todo.spaceId);
     const editing = editingId === todo.id;
     return (
       <li key={todo.id} id={'item-' + todo.id} className={`todo-row ${todo.done ? 'is-done' : ''}`}>
@@ -152,6 +155,17 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
                 <span>{thoughtHeadline(linkedThought)}</span>
               </button>
             )}
+            {onOpenDesign && linkedDesigns.map((dl) => (
+              <button
+                key={dl.connectionId}
+                type="button"
+                className="linked-note-pill"
+                onClick={() => onOpenDesign(dl.designId, dl.nodeId)}
+              >
+                <PenTool size={12} />
+                <span>{dl.display}</span>
+              </button>
+            ))}
             {everywhere && (
               <span className="todo-space">{state.spaces.find((s) => s.id === todo.spaceId)?.name}</span>
             )}

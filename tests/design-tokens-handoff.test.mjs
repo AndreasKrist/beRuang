@@ -25,6 +25,9 @@ import { computePrintBoxes, rgbToCmyk, writePdf, writeVectorPdf } from '../src/d
 import { formatDisplayP3, formatOklch, hexToOklch, isInSrgbGamut, oklchToDisplayP3, oklchToHex, parseOklch } from '../src/design/model/colorSpace.ts';
 import { brushStrokeToVector } from '../src/design/model/brush.ts';
 import { shapeBuilderApply } from '../src/design/model/shapeBuilder.ts';
+import {
+  designLinksForEntity, encodeDesignLinkLabel, encodeDesignTarget, linksForDesign, parseDesignLinkLabel, parseDesignTarget,
+} from '../src/design/model/workspaceLinks.ts';
 import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
 import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
@@ -2017,4 +2020,34 @@ test('B12 print-ready PDF emits BleedBox, TrimBox, crop marks, and optional Devi
   assert.match(rTxt, /\/BleedBox \[/);
   assert.match(rTxt, /\/TrimBox \[/);
   assert.match(rTxt, /0\.25 w/);
+});
+
+test('B13 workspace design links encode/decode layer targets and resolve bidirectionally for notes, todos, and map', () => {
+  const encoded = encodeDesignLinkLabel('Landing Page', 'frame-hero', 'Hero Banner');
+  const parsed = parseDesignLinkLabel(encoded);
+  assert.equal(parsed.nodeId, 'frame-hero');
+  assert.equal(parsed.display, 'Landing Page · Hero Banner');
+
+  const nav = encodeDesignTarget('des-1', 'frame-hero');
+  assert.deepEqual(parseDesignTarget(nav), { designId: 'des-1', nodeId: 'frame-hero' });
+  assert.deepEqual(parseDesignTarget('des-1'), { designId: 'des-1', nodeId: null });
+
+  const connections = [
+    { id: 'c1', spaceId: 'sp1', fromId: 'des-1', fromType: 'design', toId: 'note-1', toType: 'thought', label: encoded, createdAt: 1 },
+    { id: 'c2', spaceId: 'sp1', fromId: 'des-1', fromType: 'design', toId: 'todo-1', toType: 'todo', label: encodeDesignLinkLabel('Landing Page', 'btn-cta', 'CTA'), createdAt: 2 },
+    { id: 'c3', spaceId: 'sp2', fromId: 'des-1', fromType: 'design', toId: 'todo-2', toType: 'todo', label: 'Other Space', createdAt: 3 },
+  ];
+
+  const byDesign = linksForDesign(connections, 'des-1', 'sp1');
+  assert.equal(byDesign.length, 2);
+  assert.equal(byDesign[0].nodeId, 'frame-hero');
+  assert.equal(byDesign[0].targetKind, 'thought');
+  assert.equal(byDesign[1].nodeId, 'btn-cta');
+  assert.equal(byDesign[1].targetKind, 'todo');
+
+  const byTodo = designLinksForEntity(connections, 'todo-1', 'sp1');
+  assert.equal(byTodo.length, 1);
+  assert.equal(byTodo[0].designId, 'des-1');
+  assert.equal(byTodo[0].nodeId, 'btn-cta');
+  assert.equal(byTodo[0].display, 'Landing Page · CTA');
 });
