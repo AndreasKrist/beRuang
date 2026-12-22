@@ -243,23 +243,27 @@ test('AI tier defaults, monthly UTC reset rollover, and reset time formatter wor
     maxDesignSystems: 1,
     maxDesignTokens: 50,
     maxLibraryComponents: 10,
+    maxTemplates: 10,
   });
   assert.deepEqual(defaultDesignLimitsForSlug('bronze'), {
     maxDesigns: 100,
     maxDesignSystems: 5,
     maxDesignTokens: 200,
     maxLibraryComponents: 50,
+    maxTemplates: 30,
   });
   assert.deepEqual(defaultDesignLimitsForSlug('silver'), {
     maxDesigns: 500,
     maxDesignSystems: null,
     maxDesignTokens: null,
     maxLibraryComponents: null,
+    maxTemplates: null,
   });
   assert.deepEqual(defaultDesignLimitsForSlug('gold'), {
     maxDesigns: null,
     maxDesignSystems: null,
     maxDesignTokens: null,
     maxLibraryComponents: null,
+    maxTemplates: null,
   });
 });

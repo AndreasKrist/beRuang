@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ellipsis, Frame, Plus } from 'lucide-react';
+import { Ellipsis, Frame, LayoutTemplate, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { friendlyError } from '../utils/friendlyError';
@@ -15,6 +15,8 @@ import '../styles/design.css';
 import { DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
 import { childrenOf, sortedPages } from './model/document';
 import type { SpaceComponentLibrary } from './model/library';
+import { STARTER_KIT_ITEMS, type StarterKitId } from './model/starterKit';
+import type { DesignTemplate } from './model/templates';
 import type { DesignStyles } from './model/types';
 import { drawPicture } from './engine/picture';
 import { useSay } from './strings';
@@ -51,6 +53,8 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
   const say = useSay();
   const [lang] = useLanguage();
   const [designs, setDesigns] = useState<Listed[] | null>(null);
+  const [templates, setTemplates] = useState<DesignTemplate[]>([]);
+  const [renamingTpl, setRenamingTpl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; design: Listed } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -170,6 +174,19 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
     };
   }, [openId, refresh, files, spaceId]);
 
+  const refreshTemplates = useCallback(async () => {
+    try {
+      const list = await files.listTemplates();
+      if (mountedRef.current) setTemplates(list);
+    } catch {
+      // Non-fatal
+    }
+  }, [files]);
+
+  useEffect(() => {
+    if (!openId) void refreshTemplates();
+  }, [openId, refreshTemplates]);
+
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
     try { await work(); } catch (e) { setNotice(friendlyError(e, say('openFailed'))); }
@@ -216,6 +233,30 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
     });
   };
 
+  const createFromTemplate = (tpl: DesignTemplate) => {
+    if (atDesignLimit && quotaLimitMessage) {
+      setNotice(quotaLimitMessage);
+      return;
+    }
+    void act(async () => {
+      const created = await files.createFromTemplate(spaceId, tpl, `${say('page')} 1`);
+      onDesignsChanged?.(1);
+      onOpen(created.id);
+    });
+  };
+
+  const createFromStarter = (kitId: StarterKitId, name: string) => {
+    if (atDesignLimit && quotaLimitMessage) {
+      setNotice(quotaLimitMessage);
+      return;
+    }
+    void act(async () => {
+      const created = await files.createFromStarterKit(spaceId, kitId, name, `${say('page')} 1`);
+      onDesignsChanged?.(1);
+      onOpen(created.id);
+    });
+  };
+
   return (
     <div className="designs">
       {designs && designs.length > 0 && (
@@ -253,6 +294,74 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
         </div>
       )}
       {!openId && !designs && !failed && !loadTimedOut && <div className="loading-skeleton" aria-busy="true"><div className="skeleton-card" /><div className="skeleton-card" /></div>}
+      {!openId && designs && !failed && (
+        <section className="designs__templates" aria-label={say('startFromTemplate')}>
+          <div className="designs__templates-group">
+            <h3 className="designs__subhead">{say('myTemplates')}</h3>
+            {templates.length === 0 ? (
+              <p className="designs__tpl-empty">{say('templateEmpty')}</p>
+            ) : (
+              <ul className="designs__tpl-row">
+                {templates.map((tpl) => (
+                  <li key={tpl.id} className="designs__tpl-card">
+                    <button
+                      type="button"
+                      className="designs__tpl-btn"
+                      disabled={busy || atDesignLimit}
+                      title={atDesignLimit ? (quotaLimitMessage ?? undefined) : tpl.name}
+                      onClick={() => createFromTemplate(tpl)}
+                    >
+                      <span className="designs__tpl-art">
+                        {tpl.preview ? <img src={tpl.preview} alt="" draggable={false} /> : <LayoutTemplate size={20} strokeWidth={1.5} />}
+                      </span>
+                      <span className="designs__tpl-meta">
+                        {renamingTpl === tpl.id ? (
+                          <EditableName
+                            value={tpl.name}
+                            label={say('renameTemplate')}
+                            editing
+                            onEditing={(on) => { if (!on) setRenamingTpl(null); }}
+                            onSave={(name) => void act(async () => { await files.renameTemplate(tpl.id, name); await refreshTemplates(); })}
+                          />
+                        ) : (
+                          <strong>{tpl.name}</strong>
+                        )}
+                        <small>{tpl.width} × {tpl.height}</small>
+                      </span>
+                    </button>
+                    <div className="designs__tpl-actions">
+                      <IconButton label={say('renameTemplate')} onClick={() => setRenamingTpl(tpl.id)}><Pencil size={12} /></IconButton>
+                      <IconButton label={say('deleteTemplate')} onClick={() => void act(async () => { await files.deleteTemplate(tpl.id); await refreshTemplates(); })}><Trash2 size={12} /></IconButton>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div className="designs__templates-group">
+            <h3 className="designs__subhead">{say('starterKit')}</h3>
+            <ul className="designs__tpl-row">
+              {STARTER_KIT_ITEMS.slice(0, 6).map((kit) => (
+                <li key={kit.id} className="designs__tpl-card designs__tpl-card--kit">
+                  <button
+                    type="button"
+                    className="designs__tpl-btn"
+                    disabled={busy || atDesignLimit}
+                    title={atDesignLimit ? (quotaLimitMessage ?? undefined) : kit.name}
+                    onClick={() => createFromStarter(kit.id, kit.name)}
+                  >
+                    <span className="designs__tpl-art designs__tpl-art--kit"><Sparkles size={16} /></span>
+                    <span className="designs__tpl-meta">
+                      <strong>{kit.name}</strong>
+                      <small>{kit.sizeLabel}</small>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
       <ul className="designs__grid">
         {designs?.map((d) => (
           <li key={d.id} className="design-card">
@@ -410,6 +519,13 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     revoke: () => files.revokeShareLink(opened.doc.id),
   } : undefined), [files, opened]);
 
+  const templatesApi = useMemo(() => ({
+    list: () => files.listTemplates(),
+    save: (tpl: DesignTemplate) => files.saveTemplate(tpl),
+    rename: (tplId: string, name: string) => files.renameTemplate(tplId, name),
+    remove: (tplId: string) => files.deleteTemplate(tplId),
+  }), [files]);
+
   const host = useMemo<DesignHost | null>(() => opened && ({
     onChange: (doc) => opened.saver.change(doc),
     onClose: () => void close(),
@@ -426,6 +542,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     versions,
     comments,
     share,
+    templates: templatesApi,
     references,
     onReady: ({ editor, engine }) => {
       const before = editor.state.doc;
@@ -448,7 +565,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
         return engine.exportNode(doc, first.id, scale, 'webp').catch(() => engine.exportNode(doc, first.id, scale, 'jpg'));
       };
     },
-  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, comments, share, references]);
+  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, comments, share, templatesApi, references]);
 
   if (!opened || !host) {
     return (

@@ -51,5 +51,9 @@ export function connectCloud(sessionToken: string): DesignCloud {
     listOwnedForBackup: () => ask('listOwnedForBackup', {}, SLOW),
     exportDesignForBackup: (id) => ask('exportDesignForBackup', { id }, SLOW),
     restoreDesignFromBackup: ({ doc, ...rest }) => tell('restoreDesignFromBackup', { ...rest, parts: cutParts(doc) }, SLOW),
+    listTemplates: () => ask('listTemplates', {}),
+    saveTemplate: (payload) => tell('saveTemplate', payload),
+    renameTemplate: (id, name) => tell('renameTemplate', { id, name }),
+    deleteTemplate: async (id) => { await tell('deleteTemplate', { id }); },
   };
 }

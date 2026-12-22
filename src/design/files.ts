@@ -4,8 +4,10 @@ import { compressImageToWebP } from '../utils/imageCompress';
 import { isPlanLimitMessage } from '../utils/planLimits';
 import { localDesigns, localImages, type LocalDesign } from './localDb';
 import { pictureKey } from './link';
-import { createDocument, newId, packDocument, parseDocument } from './model/document';
+import { createDocument, Edit, newId, packDocument, parseDocument } from './model/document';
 import type { SpaceComponentLibrary } from './model/library';
+import { createDocumentFromTemplate, type DesignTemplate } from './model/templates';
+import { insertStarterKitItem, type StarterKitId } from './model/starterKit';
 import { emptyStyles } from './model/styles';
 import type { DesignDocument, DesignImage, DesignStyles } from './model/types';
 import type { SaveStatus } from './ui/DesignEditor';
@@ -119,6 +121,10 @@ export interface DesignCloud {
     pictures?: { nodeId: string; data: string }[];
     shareSettings?: { enabled: boolean; mode: 'design' | 'prototype' };
   }) => Promise<{ ok: true; revision: number; missing: string[] }>;
+  listTemplates?: () => Promise<{ id: string; name: string; width: number; height: number; payloadJson: string; preview?: string; createdAt: number; updatedAt: number }[]>;
+  saveTemplate?: (payload: { id: string; name: string; width: number; height: number; payloadJson: string; preview?: string }) => Promise<{ ok: true; id: string; name: string; updatedAt: number }>;
+  renameTemplate?: (id: string, name: string) => Promise<{ ok: true; id: string; name: string; updatedAt: number }>;
+  deleteTemplate?: (id: string) => Promise<void>;
 }
 
 export interface OpenedDesign { doc: DesignDocument; spaceId: string; revision?: number }
@@ -586,6 +592,144 @@ export class DesignFiles {
   async revokeShareLink(designId: string): Promise<void> {
     if (!this.cloud?.revokeShareLink) return;
     await this.cloud.revokeShareLink(designId);
+  }
+
+  // ---------------------------------------------------------------- custom templates (4.08)
+
+  private localTemplatesKey(): string {
+    return `beruang:design-templates:${this.owner}`;
+  }
+
+  private readLocalTemplates(): DesignTemplate[] {
+    try {
+      const raw = localStorage.getItem(this.localTemplatesKey());
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as DesignTemplate[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private writeLocalTemplates(list: DesignTemplate[]): void {
+    try {
+      localStorage.setItem(this.localTemplatesKey(), JSON.stringify(list.slice(0, 100)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  async listTemplates(): Promise<DesignTemplate[]> {
+    if (this.cloud?.listTemplates) {
+      try {
+        const rows = await this.cloud.listTemplates();
+        const parsed: DesignTemplate[] = [];
+        for (const r of rows) {
+          try {
+            const payload = JSON.parse(r.payloadJson) as { nodes?: DesignTemplate['nodes']; images?: DesignTemplate['images'] };
+            if (!Array.isArray(payload.nodes) || !payload.nodes.length) continue;
+            parsed.push({
+              id: r.id,
+              name: r.name,
+              width: r.width,
+              height: r.height,
+              nodes: payload.nodes,
+              images: Array.isArray(payload.images) ? payload.images : [],
+              ...(r.preview ? { preview: r.preview } : {}),
+              createdAt: r.createdAt,
+              updatedAt: r.updatedAt,
+            });
+          } catch {
+            // Skip malformed row
+          }
+        }
+        this.writeLocalTemplates(parsed);
+        return parsed;
+      } catch {
+        // Fall through to cached local templates when offline
+      }
+    }
+    return this.readLocalTemplates();
+  }
+
+  async saveTemplate(template: DesignTemplate): Promise<DesignTemplate> {
+    if (this.cloud?.saveTemplate) {
+      await this.cloud.saveTemplate({
+        id: template.id,
+        name: template.name,
+        width: template.width,
+        height: template.height,
+        payloadJson: JSON.stringify({ nodes: template.nodes, images: template.images }),
+        ...(template.preview ? { preview: template.preview } : {}),
+      });
+    }
+    const existing = this.readLocalTemplates().filter((t) => t.id !== template.id);
+    this.writeLocalTemplates([template, ...existing]);
+    return template;
+  }
+
+  async renameTemplate(id: string, name: string): Promise<void> {
+    const clean = name.trim().slice(0, 80);
+    if (!clean) return;
+    if (this.cloud?.renameTemplate) {
+      await this.cloud.renameTemplate(id, clean);
+    }
+    const next = this.readLocalTemplates().map((t) => (t.id === id ? { ...t, name: clean, updatedAt: Date.now() } : t));
+    this.writeLocalTemplates(next);
+  }
+
+  async deleteTemplate(id: string): Promise<void> {
+    if (this.cloud?.deleteTemplate) {
+      await this.cloud.deleteTemplate(id);
+    }
+    this.writeLocalTemplates(this.readLocalTemplates().filter((t) => t.id !== id));
+  }
+
+  /** Creates a new design pre-populated from a saved custom template. */
+  async createFromTemplate(spaceId: string, template: DesignTemplate, pageName: string): Promise<DesignDocument> {
+    const doc = createDocumentFromTemplate(template, template.name, pageName);
+    const now = Date.now();
+    await localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: now, doc, preview: null, dirty: true, revision: 0 });
+    if (this.cloud) {
+      try {
+        const res = await this.cloud.save({
+          id: doc.id, spaceId, name: doc.name, doc: JSON.stringify(packDocument(doc)), base: 0, saveId: newId(), imageStorageIds: [],
+          ...(template.preview ? { preview: template.preview } : {}),
+        });
+        if (res.ok) await localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: now, doc, preview: null, dirty: false, revision: res.revision });
+      } catch (err) {
+        if (err instanceof Error && isPlanLimitMessage(err.message)) {
+          await localDesigns.remove(doc.id).catch(() => {});
+          throw err;
+        }
+      }
+    }
+    return doc;
+  }
+
+  /** Creates a new design pre-populated with a built-in Starter UI Kit component. */
+  async createFromStarterKit(spaceId: string, kitId: StarterKitId, name: string, pageName: string): Promise<DesignDocument> {
+    const base = createDocument(name, pageName);
+    const pageId = Object.keys(base.pages)[0];
+    const edit = new Edit(base);
+    insertStarterKitItem(edit, kitId, pageId, 0, 0);
+    const doc = edit.finish();
+    const now = Date.now();
+    await localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: now, doc, preview: null, dirty: true, revision: 0 });
+    if (this.cloud) {
+      try {
+        const res = await this.cloud.save({
+          id: doc.id, spaceId, name: doc.name, doc: JSON.stringify(packDocument(doc)), base: 0, saveId: newId(), imageStorageIds: [],
+        });
+        if (res.ok) await localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: now, doc, preview: null, dirty: false, revision: res.revision });
+      } catch (err) {
+        if (err instanceof Error && isPlanLimitMessage(err.message)) {
+          await localDesigns.remove(doc.id).catch(() => {});
+          throw err;
+        }
+      }
+    }
+    return doc;
   }
 }
 

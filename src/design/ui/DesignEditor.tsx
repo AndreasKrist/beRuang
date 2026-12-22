@@ -10,6 +10,8 @@ import { readSvg } from '../engine/svgImport';
 import { drawPicture } from '../engine/picture';
 import type { DesignCommentReply, DesignCommentThread, DesignShareLink, DesignVersionSummary, SpaceTokensSnapshot } from '../files';
 import type { SpaceComponentLibrary } from '../model/library';
+import { extractFrameTemplate, type DesignTemplate } from '../model/templates';
+import { friendlyError } from '../../utils/friendlyError';
 import type { DesignDocument, DesignImage, DesignStyles, Point } from '../model/types';
 import { useSay, type StringKey } from '../strings';
 import { AssetsPanel, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
@@ -76,6 +78,13 @@ export interface DesignHost {
     save: (mode: 'design' | 'prototype') => Promise<DesignShareLink>;
     revoke: () => Promise<void>;
   };
+  /** Custom user templates (4.08 My templates). */
+  templates?: {
+    list: () => Promise<DesignTemplate[]>;
+    save: (template: DesignTemplate) => Promise<DesignTemplate>;
+    rename: (id: string, name: string) => Promise<void>;
+    remove: (id: string) => Promise<void>;
+  };
 }
 
 interface Props { doc: DesignDocument; status: SaveStatus; host: DesignHost; focusNode?: string | null }
@@ -118,6 +127,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [playing, setPlaying] = useState(false);
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('none');
   const [comments, setComments] = useState<DesignCommentThread[]>([]);
+  const [templates, setTemplates] = useState<DesignTemplate[]>([]);
   const [commentDraft, setCommentDraft] = useState<Point | null>(null);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [moreToolsMenu, setMoreToolsMenu] = useState<Point | null>(null);
@@ -233,6 +243,45 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     actions.addImages([image]);
   }, [actions]);
 
+  const saveFrameAsTemplate = useCallback(async (frameId?: string) => {
+    const targetId = frameId ?? (editor.state.selection.length === 1 ? editor.state.selection[0] : null);
+    if (!targetId || !hostRef.current.templates) return;
+    const node = editor.state.doc.nodes[targetId];
+    if (!node || node.type !== 'frame') return;
+    let preview: string | undefined;
+    if (engine) {
+      try {
+        const box = engine.exportBounds(editor.state.doc, targetId);
+        const scale = Math.min(1, 240 / Math.max(box.width, box.height, 1));
+        const blob = await engine.exportNode(editor.state.doc, targetId, scale, 'webp').catch(() => engine.exportNode(editor.state.doc, targetId, scale, 'png'));
+        preview = await new Promise<string>((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result));
+          r.onerror = () => reject(r.error);
+          r.readAsDataURL(blob);
+        });
+      } catch {
+        preview = undefined;
+      }
+    }
+    const tpl = extractFrameTemplate(editor.state.doc, targetId, node.name, preview);
+    if (!tpl) return;
+    try {
+      const saved = await hostRef.current.templates.save(tpl);
+      setTemplates((prev) => [saved, ...prev.filter((t) => t.id !== saved.id)]);
+      hostRef.current.onNotice(say('templateSaved', { name: saved.name }));
+    } catch (err) {
+      hostRef.current.onNotice(friendlyError(err, say('templateFailed')));
+    }
+  }, [editor, engine, say]);
+
+  useEffect(() => {
+    if (!host.templates) return;
+    let live = true;
+    void host.templates.list().then((list) => { if (live) setTemplates(list); }).catch(() => {});
+    return () => { live = false; };
+  }, [host.templates]);
+
   const rename = useCallback(() => {
     const [id] = editor.state.selection;
     if (!id) return;
@@ -307,6 +356,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'frame-sel', label: say('frameIt'), group: say('layer'), keys: 'Ctrl+Alt+G', disabled: none || devMode, run: actions.frame },
       { id: 'ungroup', label: say('ungroup'), group: say('layer'), keys: 'Ctrl+Shift+G', disabled: none || !actions.canUngroup || devMode, run: actions.ungroup },
       { id: 'make-comp', label: say('makeComponent'), group: say('component'), keys: 'Ctrl+Alt+K', disabled: !canMake || devMode, run: actions.makeComponents },
+      { id: 'save-template', label: say('saveAsTemplate'), group: say('component'), disabled: devMode || !host.templates || editor.state.selection.length !== 1 || editor.state.doc.nodes[editor.state.selection[0]]?.type !== 'frame', run: () => void saveFrameAsTemplate() },
       { id: 'detach', label: say('detach'), group: say('component'), keys: 'Ctrl+Alt+B', disabled: !instances || devMode, run: actions.detachInstances },
       { id: 'reset-changes', label: say('resetChanges'), group: say('component'), disabled: !changed || devMode, run: actions.resetChanges },
       { id: 'mask', label: say('mask'), group: say('layer'), keys: 'Ctrl+Alt+M', disabled: none || devMode, run: actions.mask },
@@ -370,6 +420,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { label: say('ungroup'), keys: 'Ctrl+Shift+G', disabled: none || !actions.canUngroup, run: actions.ungroup },
       'line',
       { label: say('makeComponent'), keys: 'Ctrl+Alt+K', disabled: !canMake, run: actions.makeComponents },
+      ...(host.templates && editor.state.selection.length === 1 && editor.state.doc.nodes[editor.state.selection[0]]?.type === 'frame'
+        ? [{ label: say('saveAsTemplate'), run: () => void saveFrameAsTemplate() }]
+        : []),
       ...(isMain ? [{ label: say('addVariant'), run: () => actions.addVariant(say('variant')) }] : []),
       ...(canCombine ? [{ label: say('combineVariants'), run: () => actions.combineVariants(say('variant')) }] : []),
       ...(main ? [{ label: say('goToMain'), run: actions.goToMain }] : []),
@@ -526,6 +579,16 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               actions={actions}
               spaceLibrary={host.spaceLibrary ?? null}
               onPublishLibrary={host.onSaveSpaceLibrary}
+              templates={templates}
+              onSaveTemplate={host.templates ? saveFrameAsTemplate : undefined}
+              onRenameTemplate={host.templates ? async (id, nextName) => {
+                await host.templates!.rename(id, nextName);
+                setTemplates((prev) => prev.map((t) => (t.id === id ? { ...t, name: nextName } : t)));
+              } : undefined}
+              onDeleteTemplate={host.templates ? async (id) => {
+                await host.templates!.remove(id);
+                setTemplates((prev) => prev.filter((t) => t.id !== id));
+              } : undefined}
               onNotice={host.onNotice}
               readOnly={devMode}
             />

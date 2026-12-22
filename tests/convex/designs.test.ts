@@ -793,4 +793,62 @@ describe('designs', () => {
     expect(sessionAfter.user?.plan?.limits?.maxDesigns).toBe(4);
     expect(await save(t, ana, { id: 'q3' })).toMatchObject({ ok: true, revision: 1 });
   });
+
+  test('custom templates CRUD and maxTemplates plan limit enforcement (4.08)', async () => {
+    const t = convexTest(schema, modules);
+    const ana = await makeUser(t, 'ana');
+
+    await t.run(async (ctx) => {
+      const planId = await ctx.db.insert('plans', {
+        slug: 'tpl-cap',
+        name: 'Starter',
+        accent: 'cobalt',
+        priceMonthly: 0,
+        currency: 'USD',
+        billingPeriod: 'free',
+        maxSpaces: 5,
+        maxStorageMb: 16,
+        maxFiles: 50,
+        maxFileSizeKb: 2048,
+        maxDesigns: 25,
+        maxTemplates: 1,
+        features: [],
+        addons: [],
+        showOnLanding: false,
+        isDefault: false,
+        sortOrder: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      await ctx.db.patch(ana.userId as Id<'users'>, { planId });
+    });
+
+    await t.mutation(api.designs.saveTemplate, {
+      sessionToken: ana.sessionToken,
+      id: 'tpl-1',
+      name: 'Hero Card',
+      width: 800,
+      height: 400,
+      payloadJson: JSON.stringify({ nodes: [{ id: 'f1', type: 'frame' }], images: [] }),
+    });
+
+    await expect(
+      t.mutation(api.designs.saveTemplate, {
+        sessionToken: ana.sessionToken,
+        id: 'tpl-2',
+        name: 'Second Card',
+        width: 400,
+        height: 200,
+        payloadJson: JSON.stringify({ nodes: [{ id: 'f2', type: 'frame' }], images: [] }),
+      }),
+    ).rejects.toThrow(/limit of 1 templates/i);
+
+    await t.mutation(api.designs.renameTemplate, { sessionToken: ana.sessionToken, id: 'tpl-1', name: 'Renamed Hero' });
+    const listed = await t.query(api.designs.listTemplates, { sessionToken: ana.sessionToken });
+    expect(listed.length).toBe(1);
+    expect(listed[0].name).toBe('Renamed Hero');
+
+    await t.mutation(api.designs.deleteTemplate, { sessionToken: ana.sessionToken, id: 'tpl-1' });
+    expect((await t.query(api.designs.listTemplates, { sessionToken: ana.sessionToken })).length).toBe(0);
+  });
 });

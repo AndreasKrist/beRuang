@@ -70,6 +70,7 @@ export default defineSchema({
     maxDesignSystems: v.optional(v.union(v.number(), v.null())),
     maxDesignTokens: v.optional(v.union(v.number(), v.null())),
     maxLibraryComponents: v.optional(v.union(v.number(), v.null())),
+    maxTemplates: v.optional(v.union(v.number(), v.null())),
     aiMessagesPerMonth: v.optional(v.union(v.number(), v.null())),
     aiChangesPerDay: v.optional(v.union(v.number(), v.null())),
     aiRecapsPerMonth: v.optional(v.union(v.number(), v.null())),
@@ -315,6 +316,7 @@ export default defineSchema({
     maxDesignSystems: v.optional(v.union(v.number(), v.null())),
     maxDesignTokens: v.optional(v.union(v.number(), v.null())),
     maxLibraryComponents: v.optional(v.union(v.number(), v.null())),
+    maxTemplates: v.optional(v.union(v.number(), v.null())),
     bonusMonthKey: v.optional(v.string()),
     bonusMessages: v.optional(v.number()),
     note: v.optional(v.string()),
@@ -517,6 +519,21 @@ export default defineSchema({
   })
     .index('by_token', ['token'])
     .index('by_owner_design', ['ownerId', 'designId']),
+
+  /** User-saved reusable design templates (4.08 My templates). */
+  designTemplates: defineTable({
+    ownerId: v.string(),
+    clientId: v.string(),
+    name: v.string(),
+    width: v.number(),
+    height: v.number(),
+    payloadJson: v.string(),
+    preview: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_clientId', ['ownerId', 'clientId']),
 
   connections: defineTable({
     ownerId: v.optional(v.string()),

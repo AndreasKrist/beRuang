@@ -44,6 +44,7 @@ import {
   SCRIPT_FALLBACK_FONTS,
   searchFontCatalog,
 } from '../src/design/model/fontCatalog.ts';
+import { createDocumentFromTemplate, extractFrameTemplate, insertTemplate } from '../src/design/model/templates.ts';
 
 const noopSvgHelp = {
   lines: () => [],
@@ -1469,4 +1470,53 @@ test('A2 Slots: clicking a component while main component or its slot is centere
   assert.equal(doc.nodes[btnInstId].instanceOf, btnMainId);
   assert.equal(doc.nodes[instSlot.id].slotOverridden, true);
   assert.ok(titleId);
+});
+
+test('B1 (4.08) Custom templates: extract frame, insert keeping component instances linked in same doc, detach cleanly in new doc', () => {
+  let doc = createDocument('Template Source');
+  const pageId = Object.keys(doc.pages)[0];
+  let btnMainId = '';
+  let btnLabelId = '';
+  let heroFrameId = '';
+
+  doc = runEdit(doc, (e) => {
+    btnMainId = e.insert(createNode('frame', { parentId: pageId, order: 'A', name: 'CTA Button', x: 0, y: 0, width: 140, height: 44, fills: [solid('#2653F5')] })).id;
+    btnLabelId = e.insert(createNode('text', { parentId: btnMainId, order: 'A', name: 'Label', x: 16, y: 10, width: 108, height: 24, text: 'Start' })).id;
+    makeComponent(e, btnMainId);
+
+    heroFrameId = e.insert(createNode('frame', { parentId: pageId, order: 'B', name: 'Hero Section', x: 200, y: 0, width: 800, height: 420, fills: [solid('#FAF7F0')] })).id;
+    e.insert(createNode('text', { parentId: heroFrameId, order: 'A', name: 'Heading', x: 40, y: 40, width: 400, height: 48, text: 'Welcome' }));
+    addInstance(e, btnMainId, heroFrameId, 40, 120);
+  });
+
+  const tpl = extractFrameTemplate(doc, heroFrameId, 'Landing Hero');
+  assert.ok(tpl);
+  assert.equal(tpl.name, 'Landing Hero');
+  assert.equal(tpl.width, 800);
+  assert.equal(tpl.height, 420);
+
+  // Inserting into the SAME doc keeps component instances linked and updates when main changes
+  let insertedFrameId = '';
+  doc = runEdit(doc, (e) => {
+    insertedFrameId = insertTemplate(e, tpl, pageId, 200, 500) ?? '';
+  });
+  assert.ok(insertedFrameId);
+  assert.equal(doc.nodes[insertedFrameId].component, undefined, 'Inserted template root is a normal editable frame');
+  const insertedBtn = Object.values(doc.nodes).find((n) => n.parentId === insertedFrameId && n.instanceOf === btnMainId);
+  assert.ok(insertedBtn, 'Component instance inside template must stay linked to main component');
+
+  // Edit main component -> inserted template's instance updates!
+  doc = runEdit(doc, (e) => { e.patch(btnLabelId, { text: 'Get Started' }); });
+  const updatedLabel = Object.values(doc.nodes).find((n) => n.parentId === insertedBtn.id && n.source === btnLabelId);
+  assert.equal(updatedLabel?.text, 'Get Started');
+
+  // Creating a brand-new document from the template detaches missing component references cleanly into normal editable layers
+  const freshDoc = createDocumentFromTemplate(tpl, 'Campaign Page');
+  assert.equal(freshDoc.name, 'Campaign Page');
+  const freshPageId = Object.keys(freshDoc.pages)[0];
+  const freshRoot = Object.values(freshDoc.nodes).find((n) => n.parentId === freshPageId);
+  assert.ok(freshRoot);
+  assert.equal(freshRoot.width, 800);
+  assert.equal(Object.values(freshDoc.nodes).some((n) => Boolean(n.instanceOf)), false);
+  assert.ok(Object.values(freshDoc.nodes).some((n) => n.text === 'Welcome'));
 });

@@ -19,6 +19,7 @@ export interface PlanLimits {
   maxDesignSystems?: number | null;
   maxDesignTokens?: number | null;
   maxLibraryComponents?: number | null;
+  maxTemplates?: number | null;
   aiMessagesPerMonth?: number | null;
   aiChangesPerDay?: number | null;
   aiRecapsPerMonth?: number | null;
@@ -68,6 +69,7 @@ export interface AdminPlanRow {
   maxDesignSystems?: number | null;
   maxDesignTokens?: number | null;
   maxLibraryComponents?: number | null;
+  maxTemplates?: number | null;
   aiMessagesPerMonth?: number | null;
   aiChangesPerDay?: number | null;
   aiRecapsPerMonth?: number | null;

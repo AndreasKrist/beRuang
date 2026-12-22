@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { CloudUpload, Component, FileText, Image as ImageIcon, Layers, Palette, Plus, Sparkles } from 'lucide-react';
+import { BookmarkPlus, CloudUpload, Component, FileText, Image as ImageIcon, LayoutTemplate, Layers, Palette, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
 import { childrenOf } from '../model/document';
 import { extractSpaceLibrary, insertLibraryComponent, type LibraryComponentEntry, type SpaceComponentLibrary } from '../model/library';
 import { insertStarterKitItem, STARTER_KIT_ITEMS, type StarterKitId } from '../model/starterKit';
+import { insertTemplate, type DesignTemplate } from '../model/templates';
 import { importPaletteColors } from '../model/styles';
 import { useSay } from '../strings';
-import { focusCanvas, Section } from './controls';
+import { EditableName, focusCanvas, IconButton, Section } from './controls';
 
 export interface SpaceRefImage {
   id: string;
@@ -32,21 +33,33 @@ export function AssetsPanel({
   actions,
   spaceLibrary,
   onPublishLibrary,
+  templates = [],
+  onSaveTemplate,
+  onRenameTemplate,
+  onDeleteTemplate,
   onNotice,
   readOnly,
 }: {
   actions: Actions;
   spaceLibrary?: SpaceComponentLibrary | null;
   onPublishLibrary?: (lib: SpaceComponentLibrary) => Promise<SpaceComponentLibrary | null>;
+  templates?: DesignTemplate[];
+  onSaveTemplate?: (frameId: string) => Promise<void>;
+  onRenameTemplate?: (id: string, name: string) => Promise<void>;
+  onDeleteTemplate?: (id: string) => Promise<void>;
   onNotice?: (message: string) => void;
   readOnly?: boolean;
 }) {
   const say = useSay();
   const doc = useStore(actions.editor.store, (s) => s.doc);
   const pageId = useStore(actions.editor.store, (s) => s.pageId);
+  const selection = useStore(actions.editor.store, (s) => s.selection);
   const nodes = doc.nodes;
   const [query, setQuery] = useState('');
   const [publishing, setPublishing] = useState(false);
+  const [savingTpl, setSavingTpl] = useState(false);
+  const [renamingTpl, setRenamingTpl] = useState<string | null>(null);
+  const selectedFrameId = selection.length === 1 && nodes[selection[0]]?.type === 'frame' ? selection[0] : null;
 
   const q = query.trim().toLowerCase();
   const items = useMemo(() => {
@@ -65,6 +78,31 @@ export function AssetsPanel({
     () => STARTER_KIT_ITEMS.filter((it) => !q || `${it.name} ${it.category}`.toLowerCase().includes(q)),
     [q],
   );
+
+  const filteredTemplates = useMemo(
+    () => templates.filter((t) => !q || t.name.toLowerCase().includes(q)),
+    [templates, q],
+  );
+
+  const handleInsertTemplate = (tpl: DesignTemplate) => {
+    if (readOnly) return;
+    const c = viewCenter();
+    actions.editor.edit((e) => {
+      const made = insertTemplate(e, tpl, pageId, c.x - tpl.width / 2, c.y - tpl.height / 2);
+      return made ? [made] : undefined;
+    });
+    focusCanvas();
+  };
+
+  const handleSaveSelectedTemplate = async () => {
+    if (!selectedFrameId || !onSaveTemplate || savingTpl || readOnly) return;
+    setSavingTpl(true);
+    try {
+      await onSaveTemplate(selectedFrameId);
+    } finally {
+      setSavingTpl(false);
+    }
+  };
 
   const viewCenter = () => {
     const { camera: c, viewport: v } = actions.editor.state;
@@ -176,6 +214,65 @@ export function AssetsPanel({
                     {entry.isVariantSet ? say('variantsCount', { count: entry.variantCount }) : `${entry.width} × ${entry.height}`}
                   </small>
                 </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <Section
+        title={say('myTemplates')}
+        action={onSaveTemplate && selectedFrameId && !readOnly ? (
+          <IconButton label={say('saveAsTemplate')} disabled={savingTpl} onClick={() => void handleSaveSelectedTemplate()}>
+            <BookmarkPlus size={14} />
+          </IconButton>
+        ) : undefined}
+      >
+        {onSaveTemplate && selectedFrameId && !readOnly && (
+          <button type="button" className="btn btn--secondary btn--sm btn--full" style={{ marginBottom: 6 }} disabled={savingTpl} onClick={() => void handleSaveSelectedTemplate()}>
+            <BookmarkPlus size={13} />
+            <span>{say('saveAsTemplate')}</span>
+          </button>
+        )}
+        {filteredTemplates.length === 0 ? (
+          <p className="de-hint">{say('templateEmpty')}</p>
+        ) : (
+          <ul className="de-assets__grid de-assets__grid--inline">
+            {filteredTemplates.map((tpl) => (
+              <li key={tpl.id} className="de-tpl-item">
+                <button
+                  type="button"
+                  className="de-asset-card"
+                  disabled={readOnly}
+                  title={say('insertTemplate', { name: tpl.name })}
+                  onClick={() => handleInsertTemplate(tpl)}
+                >
+                  <span className="de-asset-card__icon">
+                    {tpl.preview ? <img src={tpl.preview} alt="" className="de-tpl-thumb" /> : <LayoutTemplate size={15} />}
+                  </span>
+                  {renamingTpl === tpl.id ? (
+                    <EditableName
+                      value={tpl.name}
+                      label={say('renameTemplate')}
+                      editing
+                      onEditing={(on) => { if (!on) setRenamingTpl(null); }}
+                      onSave={(name) => { void onRenameTemplate?.(tpl.id, name); }}
+                    />
+                  ) : (
+                    <strong className="de-asset-card__name">{tpl.name}</strong>
+                  )}
+                  <small className="de-asset-card__meta">{tpl.width} × {tpl.height}</small>
+                </button>
+                {!readOnly && (onRenameTemplate || onDeleteTemplate) && (
+                  <div className="de-tpl-item__actions">
+                    {onRenameTemplate && (
+                      <IconButton label={say('renameTemplate')} onClick={() => setRenamingTpl(tpl.id)}><Pencil size={12} /></IconButton>
+                    )}
+                    {onDeleteTemplate && (
+                      <IconButton label={say('deleteTemplate')} onClick={() => void onDeleteTemplate(tpl.id)}><Trash2 size={12} /></IconButton>
+                    )}
+                  </div>
+                )}
               </li>
             ))}
           </ul>

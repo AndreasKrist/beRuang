@@ -211,6 +211,15 @@ const en = {
   loadingFonts: 'Loading catalog…',
   googleFontsCount: '{count} fonts',
   noFontsFound: 'No matching fonts',
+  myTemplates: 'My templates',
+  saveAsTemplate: 'Save as template',
+  templateSaved: 'Saved “{name}” to My templates',
+  templateFailed: 'Could not save template. Try again.',
+  templateEmpty: 'Select a frame and choose “Save as template” to reuse it anytime.',
+  renameTemplate: 'Rename template',
+  deleteTemplate: 'Delete template',
+  startFromTemplate: 'Start from a template',
+  insertTemplate: 'Insert {name}',
 };
 
 export type StringKey = keyof typeof en;
@@ -416,6 +425,15 @@ const id: Record<StringKey, string> = {
   loadingFonts: 'Memuat katalog…',
   googleFontsCount: '{count} font',
   noFontsFound: 'Font tidak ditemukan',
+  myTemplates: 'Template saya',
+  saveAsTemplate: 'Simpan sebagai template',
+  templateSaved: '“{name}” disimpan ke Template saya',
+  templateFailed: 'Gagal menyimpan template. Coba lagi.',
+  templateEmpty: 'Pilih sebuah frame lalu klik “Simpan sebagai template” agar bisa dipakai ulang kapan saja.',
+  renameTemplate: 'Ganti nama template',
+  deleteTemplate: 'Hapus template',
+  startFromTemplate: 'Mulai dari template',
+  insertTemplate: 'Masukkan {name}',
 };
 
 export const tables = { en, id };

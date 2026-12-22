@@ -1269,3 +1269,129 @@ export const restoreDesignFromBackup = mutation({
     return { ok: true as const, revision: fields.revision, missing };
   },
 });
+
+// ---------------------------------------------------------------- custom templates (4.08)
+
+const MAX_TEMPLATE_BYTES = 1_500_000;
+
+export const listTemplates = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    const rows = await ctx.db
+      .query('designTemplates')
+      .withIndex('by_ownerId', (q) => q.eq('ownerId', user.userId))
+      .collect();
+    return rows
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((r) => ({
+        id: r.clientId,
+        name: r.name,
+        width: r.width,
+        height: r.height,
+        payloadJson: r.payloadJson,
+        preview: r.preview,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+      }));
+  },
+});
+
+export const saveTemplate = mutation({
+  args: {
+    sessionToken: v.string(),
+    id: v.string(),
+    name: v.string(),
+    width: v.number(),
+    height: v.number(),
+    payloadJson: v.string(),
+    preview: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireSessionUser(ctx, args.sessionToken);
+    const cleanId = args.id.trim().slice(0, 64);
+    if (!cleanId) throw new ConvexError('Invalid template id.');
+    if (args.payloadJson.length > MAX_TEMPLATE_BYTES) {
+      throw new ConvexError('This template is too large to save.');
+    }
+    const cleanName = args.name.trim().slice(0, 80) || 'Template';
+    const preview = args.preview && args.preview.length <= 200_000 && /^data:image\/(webp|png|jpeg);base64,/.test(args.preview)
+      ? args.preview
+      : undefined;
+    const now = Date.now();
+
+    const existing = await ctx.db
+      .query('designTemplates')
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', user.userId).eq('clientId', cleanId))
+      .first();
+
+    if (!existing) {
+      const [plan, allTemplates] = await Promise.all([
+        resolveEffectivePlanForUser(ctx, {
+          userDocId: user.userDocId,
+          planId: user.planId,
+          email: user.email,
+          isTestAccount: user.isTestAccount,
+        }),
+        ctx.db.query('designTemplates').withIndex('by_ownerId', (q) => q.eq('ownerId', user.userId)).collect(),
+      ]);
+      const cap = plan.limits.maxTemplates;
+      if (cap !== null && cap !== undefined && allTemplates.length >= cap) {
+        throw new ConvexError(
+          `You’ve reached your ${plan.name} plan limit of ${cap} templates. Delete a template or upgrade your plan.`
+        );
+      }
+      await ctx.db.insert('designTemplates', {
+        ownerId: user.userId,
+        clientId: cleanId,
+        name: cleanName,
+        width: Math.max(1, Math.round(args.width)),
+        height: Math.max(1, Math.round(args.height)),
+        payloadJson: args.payloadJson,
+        ...(preview ? { preview } : {}),
+        createdAt: now,
+        updatedAt: now,
+      });
+    } else {
+      await ctx.db.patch(existing._id, {
+        name: cleanName,
+        width: Math.max(1, Math.round(args.width)),
+        height: Math.max(1, Math.round(args.height)),
+        payloadJson: args.payloadJson,
+        ...(preview ? { preview } : {}),
+        updatedAt: now,
+      });
+    }
+
+    return { ok: true as const, id: cleanId, name: cleanName, updatedAt: now };
+  },
+});
+
+export const renameTemplate = mutation({
+  args: { sessionToken: v.string(), id: v.string(), name: v.string() },
+  handler: async (ctx, { sessionToken, id, name }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    const existing = await ctx.db
+      .query('designTemplates')
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', user.userId).eq('clientId', id))
+      .first();
+    if (!existing) throw new ConvexError('Template not found.');
+    const cleanName = name.trim().slice(0, 80) || existing.name;
+    const now = Date.now();
+    await ctx.db.patch(existing._id, { name: cleanName, updatedAt: now });
+    return { ok: true as const, id, name: cleanName, updatedAt: now };
+  },
+});
+
+export const deleteTemplate = mutation({
+  args: { sessionToken: v.string(), id: v.string() },
+  handler: async (ctx, { sessionToken, id }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    const existing = await ctx.db
+      .query('designTemplates')
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', user.userId).eq('clientId', id))
+      .first();
+    if (existing) await ctx.db.delete(existing._id);
+    return { ok: true as const };
+  },
+});

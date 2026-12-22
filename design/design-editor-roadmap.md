@@ -170,7 +170,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 4.05 Desain ikut muncul di pencarian global beRuang (`Ctrl+K`) lintas ruang + draf lokal offline
 - ✅ 4.06 Riwayat versi bernama: simpan milestone, lihat daftar, hapus, dan pulihkan (undoable)
 - ✅ 4.07 Mode presentasi & pemutar prototipe layar penuh (navigasi panah / hotspot klik & hover)
-- ⬜ 4.08 Template buatan sendiri
+- ✅ 4.08 Template buatan sendiri ("Simpan sebagai template" dari menu klik kanan frame & tab Aset, tampil di "Template saya" sejajar Starter UI Kit pada daftar desain baru & panel Aset, ganti nama/hapus, insert jadi layer editable dengan instance komponen tetap terhubung, dan menghitung batas `maxTemplates` di tabel `plans`)
 
 ---
 
