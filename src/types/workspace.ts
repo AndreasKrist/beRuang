@@ -241,6 +241,7 @@ export interface BackupSummary {
   thoughts: number;
   todos: number;
   canvasItems: number;
+  items: number;
   designs: number;
   designSystems: number;
   designImages: number;

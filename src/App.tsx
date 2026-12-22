@@ -345,7 +345,7 @@ export const App: React.FC = () => {
   });
   const [restoring, setRestoring] = useState(false);
   const [backupFile, setBackupFile] = useState<File | null>(null);
-  const [backupPreview, setBackupPreview] = useState<{ spaces: number; thoughts: number; designs: number } | null>(null);
+  const [backupPreview, setBackupPreview] = useState<{ spaces: number; items: number; designs: number } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [upgradeFor, setUpgradeFor] = useState<'spaces' | 'anything' | null>(null);
   const [sharingSpace, setSharingSpace] = useState<Space | null>(null);
@@ -917,7 +917,7 @@ export const App: React.FC = () => {
       try {
         const { parseBackup, summarizeBackup } = await import('./utils/workspaceText');
         const summary = summarizeBackup(parseBackup(text));
-        setBackupPreview({ spaces: summary.spaces, thoughts: summary.thoughts, designs: summary.designs });
+        setBackupPreview({ spaces: summary.spaces, items: summary.items, designs: summary.designs });
       } catch {
         setBackupPreview(null);
       }
@@ -930,7 +930,7 @@ export const App: React.FC = () => {
     setRestoring(true);
     try {
       const summary = await importBackup(file);
-      showToast(tr('settings.restoreSummary', { spaces: summary.spaces, designs: summary.designs }));
+      showToast(tr('settings.restoreSummary', { spaces: summary.spaces, items: summary.items, designs: summary.designs }));
     } catch (err) {
       showToast(friendlyError(err, tr('settings.restoreFailed')));
     } finally {
@@ -1059,7 +1059,7 @@ export const App: React.FC = () => {
               <p style={{ marginTop: 8, fontWeight: 600 }}>
                 {tr('settings.restorePreviewSummary', {
                   spaces: backupPreview.spaces,
-                  thoughts: backupPreview.thoughts,
+                  items: backupPreview.items,
                   designs: backupPreview.designs,
                 })}
               </p>

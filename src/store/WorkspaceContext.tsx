@@ -1047,7 +1047,22 @@ export const LocalWorkspaceProvider: React.FC<{
   const importBackup = useCallback(async (file: File): Promise<BackupSummary> => {
     const backup = parseBackup(await file.text());
     const { designBackup, ...workspaceOnly } = backup;
-    setState(workspaceOnly);
+    const mergeById = <T extends { id: string }>(prev: T[], next: T[]): T[] => {
+      const map = new Map<string, T>();
+      for (const item of prev) map.set(item.id, item);
+      for (const item of next) map.set(item.id, item);
+      return Array.from(map.values());
+    };
+    setState((prev) => ({
+      spaces: mergeById(prev.spaces, workspaceOnly.spaces),
+      thoughts: mergeById(prev.thoughts ?? [], workspaceOnly.thoughts ?? []),
+      notes: mergeById(prev.notes, workspaceOnly.notes),
+      todos: mergeById(prev.todos, workspaceOnly.todos),
+      canvasItems: mergeById(prev.canvasItems, workspaceOnly.canvasItems),
+      drawings: mergeById(prev.drawings, workspaceOnly.drawings),
+      commonplace: mergeById(prev.commonplace, workspaceOnly.commonplace),
+      connections: mergeById(prev.connections, workspaceOnly.connections),
+    }));
     if (designBackup) {
       const { restoreDesignBackup } = await import('../design/backup');
       await restoreDesignBackup({ ownerId: 'local', designBackup, sessionToken: null });
@@ -2511,7 +2526,7 @@ export const ConvexWorkspaceProvider: React.FC<{
   const importBackup = useCallback(
     async (file: File): Promise<BackupSummary> => {
       if (!sessionToken) {
-        return { spaces: 0, thoughts: 0, todos: 0, canvasItems: 0, designs: 0, designSystems: 0, designImages: 0 };
+        return { spaces: 0, thoughts: 0, todos: 0, canvasItems: 0, items: 0, designs: 0, designSystems: 0, designImages: 0 };
       }
       if (file.size > 50 * 1024 * 1024) {
         throw new Error('That backup is too large to restore (50 MB at most).');

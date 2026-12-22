@@ -959,6 +959,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onToast(
                     tr('settings.backupSummary', {
                       spaces: summary.spaces,
+                      items: summary.items,
                       designs: summary.designs,
                     })
                   );

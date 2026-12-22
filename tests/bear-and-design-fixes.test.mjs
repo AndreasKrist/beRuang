@@ -341,3 +341,11 @@ test('A1: Design quota tooltip only shows limit warning at or over limit and upd
   assert.ok(viewSrc.includes('onDesignsChanged?.(1)'), 'Creating/duplicating a design should notify count increment');
   assert.ok(viewSrc.includes('onDesignsChanged?.(-1)'), 'Deleting a design should notify count decrement');
 });
+
+test('A3: Backup & restore copy accurately describes merge behavior and shows spaces, items, and designs counts', () => {
+  const trSrc = fs.readFileSync(path.join(repoRoot, 'src/i18n/translations.ts'), 'utf8');
+  assert.ok(!trSrc.includes('Replace this workspace?'), 'Restore warning must not say workspace will be replaced');
+  assert.ok(!trSrc.includes('Ganti seluruh ruang kerjamu?'), 'ID restore warning must not say workspace will be replaced');
+  assert.match(trSrc, /'settings\.backupSummary':.*\{spaces\}.*\{items\}.*\{designs\}/);
+  assert.match(trSrc, /'settings\.restoreSummary':.*\{spaces\}.*\{items\}.*\{designs\}/);
+});

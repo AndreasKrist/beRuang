@@ -266,11 +266,15 @@ export function summarizeBackup(backup: WorkspaceBackup): BackupSummary {
   const designs = backup.designBackup?.designs.length ?? 0;
   const designSystems = backup.designBackup?.designSystems.length ?? 0;
   const designImages = backup.designBackup?.designImages.length ?? 0;
+  const thoughts = backup.thoughts?.length ?? backup.notes.length + backup.commonplace.length;
+  const todos = backup.todos.length;
+  const canvasItems = backup.canvasItems.length;
   return {
     spaces: backup.spaces.length,
-    thoughts: backup.thoughts?.length ?? backup.notes.length + backup.commonplace.length,
-    todos: backup.todos.length,
-    canvasItems: backup.canvasItems.length,
+    thoughts,
+    todos,
+    canvasItems,
+    items: thoughts + todos + canvasItems,
     designs,
     designSystems,
     designImages,
