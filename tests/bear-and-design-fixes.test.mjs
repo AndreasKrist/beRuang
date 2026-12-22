@@ -333,3 +333,11 @@ test('Design Editor mobile layout & dark mode CSS rules are present and safe', (
   assert.ok(css.includes(':root[data-theme="dark"] .de-toolbar'), 'Dark mode toolbar shadow override must exist');
   assert.ok(!css.includes('100vw'), 'Never use 100vw (causes horizontal scroll)');
 });
+
+test('A1: Design quota tooltip only shows limit warning at or over limit and updates reactively on create/delete', () => {
+  const viewSrc = fs.readFileSync(path.join(repoRoot, 'src/design/DesignView.tsx'), 'utf8');
+  assert.ok(!viewSrc.includes('title={quotaLimitMessage ?? quotaLabel}'), 'Tooltip must not show limit warning when below limit');
+  assert.ok(viewSrc.includes("say('designQuotaTooltip'"), 'Below-limit tooltip should use usage copy');
+  assert.ok(viewSrc.includes('onDesignsChanged?.(1)'), 'Creating/duplicating a design should notify count increment');
+  assert.ok(viewSrc.includes('onDesignsChanged?.(-1)'), 'Deleting a design should notify count decrement');
+});

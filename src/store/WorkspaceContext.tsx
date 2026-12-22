@@ -436,6 +436,7 @@ export interface WorkspaceActions {
   deleteConnection: (id: string) => Undo;
   exportBackup: () => Promise<BackupSummary>;
   importBackup: (file: File) => Promise<BackupSummary>;
+  notifyDesignsChanged: (delta?: number) => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceActions | null>(null);
@@ -1103,6 +1104,7 @@ export const LocalWorkspaceProvider: React.FC<{
       deleteConnection,
       exportBackup,
       importBackup,
+      notifyDesignsChanged: () => {},
     }),
     [
       state,
@@ -1167,6 +1169,7 @@ export const ConvexWorkspaceProvider: React.FC<{
   wsConnectedRef.current = isWsConnected;
 
   const [httpAuthFallback, setHttpAuthFallback] = useState<{ authenticated: boolean; user: AuthUser | null } | null>(null);
+  const [designCountAdjustment, setDesignCountAdjustment] = useState<{ base: number; delta: number } | null>(null);
   const [httpWorkspaceFallback, setHttpWorkspaceFallback] = useState<(WorkspaceState & { skippedCount?: number }) | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [savingCount, setSavingCount] = useState(0);
@@ -2575,11 +2578,17 @@ export const ConvexWorkspaceProvider: React.FC<{
       }
       if (backup.designBackup) {
         const { restoreDesignBackup } = await import('../design/backup');
-        await restoreDesignBackup({
+        const restoredDesigns = await restoreDesignBackup({
           ownerId: authUserId ?? 'local',
           designBackup: backup.designBackup,
           sessionToken,
         });
+        if (restoredDesigns.designs > 0 || restoredDesigns.designSystems > 0) {
+          setDesignCountAdjustment(null);
+          if (!wsConnectedRef.current || httpAuthFallback) {
+            void fetchAuthOverHttp(sessionToken);
+          }
+        }
       }
       if (!wsConnectedRef.current) {
         void fetchWorkspaceOverHttp(sessionToken);
@@ -2589,8 +2598,10 @@ export const ConvexWorkspaceProvider: React.FC<{
     [
       sessionToken,
       authUserId,
+      httpAuthFallback,
       state.canvasItems,
       callMutation,
+      fetchAuthOverHttp,
       fetchWorkspaceOverHttp,
       upsertSpaceMut,
       upsertThoughtMut,
@@ -2603,13 +2614,45 @@ export const ConvexWorkspaceProvider: React.FC<{
     ]
   );
 
+  const serverDesignsCount = effectiveAuthStatus?.user?.usage?.designsCount ?? 0;
+
+  const notifyDesignsChanged = useCallback(
+    (delta = 0) => {
+      if (delta !== 0) {
+        setDesignCountAdjustment((prev) => ({
+          base: serverDesignsCount,
+          delta: (prev && prev.base === serverDesignsCount ? prev.delta : 0) + delta,
+        }));
+      }
+      if (sessionToken && (!wsConnectedRef.current || httpAuthFallback)) {
+        void fetchAuthOverHttp(sessionToken);
+      }
+    },
+    [serverDesignsCount, sessionToken, httpAuthFallback, fetchAuthOverHttp]
+  );
+
+  const authUserWithLiveUsage = useMemo<AuthUser | null>(() => {
+    const u = effectiveAuthStatus?.user ?? null;
+    if (!u || !u.usage) return u;
+    if (!designCountAdjustment || designCountAdjustment.base !== serverDesignsCount || designCountAdjustment.delta === 0) {
+      return u;
+    }
+    return {
+      ...u,
+      usage: {
+        ...u.usage,
+        designsCount: Math.max(0, serverDesignsCount + designCountAdjustment.delta),
+      },
+    };
+  }, [effectiveAuthStatus?.user, designCountAdjustment, serverDesignsCount]);
+
   const auth = useMemo<AuthState>(
     () => ({
       // Nobody is signed in without a token, so don't show a loading screen first.
       checking: Boolean(sessionToken) && effectiveAuthStatus === undefined,
       authenticated: isAuthenticated,
       sessionToken,
-      user: effectiveAuthStatus?.user ?? null,
+      user: authUserWithLiveUsage,
       registerWithEmail,
       loginWithEmail,
       loginWithGoogle,
@@ -2617,7 +2660,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       completeOnboarding,
       updateProfile,
     }),
-    [sessionToken, effectiveAuthStatus, isAuthenticated, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeOnboarding, updateProfile]
+    [sessionToken, effectiveAuthStatus, isAuthenticated, authUserWithLiveUsage, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeOnboarding, updateProfile]
   );
 
   const unsavedCount = useMemo(() => {
@@ -2676,6 +2719,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       deleteConnection,
       exportBackup,
       importBackup,
+      notifyDesignsChanged,
     }),
     [
       state,
@@ -2727,6 +2771,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       deleteConnection,
       exportBackup,
       importBackup,
+      notifyDesignsChanged,
     ]
   );
 

@@ -41,12 +41,13 @@ interface Props {
   onOpen: (id: string | null) => void;
   /** Layers of a design that have a live card, so their pictures can be kept fresh. */
   liveNodes: (designId: string) => string[];
+  onDesignsChanged?: (delta?: number) => void;
   toCanvas?: (designId: string, ...rest: Parameters<NonNullable<DesignHost['toCanvas']>>) => Promise<void>;
 }
 
 type Listed = DesignSummary & { onlyHere: boolean };
 
-export default function DesignView({ files, spaceId, spaceName, references, quota, openId, focusNode, onOpen, liveNodes, toCanvas }: Props) {
+export default function DesignView({ files, spaceId, spaceName, references, quota, openId, focusNode, onOpen, liveNodes, onDesignsChanged, toCanvas }: Props) {
   const say = useSay();
   const [lang] = useLanguage();
   const [designs, setDesigns] = useState<Listed[] | null>(null);
@@ -147,7 +148,12 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
     let live = true;
     const sync = () =>
       files.sendUnsent(openId ?? undefined, spaceId)
-        .then((synced) => { if (live && !openId && synced > 0) void refresh(false); })
+        .then((synced) => {
+          if (live && synced > 0) {
+            onDesignsChanged?.(0);
+            if (!openId) void refresh(false);
+          }
+        })
         .catch(() => {});
     if (openId) {
       if (scopeChanged) setDesigns(null);
@@ -190,13 +196,24 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
   const quotaLimitMessage = quota && quota.limit !== null
     ? say('designQuotaFull', { plan: quota.planName, used: String(quota.used), limit: String(quota.limit) })
     : null;
+  const quotaTooltip = quota
+    ? quota.limit === null
+      ? quotaLabel
+      : atDesignLimit
+        ? quotaLimitMessage
+        : say('designQuotaTooltip', { used: String(quota.used), limit: String(quota.limit) })
+    : null;
 
   const create = () => {
     if (atDesignLimit && quotaLimitMessage) {
       setNotice(quotaLimitMessage);
       return;
     }
-    void act(async () => onOpen((await files.create(spaceId, say('untitled'), `${say('page')} 1`)).id));
+    void act(async () => {
+      const created = await files.create(spaceId, say('untitled'), `${say('page')} 1`);
+      onDesignsChanged?.(1);
+      onOpen(created.id);
+    });
   };
 
   return (
@@ -206,7 +223,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
           <div className="designs__head-left">
             <h2>{say('designs')}</h2>
             {quotaLabel && (
-              <span className={`designs__quota${atDesignLimit ? ' is-full' : ''}`} title={quotaLimitMessage ?? quotaLabel}>
+              <span className={`designs__quota${atDesignLimit ? ' is-full' : ''}`} title={quotaTooltip ?? undefined}>
                 {quotaLabel}
               </span>
             )}
@@ -230,7 +247,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
           <h2>{say('emptyTitle')}</h2>
           <p>{say('emptyHint')}</p>
           {quotaLabel && (
-            <span className={`designs__quota${atDesignLimit ? ' is-full' : ''}`}>{quotaLabel}</span>
+            <span className={`designs__quota${atDesignLimit ? ' is-full' : ''}`} title={quotaTooltip ?? undefined}>{quotaLabel}</span>
           )}
           <button type="button" className="btn btn--primary" disabled={busy || atDesignLimit} title={atDesignLimit ? (quotaLimitMessage ?? undefined) : undefined} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
         </div>
@@ -261,13 +278,13 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
       {menu && (
         <Menu x={menu.x} y={menu.y} label={menu.design.name} onClose={() => setMenu(null)} items={[
           { label: say('rename'), run: () => setRenaming(menu.design.id) },
-          { label: say('duplicateFile'), run: () => void act(() => files.duplicate(menu.design.id, say('copyOf', { name: menu.design.name }))) },
+          { label: say('duplicateFile'), run: () => void act(async () => { await files.duplicate(menu.design.id, say('copyOf', { name: menu.design.name })); onDesignsChanged?.(1); }) },
           { label: say('deleteFile'), danger: true, run: () => setDeleting(menu.design) },
         ]} />
       )}
       {deleting && (
         <ConfirmDialog title={say('deleteTitle', { name: deleting.name })} action={say('deleteFile')} onClose={() => setDeleting(null)}
-          onConfirm={() => { const { id } = deleting; setDeleting(null); void act(() => files.remove(id)); }}>
+          onConfirm={() => { const { id } = deleting; setDeleting(null); void act(async () => { await files.remove(id); onDesignsChanged?.(-1); }); }}>
           {say('deleteText')}
         </ConfirmDialog>
       )}

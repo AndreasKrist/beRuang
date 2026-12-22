@@ -26,7 +26,7 @@ function cardSize(width: number, height: number): { width: number; height: numbe
 
 /** Connects the design files to the signed-in account and the current space (including shared spaces). */
 export default function DesignTab({ space, open, onOpen }: Props) {
-  const { auth, syncMode, state, addCanvasItem, uploadMoodboardImage } = useWorkspace();
+  const { auth, syncMode, state, addCanvasItem, uploadMoodboardImage, notifyDesignsChanged } = useWorkspace();
   const [lang] = useLanguage();
   const owner = auth.user?.id ?? 'local';
   const token = syncMode === 'convex' ? auth.sessionToken : null;
@@ -63,6 +63,7 @@ export default function DesignTab({ space, open, onOpen }: Props) {
     <DesignView
       files={files} spaceId={space.id} spaceName={space.name} references={references} quota={quota} openId={open?.id ?? null} focusNode={open?.node ?? null}
       onOpen={(id) => onOpen(id ? { id, node: null } : null)} liveNodes={liveNodes}
+      onDesignsChanged={quota && !quota.isSharedSpace ? notifyDesignsChanged : undefined}
       toCanvas={async (designId, kind, nodeId, name, picture, width, height) => {
         const size = cardSize(width, height);
         const place = { ...freeSpot(state.canvasItems.filter((c) => c.spaceId === space.id), size.width, size.height), ...size };
