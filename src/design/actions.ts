@@ -5,8 +5,9 @@ import {
 } from './model/commands';
 import { addPointAfter, deleteVectorPoint, joinEnds, localPaths, setPointMode, splitPathAt } from './model/vector';
 import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides, resetSlot, resolveInstanceInsertTarget, toggleSlot } from './model/components';
-import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix } from './model/document';
+import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix, type Edit } from './model/document';
 import { imageOf } from './model/crop';
+import { canHoldPhoto, fillWithImage, hasPhoto, isWaiting, togglePlaceholder } from './model/photos';
 import { flip, quarterTurn, type FlipAxis } from './model/flip';
 import { flatWarp, warpPoint } from './model/warp';
 import { addVariant, combineVariants } from './model/variants';
@@ -510,8 +511,22 @@ export class Actions {
     })).id]);
   }
 
-  addImages(images: DesignImage[], at?: Point): void {
+  /** Puts a picture into shapes. Ones that have a picture keep their crop, filters and effects. */
+  fillWithImage = (ids: string[], imageId: string) => this.editor.edit((e) => { ids.forEach((id) => fillWithImage(e, id, imageId)); return ids; });
+  togglePlaceholder = () => this.withSelection((ids) => this.editor.edit((e) => togglePlaceholder(e, ids)));
+  get holdsPhoto(): boolean { return this.has && this.s.selection.every((id) => canHoldPhoto(this.s.doc.nodes[id])); }
+  get hasPhoto(): boolean { return this.has && this.s.selection.every((id) => hasPhoto(this.s.doc.nodes[id])); }
+  get isPlaceholder(): boolean { return this.has && this.s.selection.every((id) => this.s.doc.nodes[id].placeholder); }
+
+  addImages(images: DesignImage[], at?: Point, into: string | null = null): void {
     if (!images.length) return;
+    const waiting = !at && this.s.selection.length === 1 && isWaiting(this.s.doc.nodes[this.s.selection[0]]) ? this.s.selection[0] : null;
+    const target = into ?? waiting;
+    if (target && images.length === 1) {
+      const [image] = images;
+      this.editor.edit((e) => { e.images = { ...e.images, [image.id]: image }; fillWithImage(e, target, image.id); return [target]; });
+      return;
+    }
     const point = at ?? this.center();
     const { doc, pageId } = this.s;
     const parentId = at ? frameAt(doc.nodes, pageId, at) : this.pasteParent();
@@ -536,6 +551,34 @@ export class Actions {
       }
       return ids;
     });
+  }
+
+  /** Where a new thing goes: the middle of the selected frame, or of the screen. `room` is how wide it may be. */
+  spot(): { parentId: string; x: number; y: number; room: number } {
+    const { nodes } = this.s.doc;
+    let parentId = this.pasteParent();
+    // Something small, like the icon that was just added, is not a place to put things in.
+    while (nodes[parentId] && Math.min(nodes[parentId].width, nodes[parentId].height) < 100) parentId = nodes[parentId].parentId;
+    const parent = nodes[parentId];
+    const at = parent ? { x: parent.width / 2, y: parent.height / 2 } : this.center();
+    const room = parent ? Math.min(parent.width, parent.height) : Math.round(Math.min(this.s.viewport.width, this.s.viewport.height) / this.s.camera.zoom);
+    // Step aside when the same spot was just used.
+    const middles = childrenOf(nodes, parentId).map((n) => ({ x: n.x + n.width / 2, y: n.y + n.height / 2, big: parent && n.width >= parent.width }));
+    const step = Math.max(8, Math.round(room * 0.04));
+    while (middles.some((m) => !m.big && Math.abs(m.x - at.x) < 2 && Math.abs(m.y - at.y) < 2)) { at.x += step; at.y += step; }
+    return { parentId, ...at, room };
+  }
+
+  /** Puts a whole screen or poster on the page, next to what is there, and shows it. */
+  placeFrame(width: number, height: number, make: (edit: Edit, parentId: string, x: number, y: number) => string | null): void {
+    const { doc, pageId } = this.s;
+    const all = unionRects(childrenOf(doc.nodes, pageId).map((n) => worldBounds(doc.nodes, n.id)));
+    const c = this.center();
+    const x = all ? Math.round(all.x + all.width + 80) : c.x - Math.round(width / 2);
+    const y = all ? Math.round(all.y) : c.y - Math.round(height / 2);
+    this.editor.edit((e) => { const made = make(e, pageId, x, y); return made ? [made] : undefined; });
+    this.setTool('select');
+    if (this.has) this.editor.showRect(worldBounds(this.s.doc.nodes, this.s.selection[0]));
   }
 
   addDrawing(drawing: SvgDrawing, name: string, at?: Point, resolvedImages?: Map<string, DesignImage>): void {

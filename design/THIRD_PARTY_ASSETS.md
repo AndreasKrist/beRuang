@@ -33,6 +33,22 @@ Complete files from https://github.com/google/fonts, compressed to WOFF2 without
 
 The 15 fonts from `@fontsource-variable/*` (OFL 1.1) were already part of the editor.
 
+## Icons
+
+Only the drawings are in the repo, as `src/design/assets/icons/*.txt` (made by `design/templates/build-icons.mjs`); the packages are not a dependency.
+
+| Set | Version | Source | License |
+|---|---|---|---|
+| Lucide | 1.95.0 | https://github.com/lucide-icons/lucide | ISC (some icons come from Feather, MIT) |
+| Tabler Icons (outline) | 3.61.0 | https://github.com/tabler/tabler-icons | MIT, (c) Paweł Kuna |
+| Phosphor Icons (regular) | 2.1.1 | https://github.com/phosphor-icons/core | MIT, (c) Phosphor Icons |
+
+License texts: `src/design/assets/icons/LICENSES.txt`.
+
+## Our own work
+
+Shapes and stickers (`src/design/model/elements.ts`) and the 41 built-in templates (`design/templates/`) were made for beRuang. Templates use only the assets and fonts listed here.
+
 ## Packages
 
 No new packages in this stage yet. Already used by the editor: `canvaskit-wasm` (BSD-3-Clause), `fontkit` (MIT), `lucide-react` (ISC), `zustand` (MIT).

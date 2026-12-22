@@ -111,6 +111,9 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 1.42 Desain di ruang bersama bisa dibuka dan diedit anggota (mengikuti aturan shared space)
 - ✅ 1.43 Beberapa gaya dalam satu teks (font, ukuran, ketebalan, warna per kata) + **Text case (UPPER / lower / Title)**
 - ✅ 1.44 Putar 90°, balik horizontal/vertikal, dan kunci rasio
+- 🧪 1.47 Foto ke dalam bentuk: jatuhkan foto ke bentuk, frame kosong, atau vektor tertutup dan foto itu jadi isinya (`Alt` untuk layer baru), plus **tempat foto** ("jatuhkan foto di sini") yang dipakai template; foto di kanvas juga bisa ditarik ke tempat foto
+- 🧪 1.48 Ganti gambar tanpa mengubah ukuran, crop, filter, opasitas, dan efeknya (menu klik kanan, Command Palette, panel Isian)
+- 🧪 1.49 Ukuran frame siap pakai per kategori (30 ukuran di `model/sizes.ts`, dengan tautan halaman resmi untuk media sosial, sampul, dan toko), bisa dicari dalam dua bahasa di Desain baru, Properti, dan Command Palette
 
 ---
 
@@ -159,6 +162,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 3.17 Masking lengkap: beberapa bentuk jadi satu mask tanpa digabung, balik mask, mask menurut terang (luminance), potong ke layer di bawah (`Ctrl+Alt+Shift+M` atau Alt+klik di antara dua layer), matikan mask tanpa menghapus, serta tanda mask di panel Layer. Export SVG `<mask>`, PDF, dan kode
 - 🧪 3.18 Glif dan fitur font: ekor hias (`swsh`, `cswh`), alternatif (`salt`), `calt`, `titl`, `ornm`, `ss01`-`ss20`, `cv01`-`cv99`, berlaku per huruf terpilih; panel Glif menampilkan semua bentuk lain dari satu huruf; huruf penggantinya ikut di PDF. _File Google Fonts dari web sudah dibuang fitur-fiturnya, jadi 8 font lengkap (OFL) dibawa sendiri oleh editor; font unggahan juga bisa_
 - 🧪 3.19 Transformasi bebas: miringkan (skew), tarik 4 sudut, perspektif, serta lengkungan 3 × 3 dan 4 × 4 untuk gambar, vektor, grup, dan teks yang tetap bisa diedit. Ctrl di sudut, Ctrl+Shift untuk perspektif, Ctrl di sisi untuk skew. _Isi di dalam grup yang dilengkungkan bisa diklik, tapi kotak pilihannya mengikuti bentuk aslinya saat digeser_
+- 🧪 3.28 Filter foto: suhu, rona, area terang, area gelap, kesegaran warna, hue, ketajaman, dan vinyet (shader SkSL, tidak mengubah file asli). _SVG dan PDF memakai gambar jadi untuk foto berfilter; export kode hanya untuk filter yang tidak dimiliki CSS_
 
 ---
 
@@ -174,6 +178,10 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 4.06 Riwayat versi bernama: simpan milestone, lihat daftar, hapus, dan pulihkan (undoable)
 - ✅ 4.07 Mode presentasi & pemutar prototipe layar penuh (navigasi panah / hotspot klik & hover)
 - ✅ 4.08 Template buatan sendiri ("Simpan sebagai template" dari menu klik kanan frame & tab Aset, tampil di "Template saya" sejajar Starter UI Kit pada daftar desain baru & panel Aset, ganti nama/hapus, insert jadi layer editable dengan instance komponen tetap terhubung, dan menghitung batas `maxTemplates` di tabel `plans`)
+- 🧪 4.09 Galeri template bawaan: 41 template asli dalam 12 kategori, teks Inggris dan Indonesia, dengan kategori, pencarian, dan gambar kecil di dialog Desain baru dan panel Aset; tidak dihitung ke batas template. Cara membuatnya: [templates/README.md](./templates/README.md)
+- 🧪 4.10 Tekstur bawaan CC0: kertas, kertas terlipat, bintik film, grunge, kain, beton; sebagai layer baru atau isian (pattern untuk yang bisa diulang)
+- 🧪 4.13 Pustaka ikon: Lucide, Tabler, dan Phosphor (9.400+ ikon) jadi vektor editable, dimuat per kumpulan saat dibuka, pencarian juga mengerti kata Indonesia sehari-hari
+- 🧪 4.14 Pustaka bentuk: panah, gumpalan, lencana, pemisah, balon bicara, bingkai foto, dan stiker buatan sendiri
 
 ---
 

@@ -150,7 +150,7 @@ export function createDocumentFromTemplate(
   docName?: string,
   pageName = 'Page 1',
 ): DesignDocument {
-  const base = createDocument(docName?.trim() || template.name || 'Untitled design', pageName);
+  const base = createDocument(docName?.trim() || template.name || 'Untitled design', undefined, pageName);
   const pageId = Object.keys(base.pages)[0];
   const edit = new Edit(base);
   insertTemplate(edit, template, pageId, 0, 0);

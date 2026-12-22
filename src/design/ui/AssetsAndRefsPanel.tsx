@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { lazy, Suspense, useMemo, useState } from 'react';
 import { BookmarkPlus, CloudUpload, Component, FileText, Image as ImageIcon, LayoutTemplate, Layers, Palette, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
@@ -9,6 +9,11 @@ import { insertTemplate, type DesignTemplate } from '../model/templates';
 import { importPaletteColors } from '../model/styles';
 import { useSay, KIT_NAMES, shownName } from '../strings';
 import { EditableName, focusCanvas, IconButton, Section } from './controls';
+import type { LibraryPart } from './Library';
+
+const Library = lazy(() => import('./Library').then((m) => ({ default: m.Library })));
+export type AssetsPart = 'components' | LibraryPart;
+const PARTS = [['components', 'partComponents'], ['templates', 'templates'], ['elements', 'partElements'], ['icons', 'partIcons'], ['textures', 'partTextures']] as const;
 
 export interface SpaceRefImage {
   id: string;
@@ -39,7 +44,11 @@ export function AssetsPanel({
   onDeleteTemplate,
   onNotice,
   readOnly,
+  part,
+  onPart,
 }: {
+  part: AssetsPart;
+  onPart: (part: AssetsPart) => void;
   actions: Actions;
   spaceLibrary?: SpaceComponentLibrary | null;
   onPublishLibrary?: (lib: SpaceComponentLibrary) => Promise<SpaceComponentLibrary | null>;
@@ -147,15 +156,18 @@ export function AssetsPanel({
   return (
     <div className="de-assets">
       <div className="de-assets__search">
+        <div className="de-pills" role="group" aria-label={say('categories')}>
+          {PARTS.map(([id, key]) => <button key={id} type="button" aria-pressed={part === id} onClick={() => onPart(id)}>{say(key)}</button>)}
+        </div>
         <input
           className="de-hex"
           type="search"
-          aria-label={say('searchAssets')}
-          placeholder={say('searchAssets')}
+          aria-label={say(part === 'icons' ? 'searchIcons' : 'searchAssets')}
+          placeholder={say(part === 'icons' ? 'searchIcons' : 'searchAssets')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        {onPublishLibrary && items.length > 0 && !readOnly && (
+        {part === 'components' && onPublishLibrary && items.length > 0 && !readOnly && (
           <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={publishing} onClick={() => void handlePublish()}>
             <CloudUpload size={13} />
             <span>{say('publishLibrary')}</span>
@@ -163,7 +175,8 @@ export function AssetsPanel({
         )}
       </div>
 
-      <Section title={say('fileComponents')}>
+      {part !== 'components' && <Suspense fallback={<p className="de-hint de-library">{say('loading')}</p>}><Library part={part} query={query} actions={actions} onNotice={onNotice} readOnly={readOnly} /></Suspense>}
+      {part === 'components' && <Section title={say('fileComponents')}>
         {items.length === 0 ? (
           <p className="de-hint">{say('noAssetsHint')}</p>
         ) : (
@@ -192,9 +205,9 @@ export function AssetsPanel({
             })}
           </ul>
         )}
-      </Section>
+      </Section>}
 
-      <Section title={say('spaceLibrary')}>
+      {part === 'components' && <Section title={say('spaceLibrary')}>
         {libItems.length === 0 ? (
           <p className="de-hint">{say('libraryEmpty')}</p>
         ) : (
@@ -218,11 +231,9 @@ export function AssetsPanel({
             ))}
           </ul>
         )}
-      </Section>
+      </Section>}
 
-      <Section
-        title={say('myTemplates')}
-      >
+      {(part === 'components' || part === 'templates') && <Section title={say('myTemplates')}>
         {onSaveTemplate && selectedFrameId && !readOnly && (
           <button type="button" className="btn btn--secondary btn--sm btn--full" style={{ marginBottom: 6 }} disabled={savingTpl} onClick={() => void handleSaveSelectedTemplate()}>
             <BookmarkPlus size={13} />
@@ -272,9 +283,9 @@ export function AssetsPanel({
             ))}
           </ul>
         )}
-      </Section>
+      </Section>}
 
-      <Section title={say('starterKit')}>
+      {part === 'components' && <Section title={say('starterKit')}>
         <ul className="de-assets__grid de-assets__grid--inline">
           {starterItems.map((kit) => (
             <li key={kit.id}>
@@ -291,7 +302,7 @@ export function AssetsPanel({
             </li>
           ))}
         </ul>
-      </Section>
+      </Section>}
     </div>
   );
 }

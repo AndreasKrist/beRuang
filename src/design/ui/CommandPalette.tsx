@@ -8,6 +8,8 @@ export interface PaletteCommand {
   label: string;
   group: string;
   keys?: string;
+  /** Other words people may search for. */
+  find?: string;
   disabled?: boolean;
   run: () => void;
 }
@@ -27,7 +29,7 @@ export function CommandPalette({ commands, onClose }: Props) {
     const q = query.trim().toLowerCase();
     const list = commands.filter((c) => !c.disabled);
     if (!q) return list;
-    return list.filter((c) => `${c.label} ${c.group} ${c.keys ?? ''}`.toLowerCase().includes(q));
+    return list.filter((c) => `${c.label} ${c.group} ${c.keys ?? ''} ${c.find ?? ''}`.toLowerCase().includes(q));
   }, [commands, query]);
 
   useEffect(() => { setIndex(0); }, [query]);

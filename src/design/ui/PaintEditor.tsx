@@ -5,10 +5,16 @@ import {
   formatDisplayP3, formatOklch, hexToOklch, isInSrgbGamut, oklchToHex, parseOklch, supportsDisplayP3, type OklchColor,
 } from '../model/colorSpace';
 import { newId, patternSources } from '../model/document';
+import { FILTERS, NO_ADJUST, tidyAdjust } from '../model/adjust';
 import { round } from '../model/geometry';
-import type { GradientPaint, Paint } from '../model/types';
-import { useSay, shownName } from '../strings';
+import type { GradientPaint, ImageAdjustments, Paint } from '../model/types';
+import { useSay, shownName, type StringKey } from '../strings';
 import { IconButton, NumberField, SelectField } from './controls';
+
+const FILTER_NAMES: Record<Exclude<keyof ImageAdjustments, 'map'>, StringKey> = {
+  exposure: 'imgExposure', contrast: 'imgContrast', saturation: 'imgSaturation', highlights: 'fHighlights', shadows: 'fShadows', vibrance: 'fVibrance',
+  temperature: 'fTemperature', tint: 'fTint', hue: 'fHue', sharpen: 'fSharpen', vignette: 'fVignette',
+};
 
 type Hsv = { h: number; s: number; v: number };
 
@@ -345,26 +351,21 @@ export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange,
             </button>
           )}
           <NumberField label={say('opacity')} icon="%" value={Math.round(paint.opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange({ ...paint, opacity: v / 100 })} />
-          {([['imgExposure', 'exposure'], ['imgContrast', 'contrast'], ['imgSaturation', 'saturation']] as const).map(([labelKey, key]) => {
-            const adj = paint.adjust ?? { exposure: 0, contrast: 0, saturation: 0 };
-            return (
-              <label key={key} className="de-range">
-                <span>{say(labelKey)}</span>
-                <input
-                  type="range"
-                  min={-1}
-                  max={1}
-                  step={0.02}
-                  value={adj[key]}
-                  onChange={(e) => {
-                    const next = { ...adj, [key]: Number(e.target.value) };
-                    const zero = !next.exposure && !next.contrast && !next.saturation;
-                    onChange({ ...paint, adjust: zero ? undefined : next });
-                  }}
-                />
-              </label>
-            );
-          })}
+          {(['light', 'color', 'detail'] as const).map((group) => (
+            <details key={group} className="de-fold" open={group === 'light' || undefined}>
+              <summary>{say(({ light: 'fLight', color: 'fColor', detail: 'fDetail' } as const)[group])}</summary>
+              {FILTERS.filter((f) => f.group === group).map(({ key, min }) => (
+                <label key={key} className="de-range">
+                  <span>{say(FILTER_NAMES[key])}</span>
+                  <input
+                    type="range" min={min} max={1} step={0.02} value={paint.adjust?.[key] ?? 0}
+                    onDoubleClick={() => onChange({ ...paint, adjust: tidyAdjust({ ...(paint.adjust ?? NO_ADJUST), [key]: 0 }) })}
+                    onChange={(e) => onChange({ ...paint, adjust: tidyAdjust({ ...(paint.adjust ?? NO_ADJUST), [key]: Number(e.target.value) }) })}
+                  />
+                </label>
+              ))}
+            </details>
+          ))}
           {paint.adjust && (
             <button type="button" className="de-link" onClick={() => onChange({ ...paint, adjust: undefined })}>
               {say('resetAdjust')}

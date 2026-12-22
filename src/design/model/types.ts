@@ -25,7 +25,16 @@ interface PaintBase {
 /** `style` links to a named color; `color` always holds the sRGB hex fallback, `oklch` optionally holds wide-gamut [L, C, H]. */
 export interface SolidPaint extends PaintBase { type: 'solid'; color: string; style?: string; oklch?: [number, number, number] }
 export interface GradientPaint extends PaintBase { type: 'linear' | 'radial' | 'angular' | 'diamond'; angle: number; stops: GradientStop[] }
-export interface ImageAdjustments { exposure: number; contrast: number; saturation: number }
+/** Photo filters, from -1 to 1. See `adjust.ts`. */
+export interface ImageAdjustments {
+  exposure: number; contrast: number; saturation: number;
+  highlights?: number; shadows?: number; vibrance?: number; temperature?: number; tint?: number;
+  /** 1 is half a turn around the color wheel. */
+  hue?: number;
+  sharpen?: number; vignette?: number;
+  /** Replaces brightness by colors, from dark to light: two make a duotone. */
+  map?: { colors: string[]; amount: number };
+}
 /** `zoom`, `panX` and `panY` crop a filled image: pan runs from -1 to 1, 0 is centered. */
 export interface ImagePaint extends PaintBase {
   type: 'image'; imageId: string; fit: ImageFit; zoom: number; panX: number; panY: number;
@@ -288,6 +297,8 @@ export interface DesignNode {
   arrowEnd?: boolean;
   /** Vectors only. */
   vector?: VectorShape;
+  /** A place for a picture: shows a hint until it has one. */
+  placeholder?: boolean;
   /** Only lets the layers above it, in the same frame or group, show where this one is. */
   mask?: boolean;
   /** Masks only: `luminance` shows by brightness, light parts show and dark parts hide. Missing means by shape. */

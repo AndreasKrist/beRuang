@@ -5,6 +5,7 @@ import { isInsideInstance } from '../model/components';
 import { childrenOf, createNode, newId, solid, worldBounds, worldMatrix, worldRotation, type Edit } from '../model/document';
 import { applyTo, corners, invert, localMatrix, multiply, normalizeAngle, rectFrom, transformRect, unionRects, type Matrix } from '../model/geometry';
 import { imageOf } from '../model/crop';
+import { hasPhoto, isWaiting, photoTarget } from '../model/photos';
 import { smoothFreehandPath } from '../model/pencil';
 import { brushStrokeToVector } from '../model/brush';
 import { shapeBuilderApply } from '../model/shapeBuilder';
@@ -140,6 +141,9 @@ export class PointerTools {
     this.crop = new CropTool(editor, (p) => this.toPage(p));
     this.warp = new WarpTool(editor, (p) => this.toPage(p));
   }
+
+  /** The pointer is on the canvas, so holding Ctrl may light up something else there. */
+  over = false;
 
   get active(): boolean { return !!this.gesture; }
 
@@ -325,7 +329,7 @@ export class PointerTools {
   /** Re-runs the gesture when Shift, Alt or Ctrl changes without the pointer moving. */
   modifiers(keys: Pick<Pointer, 'shift' | 'alt' | 'ctrl'>): void {
     if (this.gesture && this.moved) this.move({ ...this.last, ...keys });
-    else if (!this.gesture) this.hover({ ...this.last, ...keys });
+    else if (!this.gesture && this.over) this.hover({ ...this.last, ...keys });
   }
 
   end(p: Pointer): void {
@@ -459,6 +463,14 @@ export class PointerTools {
     const homes = new Set(original.map((id) => homeOf(base.nodes, id)));
     const targets = new Map<string, Rect[]>();
     const moving = new Set(original);
+    // A photo let go over an empty photo frame goes into it.
+    const lone = original.length === 1 ? base.nodes[original[0]] : null;
+    const isPhoto = !!lone && !lone.placeholder && hasPhoto(lone) && !childrenOf(base.nodes, lone.id).length;
+    const photoOver = (q: Pointer): string | null => {
+      if (!isPhoto || q.alt || q.ctrl) return null;
+      const id = photoTarget(base.nodes, editor.state.pageId, this.toPage(q), moving);
+      return id && isWaiting(base.nodes[id]) ? id : null;
+    };
     editor.begin();
     return {
       move: (q) => {
@@ -489,7 +501,7 @@ export class PointerTools {
         if (snap && !(q.shift && !delta.y)) box.y += snap.dy;
         this.overlay.guides = snap?.guides ?? [];
         this.overlay.gaps = snap?.gaps ?? [];
-        this.overlay.target = changesHome && base.nodes[home] ? home : null;
+        this.overlay.target = photoOver(q) ?? (changesHome && base.nodes[home] ? home : null);
         editor.preview((e) => {
           const ids = q.alt ? duplicate(e, original, { x: 0, y: 0 }) : original;
           moveBy(e, ids, { x: box.x - bounds.x, y: box.y - bounds.y });
@@ -497,7 +509,14 @@ export class PointerTools {
           return ids;
         });
       },
-      end: () => editor.commit(),
+      end: (q) => {
+        const into = photoOver(q);
+        if (into) {
+          const photo = [...base.nodes[original[0]].fills].reverse().find((f) => f.type === 'image')!;
+          editor.preview((e) => { e.patch(into, { fills: [{ ...photo, id: newId() }] }); e.remove(original[0]); return [into]; });
+        }
+        editor.commit();
+      },
     };
   }
 

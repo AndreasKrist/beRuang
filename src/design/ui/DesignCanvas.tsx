@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import type { Editor } from '../editorStore';
 import { Screen, type Engine } from '../engine/engine';
+import { photoTarget } from '../model/photos';
 import { drawOverlay } from './drawOverlay';
 import { PointerTools, type Pointer } from './pointer';
 import { TextBox } from './TextBox';
@@ -10,7 +11,8 @@ interface Props {
   engine: Engine;
   label: string;
   onContextMenu: (x: number, y: number) => void;
-  onDropFiles: (files: File[], at: { x: number; y: number }) => void;
+  /** `into` is the shape under the pointer that takes the picture. */
+  onDropFiles: (files: File[], at: { x: number; y: number }, into: string | null) => void;
   onCommentAt?: (at: { x: number; y: number }) => void;
 }
 
@@ -163,6 +165,7 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
         queued = p;
         queue ||= requestAnimationFrame(flush);
       } else if (e.pointerType !== 'touch' && !isTyping(e.target)) {
+        tools.over = true;
         tools.hover(p);
         setCursor(p);
       }
@@ -180,7 +183,7 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
       queued = null;
       tools.cancel();
     };
-    const onLeave = () => { if (!tools.active) editor.set({ hover: null }); };
+    const onLeave = () => { tools.over = false; if (!tools.active) editor.set({ hover: null }); };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       userMovedCamera = true;
@@ -198,12 +201,20 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
       e.preventDefault();
       callbacks.current.onContextMenu(e.clientX, e.clientY);
     };
-    const onDrag = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };
+    const under = (e: DragEvent) => { const s = editor.state; return e.altKey || s.devMode ? null : photoTarget(s.doc.nodes, s.pageId, tools.toPage(at(e))); };
+    const onDrag = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files')) return;
+      e.preventDefault();
+      tools.overlay.target = under(e);
+      schedule();
+    };
+    const onDragOut = () => { tools.overlay.target = null; schedule(); };
     const onDrop = (e: DragEvent) => {
       const files = [...(e.dataTransfer?.files ?? [])];
       if (!files.length) return;
       e.preventDefault();
-      callbacks.current.onDropFiles(files, tools.toPage(at(e)));
+      onDragOut();
+      callbacks.current.onDropFiles(files, tools.toPage(at(e)), under(e));
     };
     const onKey = (e: KeyboardEvent) => {
       const down = e.type === 'keydown';
@@ -242,6 +253,7 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
     el.addEventListener('contextmenu', onMenu);
     el.addEventListener('dragover', onDrag);
     el.addEventListener('drop', onDrop);
+    el.addEventListener('dragleave', onDragOut);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('keyup', onKey, true);
     window.addEventListener('blur', onBlur);
@@ -263,6 +275,7 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
       el.removeEventListener('contextmenu', onMenu);
       el.removeEventListener('dragover', onDrag);
       el.removeEventListener('drop', onDrop);
+      el.removeEventListener('dragleave', onDragOut);
       screen.dispose();
       sceneEl.remove();
       overlayEl.remove();

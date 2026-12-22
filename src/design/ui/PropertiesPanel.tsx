@@ -7,6 +7,8 @@ import {
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
 import { findFont, hasItalic } from '../engine/fonts';
+import { isWaiting } from '../model/photos';
+import { SizePicker } from './SizePicker';
 import { FontPicker } from './FontPicker';
 import { MaskSettings, TransformSettings } from './MaskAndTransform';
 import { TypeFeatures } from './TypeFeatures';
@@ -38,12 +40,6 @@ interface Props {
   children?: React.ReactNode;
 }
 
-const PRESETS: [StringKey, number, number][] = [
-  ['presetPhone', 390, 844], ['presetTablet', 834, 1194], ['presetDesktop', 1440, 900],
-  ['presetPost', 1080, 1080], ['presetPortrait', 1080, 1350], ['presetStory', 1080, 1920], ['presetThumb', 1280, 720],
-  ['presetSlide', 1920, 1080], ['presetA4', 794, 1123], ['presetA3', 1123, 1587],
-];
-
 export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFont, onDeleteFont, workspaceLinks, onNotice, children }: Props) {
   const say = useSay();
   const { editor } = actions;
@@ -74,11 +70,7 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
         {tool !== 'frame' && tool !== 'brush' && tool !== 'shape-builder' && <FileStyles actions={actions} />}
         {(tool === 'frame' || (!nodes.length && tool !== 'brush' && tool !== 'shape-builder')) && (
           <Section title={say('framePresets')}>
-            <ul className="de-presets">
-              {PRESETS.map(([key, w, h]) => (
-                <li key={key}><button type="button" onClick={() => { actions.addFrame(say(key), w, h); focusCanvas(); }}><span>{say(key)}</span><small>{w} × {h}</small></button></li>
-              ))}
-            </ul>
+            <SizePicker folded onPick={(name, w, h) => { actions.addFrame(name, w, h); focusCanvas(); }} />
           </Section>
         )}
       </div>
@@ -127,6 +119,12 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
       )}
       <MaskSettings actions={actions} nodes={nodes} say={say} />
       {all((n) => n.type !== 'line') && <TransformSettings actions={actions} nodes={nodes} say={say} />}
+      {all(isWaiting) && (
+        <Section title={say('image')}>
+          <p className="de-hint">{say('placeholderHint')}</p>
+          <button type="button" className="btn btn--secondary btn--sm btn--full" onClick={() => onPickImage((imageId) => actions.fillWithImage(nodes.map((n) => n.id), imageId))}>{say('choosePhoto')}</button>
+        </Section>
+      )}
       <Appearance actions={actions} nodes={nodes} say={say} />
       {all((n) => (n.type !== 'group' || Boolean(n.booleanOp)) && n.type !== 'line') && (
         <Paints actions={actions} nodes={nodes} field="fills" title={say('fill')} add={say('addFill')} say={say} onPickImage={onPickImage} />
@@ -1101,6 +1099,7 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
             onPickImage={() => onPickImage((imageId) => set(list.map((q, j) => (j === open.index
               ? (q.type === 'pattern'
                 ? { ...q, imageId, sourceFrameId: undefined }
+                : q.type === 'image' ? { ...q, imageId }
                 : { id: q.id, visible: q.visible, opacity: q.opacity, ...(q.blendMode ? { blendMode: q.blendMode } : {}), type: 'image', imageId, fit: 'fill', zoom: 1, panX: 0, panY: 0 })
               : q))))}
             onEditGradientOnCanvas={field === 'fills' && nodes.length === 1 && current.type === 'linear'

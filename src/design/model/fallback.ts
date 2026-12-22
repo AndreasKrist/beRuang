@@ -1,3 +1,4 @@
+import { isAdvanced } from './adjust.ts';
 import { childrenOf, hasChildren, type Nodes } from './document.ts';
 import { localMatrix, transformRect, unionRects } from './geometry.ts';
 import { runsOf, type Run } from './runs.ts';
@@ -52,7 +53,7 @@ export const bendsAsPath = (n: DesignNode): boolean => !!n.warp && isShape(n) &&
 const paintNeeds = (p: Paint, target: ExportTarget, n: DesignNode): boolean => {
   if (p.blendMode === 'plus-lighter') return true;
   if (p.type === 'solid') return false;
-  if (p.type === 'image') return target !== 'code' ? !!p.adjust || n.type === 'text' : false;
+  if (p.type === 'image') return target !== 'code' ? !!p.adjust || n.type === 'text' : isAdvanced(p.adjust);
   if (target === 'code') return false;
   if (p.type === 'noise' || p.type === 'pattern' || p.type === 'angular' || p.type === 'diamond') return true;
   if (target === 'svg') return false;

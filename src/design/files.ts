@@ -219,14 +219,17 @@ export class DesignFiles {
   }
 
   async create(spaceId: string, name: string, pageName: string): Promise<DesignDocument> {
-    const doc = createDocument(name, undefined, pageName);
+    return await this.begin(spaceId, createDocument(name, undefined, pageName));
+  }
+
+  private async begin(spaceId: string, doc: DesignDocument, preview?: string): Promise<DesignDocument> {
     await this.keep(doc, spaceId, 0, true);
     // Sync immediately to Convex when online so new designs never appear stuck as "local only".
     if (this.cloud && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
       try {
         const res = await this.cloud.save({
           id: doc.id, spaceId, name: doc.name, doc: JSON.stringify(packDocument(doc)),
-          base: 0, saveId: newId(), imageStorageIds: [],
+          base: 0, saveId: newId(), imageStorageIds: [], ...(preview ? { preview } : {}),
         });
         if (res.ok) await this.keep(doc, spaceId, res.revision, false);
       } catch (err) {
@@ -702,49 +705,15 @@ export class DesignFiles {
 
   /** Creates a new design pre-populated from a saved custom template. */
   async createFromTemplate(spaceId: string, template: DesignTemplate, pageName: string): Promise<DesignDocument> {
-    const doc = createDocumentFromTemplate(template, template.name, pageName);
-    const now = Date.now();
-    await localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: now, doc, preview: null, dirty: true, revision: 0 });
-    if (this.cloud) {
-      try {
-        const res = await this.cloud.save({
-          id: doc.id, spaceId, name: doc.name, doc: JSON.stringify(packDocument(doc)), base: 0, saveId: newId(), imageStorageIds: [],
-          ...(template.preview ? { preview: template.preview } : {}),
-        });
-        if (res.ok) await localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: now, doc, preview: null, dirty: false, revision: res.revision });
-      } catch (err) {
-        if (err instanceof Error && isPlanLimitMessage(err.message)) {
-          await localDesigns.remove(doc.id).catch(() => {});
-          throw err;
-        }
-      }
-    }
-    return doc;
+    return await this.begin(spaceId, createDocumentFromTemplate(template, template.name, pageName), template.preview);
   }
 
   /** Creates a new design pre-populated with a built-in Starter UI Kit component. */
   async createFromStarterKit(spaceId: string, kitId: StarterKitId, name: string, pageName: string): Promise<DesignDocument> {
-    const base = createDocument(name, pageName);
-    const pageId = Object.keys(base.pages)[0];
+    const base = createDocument(name, undefined, pageName);
     const edit = new Edit(base);
-    insertStarterKitItem(edit, kitId, pageId, 0, 0);
-    const doc = edit.finish();
-    const now = Date.now();
-    await localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: now, doc, preview: null, dirty: true, revision: 0 });
-    if (this.cloud) {
-      try {
-        const res = await this.cloud.save({
-          id: doc.id, spaceId, name: doc.name, doc: JSON.stringify(packDocument(doc)), base: 0, saveId: newId(), imageStorageIds: [],
-        });
-        if (res.ok) await localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: now, doc, preview: null, dirty: false, revision: res.revision });
-      } catch (err) {
-        if (err instanceof Error && isPlanLimitMessage(err.message)) {
-          await localDesigns.remove(doc.id).catch(() => {});
-          throw err;
-        }
-      }
-    }
-    return doc;
+    insertStarterKitItem(edit, kitId, Object.keys(base.pages)[0], 0, 0);
+    return await this.begin(spaceId, edit.finish());
   }
 
   private localFontsKey(spaceId: string): string {

@@ -15,9 +15,11 @@ import type { SpaceComponentLibrary } from '../model/library';
 import { extractFrameTemplate, type DesignTemplate } from '../model/templates';
 import { friendlyError } from '../../utils/friendlyError';
 import type { DesignDocument, DesignImage, DesignStyles, Point } from '../model/types';
+import { useLanguage } from '../../i18n/translations';
+import { FRAME_SIZES } from '../model/sizes';
 import { pictureNames } from '../model/fallback';
 import { shownName, useSay, type Say, type StringKey } from '../strings';
-import { AssetsPanel, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
+import { AssetsPanel, type AssetsPart, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { CommentsOverlay } from './CommentsOverlay';
 import { LayerLinksOverlay, type WorkspaceLinksApi } from './LayerLinksOverlay';
@@ -123,6 +125,7 @@ const SECONDARY_TOOLS = TOOLBAR.filter((t) => !t.primary);
 
 export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const say = useSay();
+  const [lang] = useLanguage();
   const [editor] = useState(() => new Editor(doc));
   const [actions] = useState(() => new Actions(editor));
   const [engine, setEngine] = useState<Engine | null>(null);
@@ -134,6 +137,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [finding, setFinding] = useState(false);
   const [renamingFile, setRenamingFile] = useState(false);
   const [mobileSheet, setMobileSheet] = useState<'layers' | 'props' | null>(null);
+  const [assetsPart, setAssetsPart] = useState<AssetsPart>('components');
   const [leftTab, setLeftTab] = useState<'layers' | 'tokens' | 'assets' | 'refs'>('layers');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
@@ -258,7 +262,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     return () => { live = false; };
   }, [host.comments]);
 
-  const addFiles = useCallback(async (files: File[], at?: Point) => {
+  const addFiles = useCallback(async (files: File[], at?: Point, into: string | null = null) => {
     const images: DesignImage[] = [];
     for (const file of files) {
       if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
@@ -273,13 +277,18 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       if (image) images.push(image);
       else hostRef.current.onNotice(say('imageFailed', { name: file.name }));
     }
-    actions.addImages(images, at);
+    actions.addImages(images, at, into);
   }, [actions, say]);
 
   const pickImage = useCallback((use?: (imageId: string) => void) => {
     useImage.current = use ?? null;
     picker.current?.click();
   }, []);
+
+  const replaceImage = useCallback(() => {
+    const ids = editor.state.selection;
+    pickImage((imageId) => actions.fillWithImage(ids, imageId));
+  }, [editor, actions, pickImage]);
 
   const outlineText = useCallback(() => {
     void actions.outlineText().catch(() => false).then((ok) => { if (!ok) hostRef.current.onNotice(say('outlineFailed')); });
@@ -395,6 +404,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'rulers', label: say('rulers'), group: say('canvas'), keys: 'Shift+R', run: () => editor.set({ showRulers: !editor.state.showRulers }) },
       { id: 'clear-guides', label: say('clearGuides'), group: say('canvas'), disabled: !hasGuides || devMode, run: actions.clearGuides },
       { id: 'tab-tokens', label: say('tokens'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('tokens'); } },
+      ...([['templates', 'templates'], ['elements', 'partElements'], ['icons', 'partIcons'], ['textures', 'partTextures']] as const).map(([part, key]) => ({ id: `library-${part}`, label: say(key), group: say('tabAssets'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); setAssetsPart(part); if (window.innerWidth < 900) setMobileSheet('layers'); } })),
       { id: 'tab-assets', label: say('tabAssets'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); } },
       { id: 'tab-refs', label: say('refsTitle'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('refs'); } },
       { id: 'find', label: say('find'), group: say('layersPanel'), keys: 'Ctrl+F', run: find },
@@ -436,10 +446,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'paste-style', label: say('pasteStyle'), group: say('layer'), keys: 'Ctrl+Alt+V', disabled: none || !actions.hasCopiedStyle || devMode, run: pasteStyle },
       { id: 'copy-png', label: say('copyAsPng'), group: say('export'), disabled: none || !engine, run: () => void copyAsPng() },
       { id: 'copy-svg', label: say('copyAsSvg'), group: say('export'), disabled: none || !engine, run: () => void copyAsSvg() },
-      { id: 'preset-phone', label: `${say('frame')}: ${say('presetPhone')} (390 × 844)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetPhone'), 390, 844) },
-      { id: 'preset-desktop', label: `${say('frame')}: ${say('presetDesktop')} (1440 × 900)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetDesktop'), 1440, 900) },
-      { id: 'preset-post', label: `${say('frame')}: ${say('presetPost')} (1080 × 1080)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetPost'), 1080, 1080) },
-      { id: 'preset-slide', label: `${say('frame')}: ${say('presetSlide')} (1920 × 1080)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetSlide'), 1920, 1080) },
+      { id: 'replace-image', label: say(actions.hasPhoto ? 'replaceImage' : 'choosePhoto'), group: say('image'), disabled: !actions.holdsPhoto || devMode, run: replaceImage },
+      { id: 'placeholder', label: say(actions.isPlaceholder ? 'placeholderOff' : 'placeholderOn'), group: say('image'), disabled: !actions.holdsPhoto || devMode, run: actions.togglePlaceholder },
+      ...FRAME_SIZES.map((s) => ({ id: `size-${s.id}`, label: `${say('frame')}: ${lang === 'id' ? s.idn : s.en} (${s.width} × ${s.height})`, group: say('framePresets'), find: s.find, disabled: devMode, run: () => actions.addFrame(lang === 'id' ? s.idn : s.en, s.width, s.height) })),
     ];
   }, [paletteOpen, actions, editor, say, find, outlineText, hasGuides, devMode, copyStyle, pasteStyle, copyAsPng, copyAsSvg, engine, host.versions]);
 
@@ -481,6 +490,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       actions.isText ? { label: say('outlineText'), keys: 'Ctrl+E', run: outlineText } : { label: say('flatten'), keys: 'Ctrl+E', disabled: none, run: actions.flatten },
       ...(actions.canOutlineStroke ? [{ label: say('outlineStroke'), keys: 'Ctrl+Shift+O', run: actions.outlineStroke }] : []),
       ...(actions.canCrop ? [{ label: say('cropImage'), run: actions.startCrop }] : []),
+      ...(actions.holdsPhoto ? [{ label: say(actions.hasPhoto ? 'replaceImage' : 'choosePhoto'), run: replaceImage }, { label: say(actions.isPlaceholder ? 'placeholderOff' : 'placeholderOn'), run: actions.togglePlaceholder }] : []),
       ...(editor.state.selection.length >= 2 ? [{ label: say('tidyUp'), run: actions.tidyUp }] : []),
       { label: say('flipX'), keys: 'Shift+H', disabled: none, run: () => actions.flip('x') },
       { label: say('flipY'), keys: 'Shift+V', disabled: none, run: () => actions.flip('y') },
@@ -647,6 +657,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               actions={actions}
               spaceLibrary={host.spaceLibrary ?? null}
               onPublishLibrary={host.onSaveSpaceLibrary}
+              part={assetsPart}
+              onPart={setAssetsPart}
               templates={templates}
               onSaveTemplate={host.templates ? saveFrameAsTemplate : undefined}
               onRenameTemplate={host.templates ? async (id, nextName) => {
@@ -679,7 +691,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             <DesignCanvas
               editor={editor} engine={engine} label={say('canvas')}
               onContextMenu={(x, y) => { if (!editor.state.devMode) setMenu({ x, y }); }}
-              onDropFiles={(files, at) => { if (!editor.state.devMode) void addFiles(files, at); }}
+              onDropFiles={(files, at, into) => { if (!editor.state.devMode) void addFiles(files, at, into); }}
               onCommentAt={(at) => { setActiveCommentId(null); setCommentDraft(at); }}
             />
             {host.workspaceLinks && (

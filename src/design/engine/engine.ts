@@ -12,6 +12,8 @@ import { applyTextCase } from '../model/contrast';
 import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
 import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
 import { fontVariationsList, openTypeFeatureList, SMALL_CAP_SCALE, smallCapsRuns } from '../model/typography';
+import { isAdvanced } from '../model/adjust';
+import { isWaiting } from '../model/photos';
 import { bendsAsPath, overflowOf, pageIsPicture, pictureJobs, visualBox, type ExportTarget, type PictureJob } from '../model/fallback';
 import { isPlainList, runsOf } from '../model/runs';
 import { isPerspective, perspectiveMatrix, warpedBox, warpMesh, warpPaths } from '../model/warp';
@@ -72,6 +74,9 @@ export class Engine {
   private bare: string | null = null;
   private imagesReady = 0;
   private diamondEffect: ReturnType<CanvasKit['RuntimeEffect']['Make']> | undefined;
+  private photoEffect: ReturnType<CanvasKit['RuntimeEffect']['Make']> | undefined;
+  /** Shows where a picture still has to go. Always on while editing, never in exports. */
+  hints = false;
   private loadImage: (id: string) => Promise<Blob | null>;
   /** Called when a font or image arrives and the design should be measured and drawn again. */
   onAssets: (kind: 'font' | 'image') => void = () => {};
@@ -102,6 +107,8 @@ export class Engine {
     this.noiseCache.clear();
     this.diamondEffect?.delete();
     this.diamondEffect = undefined;
+    this.photoEffect?.delete();
+    this.photoEffect = undefined;
     this.provider.delete();
   }
 
@@ -606,6 +613,7 @@ export class Engine {
     } else {
       paint.setAlphaf(p.opacity);
       if (p.blendMode && n.type !== 'text') paint.setBlendMode(blendOf(ck, p.blendMode));
+      if (isAdvanced(p.adjust) && this.drawFiltered(c, p, n, image, paint)) { paint.delete(); return; }
       let colorFilter = null;
       if (p.adjust && (p.adjust.exposure || p.adjust.contrast || p.adjust.saturation)) {
         const exp = Math.pow(2, p.adjust.exposure);
@@ -637,6 +645,64 @@ export class Engine {
       c.restore();
       colorFilter?.delete();
     }
+    paint.delete();
+  }
+
+  /** The filters a color matrix can't do. False where shaders aren't available. */
+  private drawFiltered(c: Canvas, p: ImagePaint, n: DesignNode, image: SkImage, paint: SkPaint): boolean {
+    const { ck } = this;
+    this.photoEffect ??= ck.RuntimeEffect.Make(PHOTO_SHADER) ?? undefined;
+    if (!this.photoEffect) return false;
+    const a = p.adjust!;
+    const r = imageBox(p, image.width(), image.height(), n.width, n.height);
+    const sx = r.width / image.width();
+    const sy = r.height / image.height();
+    const source = image.makeShaderOptions(ck.TileMode.Clamp, ck.TileMode.Clamp, ck.FilterMode.Linear, ck.MipmapMode.Linear, [sx, 0, r.x, 0, sy, r.y, 0, 0, 1]);
+    const turn = (a.hue ?? 0) * Math.PI;
+    const colors = a.map?.colors ?? ['#000000', '#FFFFFF'];
+    const [dark, mid, light] = colors.length > 2 ? colors : [colors[0], null, colors[1]];
+    const [d, l] = [rgb(dark!), rgb(light!)];
+    const shader = this.photoEffect.makeShaderWithChildren([
+      Math.max(sx, 0.75), Math.max(sy, 0.75), n.width || 1, n.height || 1, p.flipX ? 1 : 0, p.flipY ? 1 : 0,
+      a.exposure, a.contrast, a.saturation, a.highlights ?? 0, a.shadows ?? 0, a.vibrance ?? 0, a.temperature ?? 0, a.tint ?? 0,
+      Math.cos(turn), Math.sin(turn), a.sharpen ?? 0, a.vignette ?? 0, a.map?.amount ?? 0,
+      ...d, ...(mid ? rgb(mid) : d.map((v, i) => (v + l[i]) / 2)), ...l,
+    ], [source]);
+    paint.setShader(shader);
+    c.save();
+    if (p.flipX || p.flipY) {
+      c.translate(p.flipX ? r.x * 2 + r.width : 0, p.flipY ? r.y * 2 + r.height : 0);
+      c.scale(p.flipX ? -1 : 1, p.flipY ? -1 : 1);
+    }
+    c.drawRect(ck.XYWHRect(r.x, r.y, r.width, r.height), paint);
+    c.restore();
+    shader.delete();
+    source.delete();
+    return true;
+  }
+
+  /** A small picture sign in the middle of a shape that waits for one. */
+  private drawWaiting(c: Canvas, n: DesignNode): void {
+    const { ck } = this;
+    const size = Math.max(10, Math.min(72, Math.min(n.width, n.height) * 0.3));
+    const k = size / 24;
+    const sign = ck.Path.MakeFromSVGString('M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM21 15l-3.1-3.1a2 2 0 0 0-2.8 0L6 21M7 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0');
+    if (!sign) return;
+    const paint = new ck.Paint();
+    paint.setAntiAlias(true);
+    paint.setStyle(ck.PaintStyle.Stroke);
+    paint.setStrokeWidth(1.6);
+    paint.setStrokeCap(ck.StrokeCap.Round);
+    paint.setStrokeJoin(ck.StrokeJoin.Round);
+    const under = n.fills.find((f) => f.visible && f.type === 'solid');
+    const [r, g, b] = under?.type === 'solid' ? rgb(under.color) : [1, 1, 1];
+    paint.setColor(r * 0.3 + g * 0.59 + b * 0.11 > 0.45 ? ck.Color4f(0.09, 0.09, 0.1, 0.45) : ck.Color4f(1, 1, 1, 0.6));
+    c.save();
+    c.translate(n.width / 2 - size / 2, n.height / 2 - size / 2);
+    c.scale(k, k);
+    c.drawPath(sign, paint);
+    c.restore();
+    sign.delete();
     paint.delete();
   }
 
@@ -1152,6 +1218,7 @@ export class Engine {
         c.restore();
       }
       this.drawFills(c, doc, n, path);
+      if (this.hints && isWaiting(n)) this.drawWaiting(c, n);
       if (n.type !== 'line') for (const e of effects) if (e.type === 'inner-shadow') this.drawBoxShadow(c, n, path, e);
     } else if (n.type === 'text') this.drawText(c, doc, n);
 
@@ -1292,7 +1359,10 @@ export class Engine {
     c.scale(s, s);
     c.translate(-camera.x, -camera.y);
     const view = { x: camera.x, y: camera.y, width: width / camera.zoom, height: height / camera.zoom };
+    const { hints } = this;
+    this.hints = true;
     this.drawList(c, doc, childrenOf(doc.nodes, pageId), [1, 0, 0, 1, 0, 0], view, skip);
+    this.hints = hints;
     if (crop && doc.nodes[crop]) this.drawCropped(c, doc, doc.nodes[crop]);
     c.restore();
   }
@@ -1681,6 +1751,51 @@ const toDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject)
   reader.onerror = () => reject(reader.error);
   reader.readAsDataURL(blob);
 });
+
+/** Photo filters, in the order a photo editor does them: light, then color, then the edges. */
+const PHOTO_SHADER = `
+uniform shader img;
+uniform float2 px;
+uniform float2 size;
+uniform float2 flipped;
+uniform float exposure; uniform float contrast; uniform float saturation;
+uniform float highlights; uniform float shadows; uniform float vibrance;
+uniform float temperature; uniform float tint;
+uniform float hueCos; uniform float hueSin;
+uniform float sharpen; uniform float vignette; uniform float mapAmount;
+uniform float3 mapDark; uniform float3 mapMid; uniform float3 mapLight;
+const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
+half4 main(float2 p) {
+  float4 c = float4(img.eval(p));
+  if (sharpen > 0.0) {
+    float4 around = float4(img.eval(p + float2(px.x, 0.0))) + float4(img.eval(p - float2(px.x, 0.0))) + float4(img.eval(p + float2(0.0, px.y))) + float4(img.eval(p - float2(0.0, px.y)));
+    c.rgb = clamp(c.rgb + (c.rgb - around.rgb * 0.25) * sharpen * 2.5, float3(0.0), float3(c.a));
+  }
+  float a = c.a;
+  float3 v = a > 0.0 ? c.rgb / a : c.rgb;
+  v = v * exp2(exposure);
+  v += float3(temperature * 0.13 + tint * 0.06, -tint * 0.1, -temperature * 0.13 + tint * 0.06);
+  v = (v - 0.5) * (1.0 + contrast) + 0.5;
+  float l = clamp(dot(v, LUMA), 0.0, 1.0);
+  v += highlights * 0.35 * smoothstep(0.4, 1.0, l) + shadows * 0.35 * (1.0 - smoothstep(0.0, 0.6, l));
+  l = dot(v, LUMA);
+  float spread = clamp(max(v.r, max(v.g, v.b)) - min(v.r, min(v.g, v.b)), 0.0, 1.0);
+  v = mix(float3(l), v, (1.0 + vibrance * (1.0 - spread)) * (1.0 + saturation));
+  if (hueSin != 0.0 || hueCos < 1.0) {
+    v = float3(
+      dot(v, float3(0.213 + hueCos * 0.787 - hueSin * 0.213, 0.715 - hueCos * 0.715 - hueSin * 0.715, 0.072 - hueCos * 0.072 + hueSin * 0.928)),
+      dot(v, float3(0.213 - hueCos * 0.213 + hueSin * 0.143, 0.715 + hueCos * 0.285 + hueSin * 0.140, 0.072 - hueCos * 0.072 - hueSin * 0.283)),
+      dot(v, float3(0.213 - hueCos * 0.213 - hueSin * 0.787, 0.715 - hueCos * 0.715 + hueSin * 0.715, 0.072 + hueCos * 0.928 + hueSin * 0.072)));
+  }
+  if (mapAmount > 0.0) {
+    float t = clamp(dot(v, LUMA), 0.0, 1.0);
+    float3 g = t < 0.5 ? mix(mapDark, mapMid, t * 2.0) : mix(mapMid, mapLight, t * 2.0 - 1.0);
+    v = mix(v, g, mapAmount);
+  }
+  float edge = smoothstep(0.35, 1.0, length(p / size - 0.5) * 1.4142);
+  v = vignette > 0.0 ? v * (1.0 - vignette * edge) : mix(v, float3(1.0), -vignette * edge);
+  return half4(half3(clamp(v, float3(0.0), float3(1.0)) * a), half(a));
+}`;
 
 /** Skia is built with PNG only, so the browser writes the other formats. */
 async function reencode(png: Blob, format: 'jpg' | 'webp'): Promise<Blob> {
