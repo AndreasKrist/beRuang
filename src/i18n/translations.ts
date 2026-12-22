@@ -549,6 +549,7 @@ export const translations = {
     'recall.switchAria': 'Recall questions',
     'recall.turnedOn': 'Recall is on.',
     'recall.turnedOff': 'Recall is off.',
+    'space.deletedToast': 'Deleted “{name}” and everything in it',
   },
   id: {
     // Navigation & views
@@ -1049,6 +1050,7 @@ export const translations = {
     'recall.switchAria': 'Pertanyaan ingat lagi',
     'recall.turnedOn': 'Ingat lagi aktif.',
     'recall.turnedOff': 'Ingat lagi dimatikan.',
+    'space.deletedToast': '“{name}” beserta semua isinya telah dihapus',
   },
 } as const;
 

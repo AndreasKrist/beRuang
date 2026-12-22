@@ -15,6 +15,11 @@ export function resolvePathname(pathname: string): AppRoute {
   return 'not_found';
 }
 
+/** Routes that belong to the signed-in workspace shell and may sync query params to the address bar. */
+export function shouldSyncWorkspaceUrl(route: AppRoute): boolean {
+  return route === 'home' || route === 'admin';
+}
+
 export function extractInviteToken(pathname: string): string | null {
   const match = /^\/invite\/([a-zA-Z0-9_-]{8,96})\/?$/.exec(pathname.trim());
   return match ? match[1] : null;

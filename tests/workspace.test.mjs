@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PendingDeletes, UNDO_MS } from '../src/store/PendingDeletes.ts';
+import {
+  PendingDeletes,
+  UNDO_MS,
+  addPendingSpaceDelete,
+  readPendingSpaceDeletes,
+  removePendingSpaceDelete,
+} from '../src/store/PendingDeletes.ts';
 import { dayKey, dueLabel, groupTodos, nextMonday } from '../src/utils/dueDates.ts';
 import { friendlyError } from '../src/utils/friendlyError.ts';
 import { captionOf, parseBackup, quoteLabel, searchWorkspace } from '../src/utils/workspaceText.ts';
@@ -67,6 +73,66 @@ test('flushing drawings leaves other undo windows open', (t) => {
   undo();
   assert.deepEqual(sent, ['d1']);
   assert.equal(deletes.filter(state()).notes.length, 2);
+});
+
+test('space delete commits consistently on unload/reload via keepalive hook and durable tombstones, while Undo cancels cleanly', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = new Map();
+  const storage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => { store.set(k, v); },
+    removeItem: (k) => { store.delete(k); },
+  };
+
+  // Case 1: Undo before unload leaves zero tombstones and never sends.
+  const deletes1 = new PendingDeletes();
+  const events1 = [];
+  const undo1 = deletes1.schedule(
+    'spaces',
+    ['s'],
+    () => events1.push('normal'),
+    UNDO_MS,
+    () => {
+      addPendingSpaceDelete('s', 'user-1', storage);
+      events1.push('unload');
+    }
+  );
+  undo1();
+  deletes1.flushForUnload();
+  t.mock.timers.tick(UNDO_MS * 2);
+  assert.deepEqual(events1, []);
+  assert.deepEqual(readPendingSpaceDeletes('user-1', storage), []);
+
+  // Case 2: Unload/reload during toast runs onUnload once, records tombstone, and hides space on reload until confirmed.
+  const deletes2 = new PendingDeletes();
+  const events2 = [];
+  deletes2.schedule(
+    'spaces',
+    ['s'],
+    () => events2.push('normal'),
+    UNDO_MS,
+    () => {
+      addPendingSpaceDelete('s', 'user-1', storage);
+      events2.push('unload');
+    }
+  );
+  deletes2.flushForUnload();
+  // Subsequent flush or timer must not double-send
+  deletes2.flush();
+  t.mock.timers.tick(UNDO_MS * 2);
+  assert.deepEqual(events2, ['unload']);
+  assert.deepEqual(readPendingSpaceDeletes('user-1', storage), ['s']);
+  assert.deepEqual(readPendingSpaceDeletes('user-2', storage), []);
+
+  // Fresh PendingDeletes after reload hides the tombstoned space immediately from frame 0
+  const reloaded = new PendingDeletes();
+  const hidden = readPendingSpaceDeletes('user-1', storage);
+  assert.deepEqual(reloaded.filter(state(), hidden).spaces.map((s) => s.id), ['other']);
+  assert.equal(reloaded.filter(state(), hidden).notes.length, 1);
+
+  // Once server delete confirms, tombstone is cleared
+  removePendingSpaceDelete('s', storage);
+  assert.deepEqual(readPendingSpaceDeletes('user-1', storage), []);
 });
 
 test('tasks group by day, with urgent first and no-date last', () => {

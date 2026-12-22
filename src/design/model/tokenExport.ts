@@ -1,4 +1,4 @@
-import { applyTextCase, contrastRatio, type ContrastResult } from './contrast.ts';
+import { applyTextCase, compositeHex, contrastRatio, worstContrastRatio, type ContrastResult } from './contrast.ts';
 import { childrenOf } from './document.ts';
 import { colorIn, firstMode, modeOf, numberTokens, shadowTokens, sorted } from './styles.ts';
 import type { DesignDocument, DesignNode, DesignStyles, Effect, Paint } from './types.ts';
@@ -33,6 +33,16 @@ function withAlpha(hex: string, opacity: number): string {
   if (alpha >= 1) return hex.slice(0, 7).toLowerCase();
   const n = parseInt(hex.slice(1, 7), 16);
   return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+function gradientToCss(p: Extract<Paint, { type: 'linear' | 'radial' }>): string {
+  const stops = [...p.stops]
+    .sort((a, b) => a.offset - b.offset)
+    .map((s) => `${withAlpha(s.color, p.opacity)} ${Math.round(s.offset * 1000) / 10}%`)
+    .join(', ');
+  return p.type === 'linear'
+    ? `linear-gradient(${Math.round(p.angle * 100) / 100}deg, ${stops})`
+    : `radial-gradient(closest-side, ${stops})`;
 }
 
 export function effectsToBoxShadow(effects: Effect[]): string {
@@ -360,24 +370,54 @@ export function inspectNode(doc: DesignDocument, id: string): NodeInspection | n
 
   let contrast: NodeInspection['contrast'] = null;
   if (n.type === 'text' && colors[0]?.role === 'fill') {
-    let bgHex: string | null = null;
+    const resolveSolidColor = (anc: DesignNode, paint: Extract<Paint, { type: 'solid' }>): string => {
+      const st = paint.style ? doc.styles.colors[paint.style] : undefined;
+      return st ? colorIn(doc.styles, st, modeOf(doc.nodes, doc.styles, anc.id)) : paint.color;
+    };
+    const resolveBackdropSolid = (startParentId: string): string => {
+      for (let pid = startParentId; pid; pid = doc.nodes[pid]?.parentId ?? '') {
+        const anc = doc.nodes[pid];
+        if (!anc) return doc.pages[pid]?.background ?? '#FFFFFF';
+        const solidBg = visiblePaints(anc.fills).reverse().find((p) => p.type === 'solid');
+        if (solidBg?.type === 'solid') return resolveSolidColor(anc, solidBg);
+      }
+      return '#FFFFFF';
+    };
+
     for (let pid = n.parentId; pid; pid = doc.nodes[pid]?.parentId ?? '') {
       const anc = doc.nodes[pid];
       if (!anc) {
         const page = doc.pages[pid];
-        if (page?.background) bgHex = page.background;
+        if (page?.background) {
+          const res = contrastRatio(colors[0].hex, page.background);
+          if (res) contrast = { fg: colors[0].hex, bg: page.background.toLowerCase(), result: res };
+        }
         break;
       }
-      const bgFill = visiblePaints(anc.fills).reverse().find((p) => p.type === 'solid');
-      if (bgFill?.type === 'solid') {
-        const st = bgFill.style ? doc.styles.colors[bgFill.style] : undefined;
-        bgHex = st ? colorIn(doc.styles, st, modeOf(doc.nodes, doc.styles, anc.id)) : bgFill.color;
+      const ancFills = visiblePaints(anc.fills).reverse();
+      const topIdx = ancFills.findIndex((p) => p.type === 'solid' || p.type === 'linear' || p.type === 'radial');
+      if (topIdx < 0) continue;
+      const topFill = ancFills[topIdx];
+      const lowerSolid = ancFills.slice(topIdx + 1).find((p): p is Extract<Paint, { type: 'solid' }> => p.type === 'solid');
+      const underHex = lowerSolid ? resolveSolidColor(anc, lowerSolid) : resolveBackdropSolid(anc.parentId);
+
+      if (topFill.type === 'solid') {
+        const rawHex = resolveSolidColor(anc, topFill);
+        const effBg = compositeHex(rawHex, underHex, topFill.opacity * anc.opacity) ?? rawHex;
+        const res = contrastRatio(colors[0].hex, effBg);
+        if (res) contrast = { fg: colors[0].hex, bg: effBg.toLowerCase(), result: res };
         break;
       }
-    }
-    if (bgHex) {
-      const res = contrastRatio(colors[0].hex, bgHex);
-      if (res) contrast = { fg: colors[0].hex, bg: bgHex.toLowerCase(), result: res };
+      if ((topFill.type === 'linear' || topFill.type === 'radial') && topFill.stops.length > 0) {
+        const stopHexes = topFill.stops.map(
+          (stop) => compositeHex(stop.color, underHex, topFill.opacity * anc.opacity) ?? stop.color,
+        );
+        const worst = worstContrastRatio(colors[0].hex, stopHexes);
+        if (worst) {
+          contrast = { fg: colors[0].hex, bg: worst.bg, result: worst.result };
+          break;
+        }
+      }
     }
   }
 
@@ -491,12 +531,8 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
   } else {
     const fills = visiblePaints(n.fills).reverse();
     if (fills[0]?.type === 'solid') lines.push(`background: ${paintColor(fills[0])};`);
-    else if (fills[0]?.type === 'linear') {
-      const stops = [...fills[0].stops].sort((a, b) => a.offset - b.offset).map((s) => `${withAlpha(s.color, fills[0].opacity)} ${Math.round(s.offset * 100)}%`).join(', ');
-      lines.push(`background: linear-gradient(${fills[0].angle}deg, ${stops});`);
-    } else if (fills[0]?.type === 'radial') {
-      const stops = [...fills[0].stops].sort((a, b) => a.offset - b.offset).map((s) => `${withAlpha(s.color, fills[0].opacity)} ${Math.round(s.offset * 100)}%`).join(', ');
-      lines.push(`background: radial-gradient(closest-side, ${stops});`);
+    else if (fills[0]?.type === 'linear' || fills[0]?.type === 'radial') {
+      lines.push(`background: ${gradientToCss(fills[0])};`);
     }
   }
 
@@ -855,20 +891,38 @@ function camelProp(raw: string, taken: Set<string>, fallback = 'label'): string 
   return name;
 }
 
-function semanticTag(n: DesignNode, isRoot: boolean): string {
+function semanticTag(n: DesignNode, isRoot: boolean, insideButton = false): string {
   const low = n.name.toLowerCase();
   if (n.type === 'text') {
+    if (insideButton) return 'span';
     const size = n.textStyle?.fontSize ?? 14;
     if (size >= 30) return 'h1';
     if (size >= 22) return 'h2';
     if (size >= 18 && (n.textStyle?.fontWeight ?? 400) >= 600) return 'h3';
     return 'p';
   }
+  if (insideButton) return 'span';
   if (/\b(btn|button|cta)\b/.test(low)) return 'button';
   if (/\b(nav|navbar|header)\b/.test(low)) return isRoot ? 'header' : 'nav';
   if (/\bfooter\b/.test(low)) return 'footer';
   if (/\b(card|dialog|modal|section)\b/.test(low)) return 'section';
   return 'div';
+}
+
+function escapeJsxText(raw: string): string {
+  return raw.replace(/[&{<>}\r\n]/g, (ch) => {
+    if (ch === '&') return '&amp;';
+    if (ch === '{') return "{'{'}";
+    if (ch === '}') return "{'}'}";
+    if (ch === '<') return '&lt;';
+    if (ch === '>') return '&gt;';
+    if (ch === '\n') return "{'\\n'}";
+    return '';
+  });
+}
+
+function jsString(raw: string): string {
+  return `'${raw.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 }
 
 function classesFromTailwindSnippet(snippet: string): string {
@@ -900,16 +954,40 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
     }
   }
 
-  const renderNode = (nodeId: string, depth: number): string => {
+  const gradientStyleAttr = (n: DesignNode): string => {
+    const fills = visiblePaints(n.fills).reverse();
+    if (!fills.some((p) => p.type === 'linear' || p.type === 'radial')) return '';
+    const modeId = modeOf(doc.nodes, doc.styles, n.id);
+    const layers = fills
+      .map((p, _i, arr) => {
+        if (p.type === 'linear' || p.type === 'radial') return gradientToCss(p);
+        if (p.type === 'solid') {
+          const st = p.style ? doc.styles.colors[p.style] : undefined;
+          const resolved = withAlpha(st ? colorIn(doc.styles, st, modeId) : p.color, p.opacity);
+          return arr.length === 1 ? resolved : `linear-gradient(${resolved}, ${resolved})`;
+        }
+        return null;
+      })
+      .filter((v): v is string => Boolean(v));
+    if (!layers.length) return '';
+    const bg = layers.join(', ');
+    if (n.type === 'text') {
+      return ` style={{ background: ${jsString(bg)}, WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' }}`;
+    }
+    return ` style={{ background: ${jsString(bg)} }}`;
+  };
+
+  const renderNode = (nodeId: string, depth: number, insideButton = false): string => {
     const n = doc.nodes[nodeId];
     if (!n || !n.visible) return '';
     const pad = '  '.repeat(depth);
-    const tag = semanticTag(n, depth === 2);
+    const tag = semanticTag(n, depth === 2, insideButton);
     const cls = classesFromTailwindSnippet(toTailwindClasses(doc, nodeId));
     const classProp = depth === 2
       ? ` className={\`${cls}\${className ? \` \${className}\` : ''}\`}`
       : cls ? ` className="${cls}"` : '';
     const extraAttr = tag === 'button' ? ' type="button"' : '';
+    const styleProp = gradientStyleAttr(n);
     const boolKey = boolPropByNode.get(n.source ?? n.id);
 
     let jsx = '';
@@ -920,16 +998,17 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
         propName = camelProp(n.name === 'Text' ? 'label' : n.name, takenProps, 'label');
         propsList.push({ name: propName, type: 'string', def: JSON.stringify(applyTextCase(n.text ?? '', n.textStyle?.textCase)) });
       }
-      const content = propName ? `{${propName}}` : JSON.stringify(applyTextCase(n.text ?? '', n.textStyle?.textCase));
-      jsx = `${pad}<${tag}${classProp}>${content}</${tag}>`;
+      const content = propName ? `{${propName}}` : escapeJsxText(applyTextCase(n.text ?? '', n.textStyle?.textCase));
+      jsx = `${pad}<${tag}${classProp}${styleProp}>${content}</${tag}>`;
     } else {
+      const childInBtn = insideButton || tag === 'button';
       const kids = childrenOf(doc.nodes, nodeId)
         .filter((k) => k.visible && k.opacity > 0)
-        .map((k) => renderNode(k.id, depth + 1))
+        .map((k) => renderNode(k.id, depth + 1, childInBtn))
         .filter(Boolean);
       jsx = kids.length
-        ? `${pad}<${tag}${extraAttr}${classProp}>\n${kids.join('\n')}\n${pad}</${tag}>`
-        : `${pad}<${tag}${extraAttr}${classProp} />`;
+        ? `${pad}<${tag}${extraAttr}${classProp}${styleProp}>\n${kids.join('\n')}\n${pad}</${tag}>`
+        : `${pad}<${tag}${extraAttr}${classProp}${styleProp} />`;
     }
 
     if (boolKey) {

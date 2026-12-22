@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { WorkspaceEdits } from './WorkspaceEdits';
-import { PendingDeletes } from './PendingDeletes';
+import {
+  PendingDeletes,
+  addPendingSpaceDelete,
+  readPendingSpaceDeletes,
+  removePendingSpaceDelete,
+} from './PendingDeletes';
 import type { OptimisticLocalStore } from 'convex/browser';
 import { useAction, useConvexConnectionState, useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
@@ -84,6 +89,38 @@ function writeCachedSnapshot(userId: string | undefined, state: WorkspaceState):
     localStorage.setItem(CACHED_SNAPSHOT_KEY, JSON.stringify(envelope));
   } catch {
     // Ignore quota errors on very large workspaces.
+  }
+}
+
+function filterOutSpace<T extends WorkspaceState>(state: T, id: string): T {
+  return {
+    ...state,
+    spaces: state.spaces.filter((s) => s.id !== id),
+    thoughts: (state.thoughts ?? []).filter((t) => t.spaceId !== id),
+    notes: state.notes.filter((n) => n.spaceId !== id),
+    todos: state.todos.filter((t) => t.spaceId !== id),
+    canvasItems: state.canvasItems.filter((c) => c.spaceId !== id),
+    drawings: state.drawings.filter((d) => d.spaceId !== id),
+    commonplace: state.commonplace.filter((cp) => cp.spaceId !== id),
+    connections: state.connections.filter((c) => c.spaceId !== id),
+  };
+}
+
+function removeSpaceFromCachedSnapshot(id: string): void {
+  try {
+    const raw = localStorage.getItem(CACHED_SNAPSHOT_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as WorkspaceState | CachedSnapshotEnvelope;
+    if (parsed && 'state' in parsed && parsed.state && Array.isArray(parsed.state.spaces)) {
+      localStorage.setItem(
+        CACHED_SNAPSHOT_KEY,
+        JSON.stringify({ ...parsed, state: filterOutSpace(parsed.state, id) })
+      );
+    } else if (parsed && 'spaces' in parsed && Array.isArray(parsed.spaces)) {
+      localStorage.setItem(CACHED_SNAPSHOT_KEY, JSON.stringify(filterOutSpace(parsed, id)));
+    }
+  } catch {
+    // Ignore storage errors.
   }
 }
 
@@ -343,6 +380,7 @@ export interface WorkspaceActions {
   addSpace: (name: string, accent: AccentColor, motif: SpaceMotif) => Space;
   updateSpace: (space: Space) => void;
   deleteSpace: (id: string) => Undo;
+  flushPendingDeletes: (kind?: keyof WorkspaceState) => void;
   addThought: (
     spaceId: string,
     initial?: Partial<Omit<Thought, 'id' | 'spaceId' | 'createdAt' | 'updatedAt'>>
@@ -402,33 +440,80 @@ const WorkspaceContext = createContext<WorkspaceActions | null>(null);
 
 /** What each storage backend provides. Deletes here are final. */
 type WorkspaceBase = {
-  [K in keyof WorkspaceActions]: WorkspaceActions[K] extends (id: string) => Undo
+  [K in Exclude<keyof WorkspaceActions, 'flushPendingDeletes'>]: WorkspaceActions[K] extends (id: string) => Undo
     ? (id: string) => unknown
     : WorkspaceActions[K];
 };
 
+interface UndoableDeleteOptions {
+  deleteSpaceOnUnload?: (id: string) => void;
+  persistSpaceTombstones?: boolean;
+  resumePendingSpaceDeletes?: boolean;
+  pendingSpaceUserId?: string;
+}
+
 /** Gives every delete a few seconds of undo, the same way online and on this device. */
-function useUndoableDeletes(base: WorkspaceBase): WorkspaceActions {
+function useUndoableDeletes(base: WorkspaceBase, options?: UndoableDeleteOptions): WorkspaceActions {
   const [deletes] = useState(() => new PendingDeletes());
   const version = React.useSyncExternalStore(deletes.subscribe, deletes.snapshot, deletes.snapshot);
   const latest = useRef(base);
   latest.current = base;
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
 
   useEffect(() => {
-    const flush = () => deletes.flush();
-    window.addEventListener('pagehide', flush);
+    const flushOnUnload = () => deletes.flushForUnload();
+    window.addEventListener('pagehide', flushOnUnload);
+    window.addEventListener('beforeunload', flushOnUnload);
     return () => {
-      window.removeEventListener('pagehide', flush);
-      flush();
+      window.removeEventListener('pagehide', flushOnUnload);
+      window.removeEventListener('beforeunload', flushOnUnload);
+      deletes.flushForUnload();
     };
   }, [deletes]);
 
-  const state = useMemo(() => deletes.filter(base.state), [deletes, base.state, version]);
+  // If a previous tab closed or reloaded during a space-delete undo window, finish that delete immediately.
+  useEffect(() => {
+    if (!options?.resumePendingSpaceDeletes) return;
+    const pending = readPendingSpaceDeletes(options.pendingSpaceUserId);
+    for (const id of pending) {
+      if (!deletes.has('spaces', id)) {
+        deletes.schedule(
+          'spaces',
+          [id],
+          () => latest.current.deleteSpace(id),
+          0,
+          () => optionsRef.current?.deleteSpaceOnUnload?.(id)
+        );
+      }
+    }
+  }, [deletes, options?.resumePendingSpaceDeletes, options?.pendingSpaceUserId]);
+
+  const state = useMemo(() => {
+    const extraHiddenSpaces = options?.persistSpaceTombstones
+      ? readPendingSpaceDeletes(options.pendingSpaceUserId)
+      : undefined;
+    return deletes.filter(base.state, extraHiddenSpaces);
+  }, [deletes, base.state, version, options?.persistSpaceTombstones, options?.pendingSpaceUserId]);
 
   const actions = useMemo(() => {
     const now = () => latest.current;
     return {
-      deleteSpace: (id: string) => deletes.schedule('spaces', [id], () => now().deleteSpace(id)),
+      addSpace: (name: string, accent: AccentColor, motif: SpaceMotif) => {
+        deletes.flush('spaces');
+        return now().addSpace(name, accent, motif);
+      },
+      deleteSpace: (id: string) =>
+        deletes.schedule(
+          'spaces',
+          [id],
+          () => now().deleteSpace(id),
+          undefined,
+          () => optionsRef.current?.deleteSpaceOnUnload?.(id)
+        ),
+      flushPendingDeletes: (kind?: keyof WorkspaceState) => {
+        deletes.flush(kind);
+      },
       deleteThought: (id: string) => deletes.schedule('thoughts', [id], () => now().deleteThought(id)),
       deleteNote: (id: string) => deletes.schedule('notes', [id], () => now().deleteNote(id)),
       deleteTodo: (id: string) => deletes.schedule('todos', [id], () => now().deleteTodo(id)),
@@ -468,7 +553,7 @@ function useUndoableDeletes(base: WorkspaceBase): WorkspaceActions {
   const auth = useMemo<AuthState>(() => ({
     ...base.auth,
     logout: () => {
-      deletes.flush();
+      deletes.flushForUnload();
       return base.auth.logout();
     },
   }), [deletes, base.auth]);
@@ -555,18 +640,23 @@ export const LocalWorkspaceProvider: React.FC<{
     }));
   }, []);
 
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
   const deleteSpace = useCallback((id: string) => {
-    setState((prev) => ({
-      spaces: prev.spaces.filter((s) => s.id !== id),
-      thoughts: (prev.thoughts ?? []).filter((t) => t.spaceId !== id),
-      notes: prev.notes.filter((n) => n.spaceId !== id),
-      todos: prev.todos.filter((t) => t.spaceId !== id),
-      canvasItems: prev.canvasItems.filter((c) => c.spaceId !== id),
-      drawings: prev.drawings.filter((d) => d.spaceId !== id),
-      commonplace: prev.commonplace.filter((cp) => cp.spaceId !== id),
-      connections: prev.connections.filter((c) => c.spaceId !== id),
-    }));
-  }, []);
+    setState((prev) => filterOutSpace(prev, id));
+    if (persist) removePendingSpaceDelete(id);
+  }, [persist]);
+
+  const deleteSpaceOnUnload = useCallback((id: string) => {
+    const next = filterOutSpace(stateRef.current, id);
+    setState(next);
+    if (persist) {
+      addPendingSpaceDelete(id, '__local__');
+      try { localStorage.setItem(LOCAL_DB_NAME, JSON.stringify(next)); } catch { /* ignore */ }
+      void writeLocalState(next).then(() => removePendingSpaceDelete(id));
+    }
+  }, [persist]);
 
   const addThought = useCallback(
     (spaceId: string, initial: Partial<Omit<Thought, 'id' | 'spaceId' | 'createdAt' | 'updatedAt'>> = {}): Thought => {
@@ -1033,7 +1123,12 @@ export const LocalWorkspaceProvider: React.FC<{
     ]
   );
 
-  const value = useUndoableDeletes(base);
+  const value = useUndoableDeletes(base, {
+    deleteSpaceOnUnload,
+    persistSpaceTombstones: persist,
+    resumePendingSpaceDeletes: persist && !isLoading,
+    pendingSpaceUserId: '__local__',
+  });
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 };
 
@@ -1337,6 +1432,7 @@ export const ConvexWorkspaceProvider: React.FC<{
         refreshAuthAfterHttp?: boolean;
         queueOnFailure?: boolean;
         retryKey?: string;
+        onSuccess?: () => void;
       } = {}
     ): Promise<R> => {
       const cleaned = cleanConvexArgs(args);
@@ -1386,6 +1482,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       try {
         const result = await execute();
         setFailedWrites((prev) => prev.filter((w) => w.id !== retryId));
+        opts.onSuccess?.();
         return result;
       } catch (err) {
         if (opts.queueOnFailure) {
@@ -1396,6 +1493,7 @@ export const ConvexWorkspaceProvider: React.FC<{
               run: async () => {
                 await execute();
                 setFailedWrites((cur) => cur.filter((w) => w.id !== retryId));
+                opts.onSuccess?.();
               },
             },
           ]);
@@ -1671,27 +1769,36 @@ export const ConvexWorkspaceProvider: React.FC<{
     (id: string) => {
       edits.cancelSpace(id);
       if (sessionToken) {
-        patchHttpWorkspace((prev) => ({
-          ...prev,
-          spaces: prev.spaces.filter((s) => s.id !== id),
-          thoughts: (prev.thoughts ?? []).filter((t) => t.spaceId !== id),
-          notes: prev.notes.filter((n) => n.spaceId !== id),
-          todos: prev.todos.filter((t) => t.spaceId !== id),
-          canvasItems: prev.canvasItems.filter((c) => c.spaceId !== id),
-          drawings: prev.drawings.filter((d) => d.spaceId !== id),
-          commonplace: prev.commonplace.filter((cp) => cp.spaceId !== id),
-          connections: prev.connections.filter((c) => c.spaceId !== id),
-        }));
+        addPendingSpaceDelete(id, authUserId);
+        removeSpaceFromCachedSnapshot(id);
+        patchHttpWorkspace((prev) => filterOutSpace(prev, id));
         return runSafe(
           callMutation('workspace:deleteSpace', (a) => deleteSpaceMut(a), { sessionToken, id }, {
             refreshAuthAfterHttp: true,
             queueOnFailure: true,
             retryKey: `del-space:${id}`,
+            onSuccess: () => removePendingSpaceDelete(id),
           })
         );
       }
     },
-    [edits, sessionToken, patchHttpWorkspace, deleteSpaceMut, callMutation, runSafe]
+    [edits, sessionToken, authUserId, patchHttpWorkspace, deleteSpaceMut, callMutation, runSafe]
+  );
+
+  const deleteSpaceOnUnload = useCallback(
+    (id: string) => {
+      edits.cancelSpace(id);
+      if (!sessionToken) return;
+      addPendingSpaceDelete(id, authUserId);
+      removeSpaceFromCachedSnapshot(id);
+      void mutateConvexOverHttp(
+        'workspace:deleteSpace',
+        cleanConvexArgs({ sessionToken, id }),
+        12000,
+        { keepalive: true }
+      );
+    },
+    [edits, sessionToken, authUserId]
   );
 
   const sanitizeThoughtForServer = (thought: Thought) => ({
@@ -2586,7 +2693,12 @@ export const ConvexWorkspaceProvider: React.FC<{
     ]
   );
 
-  const value = useUndoableDeletes(base);
+  const value = useUndoableDeletes(base, {
+    deleteSpaceOnUnload,
+    persistSpaceTombstones: isAuthenticated && Boolean(sessionToken),
+    resumePendingSpaceDeletes: isAuthenticated && Boolean(sessionToken),
+    pendingSpaceUserId: authUserId,
+  });
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 };
 

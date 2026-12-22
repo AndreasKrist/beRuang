@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, ChevronDown, Circle, Code2, Download, Frame, Hand, History, Image as ImageIcon, Layers, Maximize2, MessageSquare, Minus, MousePointer2, MoveRight, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Share2, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, Waypoints, X,
+  ArrowLeft, ChevronDown, Circle, Code2, Download, Frame, Hand, History, Image as ImageIcon, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Share2, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, Waypoints, X,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
@@ -121,6 +121,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [commentDraft, setCommentDraft] = useState<Point | null>(null);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [moreToolsMenu, setMoreToolsMenu] = useState<Point | null>(null);
+  const [mobileMoreMenu, setMobileMoreMenu] = useState<Point | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const useImage = useRef<((imageId: string) => void) | null>(null);
   const hostRef = useRef(host);
@@ -435,12 +436,23 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             <Layers size={17} />
           </IconButton>
           <IconButton
-            label={devMode ? say('inspectTitle') : say('properties')}
+            label={devMode ? say('inspectTitle') : protoMode ? say('protoMode') : say('properties')}
             on={mobileSheet === 'props'}
             className={hasSelection ? 'de-has-selection' : undefined}
             onClick={() => setMobileSheet((s) => (s === 'props' ? null : 'props'))}
           >
             <SlidersHorizontal size={17} />
+          </IconButton>
+          <IconButton
+            label={say('moreActions')}
+            on={!!mobileMoreMenu || protoMode}
+            aria-haspopup="menu"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setMobileMoreMenu({ x: r.right, y: r.bottom + 4 });
+            }}
+          >
+            <MoreHorizontal size={17} />
           </IconButton>
         </div>
       </header>
@@ -648,7 +660,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
           }}
         >
           <div className="de-sheet-head">
-            <strong>{devMode ? say('inspectTitle') : say('properties')}</strong>
+            <strong>{devMode ? say('inspectTitle') : protoMode ? say('protoMode') : say('properties')}</strong>
             <div className="de-sheet-head__right">
               <button
                 type="button"
@@ -733,6 +745,29 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             keys: key || undefined,
             run: () => { actions.setTool(t); focusCanvas(); },
           }))}
+        />
+      )}
+
+      {mobileMoreMenu && (
+        <Menu
+          x={mobileMoreMenu.x}
+          y={mobileMoreMenu.y}
+          label={say('moreActions')}
+          onClose={() => setMobileMoreMenu(null)}
+          items={[
+            {
+              label: protoMode ? say('exitProtoMode') : say('protoMode'),
+              run: () => { editor.setProtoMode(!protoMode); },
+            },
+            ...(host.versions ? [{
+              label: say('versions'),
+              run: () => { setMobileSheet(null); setVersionsOpen(true); },
+            }] : []),
+            ...(host.share ? [{
+              label: say('shareDesign'),
+              run: () => { setMobileSheet(null); setShareOpen(true); },
+            }] : []),
+          ]}
         />
       )}
 

@@ -21,22 +21,25 @@ async function callConvexHttpEndpoint<T>(
   endpoint: 'query' | 'mutation' | 'action',
   path: string,
   args: Record<string, unknown>,
-  timeoutMs: number
+  timeoutMs: number,
+  opts?: { keepalive?: boolean }
 ): Promise<ConvexHttpResult<T>> {
   const baseUrl = getConvexHttpBaseUrl();
   if (!baseUrl) return { ok: false, error: 'Missing Convex URL' };
 
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const keepalive = Boolean(opts?.keepalive);
+  const controller = keepalive ? null : new AbortController();
+  const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const res = await fetch(`${baseUrl}/api/${endpoint}`, {
       method: 'POST',
       cache: 'no-store',
+      keepalive,
       headers: {
         'Content-Type': 'application/json',
         'Cache-Control': 'no-cache',
       },
-      signal: controller.signal,
+      ...(controller ? { signal: controller.signal } : {}),
       body: JSON.stringify({
         path,
         args,
@@ -73,7 +76,7 @@ async function callConvexHttpEndpoint<T>(
             : 'Network error',
     };
   } finally {
-    window.clearTimeout(timer);
+    if (timer !== null) window.clearTimeout(timer);
   }
 }
 
@@ -88,9 +91,10 @@ export function queryConvexOverHttp<T>(
 export function mutateConvexOverHttp<T>(
   path: string,
   args: Record<string, unknown>,
-  timeoutMs = 12000
+  timeoutMs = 12000,
+  opts?: { keepalive?: boolean }
 ): Promise<ConvexHttpResult<T>> {
-  return callConvexHttpEndpoint<T>('mutation', path, args, timeoutMs);
+  return callConvexHttpEndpoint<T>('mutation', path, args, timeoutMs, opts);
 }
 
 export function actionConvexOverHttp<T>(

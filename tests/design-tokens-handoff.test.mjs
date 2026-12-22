@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDocument, createNode, Edit, parseDocument, solid } from '../src/design/model/document.ts';
+import { createDocument, createNode, Edit, packDocument, parseDocument, solid } from '../src/design/model/document.ts';
 import { addLayout, addPageGuide, movePageGuide, outlineStroke, removePageGuide, replaceColorAcrossDoc, replaceFontAcrossDoc, scaleSelection, tidyUpSelection } from '../src/design/model/commands.ts';
-import { extractDesignShareToken, resolvePathname } from '../src/utils/routes.ts';
+import { extractDesignShareToken, resolvePathname, shouldSyncWorkspaceUrl } from '../src/utils/routes.ts';
+import { readFileSync } from 'node:fs';
 import { outlineOf } from '../src/design/model/vector.ts';
 import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
 import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
 import { toSvg } from '../src/design/model/svgExport.ts';
 import { addComponentProp, addInstance, makeComponent, removeComponentProp, resetNodeOverride, setInstanceProp } from '../src/design/model/components.ts';
-import { applyTextCase, contrastRatio } from '../src/design/model/contrast.ts';
+import { applyTextCase, compositeHex, contrastRatio, worstContrastRatio } from '../src/design/model/contrast.ts';
 import {
   addColor, addMode, addNumberToken, addShadowToken, addTextStyle, importPaletteColors,
   patchColor, patchNumberToken, removeNumberToken, syncSpaceTokens,
@@ -638,4 +639,213 @@ test('Public design share route matcher parses valid tokens and rejects short/in
   assert.equal(extractDesignShareToken('/design-share/AbCdEfGh1234567890_-xyz'), 'AbCdEfGh1234567890_-xyz');
   assert.equal(resolvePathname('/design-share/short'), 'not_found');
   assert.equal(extractDesignShareToken('/design-share/short'), null);
+  // Logged-in workspace URL sync must never hijack public/special routes.
+  assert.equal(shouldSyncWorkspaceUrl('design_share'), false);
+  assert.equal(shouldSyncWorkspaceUrl('share'), false);
+  assert.equal(shouldSyncWorkspaceUrl('invite'), false);
+  assert.equal(shouldSyncWorkspaceUrl('not_found'), false);
+  assert.equal(shouldSyncWorkspaceUrl('home'), true);
+  assert.equal(shouldSyncWorkspaceUrl('admin'), true);
+});
+
+test('React export emits CSS linear/radial gradients with angle, stops and opacity, plain escaped JSX text, and valid button children', () => {
+  let doc = createDocument('Golden Hour');
+  const pageId = Object.keys(doc.pages)[0];
+  let cardId = '';
+
+  doc = runEdit(doc, (e) => {
+    cardId = e.insert(createNode('frame', {
+      parentId: pageId, order: 'A', name: 'Sunset Card', width: 320, height: 280,
+      fills: [solid('#FFFFFF')], radius: [16, 16, 16, 16],
+    })).id;
+    addLayout(e, [cardId]);
+    e.insert(createNode('rectangle', {
+      parentId: cardId, order: 'A', name: 'Media', width: 288, height: 112, radius: [10, 10, 10, 10],
+      fills: [{
+        id: 'g1', type: 'linear', angle: 120, opacity: 1, visible: true,
+        stops: [{ offset: 0, color: '#3B1F6B' }, { offset: 1, color: '#FF8A5B' }],
+      }],
+    }));
+    e.insert(createNode('rectangle', {
+      parentId: cardId, order: 'B', name: 'Glow', width: 80, height: 80,
+      fills: [{
+        id: 'g2', type: 'radial', angle: 0, opacity: 0.5, visible: true,
+        stops: [{ offset: 0, color: '#FFFFFF' }, { offset: 1, color: '#1B1446' }],
+      }],
+    }));
+    // >80 chars so it is emitted inline (not auto-lifted to a prop), with JSX special characters
+    e.insert(createNode('text', {
+      parentId: cardId, order: 'C', name: 'Description',
+      text: 'Slow songs for the last light: use {Golden} & <Sunset> > 5pm every single evening without quotes.',
+      textStyle: { fontFamily: 'Inter', fontWeight: 400, fontSize: 14 },
+      fills: [solid('#16161A')],
+    }));
+    const ctaId = e.insert(createNode('frame', {
+      parentId: cardId, order: 'D', name: 'CTA Button', width: 120, height: 40,
+      fills: [solid('#1B1446')], radius: [8, 8, 8, 8],
+    })).id;
+    e.insert(createNode('text', {
+      parentId: ctaId, order: 'A', name: 'Button Label', text: 'Listen now',
+      textStyle: { fontFamily: 'Inter', fontWeight: 600, fontSize: 14 },
+      fills: [solid('#FFFFFF')],
+    }));
+  });
+
+  const tsx = toReactComponent(doc, cardId);
+  // Linear & radial gradients with angle, stops, and opacity
+  assert.match(tsx, /style=\{\{ background: 'linear-gradient\(120deg, #3b1f6b 0%, #ff8a5b 100%\)' \}\}/);
+  assert.match(tsx, /style=\{\{ background: 'radial-gradient\(closest-side, rgba\(255, 255, 255, 0\.5\) 0%, rgba\(27, 20, 70, 0\.5\) 100%\)' \}\}/);
+  // Plain JSX text without literal surrounding quotes, with { } < > & escaped
+  assert.doesNotMatch(tsx, /<p[^>]*>"Slow songs/);
+  assert.match(tsx, /Slow songs for the last light: use \{'\{'\}Golden\{'\}'\} &amp; &lt;Sunset&gt; &gt; 5pm every single evening without quotes\./);
+  // Button children use <span>, never <p> inside <button>
+  assert.match(tsx, /<button type="button"[^>]*>\s*<span[^>]*>\{buttonLabel\}<\/span>\s*<\/button>/);
+});
+
+test('Prototype interactions on component instances and nested instance layers override and persist across reload', () => {
+  let doc = createDocument('Proto Instance');
+  const pageId = Object.keys(doc.pages)[0];
+  let screenA = '';
+  let screenB = '';
+  let mainId = '';
+  let mainCtaId = '';
+  let instId = '';
+
+  doc = runEdit(doc, (e) => {
+    screenA = e.insert(createNode('frame', { parentId: pageId, order: 'A', name: 'Golden Hour', x: 0, y: 0, width: 390, height: 844 })).id;
+    screenB = e.insert(createNode('frame', { parentId: pageId, order: 'B', name: 'Blue Hour', x: 440, y: 0, width: 390, height: 844 })).id;
+    mainId = e.insert(createNode('frame', { parentId: screenA, order: 'A', name: 'Card', width: 300, height: 140, fills: [solid('#FFFFFF')] })).id;
+    mainCtaId = e.insert(createNode('frame', { parentId: mainId, order: 'A', name: 'CTA', width: 120, height: 40, fills: [solid('#1B1446')] })).id;
+    addInteraction(e, mainCtaId, { trigger: 'click', action: 'navigate', targetFrameId: screenB, transition: 'slide-left' });
+    makeComponent(e, mainId);
+    instId = addInstance(e, mainId, screenB, 20, 80);
+  });
+
+  const findInstCta = (d) => Object.values(d.nodes).find((n) => n.parentId === instId && n.source === mainCtaId);
+  let instCta = findInstCta(doc);
+  assert.ok(instCta);
+  assert.equal(instCta.interactions?.[0]?.targetFrameId, screenB);
+
+  // Override CTA link destination to screenA and add hover link on the instance itself
+  const inheritedId = instCta.interactions[0].id;
+  doc = runEdit(doc, (e) => {
+    patchInteraction(e, instCta.id, inheritedId, { targetFrameId: screenA });
+    addInteraction(e, instId, { trigger: 'hover', action: 'overlay', targetFrameId: screenA, transition: 'dissolve' });
+  });
+
+  instCta = findInstCta(doc);
+  assert.equal(instCta.interactions?.[0]?.targetFrameId, screenA);
+  assert.ok(instCta.overrides?.includes('interactions'));
+  assert.equal(doc.nodes[instId].interactions?.length, 1);
+  assert.equal(doc.nodes[instId].interactions?.[0]?.trigger, 'hover');
+  assert.ok(doc.nodes[instId].overrides?.includes('interactions'));
+
+  // Simulate full save + reload round-trip, then edit the main component -> overrides MUST still hold
+  doc = parseDocument(JSON.parse(JSON.stringify(packDocument(doc))));
+  doc = runEdit(doc, (e) => {
+    e.patch(mainId, { fills: [solid('#FAF7F0')] });
+  });
+  instCta = findInstCta(doc);
+  assert.equal(instCta.interactions?.[0]?.targetFrameId, screenA);
+  assert.equal(doc.nodes[instId].interactions?.[0]?.targetFrameId, screenA);
+
+  // Resetting the interactions override restores the main component's link
+  doc = runEdit(doc, (e) => resetNodeOverride(e, instCta.id, ['interactions']));
+  instCta = findInstCta(doc);
+  assert.equal(instCta.interactions?.[0]?.targetFrameId, screenB);
+});
+
+test('WCAG contrast measures text on gradient parents against the worst-case stop instead of canvas background', () => {
+  let doc = createDocument('Contrast Gradient');
+  const pageId = Object.keys(doc.pages)[0];
+  let darkGradTextId = '';
+  let mixedGradTextId = '';
+  let solidCardTextId = '';
+  let nestedRadialTextId = '';
+
+  doc = runEdit(doc, (e) => {
+    const darkFrame = e.insert(createNode('frame', {
+      parentId: pageId, order: 'A', name: 'Dark Hero', width: 390, height: 300,
+      fills: [{
+        id: 'dg', type: 'linear', angle: 160, opacity: 1, visible: true,
+        stops: [{ offset: 0, color: '#1B1446' }, { offset: 1, color: '#3B1F6B' }],
+      }],
+    }));
+    darkGradTextId = e.insert(createNode('text', {
+      parentId: darkFrame.id, order: 'A', name: 'Headline', text: 'Golden Hour',
+      fills: [solid('#FFFFFF')],
+    })).id;
+
+    // Solid white card inside dark gradient frame -> must measure against white card, not dark frame
+    const card = e.insert(createNode('frame', {
+      parentId: darkFrame.id, order: 'B', name: 'Card', width: 280, height: 120,
+      fills: [solid('#FFFFFF')],
+    }));
+    solidCardTextId = e.insert(createNode('text', {
+      parentId: card.id, order: 'A', name: 'Card Title', text: 'Tracklist',
+      fills: [solid('#16161A')],
+    })).id;
+
+    // Gradient with one dark stop and one bright peach stop -> worst-case stop is peach (low contrast for white text)
+    const mixedFrame = e.insert(createNode('frame', {
+      parentId: pageId, order: 'B', name: 'Sunset Hero', width: 390, height: 300,
+      fills: [{
+        id: 'mg', type: 'linear', angle: 120, opacity: 1, visible: true,
+        stops: [{ offset: 0, color: '#3B1F6B' }, { offset: 1, color: '#FF8A5B' }],
+      }],
+    }));
+    mixedGradTextId = e.insert(createNode('text', {
+      parentId: mixedFrame.id, order: 'A', name: 'Caption', text: 'Last light',
+      fills: [solid('#FFFFFF')],
+    })).id;
+
+    // Text inside transparent container inside a radial gradient frame
+    const radialFrame = e.insert(createNode('frame', {
+      parentId: pageId, order: 'C', name: 'Radial Hero', width: 300, height: 300,
+      fills: [{
+        id: 'rg', type: 'radial', angle: 0, opacity: 1, visible: true,
+        stops: [{ offset: 0, color: '#0F172A' }, { offset: 1, color: '#1E293B' }],
+      }],
+    }));
+    const transparentWrap = e.insert(createNode('frame', {
+      parentId: radialFrame.id, order: 'A', name: 'Wrapper', width: 200, height: 80, fills: [],
+    }));
+    nestedRadialTextId = e.insert(createNode('text', {
+      parentId: transparentWrap.id, order: 'A', name: 'Label', text: 'Night mode',
+      fills: [solid('#FFFFFF')],
+    })).id;
+  });
+
+  const darkContrast = inspectNode(doc, darkGradTextId)?.contrast;
+  assert.ok(darkContrast);
+  assert.equal(darkContrast.bg, '#3b1f6b');
+  assert.ok(darkContrast.result.ratio > 10 && darkContrast.result.aaa);
+
+  const mixedContrast = inspectNode(doc, mixedGradTextId)?.contrast;
+  assert.ok(mixedContrast);
+  assert.equal(mixedContrast.bg, '#ff8a5b');
+  assert.equal(mixedContrast.result.aa, false);
+
+  const solidContrast = inspectNode(doc, solidCardTextId)?.contrast;
+  assert.ok(solidContrast);
+  assert.equal(solidContrast.bg, '#ffffff');
+  assert.ok(solidContrast.result.aaa);
+
+  const radialContrast = inspectNode(doc, nestedRadialTextId)?.contrast;
+  assert.ok(radialContrast);
+  assert.equal(radialContrast.bg, '#1e293b');
+  assert.ok(radialContrast.result.aaa);
+
+  // Pure helpers sanity checks
+  assert.equal(compositeHex('#000000', '#FFFFFF', 0.5), '#808080');
+  assert.equal(worstContrastRatio('#FFFFFF', ['#000000', '#3B1F6B'])?.bg, '#3b1f6b');
+});
+
+test('Mobile Design Editor top bar exposes Share, Version history, and Prototype mode via More actions menu', () => {
+  const src = readFileSync(new URL('../src/design/ui/DesignEditor.tsx', import.meta.url), 'utf8');
+  assert.match(src, /mobileMoreMenu/);
+  assert.match(src, /say\('moreActions'\)/);
+  assert.match(src, /say\('exitProtoMode'\)/);
+  assert.match(src, /setVersionsOpen\(true\)/);
+  assert.match(src, /setShareOpen\(true\)/);
 });

@@ -63,7 +63,7 @@ import {
   isPlanLimitMessage,
 } from './utils/planLimits';
 import { readUrl } from './utils/safeUrl';
-import { extractDesignShareToken, extractInviteToken, resolvePathname } from './utils/routes';
+import { extractDesignShareToken, extractInviteToken, resolvePathname, shouldSyncWorkspaceUrl } from './utils/routes';
 import { smoothly } from './utils/smoothly';
 import type { Spotlight } from './utils/useSpotlight';
 import { useStoredFlag } from './utils/useStoredFlag';
@@ -127,6 +127,7 @@ export const App: React.FC = () => {
     addSpace,
     updateSpace,
     deleteSpace,
+    flushPendingDeletes,
     addThought,
     updateThought,
     addTodo,
@@ -232,7 +233,9 @@ export const App: React.FC = () => {
   });
   const isAdmin = syncMode === 'convex' && auth.user?.role === 'admin';
 
-  const [toast, setToast] = useState<{ message: string; action?: () => void; label: string } | null>(null);
+  const [toast, setToast] = useState<{ message: string; action?: () => void; label: string; onDismiss?: () => void } | null>(null);
+  const toastRef = useRef<{ message: string; action?: () => void; label: string; onDismiss?: () => void } | null>(null);
+  toastRef.current = toast;
   const toastTimerRef = useRef<number | null>(null);
 
   const menuRef = useRef<HTMLButtonElement>(null);
@@ -289,7 +292,7 @@ export const App: React.FC = () => {
   // view or note instead of leaving the app.
   const placed = useRef(false);
   useEffect(() => {
-    if (route === 'not_found' || route === 'share' || route === 'invite' || isLoading || !auth.authenticated) return;
+    if (!shouldSyncWorkspaceUrl(route) || isLoading || !auth.authenticated) return;
     if (adminOpen || route === 'admin') {
       if (!isAdmin) return;
       const params = new URLSearchParams(window.location.search);
@@ -363,7 +366,10 @@ export const App: React.FC = () => {
       window.clearTimeout(toastTimerRef.current);
       toastTimerRef.current = null;
     }
+    const prev = toastRef.current;
+    toastRef.current = null;
     setToast(null);
+    prev?.onDismiss?.();
   };
 
   const openUpgrade = (need: 'spaces' | 'anything') => {
@@ -371,7 +377,7 @@ export const App: React.FC = () => {
     setUpgradeFor(need);
   };
 
-  const showToast: ShowToast = (message, action, label = 'Undo') => {
+  const showToast: ShowToast = (message, action, label = 'Undo', onDismiss) => {
     // Running out of room always comes with a way to ask for more.
     if (!action && isPlanLimitMessage(message)) {
       // The server only writes these in English.
@@ -379,11 +385,18 @@ export const App: React.FC = () => {
       action = () => openUpgrade('anything');
       label = tr('upgrade.action');
     }
-    setToast({ message, action, label });
+    const prev = toastRef.current;
+    const next = { message, action, label, onDismiss };
+    toastRef.current = next;
+    setToast(next);
+    prev?.onDismiss?.();
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => {
       toastTimerRef.current = null;
+      const expiring = toastRef.current;
+      toastRef.current = null;
       setToast(null);
+      expiring?.onDismiss?.();
     }, action ? 6000 : Math.max(3200, message.length * 70));
   };
 
@@ -417,7 +430,7 @@ export const App: React.FC = () => {
   // Global screenshot paste (Windows+Shift+S -> Ctrl+V) when not on Canvas, Board, or editing a thought:
   // opens a new Thought with the pasted image and the bear asking "Ooh, what'd you think?"
   useEffect(() => {
-    if (!auth.authenticated || !activeSpace) return;
+    if (!auth.authenticated || !activeSpace || route === 'design_share') return;
     const onPaste = (e: ClipboardEvent) => {
       if (document.querySelector('dialog[open]')) return;
       if (viewMode === 'canvas' || viewMode === 'moodboard' || viewMode === 'design') return;
@@ -463,7 +476,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [auth.authenticated, activeSpace, viewMode, selectedNoteId, addThought, updateThought, uploadMoodboardImage]);
+  }, [auth.authenticated, activeSpace, route, viewMode, selectedNoteId, addThought, updateThought, uploadMoodboardImage]);
   // Flush offline-captured thoughts as soon as the user is signed in and online.
   useEffect(() => {
     if (!auth.authenticated || isLoading || isOffline || !state.spaces.length) return;
@@ -679,10 +692,15 @@ export const App: React.FC = () => {
     const undo = deleteSpace(space.id);
     const wasCurrent = activeSpace?.id === space.id;
     setEditingSpaceId(null);
-    showToast(`Deleted “${space.name}” and everything in it`, () => {
-      undo();
-      if (wasCurrent) setActiveSpaceId(space.id);
-    });
+    showToast(
+      tr('space.deletedToast', { name: space.name }),
+      () => {
+        undo();
+        if (wasCurrent) setActiveSpaceId(space.id);
+      },
+      tr('common.undo'),
+      () => flushPendingDeletes('spaces')
+    );
   };
 
   const chooseView = (id: ViewMode) => {
@@ -1588,8 +1606,14 @@ export const App: React.FC = () => {
             <span>{toast.message}</span>
             {toast.action && (
               <button type="button" onClick={() => {
+                if (toastTimerRef.current) {
+                  window.clearTimeout(toastTimerRef.current);
+                  toastTimerRef.current = null;
+                }
+                const active = toastRef.current;
+                toastRef.current = null;
                 setToast(null);
-                toast.action?.();
+                active?.action?.();
               }}>
                 {toast.label}
               </button>

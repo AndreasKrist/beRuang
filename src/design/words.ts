@@ -15,6 +15,8 @@ const en = {
   tooLarge: 'This page is too large to sync. Kept as local draft',
   retry: 'Retry',
   moreTools: 'More tools',
+  moreActions: 'More actions',
+  exitProtoMode: 'Exit prototype mode',
   fitScreen: 'Fit to screen',
   // tools
   tools: 'Tools',
@@ -201,6 +203,8 @@ const id: Record<StringKey, string> = {
   tooLarge: 'Halaman ini terlalu besar untuk disinkronkan. Disimpan sebagai draf lokal',
   retry: 'Coba lagi',
   moreTools: 'Alat lainnya',
+  moreActions: 'Aksi lainnya',
+  exitProtoMode: 'Keluar mode prototipe',
   fitScreen: 'Pas di layar',
   tools: 'Alat',
   select: 'Pindah', hand: 'Geser kanvas', frame: 'Frame', rectangle: 'Kotak', ellipse: 'Elips', polygon: 'Poligon', star: 'Bintang',

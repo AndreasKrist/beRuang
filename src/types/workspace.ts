@@ -179,4 +179,4 @@ export interface WorkspaceState {
 }
 
 /** Shows a short message. Pass an action to add a button, labelled Undo by default. */
-export type ShowToast = (message: string, action?: () => void, label?: string) => void;
+export type ShowToast = (message: string, action?: () => void, label?: string, onDismiss?: () => void) => void;
