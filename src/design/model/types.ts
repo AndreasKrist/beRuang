@@ -17,8 +17,8 @@ export type ImageFit = 'fill' | 'fit' | 'stretch';
 
 interface PaintBase { id: string; visible: boolean; opacity: number }
 /** Colors are #RRGGBB; transparency is always the separate `opacity`. Stops may be #RRGGBBAA. */
-/** `style` links to a named color; `color` always holds the value to draw. */
-export interface SolidPaint extends PaintBase { type: 'solid'; color: string; style?: string }
+/** `style` links to a named color; `color` always holds the sRGB hex fallback, `oklch` optionally holds wide-gamut [L, C, H]. */
+export interface SolidPaint extends PaintBase { type: 'solid'; color: string; style?: string; oklch?: [number, number, number] }
 export interface GradientPaint extends PaintBase { type: 'linear' | 'radial' | 'angular' | 'diamond'; angle: number; stops: GradientStop[] }
 export interface ImageAdjustments { exposure: number; contrast: number; saturation: number }
 /** `zoom`, `panX` and `panY` crop a filled image: pan runs from -1 to 1, 0 is centered. */

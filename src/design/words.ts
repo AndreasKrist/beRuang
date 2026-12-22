@@ -275,6 +275,11 @@ const en = {
   pdfMode: 'PDF mode',
   pdfVector: 'Vector (text)',
   pdfRaster: 'Raster (image)',
+  colorSpace: 'Color format',
+  oklchInput: 'OkLCH value',
+  copyOklch: 'Copy as oklch()',
+  p3Active: 'Display P3 (wide gamut)',
+  p3Fallback: 'Display P3 (sRGB preview)',
 };
 
 export type StringKey = keyof typeof en;
@@ -544,6 +549,11 @@ const id: Record<StringKey, string> = {
   pdfMode: 'Mode PDF',
   pdfVector: 'Vektor (teks)',
   pdfRaster: 'Raster (gambar)',
+  colorSpace: 'Format warna',
+  oklchInput: 'Nilai OkLCH',
+  copyOklch: 'Salin sebagai oklch()',
+  p3Active: 'Display P3 (gamut luas)',
+  p3Fallback: 'Display P3 (pratinjau sRGB)',
 };
 
 export const tables = { en, id };

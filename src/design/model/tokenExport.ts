@@ -1,5 +1,6 @@
 import { applyTextCase, compositeHex, contrastRatio, worstContrastRatio, type ContrastResult } from './contrast.ts';
 import { fontFeatureSettingsCss, fontVariationSettingsCss } from './typography.ts';
+import { formatDisplayP3, formatOklch, isInSrgbGamut } from './colorSpace.ts';
 import { childrenOf } from './document.ts';
 import { inFlow } from './layout.ts';
 import {
@@ -715,10 +716,20 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
     const fvs = fontVariationSettingsCss(s.fontAxes);
     if (fvs) lines.push(`font-variation-settings: ${fvs};`);
     const fills = visiblePaints(n.fills).reverse();
-    if (fills[0]?.type === 'solid') lines.push(`color: ${paintColor(fills[0])};`);
+    if (fills[0]?.type === 'solid') {
+      lines.push(`color: ${paintColor(fills[0])};`);
+      if (fills[0].oklch && !isInSrgbGamut({ l: fills[0].oklch[0], c: fills[0].oklch[1], h: fills[0].oklch[2] })) {
+        lines.push(`color: ${formatDisplayP3({ l: fills[0].oklch[0], c: fills[0].oklch[1], h: fills[0].oklch[2] }, fills[0].opacity)}; /* ${formatOklch({ l: fills[0].oklch[0], c: fills[0].oklch[1], h: fills[0].oklch[2] }, fills[0].opacity)} */`);
+      }
+    }
   } else {
     const fills = visiblePaints(n.fills).reverse();
-    if (fills[0]?.type === 'solid') lines.push(`background: ${paintColor(fills[0])};`);
+    if (fills[0]?.type === 'solid') {
+      lines.push(`background: ${paintColor(fills[0])};`);
+      if (fills[0].oklch && !isInSrgbGamut({ l: fills[0].oklch[0], c: fills[0].oklch[1], h: fills[0].oklch[2] })) {
+        lines.push(`background: ${formatDisplayP3({ l: fills[0].oklch[0], c: fills[0].oklch[1], h: fills[0].oklch[2] }, fills[0].opacity)}; /* ${formatOklch({ l: fills[0].oklch[0], c: fills[0].oklch[1], h: fills[0].oklch[2] }, fills[0].opacity)} */`);
+      }
+    }
     else if (fills[0]?.type === 'linear' || fills[0]?.type === 'radial' || fills[0]?.type === 'angular' || fills[0]?.type === 'diamond') {
       lines.push(`background: ${gradientToCss(fills[0])};`);
     } else if (fills[0]?.type === 'noise') {

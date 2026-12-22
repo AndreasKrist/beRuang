@@ -1,6 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Minus, Pipette, Plus, RotateCw } from 'lucide-react';
+import { Check, Copy, Minus, Pipette, Plus, RotateCw } from 'lucide-react';
 import type { Editor } from '../editorStore';
+import {
+  formatDisplayP3, formatOklch, hexToOklch, isInSrgbGamut, oklchToHex, parseOklch, supportsDisplayP3, type OklchColor,
+} from '../model/colorSpace';
 import { newId } from '../model/document';
 import { round } from '../model/geometry';
 import type { GradientPaint, Paint } from '../model/types';
@@ -50,7 +53,12 @@ export function HexField({ value, label, onChange }: { value: string; label: str
 }
 
 const swatch = (p: Paint): string => {
-  if (p.type === 'solid') return p.color;
+  if (p.type === 'solid') {
+    if (p.oklch && !isInSrgbGamut({ l: p.oklch[0], c: p.oklch[1], h: p.oklch[2] }) && supportsDisplayP3()) {
+      return formatDisplayP3({ l: p.oklch[0], c: p.oklch[1], h: p.oklch[2] });
+    }
+    return p.color;
+  }
   if (p.type === 'image') return 'repeating-conic-gradient(#B8B3A8 0 25%, #F2ECE0 0 50%) 0 0 / 8px 8px';
   if (p.type === 'noise') return 'radial-gradient(#16161A 1px, transparent 1px), radial-gradient(#8A8577 1px, #F2ECE0 1px)';
   if (p.type === 'pattern') return 'repeating-linear-gradient(45deg, #2653F5 0 3px, #E6ECFF 3px 6px)';
@@ -61,15 +69,48 @@ const swatch = (p: Paint): string => {
 };
 export const paintBackground = swatch;
 
-interface ColorProps { color: string; opacity: number; used: string[]; solidOnly?: boolean; onChange: (color: string, opacity: number) => void }
+interface ColorProps {
+  color: string;
+  opacity: number;
+  oklch?: [number, number, number];
+  used: string[];
+  solidOnly?: boolean;
+  onChange: (color: string, opacity: number, oklch?: [number, number, number]) => void;
+}
 
-export function ColorArea({ color, opacity, used, solidOnly, onChange }: ColorProps) {
+export function ColorArea({ color, opacity, oklch: initialOklch, used, solidOnly, onChange }: ColorProps) {
   const say = useSay();
+  const [space, setSpace] = useState<'hex' | 'oklch'>(initialOklch ? 'oklch' : 'hex');
+  const [oklchDraft, setOklchDraft] = useState<string | null>(null);
+  const [copiedOklch, setCopiedOklch] = useState(false);
   // Hue is lost in grays and black, so remember it while this stays open.
   const [memory, setMemory] = useState<Hsv>(() => hexToHsv(color));
   const real = hexToHsv(color);
   const hsv: Hsv = hsvToHex(memory) === color.toUpperCase() ? memory : real.s === 0 ? { ...real, h: memory.h } : real;
-  const set = (next: Hsv) => { setMemory(next); onChange(hsvToHex(next), opacity); };
+  const currentOklch: OklchColor = initialOklch
+    ? { l: initialOklch[0], c: initialOklch[1], h: initialOklch[2] }
+    : hexToOklch(color);
+  const wideP3 = !isInSrgbGamut(currentOklch);
+  const p3Ready = supportsDisplayP3();
+  const previewBg = wideP3 && p3Ready ? formatDisplayP3(currentOklch) : color;
+  const set = (next: Hsv) => { setMemory(next); onChange(hsvToHex(next), opacity, undefined); };
+  const setOklch = (next: OklchColor) => {
+    const hex = oklchToHex(next);
+    setMemory(hexToHsv(hex));
+    onChange(hex, opacity, [next.l, next.c, next.h]);
+  };
+  const commitOklchDraft = () => {
+    const parsed = oklchDraft === null ? null : parseOklch(oklchDraft);
+    setOklchDraft(null);
+    if (parsed) setOklch(parsed);
+  };
+  const copyOklch = () => {
+    const formatted = formatOklch(currentOklch, solidOnly ? 1 : opacity);
+    void navigator.clipboard?.writeText(formatted).then(() => {
+      setCopiedOklch(true);
+      window.setTimeout(() => setCopiedOklch(false), 1200);
+    }).catch(() => {});
+  };
   const pad = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const clamp = (n: number) => Math.min(1, Math.max(0, n));
@@ -78,47 +119,93 @@ export function ColorArea({ color, opacity, used, solidOnly, onChange }: ColorPr
   const canPick = 'EyeDropper' in window;
   return (
     <div className="de-color">
-      <div
-        className="de-shade" role="slider" tabIndex={0} aria-label={say('shade')} aria-valuenow={Math.round(hsv.v * 100)} aria-valuetext={color}
-        style={{ '--hue': `hsl(${hsv.h} 100% 50%)` } as React.CSSProperties}
-        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); pad(e); }}
-        onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) pad(e); }}
-        onKeyDown={(e) => {
-          const d = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] } as Record<string, number[]>)[e.key];
-          if (!d) return;
-          e.preventDefault();
-          const by = e.shiftKey ? 0.1 : 0.01;
-          set({ h: hsv.h, s: Math.min(1, Math.max(0, hsv.s + d[0] * by)), v: Math.min(1, Math.max(0, hsv.v + d[1] * by)) });
-        }}
-      >
-        <i style={{ left: `${hsv.s * 100}%`, top: `${(1 - hsv.v) * 100}%`, background: color }} />
+      <div className="de-tabs" role="group" aria-label={say('colorSpace')}>
+        <button type="button" aria-pressed={space === 'hex'} onClick={() => setSpace('hex')}>Hex</button>
+        <button type="button" aria-pressed={space === 'oklch'} onClick={() => setSpace('oklch')}>OkLCH</button>
       </div>
-      <div className="de-color__row">
-        {canPick && (
-          <IconButton label={say('pickColor')} onClick={async () => {
-            try {
-              const picked = await new (window as unknown as { EyeDropper: new () => { open(): Promise<{ sRGBHex: string }> } }).EyeDropper().open();
-              const hex = readHex(picked.sRGBHex);
-              if (hex) onChange(hex, opacity);
-            } catch { /* Closed without picking. */ }
-          }}><Pipette size={15} /></IconButton>
-        )}
-        <div className="de-sliders">
-          <input className="de-hue" type="range" min={0} max={360} value={hsv.h} aria-label={say('hue')} onChange={(e) => set({ ...hsv, h: Number(e.target.value) })} />
-          {!solidOnly && <input
-            className="de-alpha" type="range" min={0} max={100} value={Math.round(opacity * 100)} aria-label={say('opacity')}
-            style={{ '--c': color } as React.CSSProperties} onChange={(e) => onChange(color, Number(e.target.value) / 100)}
-          />}
+      {space === 'hex' ? (
+        <>
+          <div
+            className="de-shade" role="slider" tabIndex={0} aria-label={say('shade')} aria-valuenow={Math.round(hsv.v * 100)} aria-valuetext={color}
+            style={{ '--hue': `hsl(${hsv.h} 100% 50%)` } as React.CSSProperties}
+            onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); pad(e); }}
+            onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) pad(e); }}
+            onKeyDown={(e) => {
+              const d = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] } as Record<string, number[]>)[e.key];
+              if (!d) return;
+              e.preventDefault();
+              const by = e.shiftKey ? 0.1 : 0.01;
+              set({ h: hsv.h, s: Math.min(1, Math.max(0, hsv.s + d[0] * by)), v: Math.min(1, Math.max(0, hsv.v + d[1] * by)) });
+            }}
+          >
+            <i style={{ left: `${hsv.s * 100}%`, top: `${(1 - hsv.v) * 100}%`, background: previewBg }} />
+          </div>
+          <div className="de-color__row">
+            {canPick && (
+              <IconButton label={say('pickColor')} onClick={async () => {
+                try {
+                  const picked = await new (window as unknown as { EyeDropper: new () => { open(): Promise<{ sRGBHex: string }> } }).EyeDropper().open();
+                  const hex = readHex(picked.sRGBHex);
+                  if (hex) onChange(hex, opacity, undefined);
+                } catch { /* Closed without picking. */ }
+              }}><Pipette size={15} /></IconButton>
+            )}
+            <div className="de-sliders">
+              <input className="de-hue" type="range" min={0} max={360} value={hsv.h} aria-label={say('hue')} onChange={(e) => set({ ...hsv, h: Number(e.target.value) })} />
+              {!solidOnly && <input
+                className="de-alpha" type="range" min={0} max={100} value={Math.round(opacity * 100)} aria-label={say('opacity')}
+                style={{ '--c': color } as React.CSSProperties} onChange={(e) => onChange(color, Number(e.target.value) / 100, initialOklch)}
+              />}
+            </div>
+          </div>
+          <div className="de-color__row">
+            <HexField value={color} label={say('hex')} onChange={(hex) => onChange(hex, opacity, undefined)} />
+            {!solidOnly && <NumberField label={say('opacity')} icon="%" value={Math.round(opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange(color, v / 100, initialOklch)} />}
+          </div>
+        </>
+      ) : (
+        <div style={{ display: 'grid', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="de-chip" style={{ background: previewBg, width: 28, height: 28, flexShrink: 0 }} title={previewBg} />
+            <div style={{ flex: 1, minWidth: 0, fontSize: 11 }}>
+              <div>{wideP3 ? (p3Ready ? say('p3Active') : say('p3Fallback')) : 'sRGB'}</div>
+              <div style={{ opacity: 0.7 }}>{color}</div>
+            </div>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={copyOklch} title={say('copyOklch')}>
+              {copiedOklch ? <Check size={12} /> : <Copy size={12} />}
+              <span>{copiedOklch ? say('copied') : 'oklch()'}</span>
+            </button>
+          </div>
+          <label className="de-range">
+            <span>L ({Math.round(currentOklch.l * 100)}%)</span>
+            <input type="range" min={0} max={1} step={0.005} value={currentOklch.l} onChange={(e) => setOklch({ ...currentOklch, l: Number(e.target.value) })} />
+          </label>
+          <label className="de-range">
+            <span>C ({currentOklch.c.toFixed(3)})</span>
+            <input type="range" min={0} max={0.37} step={0.002} value={Math.min(0.37, currentOklch.c)} onChange={(e) => setOklch({ ...currentOklch, c: Number(e.target.value) })} />
+          </label>
+          <label className="de-range">
+            <span>H ({Math.round(currentOklch.h)}°)</span>
+            <input type="range" min={0} max={360} step={1} value={currentOklch.h} onChange={(e) => setOklch({ ...currentOklch, h: Number(e.target.value) })} />
+          </label>
+          <input
+            className="de-hex"
+            type="text"
+            aria-label={say('oklchInput')}
+            spellCheck={false}
+            value={oklchDraft ?? formatOklch(currentOklch)}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => setOklchDraft(e.target.value)}
+            onBlur={commitOklchDraft}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitOklchDraft(); } }}
+          />
+          {!solidOnly && <NumberField label={say('opacity')} icon="%" value={Math.round(opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange(color, v / 100, [currentOklch.l, currentOklch.c, currentOklch.h])} />}
         </div>
-      </div>
-      <div className="de-color__row">
-        <HexField value={color} label={say('hex')} onChange={(hex) => onChange(hex, opacity)} />
-        {!solidOnly && <NumberField label={say('opacity')} icon="%" value={Math.round(opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange(color, v / 100)} />}
-      </div>
+      )}
       {used.length > 0 && (
         <div className="de-used">
           <span>{say('usedColors')}</span>
-          <div>{used.map((c) => <button key={c} type="button" className="de-chip" aria-label={c} title={c} style={{ background: c }} onClick={() => onChange(c, opacity)} />)}</div>
+          <div>{used.map((c) => <button key={c} type="button" className="de-chip" aria-label={c} title={c} style={{ background: c }} onClick={() => onChange(c, opacity, undefined)} />)}</div>
         </div>
       )}
     </div>
@@ -199,7 +286,19 @@ export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage, 
         {types.map((t) => <button key={t.value} type="button" aria-pressed={paint.type === t.value} onClick={() => switchTo(t.value)}>{t.label}</button>)}
       </div>
       {paint.type === 'solid' && (
-        <ColorArea color={paint.color} opacity={paint.opacity} used={used} onChange={(c, opacity) => onChange({ ...paint, color: c, opacity, style: c === paint.color ? paint.style : undefined })} />
+        <ColorArea
+          color={paint.color}
+          opacity={paint.opacity}
+          oklch={paint.oklch}
+          used={used}
+          onChange={(c, opacity, oklch) => onChange({
+            ...paint,
+            color: c,
+            opacity,
+            oklch,
+            style: c === paint.color && !oklch ? paint.style : undefined,
+          })}
+        />
       )}
       {isGrad(paint) && (
         <>

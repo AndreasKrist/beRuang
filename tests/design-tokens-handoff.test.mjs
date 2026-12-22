@@ -22,6 +22,7 @@ import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace } fro
 import { fontFeatureSettingsCss, fontVariationSettingsCss, fontVariationsList, openTypeFeatureList } from '../src/design/model/typography.ts';
 import { deriveFontFamilyName, detectFontFormatFromBytes, validateFontUpload } from '../src/design/model/customFonts.ts';
 import { writePdf, writeVectorPdf } from '../src/design/model/pdf.ts';
+import { formatDisplayP3, formatOklch, hexToOklch, isInSrgbGamut, oklchToDisplayP3, oklchToHex, parseOklch } from '../src/design/model/colorSpace.ts';
 import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
 import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
@@ -1898,4 +1899,32 @@ test('B9 vector PDF emits real Bézier paths, selectable text, embedded TrueType
   const rasterText = new TextDecoder('latin1').decode(raster);
   assert.ok(rasterText.startsWith('%PDF-1.4'));
   assert.ok(rasterText.includes('/Subtype /Image'));
+});
+
+test('B10 OkLCH color math round-trips sRGB, clamps Display P3 gamut, parses oklch() and exports CSS fallback', () => {
+  const brand = hexToOklch('#2653F5');
+  assert.equal(oklchToHex(brand), '#2653F5');
+  assert.equal(isInSrgbGamut(brand), true);
+
+  const parsed = parseOklch('oklch(0.7 0.32 145)');
+  assert.ok(parsed);
+  assert.equal(isInSrgbGamut(parsed), false); // High-chroma green is P3 wide gamut
+  const p3 = oklchToDisplayP3(parsed);
+  assert.ok(p3.every((v) => v >= 0 && v <= 1));
+  assert.match(formatDisplayP3(parsed), /^color\(display-p3 /);
+  assert.match(formatOklch(parsed), /^oklch\(0\.7 0\.32 145\)$/);
+
+  let doc = createDocument('P3');
+  const pageId = Object.keys(doc.pages)[0];
+  let rid = '';
+  doc = runEdit(doc, (e) => {
+    const r = e.insert(createNode('rectangle', {
+      parentId: pageId, order: 'V', name: 'Neon', width: 100, height: 100,
+      fills: [{ ...solid(oklchToHex(parsed)), oklch: [parsed.l, parsed.c, parsed.h] }],
+    }));
+    rid = r.id;
+  });
+  const css = toNodeCss(doc, rid);
+  assert.match(css, /background: #[0-9a-f]{6};/i); // sRGB fallback first
+  assert.match(css, /background: color\(display-p3 /); // Display P3 override second
 });

@@ -12,6 +12,7 @@ import { applyTextCase } from '../model/contrast';
 import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
 import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
 import { fontVariationsList, openTypeFeatureList } from '../model/typography';
+import { isInSrgbGamut, oklchToDisplayP3, supportsDisplayP3 } from '../model/colorSpace';
 import type { CombineShapes, OutlineStroke } from '../model/commands';
 import { writePdf, writeVectorPdf, type PdfPage, type VectorPdfFont, type VectorPdfImage } from '../model/pdf';
 import { toBrief, toCode, toPage } from '../model/codeExport';
@@ -540,7 +541,14 @@ export class Engine {
     const paint = new ck.Paint();
     paint.setAntiAlias(true);
     let shader: Shader | null = null;
-    if (p.type === 'solid') paint.setColor(ck.Color4f(...rgb(p.color), p.opacity));
+    if (p.type === 'solid') {
+      if (p.oklch && !isInSrgbGamut({ l: p.oklch[0], c: p.oklch[1], h: p.oklch[2] }) && ck.ColorSpace?.DISPLAY_P3) {
+        const [pr, pg, pb] = oklchToDisplayP3({ l: p.oklch[0], c: p.oklch[1], h: p.oklch[2] });
+        paint.setColorComponents(pr, pg, pb, p.opacity, ck.ColorSpace.DISPLAY_P3);
+      } else {
+        paint.setColor(ck.Color4f(...rgb(p.color), p.opacity));
+      }
+    }
     else if (p.type === 'linear' || p.type === 'radial' || p.type === 'angular' || p.type === 'diamond') {
       shader = this.gradient(p, n.width, n.height);
       paint.setShader(shader);
@@ -1438,8 +1446,11 @@ export class Screen {
     const { ck } = this.engine;
     if (!this.surface) {
       const { width, height } = this.canvas;
-      if (this.context) this.surface = ck.MakeOnScreenGLSurface(this.context, width, height, ck.ColorSpace.SRGB);
-      else if (this.software) this.surface = ck.MakeSWCanvasSurface(this.canvas);
+      if (this.context) {
+        const useP3 = supportsDisplayP3() && ck.ColorSpace?.DISPLAY_P3;
+        this.surface = (useP3 ? ck.MakeOnScreenGLSurface(this.context, width, height, ck.ColorSpace.DISPLAY_P3) : null)
+          ?? ck.MakeOnScreenGLSurface(this.context, width, height, ck.ColorSpace.SRGB);
+      } else if (this.software) this.surface = ck.MakeSWCanvasSurface(this.canvas);
     }
     if (!this.surface) return;
     paint(this.surface.getCanvas());
