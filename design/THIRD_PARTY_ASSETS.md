@@ -51,4 +51,10 @@ Shapes and stickers (`src/design/model/elements.ts`) and the 41 built-in templat
 
 ## Packages
 
-No new packages in this stage yet. Already used by the editor: `canvaskit-wasm` (BSD-3-Clause), `fontkit` (MIT), `lucide-react` (ISC), `zustand` (MIT).
+Added in this stage. Loaded only when the feature is used.
+
+| Package | Version | Source | License | For |
+|---|---|---|---|---|
+| imagetracerjs | 1.2.6 | https://github.com/jankovicsandras/imagetracerjs | Unlicense | Image trace |
+
+Already used by the editor: `canvaskit-wasm` (BSD-3-Clause), `fontkit` (MIT), `lucide-react` (ISC), `zustand` (MIT).

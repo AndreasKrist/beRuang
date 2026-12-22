@@ -137,6 +137,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 2.13 Cari dan ganti layer, teks, font, atau warna sekaligus di seluruh file
 - 🧪 2.14 Taruh komponen live di canvas space: _memakai jalur kartu live yang sama dengan frame, belum dicoba khusus komponen_
 - ✅ 2.15 Starter kit komponen UI (Button 3 varian, Input, Badge, Card, Navbar, Tab Bar, Modal Dialog — Auto Layout)
+- 🧪 2.16 Kisi foto / kolase 2, 3, 4, dan 6 kotak (10 susunan) dari auto layout + tempat foto; foto yang dipilih langsung mengisi kotaknya
 
 ---
 
@@ -168,8 +169,14 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 3.22 Goresan berlebar beda (`Shift+W`): tarik garis di titik mana pun, atau isi angka per titik; Outline stroke mempertahankan bentuknya. _Garis putus-putus tidak berlaku untuk goresan ini_
 - 🧪 3.23 Pilih beberapa titik vektor sekaligus (Shift+klik, kotak seleksi, laso): geser, rata, hapus, sudut/halus, lebar
 - 🧪 3.24 Penghapus (`E`) untuk bentuk, garis, dan goresan kuas (Skia PathOps); garis tanpa isian jadi bentuk saat terpotong
+- 🧪 3.26 Pendar luar dan dalam (outer/inner glow) dengan warna, blur, dan sebaran. _Sebaran hanya untuk bentuk, bukan teks dan grup_
+- 🧪 3.27 Blur bertahap (progressive) untuk layer dan latar: arah, mulai, dan penuh. _Blur latar tidak ada di SVG (diberi catatan saat export); blur layer bertahap diekspor sebagai gambar di SVG dan kode_
 - 🧪 3.28 Filter foto: suhu, rona, area terang, area gelap, kesegaran warna, hue, ketajaman, dan vinyet (shader SkSL, tidak mengubah file asli). _SVG dan PDF memakai gambar jadi untuk foto berfilter; export kode hanya untuk filter yang tidak dimiliki CSS_
+- 🧪 3.29 11 filter foto sekali klik (Hangat, Sejuk, Cerah, Film, Retro, Pudar, Senja, Hutan, Petang, Mono, Noir) dari penggeser 3.28, tetap bisa diubah
+- 🧪 3.30 Duotone dan peta gradien (2 atau 3 warna) dengan 10 pilihan siap pakai dan kekuatan
+- 🧪 3.32 Tekstur sebagai efek: bintik di atas seluruh layer termasuk bayangannya; diekspor sebagai gambar di SVG, PDF, dan kode
 - 🧪 3.34 Efek teks siap pakai: bayangan, terangkat, garis tepi, neon, gema, geser, glitch (semuanya isian, garis, dan bayangan biasa), plus penggeser lengkung satu baris
+- 🧪 3.37 Jejak gambar jadi vektor (imagetracerjs) dengan pilihan logo, ilustrasi, dan poster foto serta jumlah warna 2–32; satu bentuk per warna, gambar asli disembunyikan
 
 ---
 
@@ -188,6 +195,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 4.09 Galeri template bawaan: 41 template asli dalam 12 kategori, teks Inggris dan Indonesia, dengan kategori, pencarian, dan gambar kecil di dialog Desain baru dan panel Aset; tidak dihitung ke batas template. Cara membuatnya: [templates/README.md](./templates/README.md)
 - 🧪 4.10 Tekstur bawaan CC0: kertas, kertas terlipat, bintik film, grunge, kain, beton; sebagai layer baru atau isian (pattern untuk yang bisa diulang)
 - 🧪 4.11 16 pasangan font judul + isi dari Google Fonts, dipasang sekali klik ke teks terpilih atau disisipkan sebagai judul + teks
+- 🧪 4.12 Mockup buatan sendiri (ponsel, tablet, laptop, monitor, browser, poster berbingkai, tumpukan kertas) dengan 4 sudut pandang; menyesuaikan bentuk frame dan ikut berubah langsung. _Berfungsi untuk frame di file yang sama_
 - 🧪 4.13 Pustaka ikon: Lucide, Tabler, dan Phosphor (9.400+ ikon) jadi vektor editable, dimuat per kumpulan saat dibuka, pencarian juga mengerti kata Indonesia sehari-hari
 - 🧪 4.14 Pustaka bentuk: panah, gumpalan, lencana, pemisah, balon bicara, bingkai foto, dan stiker buatan sendiri
 
