@@ -181,7 +181,7 @@ const en = {
   shareDesign: 'Share', shareLinkTitle: 'Share design link', shareLinkHint: 'Anyone with this link can inspect the design or play its prototype (read-only).',
   shareCreate: 'Create public link', shareCopy: 'Copy link', shareCopied: 'Share link copied', shareRevoke: 'Revoke link', shareRevoked: 'Share link revoked',
   shareFailed: 'Could not update share link. Try again.', shareDefaultView: 'Default view', shareViewDesign: 'Design & Inspect', shareViewProto: 'Prototype player',
-  shareOpenLink: 'Open preview', shareLoading: 'Loading shared design…', shareNotFound: 'Shared design not found',
+  shareOpenLink: 'Open preview', shareChecking: 'Loading share settings…', shareLoading: 'Loading shared design…', shareNotFound: 'Shared design not found',
   shareNotFoundHint: 'This link may have been revoked or the design was deleted.', shareReadOnlyBadge: 'Shared view · read-only', shareOpenInBeruang: 'Open beRuang',
 };
 
@@ -358,7 +358,7 @@ const id: Record<StringKey, string> = {
   shareDesign: 'Bagikan', shareLinkTitle: 'Bagikan link desain', shareLinkHint: 'Siapa pun dengan link ini bisa melihat & inspect desain atau mainkan prototipe (hanya baca).',
   shareCreate: 'Buat link publik', shareCopy: 'Salin link', shareCopied: 'Link desain tersalin', shareRevoke: 'Cabut link', shareRevoked: 'Link bagikan dicabut',
   shareFailed: 'Gagal memperbarui link bagikan. Coba lagi.', shareDefaultView: 'Tampilan awal', shareViewDesign: 'Desain & Inspect', shareViewProto: 'Pemutar prototipe',
-  shareOpenLink: 'Buka pratinjau', shareLoading: 'Memuat desain yang dibagikan…', shareNotFound: 'Desain tidak ditemukan',
+  shareOpenLink: 'Buka pratinjau', shareChecking: 'Memuat pengaturan bagikan…', shareLoading: 'Memuat desain yang dibagikan…', shareNotFound: 'Desain tidak ditemukan',
   shareNotFoundHint: 'Link ini mungkin sudah dicabut atau desainnya telah dihapus.', shareReadOnlyBadge: 'Tampilan bersama · hanya baca', shareOpenInBeruang: 'Buka beRuang',
 };
 

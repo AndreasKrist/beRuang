@@ -1,10 +1,12 @@
 // Minimal, update-safe Service Worker enabling Android PWA installability & Web Share Target.
 // Always network-first so users never see an old version of the app or stale data.
-const SHELL_CACHE = 'beruang-shell-v1';
+const SHELL_CACHE = 'beruang-shell-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(SHELL_CACHE).then((cache) => cache.addAll(['/'])).catch(() => {})
+    caches.open(SHELL_CACHE)
+      .then((cache) => cache.add(new Request('/', { cache: 'no-cache' })))
+      .catch(() => {})
   );
   self.skipWaiting();
 });
@@ -26,10 +28,10 @@ self.addEventListener('fetch', (event) => {
   // Never intercept or cache Convex backend calls, Google auth, or third-party hosts.
   if (url.origin !== self.location.origin) return;
 
-  // For page navigations (including /share offline), prefer fresh network and fall back to cached shell only when offline.
+  // For page navigations (including /share offline), prefer fresh network (bypassing HTTP cache) and fall back to cached shell only when offline.
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetch(new Request(req, { cache: 'no-cache' }))
         .then((res) => {
           if (res.ok && url.pathname === '/') {
             const copy = res.clone();

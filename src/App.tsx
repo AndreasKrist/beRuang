@@ -64,13 +64,76 @@ import {
 } from './utils/planLimits';
 import { readUrl } from './utils/safeUrl';
 import { extractDesignShareToken, extractInviteToken, resolvePathname, shouldSyncWorkspaceUrl } from './utils/routes';
+import { importWithRetry } from './utils/lazyRetry';
 import { smoothly } from './utils/smoothly';
 import type { Spotlight } from './utils/useSpotlight';
 import { useStoredFlag } from './utils/useStoredFlag';
 
 // The editor is large, so it only loads when someone opens the Design tab.
-const DesignTab = lazy(() => import('./design/DesignTab'));
-const PublicDesignSharePage = lazy(() => import('./design/PublicDesignSharePage'));
+const loadDesignTab = () => lazy(() => importWithRetry(() => import('./design/DesignTab')));
+const PublicDesignSharePage = lazy(() => importWithRetry(() => import('./design/PublicDesignSharePage')));
+
+/** Bounded Suspense fallback for the lazy Design tab chunk so a stalled chunk never traps the user on 2 skeleton cards. */
+const DesignTabFallback: React.FC<{ onRetry: () => void; message: string; retryLabel: string }> = ({
+  onRetry,
+  message,
+  retryLabel,
+}) => {
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTimedOut(true), 10_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (timedOut) {
+    return (
+      <div className="designs">
+        <div className="designs__empty" role="alert">
+          <p>{message}</p>
+          <button type="button" className="btn btn--secondary" onClick={onRetry}>
+            {retryLabel}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="loading-skeleton" aria-busy="true">
+      <div className="skeleton-card" />
+      <div className="skeleton-card" />
+    </div>
+  );
+};
+
+class DesignTabErrorBoundary extends React.Component<
+  { children: React.ReactNode; onRetry: () => void; message: string; retryLabel: string },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() { return { hasError: true }; }
+  componentDidCatch() { /* Handled inline with Retry UI */ }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="designs">
+          <div className="designs__empty" role="alert">
+            <p>{this.props.message}</p>
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={() => {
+                this.setState({ hasError: false });
+                this.props.onRetry();
+              }}
+            >
+              {this.props.retryLabel}
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const VALID_VIEWS: ViewMode[] = views.map((t) => t.id);
 
@@ -148,6 +211,8 @@ export const App: React.FC = () => {
   const [openDesign, setOpenDesign] = useState<{ id: string; node: string | null } | null>(
     initial.designId ? { id: initial.designId, node: null } : null
   );
+  const [designTabAttempt, setDesignTabAttempt] = useState(0);
+  const DesignTabComponent = useMemo(() => loadDesignTab(), [designTabAttempt]);
   const [bearPromptThoughtId, setBearPromptThoughtId] = useState<string | null>(null);
   const [captureOpen, setCaptureOpen] = useState<boolean>(() => {
     if (resolvePathname(window.location.pathname) === 'share') {
@@ -1582,9 +1647,27 @@ export const App: React.FC = () => {
                 />
               )}
               {viewMode === 'design' && (
-                <Suspense fallback={<div className="loading-skeleton" aria-busy="true"><div className="skeleton-card" /><div className="skeleton-card" /></div>}>
-                  <DesignTab space={activeSpace} open={openDesign} onOpen={setOpenDesign} />
-                </Suspense>
+                <DesignTabErrorBoundary
+                  key={designTabAttempt}
+                  message={tr('design.loadFailed')}
+                  retryLabel={tr('load.tryAgain')}
+                  onRetry={() => {
+                    if (designTabAttempt >= 1) window.location.reload();
+                    else setDesignTabAttempt((n) => n + 1);
+                  }}
+                >
+                  <Suspense
+                    fallback={
+                      <DesignTabFallback
+                        message={tr('design.loadFailed')}
+                        retryLabel={tr('load.tryAgain')}
+                        onRetry={() => window.location.reload()}
+                      />
+                    }
+                  >
+                    <DesignTabComponent space={activeSpace} open={openDesign} onOpen={setOpenDesign} />
+                  </Suspense>
+                </DesignTabErrorBoundary>
               )}
               {viewMode === 'todos' && (
                 <TodosView

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createDocument, createNode, Edit, packDocument, parseDocument, solid } from '../src/design/model/document.ts';
 import { addLayout, addPageGuide, movePageGuide, outlineStroke, removePageGuide, replaceColorAcrossDoc, replaceFontAcrossDoc, scaleSelection, tidyUpSelection } from '../src/design/model/commands.ts';
 import { extractDesignShareToken, resolvePathname, shouldSyncWorkspaceUrl } from '../src/utils/routes.ts';
+import { importWithRetry, shouldAttemptChunkReload, shouldRunDesignListTimeout } from '../src/utils/lazyRetry.ts';
 import { readFileSync } from 'node:fs';
 import { outlineOf } from '../src/design/model/vector.ts';
 import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
@@ -855,11 +856,57 @@ test('Mobile Design Editor top bar exposes Share, Version history, and Prototype
   assert.doesNotMatch(moreBlock, /\bon=/);
 });
 
-test('Share dialog default view uses an accessible radio group with aria-checked', () => {
+test('Share dialog default view uses an accessible radio group with aria-checked and waits until saved link loads', () => {
   const src = readFileSync(new URL('../src/design/ui/ShareDesignModal.tsx', import.meta.url), 'utf8');
   assert.match(src, /role="radiogroup"/);
   assert.match(src, /role="radio"/);
   assert.match(src, /aria-checked=\{checked\}/);
+  // Radio group must appear AFTER the `link === undefined` loading gate so it never announces a stale default while loading
+  const loadingIdx = src.indexOf('link === undefined ?');
+  const radioIdx = src.indexOf('role="radiogroup"');
+  assert.ok(loadingIdx > 0 && radioIdx > loadingIdx);
+});
+
+test('Design tab loading resilience: chunk retry, reload loop guard, deep-link timeout suppression, and fresh-deploy cache headers', async () => {
+  // 1. Chunk reload guard prevents reload loops within cooldown
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => { mem.set(k, v); },
+  };
+  assert.equal(shouldAttemptChunkReload(storage, 100_000, 30_000), true);
+  assert.equal(shouldAttemptChunkReload(storage, 110_000, 30_000), false);
+  assert.equal(shouldAttemptChunkReload(storage, 135_000, 30_000), true);
+
+  // 2. importWithRetry recovers from a single transient failure and throws when all retries fail
+  let calls = 0;
+  const recovered = await importWithRetry(async () => {
+    calls += 1;
+    if (calls === 1) throw new Error('flaky-network');
+    return 'loaded';
+  }, 1, 1);
+  assert.equal(recovered, 'loaded');
+  assert.equal(calls, 2);
+  await assert.rejects(() => importWithRetry(async () => { throw new Error('still-broken'); }, 1, 1), /still-broken/);
+
+  // 3. List slow-load timeout runs ONLY when list is visible and still loading (never on deep-linked editor)
+  assert.equal(shouldRunDesignListTimeout({ openId: null, designsLoaded: false, failed: false }), true);
+  assert.equal(shouldRunDesignListTimeout({ openId: 'design-123', designsLoaded: false, failed: false }), false);
+  assert.equal(shouldRunDesignListTimeout({ openId: null, designsLoaded: true, failed: false }), false);
+  assert.equal(shouldRunDesignListTimeout({ openId: null, designsLoaded: false, failed: true }), false);
+
+  // 4. Suspense fallback & error boundary bound chunk loading, and SW/headers revalidate fresh deploys
+  const appSrc = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(appSrc, /DesignTabErrorBoundary/);
+  assert.match(appSrc, /DesignTabFallback/);
+  const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+  assert.match(headers, /\/index\.html[\s\S]*Cache-Control: no-cache/);
+  assert.match(headers, /\/sw\.js[\s\S]*Cache-Control: no-cache/);
+  const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.match(sw, /cache:\s*'no-cache'/);
+  const mainSrc = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8');
+  assert.match(mainSrc, /updateViaCache:\s*'none'/);
+  assert.match(mainSrc, /vite:preloadError/);
 });
 
 test('React export preserves x/y absolute positioning for non-auto-layout frames and exports lines with real length, angle, and stroke width', () => {

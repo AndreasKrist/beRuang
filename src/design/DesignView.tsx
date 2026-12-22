@@ -4,6 +4,7 @@ import { Ellipsis, Frame, Plus } from 'lucide-react';
 import { useStore } from 'zustand';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { friendlyError } from '../utils/friendlyError';
+import { shouldRunDesignListTimeout } from '../utils/lazyRetry';
 import { useLanguage } from '../i18n/translations';
 import '../styles/design.css';
 import { DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
@@ -45,48 +46,64 @@ export default function DesignView({ files, spaceId, spaceName, references, open
 
   const [offlineList, setOfflineList] = useState(false);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const requestIdRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  const refresh = useCallback(async () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const refresh = useCallback(async (showSkeleton = false) => {
     const reqId = ++requestIdRef.current;
+    if (showSkeleton) setDesigns(null);
     setFailed(false);
     setLoadTimedOut(false);
+    setLoadAttempt((n) => n + 1);
     try {
       const { designs: next, offline } = await files.list(spaceId);
-      if (reqId !== requestIdRef.current) return;
+      if (!mountedRef.current || reqId !== requestIdRef.current) return;
       setDesigns(next);
       setOfflineList(offline);
       setFailed(offline && !next.length);
+      setLoadTimedOut(false);
     } catch {
-      if (reqId !== requestIdRef.current) return;
+      if (!mountedRef.current || reqId !== requestIdRef.current) return;
       setDesigns([]);
       setOfflineList(true);
       setFailed(true);
+      setLoadTimedOut(false);
     }
   }, [files, spaceId]);
 
   useEffect(() => {
-    if (designs !== null || failed) {
+    if (!shouldRunDesignListTimeout({ openId, designsLoaded: designs !== null, failed })) {
       setLoadTimedOut(false);
       return;
     }
     const timer = window.setTimeout(() => setLoadTimedOut(true), 10_000);
     return () => window.clearTimeout(timer);
-  }, [designs, failed, files, spaceId]);
+  }, [openId, designs, failed, loadAttempt, files, spaceId]);
 
+  // Reset list when switching space or account so stale designs from another space never linger.
+  const scopeRef = useRef<{ files: DesignFiles; spaceId: string }>({ files, spaceId });
   useEffect(() => {
+    const scopeChanged = scopeRef.current.files !== files || scopeRef.current.spaceId !== spaceId;
+    scopeRef.current = { files, spaceId };
     let live = true;
     const sync = () =>
       files.sendUnsent(openId ?? undefined, spaceId)
-        .then((synced) => { if (live && !openId && synced > 0) void refresh(); })
+        .then((synced) => { if (live && !openId && synced > 0) void refresh(false); })
         .catch(() => {});
     if (openId) {
+      if (scopeChanged) setDesigns(null);
+      setLoadTimedOut(false);
       void sync();
     } else {
-      setDesigns(null);
-      void refresh().then(sync);
+      void refresh(scopeChanged).then(sync);
     }
-    const onOnline = () => { void sync().then(() => { if (live && !openId) void refresh(); }); };
+    const onOnline = () => { void sync().then(() => { if (live && !openId) void refresh(false); }); };
     window.addEventListener('online', onOnline);
     return () => {
       live = false;
@@ -121,20 +138,20 @@ export default function DesignView({ files, spaceId, spaceName, references, open
           <button type="button" className="btn btn--primary btn--sm" disabled={busy} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
         </div>
       )}
-      {(failed || (designs === null && loadTimedOut)) && (
+      {!openId && (failed || (designs === null && loadTimedOut)) && (
         <div className="designs__empty" role="alert">
           <p>{say('listFailed')}</p>
-          <button type="button" className="btn btn--secondary" onClick={() => void refresh()}>{say('tryAgain')}</button>
+          <button type="button" className="btn btn--secondary" onClick={() => void refresh(true)}>{say('tryAgain')}</button>
         </div>
       )}
-      {designs && !designs.length && !failed && (
+      {!openId && designs && !designs.length && !failed && (
         <div className="designs__empty">
           <h2>{say('emptyTitle')}</h2>
           <p>{say('emptyHint')}</p>
           <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
         </div>
       )}
-      {!designs && !failed && !loadTimedOut && <div className="loading-skeleton" aria-busy="true"><div className="skeleton-card" /><div className="skeleton-card" /></div>}
+      {!openId && !designs && !failed && !loadTimedOut && <div className="loading-skeleton" aria-busy="true"><div className="skeleton-card" /><div className="skeleton-card" /></div>}
       <ul className="designs__grid">
         {designs?.map((d) => (
           <li key={d.id} className="design-card">

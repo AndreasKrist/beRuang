@@ -24,11 +24,14 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
     void getLink()
       .then((found) => {
         if (!live) return;
+        setMode(found ? found.mode : 'design');
         setLink(found);
-        if (found) setMode(found.mode);
       })
       .catch(() => {
-        if (live) setLink(null);
+        if (live) {
+          setMode('design');
+          setLink(null);
+        }
       });
     return () => { live = false; };
   }, [getLink]);
@@ -95,80 +98,84 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
         <div className="de-share-modal__body">
           <p className="de-hint">{say('shareLinkHint')}</p>
 
-          <div className="de-share-modal__mode">
-            <span id="de-share-default-view-label">{say('shareDefaultView')}</span>
-            <div className="de-share-modal__seg" role="radiogroup" aria-labelledby="de-share-default-view-label">
-              {(['design', 'prototype'] as const).map((opt) => {
-                const checked = mode === opt;
-                const selectMode = (next: 'design' | 'prototype') => {
-                  setMode(next);
-                  if (link && link.mode !== next) void handleSave(next);
-                };
-                return (
-                  <button
-                    key={opt}
-                    type="button"
-                    role="radio"
-                    aria-checked={checked}
-                    tabIndex={checked ? 0 : -1}
-                    className={checked ? 'is-on' : undefined}
-                    disabled={busy}
-                    onClick={() => selectMode(opt)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                        e.preventDefault();
-                        const other = opt === 'design' ? 'prototype' : 'design';
-                        selectMode(other);
-                        const sibling = e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[role="radio"]:not([aria-checked="true"])`);
-                        sibling?.focus();
-                      }
-                    }}
-                  >
-                    {say(opt === 'design' ? 'shareViewDesign' : 'shareViewProto')}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           {link === undefined ? (
-            <p className="de-hint">{say('loading')}</p>
-          ) : !link ? (
-            <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void handleSave(mode)}>
-              <Link2 size={14} />
-              <span>{say('shareCreate')}</span>
-            </button>
+            <p className="de-hint" role="status">{say('shareChecking')}</p>
           ) : (
             <>
-              <div className="de-share-modal__url">
-                <input
-                  type="text"
-                  readOnly
-                  className="de-hex"
-                  value={shareUrl}
-                  aria-label={say('shareLinkTitle')}
-                  onFocus={(e) => e.currentTarget.select()}
-                />
-                <button type="button" className="btn btn--primary btn--sm" onClick={() => void handleCopy()}>
-                  {copied ? <Check size={13} /> : <Copy size={13} />}
-                  <span>{say('shareCopy')}</span>
-                </button>
+              <div className="de-share-modal__mode">
+                <span id="de-share-default-view-label">{say('shareDefaultView')}</span>
+                <div className="de-share-modal__seg" role="radiogroup" aria-labelledby="de-share-default-view-label">
+                  {(['design', 'prototype'] as const).map((opt) => {
+                    const checked = mode === opt;
+                    const selectMode = (next: 'design' | 'prototype') => {
+                      setMode(next);
+                      if (link && link.mode !== next) void handleSave(next);
+                    };
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        role="radio"
+                        aria-checked={checked}
+                        tabIndex={checked ? 0 : -1}
+                        className={checked ? 'is-on' : undefined}
+                        disabled={busy}
+                        onClick={() => selectMode(opt)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            const other = opt === 'design' ? 'prototype' : 'design';
+                            selectMode(other);
+                            const sibling = e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[role="radio"]:not([aria-checked="true"])`);
+                            sibling?.focus();
+                          }
+                        }}
+                      >
+                        {say(opt === 'design' ? 'shareViewDesign' : 'shareViewProto')}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="de-share-modal__foot">
-                <a
-                  href={shareUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn--secondary btn--sm"
-                >
-                  <ExternalLink size={13} />
-                  <span>{say('shareOpenLink')}</span>
-                </a>
-                <button type="button" className="btn btn--ghost btn--sm de-danger-btn" disabled={busy} onClick={() => void handleRevoke()}>
-                  <Trash2 size={13} />
-                  <span>{say('shareRevoke')}</span>
+
+              {!link ? (
+                <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void handleSave(mode)}>
+                  <Link2 size={14} />
+                  <span>{say('shareCreate')}</span>
                 </button>
-              </div>
+              ) : (
+                <>
+                  <div className="de-share-modal__url">
+                    <input
+                      type="text"
+                      readOnly
+                      className="de-hex"
+                      value={shareUrl}
+                      aria-label={say('shareLinkTitle')}
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                    <button type="button" className="btn btn--primary btn--sm" onClick={() => void handleCopy()}>
+                      {copied ? <Check size={13} /> : <Copy size={13} />}
+                      <span>{say('shareCopy')}</span>
+                    </button>
+                  </div>
+                  <div className="de-share-modal__foot">
+                    <a
+                      href={shareUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn--secondary btn--sm"
+                    >
+                      <ExternalLink size={13} />
+                      <span>{say('shareOpenLink')}</span>
+                    </a>
+                    <button type="button" className="btn btn--ghost btn--sm de-danger-btn" disabled={busy} onClick={() => void handleRevoke()}>
+                      <Trash2 size={13} />
+                      <span>{say('shareRevoke')}</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>

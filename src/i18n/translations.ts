@@ -550,6 +550,7 @@ export const translations = {
     'recall.turnedOn': 'Recall is on.',
     'recall.turnedOff': 'Recall is off.',
     'space.deletedToast': 'Deleted “{name}” and everything in it',
+    'design.loadFailed': 'Your designs could not be loaded.',
   },
   id: {
     // Navigation & views
@@ -1051,6 +1052,7 @@ export const translations = {
     'recall.turnedOn': 'Ingat lagi aktif.',
     'recall.turnedOff': 'Ingat lagi dimatikan.',
     'space.deletedToast': '“{name}” beserta semua isinya telah dihapus',
+    'design.loadFailed': 'Desainmu gagal dimuat.',
   },
 } as const;
 

@@ -5,6 +5,7 @@ import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ConvexWorkspaceProvider, LocalWorkspaceProvider } from './store/WorkspaceContext';
 import { initSyncDebug, syncMonitor } from './utils/syncMonitor';
+import { shouldAttemptChunkReload } from './utils/lazyRetry';
 import { initTheme } from './utils/theme';
 import './styles/base.css';
 import './styles/app.css';
@@ -26,9 +27,21 @@ const convexUrl = (import.meta.env.VITE_CONVEX_URL as string | undefined)?.trim(
 // Register lightweight network-first Service Worker for Android PWA Web Share Target.
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {
-      // Ignore if blocked in private browsing or local file preview.
-    });
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+      .then((reg) => { void reg.update().catch(() => {}); })
+      .catch(() => {
+        // Ignore if blocked in private browsing or local file preview.
+      });
+  });
+}
+
+// If a deploy replaced hashed chunks while a tab held an older index.html, reload once cleanly.
+if (typeof window !== 'undefined' && import.meta.env.PROD) {
+  window.addEventListener('vite:preloadError', (event) => {
+    if (shouldAttemptChunkReload()) {
+      event.preventDefault();
+      window.location.reload();
+    }
   });
 }
 

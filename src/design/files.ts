@@ -152,7 +152,7 @@ export class DesignFiles {
       if (r && !d.dirty) continue;
       out.set(d.id, {
         id: d.id, spaceId, name: d.name, updatedAt: d.updatedAt, revision: d.revision,
-        preview: d.preview ? await toDataUrl(d.preview).catch(() => null) : r?.preview ?? null, onlyHere: !!this.cloud && !r,
+        preview: d.preview ? await withTimeout(toDataUrl(d.preview), 2_000, 'preview-timeout').catch(() => null) : r?.preview ?? null, onlyHere: !!this.cloud && !r,
       });
     }
     return { designs: [...out.values()].sort((a, b) => b.updatedAt - a.updatedAt), offline };
