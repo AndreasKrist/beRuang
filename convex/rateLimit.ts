@@ -46,3 +46,27 @@ export async function enforceRateLimit(
     count: existing.count + 1,
   });
 }
+
+/** One key per connection. IPv6 homes get a whole /64 block, so the block counts as one. Null outside a web request. */
+export function networkOf(ip: string | null): string | null {
+  if (!ip) return null;
+  const clean = ip.trim().toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');
+  if (!clean.includes(':')) return clean;
+  const [head, tail] = clean.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const parts = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return parts.slice(0, 4).map((p) => p.replace(/^0+(?=.)/, '')).join(':');
+}
+
+/**
+ * Limits one connection, whichever emails it tries. Only a hash of the address is stored, and
+ * the cleanup removes it soon after. Phones often share an address, so keep these limits roomy.
+ */
+export async function limitByNetwork(ctx: MutationCtx, what: string, max: number, windowMs: number, message: string): Promise<void> {
+  const network = networkOf((await ctx.meta.getRequestMetadata()).ip);
+  if (!network) return;
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`beruang-net:${network}`));
+  const key = Array.from(new Uint8Array(hash).slice(0, 12)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  await enforceRateLimit(ctx, `net:${what}:${key}`, max, windowMs, message);
+}

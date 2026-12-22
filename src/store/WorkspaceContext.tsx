@@ -370,6 +370,12 @@ export interface AuthUser {
   usage?: UserUsageSummary;
 }
 
+interface AuthStatus {
+  authenticated: boolean;
+  user: AuthUser | null;
+  pendingEmail?: string;
+}
+
 export interface AuthState {
   checking: boolean;
   /** Finishing up after "Sign out". */
@@ -383,6 +389,8 @@ export interface AuthState {
   verifyEmail: (token: string) => Promise<'verified' | 'expired' | 'other-account'>;
   resendVerification: () => Promise<'sent' | 'verified' | 'unavailable'>;
   authenticated: boolean;
+  /** Signed up, but the link in the email wasn't opened yet. */
+  pendingEmail?: string;
   sessionToken: string;
   user: AuthUser | null;
   registerWithEmail: (name: string, email: string, password: string) => Promise<void>;
@@ -1290,7 +1298,7 @@ export const ConvexWorkspaceProvider: React.FC<{
   const wsConnectedRef = useRef(isWsConnected);
   wsConnectedRef.current = isWsConnected;
 
-  const [httpAuthFallback, setHttpAuthFallback] = useState<{ authenticated: boolean; user: AuthUser | null } | null>(null);
+  const [httpAuthFallback, setHttpAuthFallback] = useState<AuthStatus | null>(null);
   const [designCountAdjustment, setDesignCountAdjustment] = useState<{ base: number; delta: number } | null>(null);
   const [httpWorkspaceFallback, setHttpWorkspaceFallback] = useState<(WorkspaceState & { skippedCount?: number }) | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -1303,17 +1311,17 @@ export const ConvexWorkspaceProvider: React.FC<{
 
   const authStatus = useQuery(qGetAuthStatus, {
     sessionToken: sessionToken || undefined,
-  }) as { authenticated: boolean; user: AuthUser | null } | undefined;
+  }) as AuthStatus | undefined;
 
   // Fetch authoritative auth+plan over HTTPS whenever WS auth is unavailable.
   const fetchAuthOverHttp = useCallback(async (token: string) => {
     if (!token) return;
-    const res = await queryConvexOverHttp<{ authenticated: boolean; user: AuthUser | null }>(
+    const res = await queryConvexOverHttp<AuthStatus>(
       'auth:getAuthStatus',
       { sessionToken: token }
     );
     if (res.ok && res.value) {
-      if (!res.value.authenticated) {
+      if (!res.value.authenticated && !res.value.pendingEmail) {
         clearSessionToken();
         try {
           localStorage.removeItem(CACHED_SNAPSHOT_KEY);
@@ -1752,12 +1760,13 @@ export const ConvexWorkspaceProvider: React.FC<{
 
   const registerWithEmail = useCallback(
     async (name: string, email: string, password: string) => {
-      const res = (await callMutation<{ sessionToken: string }>(
+      const res = (await callMutation<{ sessionToken?: string; error?: string }>(
         'auth:registerWithEmail',
         (a) => registerWithEmailMut(a),
         { name, email, password, lang: getLanguage() },
         { refreshWorkspaceAfterHttp: false }
       ));
+      if (!res.sessionToken) throw new Error(res.error ?? '');
       seededRef.current = false;
       saveToken(res.sessionToken);
     },
@@ -2320,11 +2329,11 @@ export const ConvexWorkspaceProvider: React.FC<{
       try {
         let res: Partial<LinkPreviewMetadata> | null = null;
         if (wsConnectedRef.current) {
-          res = (await fetchLinkTitleAct({ url })) as Partial<LinkPreviewMetadata> | null;
+          res = (await fetchLinkTitleAct({ url, sessionToken })) as Partial<LinkPreviewMetadata> | null;
         } else {
           const httpRes = await actionConvexOverHttp<Partial<LinkPreviewMetadata> | null>(
             'workspace:fetchLinkTitle',
-            { url },
+            { url, sessionToken },
             10000
           );
           if (httpRes.ok) res = httpRes.value ?? null;
@@ -2344,7 +2353,7 @@ export const ConvexWorkspaceProvider: React.FC<{
         };
       }
     },
-    [fetchLinkTitleAct]
+    [fetchLinkTitleAct, sessionToken]
   );
 
   const fetchLinkTitle = useCallback(
@@ -2867,6 +2876,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       // Nobody is signed in without a token, so don't show a loading screen first.
       checking: Boolean(sessionToken) && effectiveAuthStatus === undefined,
       authenticated: isAuthenticated,
+      pendingEmail: effectiveAuthStatus?.pendingEmail,
       sessionToken,
       user: authUserWithLiveUsage,
       registerWithEmail,

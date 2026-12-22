@@ -347,6 +347,9 @@ export const updateUserAccess = mutation({
       if (role === 'admin' && isRestrictedTestAccount(target)) {
         throw new ConvexError('Restricted test accounts cannot be granted admin access.');
       }
+      if (role === 'admin' && !target.emailVerified) {
+        throw new ConvexError('This person has to confirm their email before they can be an admin.');
+      }
       const currentRole = resolveUserRole(target);
       if (role === 'user' && currentRole === 'admin') {
         if (isPrimaryOwnerEmail(target.email)) {
@@ -374,7 +377,19 @@ export const updateUserAccess = mutation({
     }
 
     if (Object.keys(patch).length > 0) {
+      const roleBefore = resolveUserRole(target);
       await ctx.db.patch(target._id, patch);
+      if (patch.role && patch.role !== roleBefore) {
+        await ctx.db.insert('adminAuditLogs', {
+          actorUserId: admin.userDocId,
+          actorEmail: admin.email,
+          action: 'user.role',
+          targetUserId: target._id,
+          targetEmail: target.email,
+          summary: `Set role to "${patch.role}"`,
+          createdAt: Date.now(),
+        });
+      }
       if ('planId' in patch) {
         const next = patch.planId ? await ctx.db.get(patch.planId) : null;
         await ctx.db.insert('adminAuditLogs', {

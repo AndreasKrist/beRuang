@@ -15,7 +15,7 @@ const Playground = lazy(() => import('./Playground'));
 /** The canvas needs empty space on both sides of the form. */
 const ROOMY = '(min-width: 1080px) and (min-height: 560px) and (pointer: fine)';
 
-type Mode = 'signin' | 'signup' | 'forgot' | 'reset';
+type Mode = 'signin' | 'signup' | 'forgot' | 'reset' | 'confirm';
 
 interface VaultLockScreenProps {
   initialTab?: 'signin' | 'signup';
@@ -26,6 +26,11 @@ interface VaultLockScreenProps {
   /** Someone opened the link that confirms their email, but isn't signed in here. */
   confirmingEmail?: boolean;
   emailAvailable?: boolean;
+  /** Signed up with this address, and the link in the email still has to be opened. */
+  pendingEmail?: string;
+  pendingNote?: string | null;
+  onResendConfirmation: () => Promise<unknown>;
+  onSignOut: () => Promise<void>;
   onBack?: () => void;
   onRegister: (name: string, email: string, password: string) => Promise<void>;
   onLogin: (email: string, password: string) => Promise<void>;
@@ -45,6 +50,10 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
   resetToken,
   confirmingEmail = false,
   emailAvailable,
+  pendingEmail,
+  pendingNote,
+  onResendConfirmation,
+  onSignOut,
   onBack,
   onRegister,
   onLogin,
@@ -55,7 +64,9 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
 }) => {
   usePaperTheme();
   const tr = useT();
-  const [mode, setMode] = useState<Mode>(resetToken ? 'reset' : adminOnly ? 'signin' : initialTab);
+  const [chosenMode, setMode] = useState<Mode>(resetToken ? 'reset' : adminOnly ? 'signin' : initialTab);
+  const mode: Mode = pendingEmail ? 'confirm' : chosenMode;
+  const [resent, setResent] = useState(false);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [linkExpired, setLinkExpired] = useState(false);
@@ -103,6 +114,19 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (mode === 'confirm') {
+      setSubmitting(true);
+      setResent(false);
+      try {
+        await onResendConfirmation();
+        setResent(true);
+      } catch (err) {
+        setError(friendlyError(err, tr('auth.errGeneric')));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
     const email = emailInput.trim();
 
     if (choosing && (!email || !password.trim())) return setError(tr('auth.errEmpty'));
@@ -133,10 +157,10 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
     }
   };
 
-  const title = { signin: adminOnly ? 'auth.adminTitle' : 'auth.welcomeBack', signup: 'auth.createTitle', forgot: 'auth.forgotTitle', reset: 'auth.resetTitle' } as const;
-  const intro = { signin: adminOnly ? 'auth.adminIntro' : confirmingEmail ? 'auth.verifySignIn' : 'auth.intro', signup: 'auth.intro', forgot: 'auth.forgotIntro', reset: 'auth.resetIntro' } as const;
-  const action = { signin: 'auth.signIn', signup: 'auth.createAccount', forgot: 'auth.sendLink', reset: 'auth.savePassword' } as const;
-  const working = { signin: 'auth.signingIn', signup: 'auth.creating', forgot: 'auth.sending', reset: 'auth.saving' } as const;
+  const title = { signin: adminOnly ? 'auth.adminTitle' : 'auth.welcomeBack', signup: 'auth.createTitle', forgot: 'auth.forgotTitle', reset: 'auth.resetTitle', confirm: 'auth.confirmTitle' } as const;
+  const intro = { signin: adminOnly ? 'auth.adminIntro' : confirmingEmail ? 'auth.verifySignIn' : 'auth.intro', signup: 'auth.intro', forgot: 'auth.forgotIntro', reset: 'auth.resetIntro', confirm: 'auth.confirmIntro' } as const;
+  const action = { signin: 'auth.signIn', signup: 'auth.createAccount', forgot: 'auth.sendLink', reset: 'auth.savePassword', confirm: 'auth.confirmAgain' } as const;
+  const working = { signin: 'auth.signingIn', signup: 'auth.creating', forgot: 'auth.sending', reset: 'auth.saving', confirm: 'auth.sending' } as const;
 
   return (
     <div className="vault-screen vault-auth">
@@ -197,7 +221,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
 
           <div className="vault-card__intro">
             <h1 key={mode} className="label-in">{tr(title[mode])}</h1>
-            <p className="muted-hint">{tr(intro[mode])}</p>
+            <p className="muted-hint">{tr(intro[mode], { email: pendingEmail ?? '' })}</p>
           </div>
 
           <Reveal open={!googleOff && choosing}>
@@ -242,7 +266,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
               </label>
             )}
 
-            {mode !== 'reset' && !sentTo && !noReset && (
+            {mode !== 'reset' && mode !== 'confirm' && !sentTo && !noReset && (
               <label className="vault-field">
                 <span>{tr('auth.email')}</span>
                 <input
@@ -257,7 +281,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
               </label>
             )}
 
-            {mode !== 'forgot' && !linkExpired && (
+            {mode !== 'forgot' && mode !== 'confirm' && !linkExpired && (
               <label className="vault-field">
                 <span>
                   {tr(mode === 'reset' ? 'auth.newPassword' : 'auth.password')}{' '}
@@ -285,6 +309,9 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
               </label>
             )}
 
+            {mode === 'confirm' && (resent || pendingNote) && (
+              <p className="vault-note" role="status">{resent ? tr('account.verificationSent') : pendingNote}</p>
+            )}
             {sentTo && <p className="vault-note" role="status">{tr('auth.linkSent', { email: sentTo })}</p>}
             {noReset && <p className="vault-note" role="status">{tr('auth.resetUnavailable', { email: DEVELOPER_EMAIL })}</p>}
             {linkExpired && <p className="vault-note" role="alert">{tr('auth.linkExpired')}</p>}
@@ -304,7 +331,9 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
                 <ArrowRight size={16} />
               </button>
             )}
-            {mode === 'signin' ? (
+            {mode === 'confirm' ? (
+              <button type="button" className="vault-text-link" onClick={() => { switchTo('signup'); void onSignOut(); }}>{tr('auth.confirmOther')}</button>
+            ) : mode === 'signin' ? (
               <button type="button" className="vault-text-link" onClick={() => switchTo('forgot')}>{tr('auth.forgot')}</button>
             ) : !choosing && (
               <button type="button" className="vault-text-link" onClick={() => switchTo('signin')}>{tr('auth.backToSignIn')}</button>

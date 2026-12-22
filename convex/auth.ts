@@ -2,8 +2,8 @@ import { action, internalMutation, mutation, query } from './_generated/server';
 import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
-import { sendVerification } from './authEmail';
-import { enforceRateLimit, waitText } from './rateLimit';
+import { emailAvailable, sendVerification } from './authEmail';
+import { enforceRateLimit, limitByNetwork, waitText } from './rateLimit';
 import {
   DUMMY_TEST_EMAIL,
   FALLBACK_PLAN,
@@ -18,6 +18,8 @@ import {
 } from './plansHelper';
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+/** Accounts whose email was never confirmed are removed after this. */
+const UNCONFIRMED_TTL_MS = 1000 * 60 * 60 * 24 * 7;
 const MAX_SESSIONS_PER_USER = 10;
 const MAX_FAILED_BEFORE_BACKOFF = 5;
 const BACKOFF_STEPS_MS = [30_000, 120_000, 600_000, 1_800_000, 3_600_000]; // 30s -> 2m -> 10m -> 30m -> 1h
@@ -49,7 +51,13 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-async function pbkdf2Hash(password: string, salt: string): Promise<string> {
+/** What OWASP advises for PBKDF2 with SHA-256. Older hashes are renewed when their owner signs in. */
+const ITERATIONS = 600_000;
+const HASH_PREFIX = `pbkdf2-${ITERATIONS}:`;
+const OLD_ITERATIONS = 100_000;
+const OLD_PREFIX = 'pbkdf2:';
+
+async function pbkdf2Hash(password: string, salt: string, old = false): Promise<string> {
   const enc = new TextEncoder();
   const baseKey = await crypto.subtle.importKey(
     'raw',
@@ -62,18 +70,38 @@ async function pbkdf2Hash(password: string, salt: string): Promise<string> {
     {
       name: 'PBKDF2',
       salt: enc.encode(`beruang:${salt}`),
-      iterations: 100_000,
+      iterations: old ? OLD_ITERATIONS : ITERATIONS,
       hash: 'SHA-256',
     },
     baseKey,
     256
   );
-  return `pbkdf2:${bytesToHex(new Uint8Array(derived))}`;
+  return `${old ? OLD_PREFIX : HASH_PREFIX}${bytesToHex(new Uint8Array(derived))}`;
 }
 
-export async function hashNewPassword(password: string): Promise<{ salt: string; passwordHash: string }> {
+/** The first ones anybody tries, in the languages people here use. */
+const COMMON_PASSWORDS = new Set((
+  'password password1 password12 password123 passw0rd p@ssw0rd p@ssword 12345678 123456789 1234567890 12341234 11223344 ' +
+  '87654321 987654321 0987654321 123123123 147258369 123456789a a123456789 1q2w3e4r 1q2w3e4r5t 1qaz2wsx qazwsxedc qwertyui ' +
+  'qwertyuiop qwerty12 qwerty123 qwerty1234 asdfghjk asdfghjkl zxcvbnm1 abcd1234 abc12345 abcdefgh aa123456 iloveyou ' +
+  'iloveyou1 sunshine princess football baseball superman whatever trustno1 welcome1 welcome123 letmein1 letmein123 ' +
+  'admin123 admin1234 administrator changeme starwars computer internet beruang1 beruang123 getberuang sayangku ' +
+  'sayang123 indonesia indonesia1 indonesia123 bismillah bismillah1 bismillah123 katasandi katasandi123 rahasia1 ' +
+  'rahasia123 jakarta1 jakarta123 bandung123 cintaku1 doraemon'
+).split(' '));
+
+function isEasyToGuess(password: string, email: string): boolean {
+  const p = password.trim().toLowerCase();
+  const address = email.toLowerCase();
+  return COMMON_PASSWORDS.has(p) || new Set(p).size < 4 || p === address || p === address.split('@')[0];
+}
+
+export async function hashNewPassword(password: string, email: string): Promise<{ salt: string; passwordHash: string }> {
   if (password.length < 8 || password.length > 128) {
     throw new ConvexError('Password must be between 8 and 128 characters.');
+  }
+  if (isEasyToGuess(password, email)) {
+    throw new ConvexError('That password is too easy to guess. Please choose another one.');
   }
   const salt = randomHex(16);
   return { salt, passwordHash: await pbkdf2Hash(password, salt) };
@@ -81,7 +109,7 @@ export async function hashNewPassword(password: string): Promise<{ salt: string;
 
 export async function checkPassword(password: string, salt: string, passwordHash: string): Promise<boolean> {
   if (!password || password.length > 128) return false;
-  return constantTimeEqual(await pbkdf2Hash(password, salt), passwordHash);
+  return constantTimeEqual(await pbkdf2Hash(password, salt, passwordHash.startsWith(OLD_PREFIX)), passwordHash);
 }
 
 function sanitizeHttpsUrl(raw?: string): string | undefined {
@@ -106,6 +134,7 @@ export interface SessionUser {
   isTestAccount: boolean;
   onboardingDone?: boolean;
   emailVerified: boolean;
+  mustConfirmEmail: boolean;
   hasPassword: boolean;
   language?: 'en' | 'id';
   planId?: Id<'plans'>;
@@ -114,7 +143,9 @@ export interface SessionUser {
 export async function requireSessionUser(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ctx: { db: any },
-  sessionToken?: string
+  sessionToken?: string,
+  /** Only for the steps that confirm the email. Everything else is closed until that is done. */
+  { allowUnconfirmed = false }: { allowUnconfirmed?: boolean } = {}
 ): Promise<SessionUser> {
   if (!sessionToken || sessionToken.length < 32 || sessionToken.length > 128) {
     throw new ConvexError('UNAUTHORIZED');
@@ -137,6 +168,11 @@ export async function requireSessionUser(
     throw new ConvexError('UNAUTHORIZED');
   }
 
+  const mustConfirmEmail = user.mustConfirmEmail === true && user.emailVerified !== true;
+  if (mustConfirmEmail && !allowUnconfirmed) {
+    throw new ConvexError('UNAUTHORIZED');
+  }
+
   const role = resolveUserRole(user);
 
   return {
@@ -150,6 +186,7 @@ export async function requireSessionUser(
     isTestAccount: isRestrictedTestAccount(user),
     onboardingDone: user.onboardingDone,
     emailVerified: user.emailVerified === true,
+    mustConfirmEmail,
     hasPassword: Boolean(user.passwordHash),
     language: user.language,
     planId: user.planId as Id<'plans'> | undefined,
@@ -213,7 +250,10 @@ export const getAuthStatus = query({
       return { authenticated: false, user: null };
     }
     try {
-      const user = await requireSessionUser(ctx, sessionToken);
+      const user = await requireSessionUser(ctx, sessionToken, { allowUnconfirmed: true });
+      if (user.mustConfirmEmail) {
+        return { authenticated: false, user: null, pendingEmail: user.email };
+      }
       let plan = FALLBACK_PLAN;
       let usage = { spacesCount: 0, filesCount: 0, fontsCount: 0, fontBytes: 0, storageBytes: 0, designsCount: 0, designSystemsCount: 0 };
       try {
@@ -270,12 +310,15 @@ export const registerWithEmail = mutation({
     password: v.string(),
     lang: v.optional(v.union(v.literal('en'), v.literal('id'))),
   },
-  handler: async (ctx, { name, email, password, lang }) => {
-    // Global anti-spam signup cap + per-email cap
+  // A taken address is returned, not thrown: throwing would also undo the counts below, and
+  // someone could then try addresses without end to learn who has an account.
+  handler: async (ctx, { name, email, password, lang }): Promise<{ sessionToken: string } | { error: string }> => {
+    await limitByNetwork(ctx, 'signup', 15, 60 * 60 * 1000, 'Too many new accounts were created recently.');
+    // The cap for everyone together is well above the one per connection, so one person can't close sign-up.
     await enforceRateLimit(
       ctx,
       'signup:global',
-      30,
+      100,
       60 * 60 * 1000,
       'Too many new accounts were created recently.'
     );
@@ -293,9 +336,7 @@ export const registerWithEmail = mutation({
       'Too many signup attempts for this email.'
     );
 
-    if (password.length < 8 || password.length > 128) {
-      throw new ConvexError('Password must be between 8 and 128 characters.');
-    }
+    const { salt, passwordHash } = await hashNewPassword(password, cleanEmail);
 
     const cleanName = name.trim().slice(0, 80) || cleanEmail.split('@')[0].slice(0, 80);
 
@@ -305,16 +346,16 @@ export const registerWithEmail = mutation({
       .first();
 
     if (existing) {
-      throw new ConvexError('We couldn’t create an account with that email. Try signing in, or use the Google button.');
+      return { error: 'We couldn’t create an account with that email. Try signing in, or use the Google button.' };
     }
 
-    const salt = randomHex(16);
-    const passwordHash = await pbkdf2Hash(password, salt);
     const defaultPlan = await getDefaultPlanDoc(ctx);
     const userId = await ctx.db.insert('users', {
       email: cleanEmail,
       name: cleanName,
       emailVerified: false,
+      // Without a way to send email nobody could ever confirm, so then the account works right away.
+      mustConfirmEmail: emailAvailable() ? true : undefined,
       role: 'user',
       planId: defaultPlan?._id,
       language: lang,
@@ -346,6 +387,8 @@ export const loginWithEmail = mutation({
       return wrong;
     }
 
+    // Stops one connection from trying a few passwords on many accounts.
+    await limitByNetwork(ctx, 'login', 60, 10 * 60 * 1000, 'Too many sign-in attempts.');
     await enforceRateLimit(
       ctx,
       `login:email:${cleanEmail}`,
@@ -371,8 +414,7 @@ export const loginWithEmail = mutation({
       return { error: `Too many wrong passwords. Please wait ${waitText(waitSec)}, then try again.` };
     }
 
-    const attemptHash = await pbkdf2Hash(password, user.salt);
-    if (!constantTimeEqual(attemptHash, user.passwordHash)) {
+    if (!(await checkPassword(password, user.salt, user.passwordHash))) {
       const fails = (user.failedAttempts ?? 0) + 1;
       if (fails >= MAX_FAILED_BEFORE_BACKOFF) {
         const step = Math.min(BACKOFF_STEPS_MS.length - 1, user.lockoutStep ?? 0);
@@ -391,6 +433,7 @@ export const loginWithEmail = mutation({
       failedAttempts: 0,
       lockoutStep: 0,
       lockedUntil: 0,
+      ...(user.passwordHash.startsWith(OLD_PREFIX) ? { passwordHash: await pbkdf2Hash(password, user.salt) } : {}),
     });
 
     const sessionToken = await issueSession(ctx, user._id);
@@ -413,6 +456,8 @@ export const completeGoogleSession = internalMutation({
       10 * 60 * 1000,
       'Too many Google sign-in attempts.'
     );
+
+    await limitByNetwork(ctx, 'google', 60, 10 * 60 * 1000, 'Too many Google sign-in attempts.');
 
     const normalized = email.trim().toLowerCase();
     const safeName = name.trim().slice(0, 80) || normalized.split('@')[0].slice(0, 80);
@@ -437,8 +482,8 @@ export const completeGoogleSession = internalMutation({
     if (!user) {
       await enforceRateLimit(
         ctx,
-        'signup:global',
-        30,
+        'signup:google',
+        100,
         60 * 60 * 1000,
         'Too many new accounts were created recently.'
       );
@@ -471,6 +516,7 @@ export const completeGoogleSession = internalMutation({
           avatarUrl: safeAvatar || user.avatarUrl,
           googleSub,
           emailVerified: true,
+          mustConfirmEmail: undefined,
           role: nextRole,
           passwordHash: undefined,
           salt: undefined,
@@ -484,6 +530,7 @@ export const completeGoogleSession = internalMutation({
           avatarUrl: safeAvatar || user.avatarUrl,
           googleSub,
           emailVerified: true,
+          mustConfirmEmail: undefined,
           ...(nextRole && nextRole !== user.role ? { role: nextRole } : {}),
         });
       }
@@ -737,6 +784,25 @@ export const runSecurityCleanup = internalMutation({
       .take(200);
     for (const rl of expiredLimits) {
       await ctx.db.delete(rl._id);
+    }
+
+    // Made-up or mistyped addresses. Nothing else can belong to these accounts yet.
+    const unconfirmed = await ctx.db
+      .query('users')
+      .withIndex('by_mustConfirmEmail', (q) => q.eq('mustConfirmEmail', true).lt('createdAt', now - UNCONFIRMED_TTL_MS))
+      .take(50);
+    for (const user of unconfirmed) {
+      if (user.emailVerified) {
+        await ctx.db.patch(user._id, { mustConfirmEmail: undefined });
+        continue;
+      }
+      for (const s of await ctx.db.query('sessions').withIndex('by_userId', (q) => q.eq('userId', user._id)).collect()) {
+        await ctx.db.delete(s._id);
+      }
+      for (const row of await ctx.db.query('emailTokens').withIndex('by_user_kind', (q) => q.eq('userId', user._id)).collect()) {
+        await ctx.db.delete(row._id);
+      }
+      await ctx.db.delete(user._id);
     }
 
     const oldLinks = await ctx.db

@@ -28,6 +28,8 @@ export default defineSchema({
     avatarUrl: v.optional(v.string()),
     googleSub: v.optional(v.string()),
     emailVerified: v.optional(v.boolean()),
+    /** Signed up with a password and hasn't opened the link in the email yet: nothing works until then. */
+    mustConfirmEmail: v.optional(v.boolean()),
     salt: v.optional(v.string()),
     passwordHash: v.optional(v.string()),
     failedAttempts: v.optional(v.number()),
@@ -46,6 +48,7 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index('by_email', ['email'])
+    .index('by_mustConfirmEmail', ['mustConfirmEmail', 'createdAt'])
     .index('by_googleSub', ['googleSub'])
     .index('by_role', ['role'])
     .index('by_planId', ['planId']),
