@@ -22,7 +22,7 @@ import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, re
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
 import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
 import { toSvg } from '../src/design/model/svgExport.ts';
-import { addComponentProp, addInstance, makeComponent, removeComponentProp, resetNodeOverride, resetSlot, setInstanceProp, slotsInInstance, toggleSlot } from '../src/design/model/components.ts';
+import { addComponentProp, addInstance, makeComponent, removeComponentProp, resetNodeOverride, resetSlot, resolveInstanceInsertTarget, setInstanceProp, slotsInInstance, toggleSlot, wouldCreateComponentCycle } from '../src/design/model/components.ts';
 import { applyTextCase, compositeHex, contrastRatio, worstContrastRatio } from '../src/design/model/contrast.ts';
 import {
   addBooleanToken, addColor, addMode, addNumberToken, addShadowToken, addTextStyle, importPaletteColors,
@@ -1407,4 +1407,66 @@ test('1.05 Fonts: Google Fonts catalog search, CSS2 parser, emoji/non-Latin scri
   assert.match(headers, /https:\/\/api\.fontsource\.org/);
   assert.match(headers, /https:\/\/fonts\.googleapis\.com/);
   assert.match(headers, /https:\/\/fonts\.gstatic\.com/);
+});
+
+test('A2 Slots: clicking a component while main component or its slot is centered/selected inserts a linked instance beside it, never an empty frame inside its own slot', () => {
+  let doc = createDocument('Slot Self-Insert Regression');
+  const pageId = Object.keys(doc.pages)[0];
+  let cardMainId = '';
+  let cardSlotId = '';
+  let titleId = '';
+  let btnMainId = '';
+
+  doc = runEdit(doc, (e) => {
+    cardMainId = e.insert(createNode('frame', { parentId: pageId, order: 'A', name: 'Card', x: 100, y: 100, width: 320, height: 240, fills: [solid('#FFFFFF')] })).id;
+    titleId = e.insert(createNode('text', { parentId: cardMainId, order: 'A', name: 'Title', x: 16, y: 16, width: 200, height: 24, text: 'Card Title' })).id;
+    cardSlotId = e.insert(createNode('frame', { parentId: cardMainId, order: 'B', name: 'Body', x: 16, y: 56, width: 288, height: 160, fills: [solid('#F5F5F5')] })).id;
+    makeComponent(e, cardMainId);
+    toggleSlot(e, cardSlotId);
+
+    btnMainId = e.insert(createNode('frame', { parentId: pageId, order: 'B', name: 'Button', x: 600, y: 100, width: 120, height: 40, fills: [solid('#2653F5')] })).id;
+    e.insert(createNode('text', { parentId: btnMainId, order: 'A', name: 'Label', x: 12, y: 8, width: 96, height: 24, text: 'Click' }));
+    makeComponent(e, btnMainId);
+  });
+
+  // 1. Center of viewport sits directly over Card main component's own slot, and Card main is selected
+  const centerOnMainSlot = { x: 260, y: 220 };
+  const target = resolveInstanceInsertTarget(doc.nodes, pageId, cardMainId, centerOnMainSlot, [cardMainId]);
+  assert.equal(target.parentId, pageId, 'Must insert onto page, never inside main component slot');
+  assert.equal(target.x, 100 + 320 + 40, 'Should place cleanly beside main component');
+  assert.equal(target.y, 100);
+
+  let instId = '';
+  doc = runEdit(doc, (e) => {
+    instId = addInstance(e, cardMainId, target.parentId, target.x, target.y);
+  });
+  assert.equal(doc.nodes[instId].instanceOf, cardMainId, 'Must be a real linked instance, not a detached empty frame');
+  assert.equal(doc.nodes[instId].parentId, pageId);
+  const instKids = Object.values(doc.nodes).filter((n) => n.parentId === instId);
+  assert.equal(instKids.length, 2, 'Instance must contain Title and Body slot');
+  const mainSlotKids = Object.values(doc.nodes).filter((n) => n.parentId === cardSlotId);
+  assert.equal(mainSlotKids.length, 0, 'Main component slot must remain untouched');
+
+  // 2. Even direct addInstance targeting the main component's own slot refuses self-reference (never creates an empty frame)
+  assert.equal(wouldCreateComponentCycle(doc.nodes, cardMainId, cardSlotId), true);
+  let blockedInstId = '';
+  doc = runEdit(doc, (e) => {
+    blockedInstId = addInstance(e, cardMainId, cardSlotId, 0, 0);
+  });
+  assert.equal(blockedInstId, '');
+  assert.equal(Object.values(doc.nodes).filter((n) => n.parentId === cardSlotId).length, 0);
+
+  // 3. Selecting an INSTANCE's slot and inserting Button STILL inserts Button inside that instance slot
+  const instSlot = slotsInInstance(doc.nodes, instId)[0];
+  assert.ok(instSlot);
+  const slotTarget = resolveInstanceInsertTarget(doc.nodes, pageId, btnMainId, centerOnMainSlot, [instSlot.id]);
+  assert.equal(slotTarget.parentId, instSlot.id);
+  let btnInstId = '';
+  doc = runEdit(doc, (e) => {
+    btnInstId = addInstance(e, btnMainId, slotTarget.parentId, slotTarget.x, slotTarget.y);
+  });
+  assert.equal(doc.nodes[btnInstId].parentId, instSlot.id);
+  assert.equal(doc.nodes[btnInstId].instanceOf, btnMainId);
+  assert.equal(doc.nodes[instSlot.id].slotOverridden, true);
+  assert.ok(titleId);
 });

@@ -2,7 +2,7 @@ import type { Editor, Tool } from './editorStore';
 import {
   addLayout, align, canCombine, canOutlineStroke, combineShapes, createComponents, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setText, tidyUpSelection, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
-import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, isInstanceSlot, resetNodeOverride, resetOverrides, resetSlot, toggleSlot } from './model/components';
+import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides, resetSlot, resolveInstanceInsertTarget, toggleSlot } from './model/components';
 import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix } from './model/document';
 import { imageOf } from './model/crop';
 import { flip, quarterTurn, type FlipAxis } from './model/flip';
@@ -231,22 +231,15 @@ export class Actions {
     if (main) this.editor.reveal(main);
   };
 
-  /** Puts an instance inside a selected slot, or in the middle of the view inside whatever frame is there. */
+  /** Puts an instance inside a selected instance slot, or at a safe insert position on the page/frame (never inside its own main component). */
   insertInstance = (mainId: string) => {
     const { doc, pageId, selection } = this.s;
-    const main = doc.nodes[mainId];
-    if (!main) return;
-    const selSlot = selection.length === 1 && isInstanceSlot(doc.nodes, selection[0]) ? selection[0] : null;
-    const c = this.center();
-    const parentId = selSlot ?? frameAt(doc.nodes, pageId, c);
-    const parentNode = doc.nodes[parentId];
-    const at = selSlot && parentNode
-      ? { x: Math.round((parentNode.width - main.width) / 2), y: Math.round((parentNode.height - main.height) / 2) }
-      : (() => {
-        const p = applyTo(invert(worldMatrix(doc.nodes, parentId)), c);
-        return { x: Math.round(p.x - main.width / 2), y: Math.round(p.y - main.height / 2) };
-      })();
-    this.editor.edit((e) => [addInstance(e, mainId, parentId, Math.max(0, at.x), Math.max(0, at.y))]);
+    if (!doc.nodes[mainId]) return;
+    const target = resolveInstanceInsertTarget(doc.nodes, pageId, mainId, this.center(), selection);
+    this.editor.edit((e) => {
+      const id = addInstance(e, mainId, target.parentId, target.x, target.y);
+      return id ? [id] : undefined;
+    });
   };
 
   autoLayout = () => this.withSelection((ids) => this.editor.edit((e) => addLayout(e, ids)));

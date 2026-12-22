@@ -1,6 +1,8 @@
-import { ancestorsOf, childrenOf, createNode, hasChildren, newId, topLevel, type Edit, type Nodes } from './document.ts';
+import { ancestorsOf, childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix, type Edit, type Nodes } from './document.ts';
+import { applyTo, invert } from './geometry.ts';
+import { frameAt } from './hit.ts';
 import { stretch } from './layout.ts';
-import type { DesignNode } from './types.ts';
+import type { DesignNode, Point } from './types.ts';
 
 /*
  * A component is a frame marked `component`. An instance is a real copy of its layers: every
@@ -391,9 +393,85 @@ export function setInstanceProp(edit: Edit, instanceId: string, propId: string, 
   }
 }
 
-/** Adds an instance of a component on top of `parentId`, with its top-left corner at x, y. */
+/** True if placing an instance of `mainId` inside `parentId` would put a component inside itself (directly or transitively). */
+export function wouldCreateComponentCycle(nodes: Nodes, mainId: string, parentId: string): boolean {
+  const home = [parentId, ...ancestorsOf(nodes, parentId)].filter((a) => nodes[a]?.component);
+  if (!home.length) return false;
+  const seen = new Set<string>();
+  const childrenMap = new Map<string, DesignNode[]>();
+  for (const n of Object.values(nodes)) {
+    const arr = childrenMap.get(n.parentId);
+    if (arr) arr.push(n);
+    else childrenMap.set(n.parentId, [n]);
+  }
+  const reaches = (compId: string): boolean => {
+    if (home.includes(compId)) return true;
+    if (seen.has(compId) || !nodes[compId]) return false;
+    seen.add(compId);
+    const stack = [...(childrenMap.get(compId) ?? [])];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      if (cur.instanceOf && reaches(cur.instanceOf)) return true;
+      const kids = childrenMap.get(cur.id);
+      if (kids) stack.push(...kids);
+    }
+    return false;
+  };
+  return reaches(mainId);
+}
+
+/**
+ * Resolves the safe parent and position when inserting a component instance from the Components list or Assets panel.
+ * - Inserts into a selected instance slot when safe (no cycle).
+ * - Never inserts into a main component (or its own slot) just because it is selected or centered on screen.
+ */
+export function resolveInstanceInsertTarget(
+  nodes: Nodes,
+  pageId: string,
+  mainId: string,
+  center: Point,
+  selection: string[] = [],
+): { parentId: string; x: number; y: number } {
+  const main = nodes[mainId];
+  if (!main) return { parentId: pageId, x: Math.round(center.x), y: Math.round(center.y) };
+
+  const selSlot = selection.length === 1 && isInstanceSlot(nodes, selection[0]) ? selection[0] : null;
+  if (selSlot && !wouldCreateComponentCycle(nodes, mainId, selSlot)) {
+    const slotNode = nodes[selSlot];
+    return {
+      parentId: selSlot,
+      x: Math.max(0, Math.round((slotNode.width - main.width) / 2)),
+      y: Math.max(0, Math.round((slotNode.height - main.height) / 2)),
+    };
+  }
+
+  const hit = frameAt(nodes, pageId, center);
+  const hitInMain = Boolean(nodes[hit]?.component || componentAbove(nodes, hit));
+  const unsafe = hitInMain || wouldCreateComponentCycle(nodes, mainId, hit);
+  const parentId = unsafe ? pageId : hit;
+
+  if (parentId === pageId) {
+    const selInSelf = selection.some((id) => id === mainId || ancestorsOf(nodes, id).includes(mainId));
+    const hitInSelf = hit === mainId || ancestorsOf(nodes, hit).includes(mainId);
+    if ((selInSelf || hitInSelf) && pageOf(nodes, mainId) === pageId) {
+      const b = worldBounds(nodes, mainId);
+      return { parentId: pageId, x: Math.round(b.x + b.width + 40), y: Math.round(b.y) };
+    }
+    return { parentId: pageId, x: Math.round(center.x - main.width / 2), y: Math.round(center.y - main.height / 2) };
+  }
+
+  const p = applyTo(invert(worldMatrix(nodes, parentId)), center);
+  return {
+    parentId,
+    x: Math.max(0, Math.round(p.x - main.width / 2)),
+    y: Math.max(0, Math.round(p.y - main.height / 2)),
+  };
+}
+
+/** Adds an instance of a component on top of `parentId`, with its top-left corner at x, y. Refuses self-reference cycles. */
 export function addInstance(edit: Edit, mainId: string, parentId: string, x: number, y: number): string {
   const main = edit.nodes[mainId];
+  if (!main || wouldCreateComponentCycle(edit.nodes, mainId, parentId)) return '';
   if (isInstanceSlot(edit.nodes, parentId) && !edit.nodes[parentId].slotOverridden) {
     claimSlot(edit, parentId, true);
   }
