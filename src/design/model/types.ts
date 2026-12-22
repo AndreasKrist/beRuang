@@ -10,12 +10,17 @@ export const SCHEMA_VERSION = 1;
 export type NodeType = 'frame' | 'group' | 'rectangle' | 'ellipse' | 'polygon' | 'line' | 'text' | 'vector';
 export type BlendMode =
   | 'normal' | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten'
-  | 'color-dodge' | 'color-burn' | 'hard-light' | 'soft-light' | 'difference' | 'exclusion';
+  | 'color-dodge' | 'color-burn' | 'hard-light' | 'soft-light' | 'difference' | 'exclusion'
+  | 'hue' | 'saturation' | 'color' | 'luminosity' | 'plus-lighter';
 
 export interface GradientStop { offset: number; color: string }
 export type ImageFit = 'fill' | 'fit' | 'stretch';
 
-interface PaintBase { id: string; visible: boolean; opacity: number }
+interface PaintBase {
+  id: string; visible: boolean; opacity: number;
+  /** How this fill mixes with the fills under it in the same layer. Missing means normal. */
+  blendMode?: BlendMode;
+}
 /** Colors are #RRGGBB; transparency is always the separate `opacity`. Stops may be #RRGGBBAA. */
 /** `style` links to a named color; `color` always holds the sRGB hex fallback, `oklch` optionally holds wide-gamut [L, C, H]. */
 export interface SolidPaint extends PaintBase { type: 'solid'; color: string; style?: string; oklch?: [number, number, number] }
@@ -90,6 +95,8 @@ export interface OpenTypeFeatures {
   smallCaps?: boolean;
   /** Stylistic set index 1..20 (ss01..ss20). */
   stylisticSet?: number;
+  /** Any other feature by its tag, like `swsh`, `salt` or `cv05`. The number picks the alternate; 0 turns it off. */
+  tags?: Record<string, number>;
 }
 export interface TextStyle {
   fontFamily: string;
@@ -137,7 +144,7 @@ export interface AutoLayout {
 export type TextLook = Pick<TextStyle, 'fontFamily' | 'fontWeight' | 'fontSize' | 'lineHeight' | 'letterSpacing' | 'italic'>;
 
 /** What can differ between stretches of one text layer. `color` replaces the layer's fill there. */
-export type TextRunLook = Partial<Pick<TextStyle, 'fontFamily' | 'fontWeight' | 'fontSize' | 'italic' | 'letterSpacing' | 'decoration'>> & { color?: string };
+export type TextRunLook = Partial<Pick<TextStyle, 'fontFamily' | 'fontWeight' | 'fontSize' | 'italic' | 'letterSpacing' | 'decoration' | 'openType'>> & { color?: string };
 /** From `start` up to, not including, `end`, counted like JavaScript strings. */
 export interface TextRun { start: number; end: number; look: TextRunLook }
 
@@ -212,6 +219,11 @@ export interface DesignNode {
   width: number;
   height: number;
   rotation: number;
+  /** Slant in degrees, like CSS `skew()`, inside the rotation. */
+  skewX?: number;
+  skewY?: number;
+  /** Bends everything in the layer. The box stays the layout box; the bend happens inside it. */
+  warp?: Warp;
   /** Width and height keep their proportion when resized. */
   lockRatio?: boolean;
   opacity: number;
@@ -278,6 +290,14 @@ export interface DesignNode {
   vector?: VectorShape;
   /** Only lets the layers above it, in the same frame or group, show where this one is. */
   mask?: boolean;
+  /** Masks only: `luminance` shows by brightness, light parts show and dark parts hide. Missing means by shape. */
+  maskMode?: 'alpha' | 'luminance';
+  /** Masks only: shows what would be hidden, and hides the rest. */
+  maskInvert?: boolean;
+  /** Masks only: keeps the mask but doesn't use it. */
+  maskOff?: boolean;
+  /** Shows only on the nearest layer below that isn't clipped itself (a clipping mask). */
+  clipBelow?: boolean;
   /** Groups only: non-destructive boolean operation combining child shapes live until flattened. */
   booleanOp?: BooleanOp;
   /** Text only. */
@@ -297,6 +317,12 @@ export interface DesignNode {
   /** Cross-file Space Component Library origin metadata. */
   libraryRef?: { componentId: string; version: number };
 }
+
+/**
+ * Handles spread over the layer, row by row, as parts of its width and height, so resizing keeps the
+ * shape. 2 x 2 is a perspective; 3 x 3 and 4 x 4 bend smoothly through every handle.
+ */
+export interface Warp { cols: number; rows: number; points: Point[] }
 
 /** A point of a drawn shape. The curve handles are offsets from the point. */
 export interface VectorPoint { x: number; y: number; in?: Point; out?: Point }
@@ -319,6 +345,8 @@ export interface DesignImage {
   name: string;
   /** Bytes are kept outside the document; this is the uploaded copy once there is one. */
   storageId?: string;
+  /** A picture that comes with the editor, by name. Never uploaded. */
+  asset?: string;
 }
 
 export interface DesignDocument {

@@ -253,7 +253,7 @@ export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange,
       { value: 'pattern', label: say('pattern') },
     ] : []),
   ] as { value: Paint['type']; label: string }[];
-  const base = { id: paint.id, visible: paint.visible, opacity: paint.opacity };
+  const base = { id: paint.id, visible: paint.visible, opacity: paint.opacity, ...(paint.blendMode ? { blendMode: paint.blendMode } : {}) };
   const isGrad = (p: Paint): p is GradientPaint => p.type === 'linear' || p.type === 'radial' || p.type === 'angular' || p.type === 'diamond';
   const color = paint.type === 'solid' ? paint.color : isGrad(paint) ? paint.stops[0].color.slice(0, 7) : '#2653F5';
   const frames = useMemo(

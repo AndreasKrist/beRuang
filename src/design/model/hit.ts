@@ -1,6 +1,8 @@
 import { ancestorsOf, childrenOf, hasChildren, worldBounds, type Nodes } from './document.ts';
 import { applyTo, containsRect, intersects, invert, localMatrix, polygonPoints } from './geometry.ts';
+import { clipBase, isPlainList, masksOver } from './runs.ts';
 import { touchesVector } from './vector.ts';
+import { unwarpPoint } from './warp.ts';
 import type { DesignNode, Point, Rect } from './types.ts';
 
 function inPolygon(points: Point[], p: Point): boolean {
@@ -18,7 +20,7 @@ function touches(n: DesignNode, p: Point, slop: number): boolean {
   const within = (o: number) => p.x >= -o && p.y >= -o && p.x <= n.width + o && p.y <= n.height + o;
   const stroked = n.strokes.some((s) => s.visible);
   if (n.type === 'line') return within(Math.max(slop, n.strokeWidth / 2));
-  if (n.type === 'text' || n.type === 'frame') return within(0);
+  if (n.type === 'text' || n.type === 'frame' || n.type === 'group') return within(0);
   if (n.type === 'vector') return within(Math.max(slop, n.strokeWidth)) && touchesVector(n, p, stroked ? Math.max(slop, n.strokeWidth / 2) : 0, n.fills.some((f) => f.visible));
   const reach = stroked && n.strokeAlign !== 'inside' ? n.strokeWidth : 0;
   if (!within(reach + slop)) return false;
@@ -35,18 +37,34 @@ function touches(n: DesignNode, p: Point, slop: number): boolean {
   return within(reach) && (!hollow || !within(-rim));
 }
 
+/** Whether masks let something show at `p`, in their parent's space. */
+function maskShows(nodes: Nodes, masks: DesignNode[], p: Point): boolean {
+  const covers = (n: DesignNode, at: Point): boolean => {
+    const local = unwarpPoint(n, applyTo(invert(localMatrix(n)), at));
+    return n.type === 'group' && !n.booleanOp ? childrenOf(nodes, n.id).some((k) => k.visible && covers(k, local)) : touches(n, local, 0);
+  };
+  const [first] = masks;
+  // How light a picture is there can't be told from here, so its whole box counts.
+  if (first.maskMode === 'luminance') return first.maskInvert ? true : masks.some((m) => covers(m, p));
+  return masks.some((m) => covers(m, p)) !== !!first.maskInvert;
+}
+
 /** The layers under a point from the outermost to the one actually hit, or null over empty canvas. */
 export function hitPath(nodes: Nodes, pageId: string, point: Point, slop = 0, skip?: Set<string>): string[] | null {
   const visit = (parentId: string, p: Point): string[] | null => {
     const kids = childrenOf(nodes, parentId);
-    const masked = kids.some((k) => k.mask);
+    const plain = isPlainList(kids);
     for (let i = kids.length - 1; i >= 0; i--) {
       const n = kids[i];
-      if (!n.visible || n.locked || skip?.has(n.id)) continue;
-      // Nothing can be clicked where a mask hides it.
-      const mask = masked && !n.mask ? kids.slice(0, i).reverse().find((k) => k.mask && k.visible) : undefined;
-      if (mask && !touches(mask, applyTo(invert(localMatrix(mask)), p), 0)) continue;
-      const local = applyTo(invert(localMatrix(n)), p);
+      if (!n.visible || n.locked || skip?.has(n.id) || (n.mask && n.maskOff)) continue;
+      // Nothing can be clicked where a mask or the layer it is clipped to hides it.
+      if (!plain && !n.mask) {
+        const masks = masksOver(kids, n.id);
+        if (masks.length && !maskShows(nodes, masks, p)) continue;
+        const base = n.clipBelow ? clipBase(kids, n.id) : null;
+        if (base && !maskShows(nodes, [{ ...base, maskInvert: undefined, maskMode: undefined }], p)) continue;
+      }
+      const local = unwarpPoint(n, applyTo(invert(localMatrix(n)), p));
       const own = n.type !== 'group' && touches(n, local, slop);
       if (hasChildren(n) && (own || !n.clip)) {
         const deeper = visit(n.id, local);

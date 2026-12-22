@@ -28,15 +28,27 @@ export const applyTo = (m: Matrix, p: Point): Point =>
 export const applyVector = (m: Matrix, p: Point): Point =>
   ({ x: m[0] * p.x + m[2] * p.y, y: m[1] * p.x + m[3] * p.y });
 
-export function localMatrix(n: Pick<DesignNode, 'x' | 'y' | 'width' | 'height' | 'rotation'>): Matrix {
-  if (!n.rotation) return [1, 0, 0, 1, n.x, n.y];
+export function localMatrix(n: Pick<DesignNode, 'x' | 'y' | 'width' | 'height' | 'rotation' | 'skewX' | 'skewY'>): Matrix {
+  if (!n.rotation && !n.skewX && !n.skewY) return [1, 0, 0, 1, n.x, n.y];
   const r = (n.rotation * Math.PI) / 180;
   const cos = Math.cos(r);
   const sin = Math.sin(r);
+  const kx = Math.tan(((n.skewX ?? 0) * Math.PI) / 180);
+  const ky = Math.tan(((n.skewY ?? 0) * Math.PI) / 180);
+  const a = cos - sin * ky;
+  const b = sin + cos * ky;
+  const c = cos * kx - sin;
+  const d = sin * kx + cos;
   const hw = n.width / 2;
   const hh = n.height / 2;
-  return [cos, sin, -sin, cos, n.x + hw - cos * hw + sin * hh, n.y + hh - sin * hw - cos * hh];
+  return [a, b, c, d, n.x + hw - a * hw - c * hh, n.y + hh - b * hw - d * hh];
 }
+
+/** The same turn and slant for CSS, which writes them down one by one. */
+export const turnCss = (n: Pick<DesignNode, 'rotation' | 'skewX' | 'skewY'>): string[] => [
+  ...(n.rotation ? [`rotate(${n.rotation}deg)`] : []),
+  ...(n.skewX || n.skewY ? [`skew(${n.skewX ?? 0}deg, ${n.skewY ?? 0}deg)`] : []),
+];
 
 export const corners = (r: Rect): Point[] => [
   { x: r.x, y: r.y }, { x: r.x + r.width, y: r.y },

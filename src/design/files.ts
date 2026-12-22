@@ -2,6 +2,7 @@ import { createStore } from 'zustand/vanilla';
 import { serverMessage } from '../utils/friendlyError';
 import { compressImageToWebP } from '../utils/imageCompress';
 import { isPlanLimitMessage } from '../utils/planLimits';
+import { builtinImage } from './builtins';
 import { localDesigns, localImages, type LocalDesign } from './localDb';
 import { pictureKey } from './link';
 import { createDocument, Edit, newId, packDocument, parseDocument } from './model/document';
@@ -281,6 +282,7 @@ export class DesignFiles {
     const images: DesignDocument['images'] = {};
     const ids = new Map<string, string>();
     for (const image of Object.values(doc.images)) {
+      if (image.asset) { images[image.id] = image; continue; }
       const blob = await this.image(image).catch(() => null);
       if (!blob) continue;
       const copy = newId();
@@ -327,6 +329,7 @@ export class DesignFiles {
   }
 
   async image(image: DesignImage): Promise<Blob | null> {
+    if (image.asset) return builtinImage(image);
     const local = await localImages.get(image.id).catch(() => undefined);
     if (local) return local;
     if (!image.storageId || !this.cloud) return null;
@@ -967,7 +970,7 @@ export class DesignSaver {
     try {
       for (const id of usedImages(this.doc)) {
         const image = this.doc.images[id];
-        if (!image || image.storageId) continue;
+        if (!image || image.storageId || image.asset) continue;
         const blob = await localImages.get(id);
         if (!blob) continue;
         try {

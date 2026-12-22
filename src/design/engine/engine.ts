@@ -12,9 +12,12 @@ import { applyTextCase } from '../model/contrast';
 import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
 import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
 import { fontVariationsList, openTypeFeatureList, SMALL_CAP_SCALE, smallCapsRuns } from '../model/typography';
+import { bendsAsPath, overflowOf, pageIsPicture, pictureJobs, visualBox, type ExportTarget, type PictureJob } from '../model/fallback';
+import { isPlainList, runsOf } from '../model/runs';
+import { isPerspective, perspectiveMatrix, warpedBox, warpMesh, warpPaths } from '../model/warp';
 import { isInSrgbGamut, oklchToDisplayP3, supportsDisplayP3 } from '../model/colorSpace';
 import type { CombineShapes, OutlineStroke } from '../model/commands';
-import { writePdf, writeVectorPdf, type PdfPage, type PdfPrintOptions, type VectorPdfFont, type VectorPdfImage } from '../model/pdf';
+import { writePdf, writeVectorPdf, type PdfPage, type PdfPrintOptions, type PdfPicture, type VectorPdfFont, type VectorPdfImage } from '../model/pdf';
 import { toBrief, toCode, toPage } from '../model/codeExport';
 import { toSvg, type SvgHelp, type TextLine } from '../model/svgExport';
 import { FALLBACK_FONT, fetchFontFaces, fetchScriptFallback, fontAlias, hasItalic, isBundledFont } from './fonts';
@@ -38,20 +41,10 @@ const aliasOf = (s: TextStyle): string => fontAlias(s.fontFamily, s.italic && ha
 const visiblePaints = (paints: Paint[]): Paint[] => paints.filter((p) => p.visible && p.opacity > 0);
 const toMat3 = (m: Matrix): number[] => [m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1];
 
-/** How far a layer's shadows, blur and outer strokes reach past its box. */
-export function overflowOf(n: DesignNode): number {
-  const sw = n.strokeSides ? Math.max(n.strokeWidth, ...n.strokeSides) : n.strokeWidth;
-  let reach = visiblePaints(n.strokes).length
-    ? sw * (n.type === 'line' ? (n.arrowStart || n.arrowEnd ? 5 : 1) : n.strokeAlign === 'outside' ? 1 : 0.5)
-    : 0;
-  for (const e of n.effects) {
-    if (!e.visible) continue;
-    if (e.type === 'layer-blur') reach += e.blur * 1.5;
-    else if (e.type === 'drop-shadow') reach = Math.max(reach, e.blur * 1.5 + Math.max(Math.abs(e.x), Math.abs(e.y)));
-  }
-  return reach;
-}
+export { overflowOf } from '../model/fallback';
 
+/** A layer that is drawn flat first and then bent. Kept until something in it changes. */
+interface BentPicture { signature: unknown[]; image: SkImage; box: Rect; scale: number }
 interface CachedText { node: DesignNode; fontsReady: number; paragraph: Paragraph }
 interface CachedPath { key: string; path: Path; shape?: VectorShape }
 
@@ -74,6 +67,10 @@ export class Engine {
   private images = new Map<string, SkImage | 'loading' | 'failed'>();
   private noiseCache = new Map<string, SkImage>();
   private patternDepth = 0;
+  private bent = new Map<string, BentPicture>();
+  /** While making a picture of one layer: leave out what's in it. */
+  private bare: string | null = null;
+  private imagesReady = 0;
   private diamondEffect: ReturnType<CanvasKit['RuntimeEffect']['Make']> | undefined;
   private loadImage: (id: string) => Promise<Blob | null>;
   /** Called when a font or image arrives and the design should be measured and drawn again. */
@@ -97,6 +94,8 @@ export class Engine {
     for (const p of this.paths.values()) p.path.delete();
     for (const i of this.images.values()) if (typeof i !== 'string') i.delete();
     for (const i of this.noiseCache.values()) i.delete();
+    for (const b of this.bent.values()) b.image.delete();
+    this.bent.clear();
     this.texts.clear();
     this.paths.clear();
     this.images.clear();
@@ -335,6 +334,7 @@ export class Engine {
         }
       } catch { /* Shown as a placeholder. */ }
       this.images.set(id, image ?? 'failed');
+      this.imagesReady++;
       this.onAssets('image');
     })();
     return null;
@@ -390,7 +390,7 @@ export class Engine {
       // A trailing empty line only gets its height when something is on it.
       const words = text.slice(p.start, p.end);
       const tail = p.end === text.length && (!text || text.endsWith('\n')) ? '\u200b' : '';
-      if (words && base.openType?.smallCaps && !this.hasSmallCaps(styleWith(base, p.look))) {
+      if (words && styleWith(base, p.look).openType?.smallCaps && !this.hasSmallCaps(styleWith(base, p.look))) {
         smallCapsRuns(words).forEach((run, i, all) => {
           push(run.small ? 'small' : 'big');
           builder.addText(run.text + (i === all.length - 1 ? tail : ''));
@@ -576,6 +576,7 @@ export class Engine {
     const { ck } = this;
     const paint = new ck.Paint();
     paint.setAntiAlias(true);
+    if (p.blendMode && n.type !== 'text') paint.setBlendMode(blendOf(ck, p.blendMode));
     let shader: Shader | null = null;
     if (p.type === 'solid') {
       if (p.oklch && !isInSrgbGamut({ l: p.oklch[0], c: p.oklch[1], h: p.oklch[2] }) && ck.ColorSpace?.DISPLAY_P3) {
@@ -604,6 +605,7 @@ export class Engine {
       c.drawRect(ck.LTRBRect(0, 0, n.width, n.height), paint);
     } else {
       paint.setAlphaf(p.opacity);
+      if (p.blendMode && n.type !== 'text') paint.setBlendMode(blendOf(ck, p.blendMode));
       let colorFilter = null;
       if (p.adjust && (p.adjust.exposure || p.adjust.contrast || p.adjust.saturation)) {
         const exp = Math.pow(2, p.adjust.exposure);
@@ -683,8 +685,10 @@ export class Engine {
     const s = Math.max(1, Math.min(16, p.size || 1));
     const shader = tile.makeShaderOptions(ck.TileMode.Repeat, ck.TileMode.Repeat, ck.FilterMode.Nearest, ck.MipmapMode.None, [s, 0, 0, 0, s, 0, 0, 0, 1]);
     const paint = new ck.Paint();
+    paint.setAntiAlias(true);
     paint.setShader(shader);
     paint.setAlphaf(p.opacity);
+    if (p.blendMode) paint.setBlendMode(blendOf(ck, p.blendMode));
     c.drawPath(path, paint);
     paint.delete();
     shader.delete();
@@ -709,7 +713,7 @@ export class Engine {
             sc.clear(ck.TRANSPARENT);
             sc.scale(tw / src.width, th / src.height);
             sc.translate(-src.x, -src.y);
-            this.drawNode(sc, doc, { ...src, visible: true, rotation: 0 }, [1, 0, 0, 1, 0, 0], null, null);
+            this.drawNode(sc, doc, { ...src, visible: true, rotation: 0, skewX: undefined, skewY: undefined }, [1, 0, 0, 1, 0, 0], null, null);
             surf.flush();
             sourceImg = surf.makeImageSnapshot();
             ownSource = true;
@@ -768,8 +772,10 @@ export class Engine {
 
     const shader = tileImg.makeShaderOptions(ck.TileMode.Repeat, ck.TileMode.Repeat, ck.FilterMode.Linear, ck.MipmapMode.Linear, mat);
     const paint = new ck.Paint();
+    paint.setAntiAlias(true);
     paint.setShader(shader);
     paint.setAlphaf(p.opacity);
+    if (p.blendMode) paint.setBlendMode(blendOf(ck, p.blendMode));
     c.drawPath(path, paint);
     paint.delete();
     shader.delete();
@@ -779,7 +785,11 @@ export class Engine {
 
   private drawFills(c: Canvas, doc: DesignDocument, n: DesignNode, path: Path): void {
     const { ck } = this;
-    for (const p of visiblePaints(n.fills)) {
+    const fills = visiblePaints(n.fills);
+    // Fills mix with each other, never with what is behind the layer. That is also how CSS does it.
+    const mixes = fills.some((p) => p.blendMode && p.blendMode !== 'normal');
+    if (mixes) c.saveLayer();
+    for (const p of fills) {
       if (p.type === 'image') {
         c.save();
         c.clipPath(path, ck.ClipOp.Intersect, true);
@@ -791,6 +801,7 @@ export class Engine {
         this.drawPattern(c, doc, p, path);
       } else this.withPaint(p, n, (paint) => c.drawPath(path, paint));
     }
+    if (mixes) c.restore();
   }
 
   private drawStrokes(c: Canvas, n: DesignNode, path: Path): void {
@@ -883,22 +894,33 @@ export class Engine {
     const fills = visiblePaints(n.fills);
     if (fills.length === 1 && fills[0].type === 'solid') c.drawParagraph(paragraph, 0, top);
     else {
+      const mixes = fills.some((p) => p.blendMode && p.blendMode !== 'normal');
+      if (mixes) c.saveLayer();
       // Gradients, images and stacked fills: draw the letters, then keep the fill only where they are.
       for (const p of fills) {
-        c.saveLayer();
+        const mix = new ck.Paint();
+        if (p.blendMode) mix.setBlendMode(blendOf(ck, p.blendMode));
+        c.saveLayer(mix);
+        mix.delete();
         c.drawParagraph(paragraph, 0, top);
         const mask = new ck.Paint();
         mask.setBlendMode(ck.BlendMode.SrcIn);
         c.saveLayer(mask);
+        const reach = n.textStyle!.fontSize;
         if (p.type === 'image') this.drawImage(c, p, n);
-        else {
-          const reach = n.textStyle!.fontSize;
-          this.withPaint(p, n, (paint) => c.drawRect(ck.LTRBRect(-reach, -reach, n.width + reach, n.height + reach), paint));
-        }
+        else if (p.type === 'noise' || p.type === 'pattern') {
+          const area = new ck.PathBuilder();
+          area.addRect(ck.LTRBRect(-reach, -reach, n.width + reach, n.height + reach));
+          const box = area.detachAndDelete();
+          if (p.type === 'noise') this.drawNoise(c, { ...p, blendMode: undefined }, box);
+          else this.drawPattern(c, doc, { ...p, blendMode: undefined }, box);
+          box.delete();
+        } else this.withPaint(p, n, (paint) => c.drawRect(ck.LTRBRect(-reach, -reach, n.width + reach, n.height + reach), paint));
         c.restore();
         c.restore();
         mask.delete();
       }
+      if (mixes) c.restore();
     }
     for (const p of visiblePaints(n.strokes)) {
       if (p.type === 'image' || n.strokeWidth <= 0) continue;
@@ -1063,17 +1085,20 @@ export class Engine {
     const local = localMatrix(n);
     const world = multiply(parent, local);
     const isBoolGroup = n.type === 'group' && Boolean(n.booleanOp);
-    const kids = hasChildren(n) ? childrenOf(doc.nodes, n.id) : [];
+    const kids = hasChildren(n) && this.bare !== n.id ? childrenOf(doc.nodes, n.id) : [];
     const selfContained = n.type !== 'group' && (!kids.length || n.clip) && !n.textPath?.targetId;
     if (view && selfContained) {
-      const o = overflowOf(n) + (n.type === 'text' ? n.textStyle!.fontSize * 0.5 : 0);
-      if (!intersects(transformRect(world, { x: -o, y: -o, width: n.width + o * 2, height: n.height + o * 2 }), view)) return;
+      const o = overflowOf(n) + (n.type === 'text' ? n.textStyle!.fontSize * (n.runs || n.textStyle!.openType ? 1.5 : 0.5) : 0);
+      const b = warpedBox(n, { x: 0, y: 0, width: n.width, height: n.height });
+      if (!intersects(transformRect(world, { x: b.x - o, y: b.y - o, width: b.width + o * 2, height: b.height + o * 2 }), view)) return;
     }
     const shape = (n.type !== 'text' && n.type !== 'group') || isBoolGroup;
     const boolPathOwned = isBoolGroup ? this.booleanPath(doc, n) : null;
-    const path = isBoolGroup ? boolPathOwned : (shape ? this.pathFor(n) : null);
+    const flat = isBoolGroup ? boolPathOwned : (shape ? this.pathFor(n) : null);
+    const byPath = !!n.warp && !isPerspective(n.warp) && bendsAsPath(n);
+    const path = byPath ? this.tracePaths(warpPaths(n, outlineOf(n)!.paths), outlineOf(n)!.evenOdd) : flat;
     const effects = n.effects.filter((e) => e.visible);
-    const boxShadow = !!path && n.type !== 'line' && visiblePaints(n.fills).length > 0;
+    const boxShadow = !!path && n.type !== 'line' && !n.warp && visiblePaints(n.fills).length > 0;
     const blur = effects.reduce((sum, e) => (e.type === 'layer-blur' ? sum + e.blur : sum), 0);
     const bgBlur = effects.reduce((sum, e) => (e.type === 'background-blur' ? sum + e.blur : sum), 0);
     const castShadows = boxShadow ? [] : effects.filter((e) => e.type === 'drop-shadow');
@@ -1103,6 +1128,18 @@ export class Engine {
       layers++;
     }
 
+    if (n.warp && !byPath) {
+      // Pictures look rough when they are squeezed into depth directly, so those go the other way too.
+      if (isPerspective(n.warp) && !hasPictures(doc, n)) c.concat(perspectiveMatrix(n));
+      else {
+        this.drawBent(c, doc, n, skip);
+        boolPathOwned?.delete();
+        for (; layers > 0; layers--) c.restore();
+        c.restore();
+        return;
+      }
+    }
+
     if (path) {
       if (boxShadow) for (const e of effects) if (e.type === 'drop-shadow') this.drawBoxShadow(c, n, path, e);
       if (bgBlur > 0 && n.type !== 'line') {
@@ -1121,42 +1158,130 @@ export class Engine {
     if (kids.length && !isBoolGroup) {
       c.save();
       if (n.clip && path) c.clipPath(path, ck.ClipOp.Intersect, true);
-      this.drawList(c, doc, kids, world, view, skip);
+      this.drawList(c, doc, kids, world, n.warp ? null : view, skip);
       c.restore();
     }
     if (path) this.drawStrokes(c, n, path);
     boolPathOwned?.delete();
+    if (byPath) path?.delete();
     for (; layers > 0; layers--) c.restore();
     c.restore();
   }
 
-  /** Draws layers back to front. A mask hides whatever comes after it, up to the next mask. */
+  /** Draws the layer flat into a picture, and that picture on a bent grid. */
+  private drawBent(c: Canvas, doc: DesignDocument, n: DesignNode, skip: string | null): void {
+    const { ck } = this;
+    const m = c.getTotalMatrix();
+    const onScreen = Math.hypot(m[0], m[3]) || 1;
+    const box = visualBox(doc.nodes, { ...n, warp: undefined, effects: [] });
+    // Empty room around it keeps the bent edges smooth, and slanted letters whole.
+    const room = 2 + (n.type === 'text' ? n.textStyle!.fontSize * 0.35 : 0);
+    const area = { x: box.x - room, y: box.y - room, width: box.width + room * 2, height: box.height + room * 2 };
+    const most = 4096 / Math.max(area.width, area.height);
+    const scale = Math.min(most, 2 ** Math.ceil(Math.log2(Math.max(0.25, Math.min(4, onScreen)))));
+    const parts: unknown[] = [skip, this.fontsReady, this.imagesReady, scale];
+    const collect = (k: DesignNode) => { parts.push(k); for (const child of childrenOf(doc.nodes, k.id)) collect(child); };
+    collect(doc.nodes[n.id] ?? n);
+    let own = this.bent.get(n.id);
+    if (!own || own.signature.length !== parts.length || own.signature.some((v, i) => v !== parts[i])) {
+      const image = this.snapshot(area, scale, (sc) => this.drawNode(sc, doc, flatten(n), [1, 0, 0, 1, 0, 0], null, skip));
+      if (!image) return;
+      own?.image.delete();
+      this.bent.set(n.id, own = { signature: parts, image, box: area, scale });
+    }
+    const mesh = warpMesh(n, own.box);
+    const toPicture = (v: number, i: number) => (i % 2 ? (v - own!.box.y) * own!.scale : (v - own!.box.x) * own!.scale);
+    const vertices = ck.MakeVertices(ck.VertexMode.Triangles, mesh.positions, mesh.from.map(toPicture), null, mesh.indices);
+    const shader = own.image.makeShaderOptions(ck.TileMode.Decal, ck.TileMode.Decal, ck.FilterMode.Linear, ck.MipmapMode.None);
+    const paint = new ck.Paint();
+    paint.setAntiAlias(true);
+    paint.setShader(shader);
+    c.drawVertices(vertices, ck.BlendMode.Src, paint);
+    paint.delete();
+    shader.delete();
+    vertices.delete();
+  }
+
+  /** A see-through picture of part of a design. */
+  private snapshot(area: Rect, scale: number, draw: (c: Canvas) => void): SkImage | null {
+    const { ck } = this;
+    const surface = ck.MakeSurface(Math.max(1, Math.ceil(area.width * scale)), Math.max(1, Math.ceil(area.height * scale)));
+    if (!surface) return null;
+    try {
+      const c = surface.getCanvas();
+      c.clear(ck.TRANSPARENT);
+      c.scale(scale, scale);
+      c.translate(-area.x, -area.y);
+      draw(c);
+      surface.flush();
+      return surface.makeImageSnapshot();
+    } finally {
+      surface.delete();
+    }
+  }
+
+  /** Draws layers back to front, with the masks and clips between them. */
   private drawList(c: Canvas, doc: DesignDocument, list: DesignNode[], parent: Matrix, view: Rect | null, skip: string | null): void {
-    if (!list.some((n) => n.mask && n.visible)) {
+    if (isPlainList(list)) {
       for (const n of list) this.drawNode(c, doc, n, parent, view, skip);
       return;
     }
     const { ck } = this;
-    const keep = new ck.Paint();
-    keep.setBlendMode(ck.BlendMode.DstIn);
-    let mask: DesignNode | null = null;
-    const close = () => {
-      if (!mask) return;
-      c.saveLayer(keep);
-      this.drawNode(c, doc, mask, parent, null, null);
-      c.restore();
-      c.restore();
-      mask = null;
-    };
-    for (const n of list) {
-      if (n.mask && n.visible) {
-        close();
-        mask = n;
+    for (const run of runsOf(list)) {
+      if (run.kind === 'plain') { this.drawNode(c, doc, run.node, parent, view, skip); continue; }
+      if (run.kind === 'mask') {
+        const [first] = run.masks;
         c.saveLayer();
-      } else this.drawNode(c, doc, n, parent, view, skip);
+        this.drawList(c, doc, run.content, parent, view, skip);
+        const keep = new ck.Paint();
+        keep.setBlendMode(first.maskInvert ? ck.BlendMode.DstOut : ck.BlendMode.DstIn);
+        const light = first.maskMode === 'luminance' ? ck.ColorFilter.MakeLuma() : null;
+        if (light) keep.setColorFilter(light);
+        c.saveLayer(keep);
+        for (const m of run.masks) this.drawNode(c, doc, m, parent, null, null);
+        c.restore();
+        c.restore();
+        light?.delete();
+        keep.delete();
+        continue;
+      }
+      const { base, clipped } = run;
+      if (!base.visible || base.opacity <= 0) continue;
+      // Shadows belong under the group; what is clipped only shows on the layer itself.
+      const casts = base.effects.some((e) => e.visible && e.type === 'drop-shadow');
+      if (casts) this.drawNode(c, doc, base, parent, view, skip);
+      const whole = new ck.Paint();
+      whole.setAlphaf(base.opacity);
+      whole.setBlendMode(blendOf(ck, base.blendMode));
+      c.saveLayer(whole);
+      whole.delete();
+      const bare = { ...base, opacity: 1, blendMode: 'normal' as const, ...(casts ? { effects: base.effects.filter((e) => e.type !== 'drop-shadow') } : {}) };
+      this.drawNode(c, doc, bare, parent, view, skip);
+      let spilled = false;
+      for (const n of clipped) {
+        if (n.blendMode === 'normal') {
+          const on = new ck.Paint();
+          on.setBlendMode(ck.BlendMode.SrcATop);
+          c.saveLayer(on);
+          on.delete();
+          this.drawNode(c, doc, n, parent, view, skip);
+          c.restore();
+        } else {
+          // Mixing modes also draw outside the base, so that is cut away afterwards.
+          this.drawNode(c, doc, n, parent, view, skip);
+          spilled = true;
+        }
+      }
+      if (spilled) {
+        const keep = new ck.Paint();
+        keep.setBlendMode(ck.BlendMode.DstIn);
+        c.saveLayer(keep);
+        keep.delete();
+        this.drawNode(c, doc, bare, parent, null, null);
+        c.restore();
+      }
+      c.restore();
     }
-    close();
-    keep.delete();
   }
 
   drawPage(c: Canvas, doc: DesignDocument, pageId: string, camera: Camera, width: number, height: number, dpr: number, skip: string | null, crop: string | null = null): void {
@@ -1191,6 +1316,7 @@ export class Engine {
   sweep(doc: DesignDocument): void {
     for (const [id, t] of this.texts) if (!doc.nodes[id]) { t.paragraph.delete(); this.texts.delete(id); }
     for (const [id, p] of this.paths) if (!doc.nodes[id]) { p.path.delete(); this.paths.delete(id); }
+    for (const [id, b] of this.bent) if (!doc.nodes[id]?.warp) { b.image.delete(); this.bent.delete(id); }
   }
 
   // ---------------------------------------------------------------- export
@@ -1198,11 +1324,57 @@ export class Engine {
   /** The part of the page an export of this layer covers: a frame is exactly its box, the rest includes shadows. */
   exportBounds(doc: DesignDocument, id: string): Rect {
     const n = doc.nodes[id];
-    const b = worldBounds(doc.nodes, id);
-    const reach = (m: DesignNode): number =>
-      Math.max(overflowOf(m), ...(m.type === 'group' ? childrenOf(doc.nodes, m.id).map(reach) : [0]));
-    const o = n.type === 'frame' ? 0 : Math.ceil(reach(n));
-    return { x: b.x - o, y: b.y - o, width: b.width + o * 2, height: b.height + o * 2 };
+    const plain = n.type === 'frame' && !n.warp;
+    const b = plain ? worldBounds(doc.nodes, id) : transformRect(worldMatrix(doc.nodes, id), visualBox(doc.nodes, n));
+    if (plain) return b;
+    const x = Math.floor(b.x + 0.001);
+    const y = Math.floor(b.y + 0.001);
+    return { x, y, width: Math.ceil(b.x + b.width - x - 0.002), height: Math.ceil(b.y + b.height - y - 0.002) };
+  }
+
+  /** Pictures of the layers a kind of file can't describe, in the space they have to be placed in. */
+  private pictures(doc: DesignDocument, jobs: PictureJob[]): Map<string, { image: SkImage; box: Rect }> {
+    const out = new Map<string, { image: SkImage; box: Rect }>();
+    for (const job of jobs) {
+      if (out.has(job.key)) continue;
+      const nodes = job.ids.map((id) => doc.nodes[id]);
+      const [n] = nodes;
+      let box: Rect;
+      let draw: (c: Canvas) => void;
+      if (job.kind === 'run') {
+        const parts = nodes.filter((k) => k.visible).map((k) => transformRect(localMatrix(k), visualBox(doc.nodes, k)));
+        box = parts.reduce((a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.max(a.x + a.width, b.x + b.width) - Math.min(a.x, b.x), height: Math.max(a.y + a.height, b.y + b.height) - Math.min(a.y, b.y) }));
+        draw = (c) => this.drawList(c, doc, nodes, [1, 0, 0, 1, 0, 0], null, null);
+      } else {
+        const bare = job.kind === 'self';
+        const inside = bare && hasChildren(n) && childrenOf(doc.nodes, n.id).length > 0;
+        const one = {
+          ...flatten(n), warp: n.warp, effects: job.effects ? n.effects : [],
+          // A frame's stroke lies over its content, so the file draws that itself.
+          ...(inside ? { strokes: [] } : {}),
+        };
+        box = visualBox(doc.nodes, one, bare);
+        draw = (c) => {
+          this.bare = bare ? n.id : null;
+          try { this.drawNode(c, doc, one, [1, 0, 0, 1, 0, 0], null, null); } finally { this.bare = null; }
+        };
+      }
+      const room = n.type === 'text' ? Math.ceil(n.textStyle!.fontSize * 0.35) : 0;
+      const area = { x: Math.floor(box.x) - room, y: Math.floor(box.y) - room, width: Math.ceil(box.width) + 1 + room * 2, height: Math.ceil(box.height) + 1 + room * 2 };
+      const image = this.snapshot(area, Math.min(2, 4096 / Math.max(area.width, area.height)), draw);
+      if (image) out.set(job.key, { image, box: area });
+    }
+    return out;
+  }
+
+  private pictureUrls(doc: DesignDocument, id: string, targets: ExportTarget[]): Map<string, { href: string } & Rect> {
+    const out = new Map<string, { href: string } & Rect>();
+    for (const [key, { image, box }] of this.pictures(doc, targets.flatMap((t) => pictureJobs(doc, id, t)))) {
+      const bytes = image.encodeToBytes(this.ck.ImageFormat.PNG, 100);
+      image.delete();
+      if (bytes) out.set(key, { href: `data:image/png;base64,${toBase64(bytes)}`, ...box });
+    }
+    return out;
   }
 
   /** Where each line of a text layer sits, for formats that can't wrap text themselves. */
@@ -1220,7 +1392,9 @@ export class Engine {
   };
 
   /** The outlines of a text layer in its own space, one entry per color. Null when a font can't be read. */
-  async outlineText(n: DesignNode): Promise<{ color?: string; paths: VectorPath[] }[] | null> {
+  async outlineText(n: DesignNode, doc?: DesignDocument): Promise<{ color?: string; paths: VectorPath[] }[] | null> {
+    const curve = doc && n.textPath?.targetId ? resolveTextPathInLocalSpace(doc.nodes, n) : null;
+    if (curve) return this.outlineCurve(n, curve);
     const pieces = piecesOf(n);
     for (let i = 0; i < 100 && pieces.some((p) => { const s = styleWith(n.textStyle!, p.look); this.familyFor(s); return this.fonts.get(aliasOf(s)) === 'loading'; }); i++) {
       await new Promise((r) => setTimeout(r, 50));
@@ -1260,17 +1434,54 @@ export class Engine {
     return [...byColor.values()].filter((e) => e.paths.length);
   }
 
+  /** Letters along a path, each one turned into place just like on the canvas. */
+  private async outlineCurve(n: DesignNode, path: VectorPath): Promise<{ color?: string; paths: VectorPath[] }[] | null> {
+    const chars = splitGraphemes(applyTextCase(n.text ?? '', n.textStyle!.textCase).replace(/\r?\n/g, ' '));
+    const poly = buildPathPolyline(path);
+    if (!chars.length || poly.totalLength <= 1e-3) return null;
+    const letters = chars.map((text, i) => {
+      const node: DesignNode = { ...n, id: `${n.id}:curve${i}`, text, runs: undefined, textResize: 'auto-width', textPath: undefined };
+      const p = this.textFor(node);
+      const raw = p.getMaxIntrinsicWidth();
+      return { node, base: p.getAlphabeticBaseline() + this.textTop({ ...node, height: p.getHeight() }, p), width: text.trim() ? Math.max(0.5, raw) : Math.max(raw, n.textStyle!.fontSize * 0.28) };
+    });
+    const placed = layoutCharsOnPath(poly, letters.map((l) => l.width), n.textStyle!.letterSpacing, n.textPath!);
+    const paths: VectorPath[] = [];
+    for (const [i, l] of letters.entries()) {
+      const at = placed[i];
+      if (!at?.visible || !l.node.text!.trim()) continue;
+      const cos = Math.cos(at.angle);
+      const sin = Math.sin(at.angle);
+      const shapes = await this.outlineText({ ...l.node, height: this.textFor(l.node).getHeight() });
+      if (!shapes) return null;
+      const m = multiply([cos, sin, -sin, cos, at.x, at.y], [1, 0, 0, 1, -l.width / 2, -l.base]);
+      for (const s of shapes) paths.push(...transformPaths(s.paths, m));
+    }
+    for (const l of letters) { this.texts.get(l.node.id)?.paragraph.delete(); this.texts.delete(l.node.id); }
+    return paths.length ? [{ paths }] : null;
+  }
+
   async exportCode(doc: DesignDocument, id: string, kind: 'page' | 'brief'): Promise<string> {
-    const code = toCode(doc, id, await this.svgHelp(doc));
+    const code = toCode(doc, id, await this.svgHelp(doc, id, ['svg', 'code']));
     return kind === 'page' ? toPage(doc, id, code) : toBrief(doc, id, code);
   }
 
-  async exportSvg(doc: DesignDocument, id: string): Promise<Blob> {
-    return new Blob([toSvg(doc, id, this.exportBounds(doc, id), await this.svgHelp(doc))], { type: 'image/svg+xml' });
+  async exportSvg(doc: DesignDocument, id: string, shapes = false): Promise<Blob> {
+    const help = await this.svgHelp(doc, id, ['svg']);
+    if (shapes) {
+      const letters = new Map<string, { color?: string; paths: VectorPath[] }[]>();
+      for (const n of [doc.nodes[id], ...descendantsOf(doc, id)]) {
+        const found = n.type === 'text' && n.visible ? await this.outlineText(n, doc).catch(() => null) : null;
+        if (found) letters.set(n.id, found);
+      }
+      help.letters = (nodeId) => letters.get(nodeId) ?? null;
+    }
+    return new Blob([toSvg(doc, id, this.exportBounds(doc, id), help)], { type: 'image/svg+xml' });
   }
 
-  private async svgHelp(doc: DesignDocument): Promise<SvgHelp> {
+  private async svgHelp(doc: DesignDocument, id: string, targets: ExportTarget[]): Promise<SvgHelp> {
     await this.ready(doc);
+    const drawn = this.pictureUrls(doc, id, targets);
     const pictures = new Map<string, string>();
     for (const image of Object.values(doc.images)) {
       if (!Object.values(doc.nodes).some((n) => n.fills.some((p) => p.type === 'image' && p.imageId === image.id))) continue;
@@ -1279,6 +1490,7 @@ export class Engine {
     }
     return {
       lines: this.linesOf, imageBox,
+      picture: (key) => drawn.get(key) ?? null,
       image: (imageId) => (pictures.has(imageId) ? { href: pictures.get(imageId)!, width: doc.images[imageId].width, height: doc.images[imageId].height } : null),
     };
   }
@@ -1326,9 +1538,34 @@ export class Engine {
       }
     }
 
+    const drawn = new Map<string, PdfPicture>();
+    const letters = new Map<string, { color?: string; paths: VectorPath[] }[]>();
+    for (const id of ids) {
+      if (pageIsPicture(doc, id)) {
+        const box = this.exportBounds(doc, id);
+        const image = this.snapshot(box, Math.min(3, 4096 / Math.max(box.width, box.height)), (c) => {
+          const parent = worldMatrix(doc.nodes, doc.nodes[id].parentId);
+          c.concat(toMat3(parent));
+          this.drawNode(c, doc, { ...doc.nodes[id], visible: true }, parent, null, null);
+        });
+        const picture = image && await packPicture(this.ck, image, box);
+        if (picture) drawn.set(`${id} page`, picture);
+        continue;
+      }
+      for (const [key, { image, box }] of this.pictures(doc, pictureJobs(doc, id, 'pdf'))) {
+        const picture = await packPicture(this.ck, image, box);
+        if (picture) drawn.set(`${id} ${key}`, picture);
+      }
+      for (const n of [doc.nodes[id], ...descendantsOf(doc, id)]) {
+        if (n.type !== 'text' || !n.visible || letters.has(n.id)) continue;
+        const shapes = await this.outlineText(n, doc).catch(() => null);
+        if (shapes) letters.set(n.id, shapes);
+      }
+    }
+
     const fontMap = new Map<string, VectorPdfFont>();
-    for (const n of Object.values(doc.nodes)) {
-      if (n.type !== 'text' || !n.textStyle) continue;
+    for (const n of ids.flatMap((id) => [doc.nodes[id], ...descendantsOf(doc, id)])) {
+      if (n.type !== 'text' || !n.textStyle || letters.has(n.id)) continue;
       const s = n.textStyle;
       const key = `${s.fontFamily}|${s.fontWeight}|${s.italic ? 1 : 0}`;
       if (fontMap.has(key)) continue;
@@ -1353,6 +1590,8 @@ export class Engine {
     const bytes = writeVectorPdf(pages, {
       lines: this.linesOf,
       imageBox,
+      picture: (page, key) => drawn.get(`${page} ${key}`) ?? null,
+      letters: (_page, nodeId) => letters.get(nodeId) ?? null,
       image: (imageId) => imageMap.get(imageId) ?? null,
       font: (family, weight, italic) => fontMap.get(`${family}|${weight}|${italic ? 1 : 0}`) ?? null,
       booleanOutline: (d, node) => {
@@ -1400,6 +1639,42 @@ export class Engine {
   }
 }
 
+/** The layer on its own, straight, at 0,0 and without anything that depends on what's around it. */
+const flatten = (n: DesignNode): DesignNode => ({
+  ...n, x: 0, y: 0, rotation: 0, skewX: undefined, skewY: undefined, opacity: 1, blendMode: 'normal', visible: true, warp: undefined, effects: [], mask: undefined, clipBelow: undefined,
+});
+
+const hasPictures = (doc: DesignDocument, n: DesignNode): boolean =>
+  n.fills.some((p) => p.visible && (p.type === 'image' || p.type === 'pattern' || p.type === 'noise')) || childrenOf(doc.nodes, n.id).some((k) => hasPictures(doc, k));
+
+const descendantsOf = (doc: DesignDocument, id: string): DesignNode[] =>
+  childrenOf(doc.nodes, id).flatMap((k) => [k, ...descendantsOf(doc, k.id)]);
+
+/** A picture as PDF wants it: colors and see-through apart, both packed. Frees the picture. */
+async function packPicture(ck: CanvasKit, image: SkImage, box: Rect): Promise<PdfPicture | null> {
+  const width = image.width();
+  const height = image.height();
+  const px = image.readPixels(0, 0, { width, height, colorType: ck.ColorType.RGBA_8888, alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB }) as Uint8Array | null;
+  image.delete();
+  if (!px) return null;
+  const rgb = new Uint8Array(width * height * 3);
+  const alpha = new Uint8Array(width * height);
+  for (let i = 0, j = 0; i < alpha.length; i++) {
+    rgb[j++] = px[i * 4];
+    rgb[j++] = px[i * 4 + 1];
+    rgb[j++] = px[i * 4 + 2];
+    alpha[i] = px[i * 4 + 3];
+  }
+  const pack = async (bytes: Uint8Array<ArrayBuffer>) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+  return { rgb: await pack(rgb), alpha: await pack(alpha), pixelWidth: width, pixelHeight: height, box };
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
+
 const toDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => resolve(String(reader.result));
@@ -1433,7 +1708,8 @@ function blendOf(ck: CanvasKit, mode: BlendMode) {
   return {
     normal: b.SrcOver, multiply: b.Multiply, screen: b.Screen, overlay: b.Overlay, darken: b.Darken, lighten: b.Lighten,
     'color-dodge': b.ColorDodge, 'color-burn': b.ColorBurn, 'hard-light': b.HardLight, 'soft-light': b.SoftLight,
-    difference: b.Difference, exclusion: b.Exclusion,
+    difference: b.Difference, exclusion: b.Exclusion, hue: b.Hue, saturation: b.Saturation, color: b.Color, luminosity: b.Luminosity,
+    'plus-lighter': b.Plus,
   }[mode] ?? b.SrcOver;
 }
 

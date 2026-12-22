@@ -1,13 +1,14 @@
 import type { Editor, Tool } from './editorStore';
 import { shownName } from './strings';
 import {
-  addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setPaths, setText, tidyUpSelection, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
+  addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setPaths, setText, tidyUpSelection, toVector, arrange, canClipBelow, distribute, duplicate, isInFlow, maskTogether, toggleClipBelow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
 import { addPointAfter, deleteVectorPoint, joinEnds, localPaths, setPointMode, splitPathAt } from './model/vector';
 import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides, resetSlot, resolveInstanceInsertTarget, toggleSlot } from './model/components';
 import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix } from './model/document';
 import { imageOf } from './model/crop';
 import { flip, quarterTurn, type FlipAxis } from './model/flip';
+import { flatWarp, warpPoint } from './model/warp';
 import { addVariant, combineVariants } from './model/variants';
 import { applyTo, intersects, invert, unionRects } from './model/geometry';
 import { placeSvg, readSvg, type SvgDrawing } from './engine/svgImport';
@@ -241,6 +242,32 @@ export class Actions {
     return true;
   };
   mask = () => this.withSelection((ids) => this.editor.edit((e) => maskWith(e, ids)));
+  maskTogether = () => this.withSelection((ids) => this.editor.edit((e) => maskTogether(e, ids)));
+  get canClip(): boolean { return this.has && canClipBelow(this.s.doc.nodes, this.s.selection); }
+  get isClipped(): boolean { return this.has && this.s.selection.every((id) => this.s.doc.nodes[id].clipBelow); }
+  clipBelow = (id?: string) => {
+    const ids = id ? [id] : this.s.selection;
+    if (ids.length && canClipBelow(this.s.doc.nodes, ids)) this.editor.edit((e) => { toggleClipBelow(e, ids); });
+  };
+
+  /** Opens the handles of a bend: 2 for the corners, 3 or 4 for a grid. */
+  editWarp = (size: 2 | 3 | 4) => {
+    const { doc, selection, editingWarp } = this.s;
+    if (selection.length !== 1) return;
+    const n = doc.nodes[selection[0]];
+    const same = n.warp?.cols === size;
+    if (editingWarp?.id === n.id && editingWarp.size === size) { this.editor.set({ editingWarp: null }); return; }
+    // Another kind of bend starts from the shape the layer has now.
+    if (n.warp && !same) {
+      const points = flatWarp(size, size).points.map((p) => { const q = warpPoint(n, { x: p.x * n.width, y: p.y * n.height }); return { x: q.x / n.width, y: q.y / n.height }; });
+      this.editor.edit((e) => e.patch(n.id, { warp: { cols: size, rows: size, points } }));
+    }
+    this.editor.set({ editingWarp: { id: n.id, size }, editingText: null, editingVector: null, editingCrop: null, tool: 'select' });
+  };
+  resetTransform = () => {
+    this.patch({ warp: undefined, skewX: undefined, skewY: undefined });
+    this.editor.set({ editingWarp: null });
+  };
   get canCombine(): boolean { return canCombine(this.s.doc.nodes, this.s.selection); }
   get canOutlineStroke(): boolean { return !!this.editor.outlineStroke && canOutlineStroke(this.s.doc.nodes, this.s.selection); }
   outlineStroke = () => this.withSelection((ids) => {

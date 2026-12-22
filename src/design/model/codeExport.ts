@@ -9,6 +9,10 @@ import { piecesOf, styleWith } from './richText.ts';
 import { fontFeatureSettingsCss, fontVariationSettingsCss } from './typography.ts';
 import { effectsToBoxShadow, tokenMapsOf } from './tokenExport.ts';
 import type { DesignDocument, DesignNode, Paint, TextRunLook } from './types.ts';
+import { bendsAsPath, jobKey, needsPicture } from './fallback.ts';
+import { turnCss } from './geometry.ts';
+import { isPlainList } from './runs.ts';
+import { isPerspective, perspectiveMatrix } from './warp.ts';
 
 /*
  * Turns a layer into HTML and CSS by fixed rules, without AI: the same design always gives the
@@ -138,7 +142,12 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       if (v === 'top-bottom') out.push(`bottom: ${px(bottom)}`); else if (ownHeight) out.push(`height: ${px(n.height)}`);
     }
     for (const [key, name] of [['minWidth', 'min-width'], ['maxWidth', 'max-width'], ['minHeight', 'min-height'], ['maxHeight', 'max-height']] as const) if (n[key]) out.push(`${name}: ${px(n[key]!)}`);
-    const turns = n.rotation && !root ? [`rotate(${n.rotation}deg)`] : [];
+    const turns = root ? [] : turnCss(n);
+    if (n.warp && isPerspective(n.warp)) {
+      const [a, b, c, d, e, f, g, h] = perspectiveMatrix(n).map((v) => Math.round(v * 1e8) / 1e8 || 0);
+      // CSS turns around the middle, the perspective starts in the corner.
+      turns.push(`translate(${px(-n.width / 2)}, ${px(-n.height / 2)})`, `matrix3d(${a}, ${d}, 0, ${g}, ${b}, ${e}, 0, ${h}, 0, 0, 1, 0, ${c}, ${f}, 0, 1)`, `translate(${px(n.width / 2)}, ${px(n.height / 2)})`);
+    }
     // CSS can't mirror a background, only a whole element.
     const picture = childrenOf(nodes, n.id).length ? undefined : n.fills.find((p) => p.type === 'image' && p.visible);
     if (picture?.type === 'image' && (picture.flipX || picture.flipY)) turns.push(`scale(${picture.flipX ? -1 : 1}, ${picture.flipY ? -1 : 1})`);
@@ -153,6 +162,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     const fills = visible(n.fills).reverse(); // CSS lists the front one first.
     const strokes = visible(n.strokes).filter((p) => p.type === 'solid');
     if (fills.length) out.push(`background: ${fills.map((p) => background(p, fills.length === 1)).join(', ')}`);
+    if (fills.some((p) => p.blendMode && p.blendMode !== 'normal')) out.push(`background-blend-mode: ${fills.map((p) => p.blendMode ?? 'normal').join(', ')}`);
     if (n.type === 'ellipse') out.push('border-radius: 50%');
     else if (n.tokenRefs?.radius && tokenMaps.radius.has(n.tokenRefs.radius)) {
       const rTok = tokenMaps.radius.get(n.tokenRefs.radius)!;
@@ -208,6 +218,11 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     if (look.letterSpacing !== undefined) out.push(`letter-spacing: ${px(look.letterSpacing)}`);
     if (look.decoration && look.decoration !== 'none') out.push(`text-decoration: ${look.decoration}`);
     if (look.color) out.push(`color: ${look.color.toLowerCase()}`);
+    if (look.openType) {
+      const features = fontFeatureSettingsCss(look.openType);
+      if (features) out.push(`font-feature-settings: ${features}`);
+      if (look.openType.smallCaps !== undefined) out.push(`font-variant-caps: ${look.openType.smallCaps ? 'small-caps' : 'normal'}`);
+    }
     return out;
   };
 
@@ -233,7 +248,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     if (n.textResize === 'fixed' && s.verticalAlign !== 'top') out.push('display: flex', 'flex-direction: column', `justify-content: ${s.verticalAlign === 'middle' ? 'center' : 'flex-end'}`);
     const fills = visible(n.fills).reverse();
     if (fills.length === 1 && fills[0].type === 'solid') out.push(`color: ${color(fills[0])}`);
-    else if (fills.length) out.push(`background: ${fills.map((p) => background(p, false)).join(', ')}`, '-webkit-background-clip: text', 'background-clip: text', 'color: transparent');
+    else if (fills.length) out.push(`background: ${fills.map((p) => background(p, false)).join(', ')}`, '-webkit-background-clip: text', 'background-clip: text', 'color: transparent', ...(fills.some((p) => p.blendMode && p.blendMode !== 'normal') ? [`background-blend-mode: ${fills.map((p) => p.blendMode ?? 'normal').join(', ')}`] : []));
     else out.push('color: transparent');
     const shadows = n.effects.flatMap((e) => (e.visible && e.type === 'drop-shadow' ? [`${px(e.x)} ${px(e.y)} ${px(e.blur)} ${withAlpha(e.color, e.opacity)}`] : []));
     if (shadows.length) out.push(`text-shadow: ${shadows.join(', ')}`);
@@ -242,13 +257,13 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
 
   /** Lines, stars, drawn shapes and masks: CSS has no word for these. */
   const drawing = (n: DesignNode): string => {
-    const flat = { ...n, x: 0, y: 0, rotation: 0, opacity: 1, blendMode: 'normal' as const, parentId: '', mask: undefined };
+    const flat = { ...n, x: 0, y: 0, rotation: 0, skewX: undefined, skewY: undefined, opacity: 1, blendMode: 'normal' as const, parentId: '', mask: undefined, clipBelow: undefined };
     const box = { x: 0, y: 0, width: Math.max(1, n.width), height: Math.max(1, n.height) };
     return toSvg({ ...doc, nodes: { ...nodes, [n.id]: flat } }, n.id, box, help)
       .replace('<svg ', '<svg aria-hidden="true" style="display:block;overflow:visible" ')
       .replace(/(id="|url\(#)d/g, `$1${slug(n.id)}-d`);
   };
-  const needsDrawing = (n: DesignNode): boolean => n.type === 'line' || n.type === 'polygon' || n.type === 'vector' || childrenOf(nodes, n.id).some((k) => k.mask && k.visible)
+  const needsDrawing = (n: DesignNode): boolean => n.type === 'line' || n.type === 'polygon' || n.type === 'vector' || !isPlainList(childrenOf(nodes, n.id)) || bendsAsPath(n)
     || (n.type === 'ellipse' && (n.strokeDash > 0 || !!(n.arc && (n.arc.sweep < 360 || n.arc.innerRatio > 0))));
 
   const write = (n: DesignNode, depth: number, root: boolean): string => {
@@ -256,6 +271,17 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     const name = className(n);
     const css = placing(n, root);
     const rule = (extra: string[]) => rules.push(`.${name} {\n${[...css, ...extra].map((l) => `  ${l};`).join('\n')}\n}`);
+    const kind = needsPicture(doc, n, 'code');
+    if (kind) {
+      const drawn = help.picture?.(jobKey(kind, n.id));
+      const file = `images/${name}.png`;
+      images.add(file);
+      rule(n.type === 'text' ? [] : kind === 'self' ? looks({ ...n, fills: [] }) : []);
+      const box = drawn ?? { x: 0, y: 0, width: n.width, height: n.height };
+      const kids = kind === 'all' ? [] : childrenOf(nodes, n.id).filter((k) => k.visible && k.opacity > 0).map((k) => write(k, depth + 1, false));
+      const art = `${pad}  <img src="${file}" alt="${n.type === 'text' ? esc(n.text ?? '').replace(/"/g, '&quot;') : ''}" style="position: absolute; left: ${px(box.x)}; top: ${px(box.y)}; width: ${px(box.width)}; height: ${px(box.height)}">`;
+      return `${pad}<div class="${name}">\n${[art, ...kids].join('\n')}\n${pad}</div>`;
+    }
     if (n.type === 'text') {
       rule(words(n));
       const inside = piecesOf(n).map((p) => {

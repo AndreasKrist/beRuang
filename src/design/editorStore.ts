@@ -26,6 +26,8 @@ export interface EditorState {
   selectedVectorPoint: { path: number; index: number } | null;
   /** Layer whose picture is being cropped. */
   editingCrop: string | null;
+  /** Layer whose bend is being edited, and how many handles it shows each way. */
+  editingWarp: { id: string; size: 2 | 3 | 4 } | null;
   /** Selected words in the text being edited. */
   textRange: { start: number; end: number } | null;
   /** True while a pointer gesture is changing the document. */
@@ -68,18 +70,18 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, selectedVectorPoint: null, editingCrop: null, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, brushWidth: 14, canUndo: false, canRedo: false, userChangeVersion: 0,
+      editingText: null, editingVector: null, selectedVectorPoint: null, editingCrop: null, editingWarp: null, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, brushWidth: 14, canUndo: false, canRedo: false, userChangeVersion: 0,
     }));
   }
 
   setDevMode(devMode: boolean): void {
     this.commit();
-    this.set({ devMode, ...(devMode ? { protoMode: false } : {}), tool: 'select', editingText: null, editingVector: null, editingCrop: null, editingGradient: null, textRange: null });
+    this.set({ devMode, ...(devMode ? { protoMode: false } : {}), tool: 'select', editingText: null, editingVector: null, editingCrop: null, editingWarp: null, editingGradient: null, textRange: null });
   }
 
   setProtoMode(protoMode: boolean): void {
     this.commit();
-    this.set({ protoMode, ...(protoMode ? { devMode: false } : {}), tool: 'select', editingText: null, editingVector: null, editingCrop: null, editingGradient: null, textRange: null });
+    this.set({ protoMode, ...(protoMode ? { devMode: false } : {}), tool: 'select', editingText: null, editingVector: null, editingCrop: null, editingWarp: null, editingGradient: null, textRange: null });
   }
 
   /** Replaces the whole document as a single undoable step (used for restoring a version snapshot). */
@@ -96,6 +98,7 @@ export class Editor {
       editingText: null,
       editingVector: null,
       editingCrop: null,
+      editingWarp: null,
       editingGradient: null,
       userChangeVersion: this.state.userChangeVersion + 1,
     });
@@ -127,6 +130,7 @@ export class Editor {
       ...(same ? {} : { selection: next }),
       ...(stale ? { editingVector: null } : {}),
       ...(this.state.editingCrop && !doc.nodes[this.state.editingCrop] ? { editingCrop: null } : {}),
+      ...(this.state.editingWarp && !doc.nodes[this.state.editingWarp.id] ? { editingWarp: null } : {}),
       ...(markUserChange ? { userChangeVersion: this.state.userChangeVersion + 1 } : {}),
     });
   }
@@ -233,6 +237,7 @@ export class Editor {
       selection: ids.filter((id, i) => this.state.doc.nodes[id] && ids.indexOf(id) === i),
       ...(editingVector && !ids.includes(editingVector) ? { editingVector: null } : {}),
       ...(this.state.editingCrop && !ids.includes(this.state.editingCrop) ? { editingCrop: null } : {}),
+      ...(this.state.editingWarp && !ids.includes(this.state.editingWarp.id) ? { editingWarp: null } : {}),
       ...(this.state.editingGradient && !ids.includes(this.state.editingGradient.nodeId) ? { editingGradient: null } : {}),
     });
   }
@@ -240,7 +245,7 @@ export class Editor {
   openPage(pageId: string): void {
     if (pageId === this.state.pageId) return;
     this.commit();
-    this.set({ pageId, selection: [], hover: null, editingText: null, editingVector: null, editingCrop: null });
+    this.set({ pageId, selection: [], hover: null, editingText: null, editingVector: null, editingCrop: null, editingWarp: null });
     this.zoomToFit();
   }
 

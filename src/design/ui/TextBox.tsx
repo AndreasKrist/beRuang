@@ -113,6 +113,10 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
         if (p.look.letterSpacing !== undefined) span.style.letterSpacing = `${s.letterSpacing}px`;
         if (p.look.decoration) span.style.textDecoration = s.decoration;
         if (p.look.color) span.style.color = p.look.color;
+        if (p.look.openType) {
+          span.style.fontFeatureSettings = fontFeatureSettingsCss(p.look.openType) ?? 'normal';
+          span.style.fontVariantCaps = p.look.openType.smallCaps ? 'small-caps' : 'normal';
+        }
         if (!focused && range && cuts[i - 1] >= range.start && cuts[i] <= range.end) span.className = 'is-picked';
         span.append(value.slice(cuts[i - 1], cuts[i]));
         parts.push(span);

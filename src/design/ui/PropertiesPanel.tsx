@@ -8,13 +8,14 @@ import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
 import { findFont, hasItalic } from '../engine/fonts';
 import { FontPicker } from './FontPicker';
+import { MaskSettings, TransformSettings } from './MaskAndTransform';
+import { TypeFeatures } from './TypeFeatures';
 import type { CustomFontRecord } from '../model/customFonts';
 import type { WorkspaceLinksApi } from './LayerLinksOverlay';
 import { isInFlow, setSize } from '../model/commands';
 import { canMarkSlot, isInstanceSlot, slotsInInstance } from '../model/components';
 import { newId, pageOf } from '../model/document';
 import { isTextPathTarget } from '../model/textPath';
-import type { FontTypographyInfo } from '../model/typography';
 import { normalizeAngle } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
 import { addShadowToken, booleanIn, booleanTokens, firstMode, numberTokens, resolveNumberToken, shadowTokens, sorted } from '../model/styles';
@@ -124,6 +125,8 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
       {all((n) => n.type === 'text') && (
         <TextSettings actions={actions} nodes={nodes} say={say} customFonts={customFonts} onUploadFont={onUploadFont} onDeleteFont={onDeleteFont} />
       )}
+      <MaskSettings actions={actions} nodes={nodes} say={say} />
+      {all((n) => n.type !== 'line') && <TransformSettings actions={actions} nodes={nodes} say={say} />}
       <Appearance actions={actions} nodes={nodes} say={say} />
       {all((n) => (n.type !== 'group' || Boolean(n.booleanOp)) && n.type !== 'line') && (
         <Paints actions={actions} nodes={nodes} field="fills" title={say('fill')} add={say('addFill')} say={say} onPickImage={onPickImage} />
@@ -398,7 +401,7 @@ function OverrideChips({ actions, nodes, say }: Part) {
   );
 }
 
-interface Part { actions: Actions; nodes: DesignNode[]; say: Say }
+export interface Part { actions: Actions; nodes: DesignNode[]; say: Say }
 
 function PageSettings({ actions }: { actions: Actions }) {
   const say = useSay();
@@ -686,9 +689,10 @@ function AutoLayoutSettings({ actions, nodes, say }: Part) {
   );
 }
 
-const BLENDS: [BlendMode, StringKey][] = [
+export const BLENDS: [BlendMode, StringKey][] = [
   ['normal', 'bNormal'], ['darken', 'bDarken'], ['multiply', 'bMultiply'], ['color-burn', 'bColorBurn'], ['lighten', 'bLighten'], ['screen', 'bScreen'],
   ['color-dodge', 'bColorDodge'], ['overlay', 'bOverlay'], ['soft-light', 'bSoftLight'], ['hard-light', 'bHardLight'], ['difference', 'bDifference'], ['exclusion', 'bExclusion'],
+  ['hue', 'bHue'], ['saturation', 'bSaturation'], ['color', 'bColor'], ['luminosity', 'bLuminosity'], ['plus-lighter', 'bPlusLighter'],
 ];
 
 function Appearance({ actions, nodes, say }: Part) {
@@ -975,115 +979,8 @@ function TextSettings({
         />
       )}
       {!picked && nodes.length === 1 && <TextPathControls actions={actions} node={nodes[0]} say={say} />}
-      {!picked && nodes.length === 1 && <AdvancedTypographyControls actions={actions} node={nodes[0]} say={say} />}
+      {nodes.length === 1 && <TypeFeatures actions={actions} node={nodes[0]} picked={picked} say={say} />}
     </Section>
-  );
-}
-
-function AdvancedTypographyControls({ actions, node, say }: { actions: Actions; node: DesignNode; say: Say }) {
-  const [open, setOpen] = useState(false);
-  const [info, setInfo] = useState<FontTypographyInfo | null>(null);
-  const style = node.textStyle;
-  useEffect(() => {
-    if (!open || !style) return;
-    let alive = true;
-    import('../engine/glyphs')
-      .then((m) => m.inspectFontTypography(style.fontFamily, style.italic, style.fontWeight))
-      .then((res) => { if (alive) setInfo(res); })
-      .catch(() => { if (alive) setInfo({ features: [], stylisticSets: [], axes: [] }); });
-    return () => { alive = false; };
-  }, [open, style?.fontFamily, style?.italic, style?.fontWeight]);
-
-  if (!style) return null;
-  const ot = style.openType ?? {};
-  const axes = style.fontAxes ?? {};
-  const setOt = (patch: Partial<NonNullable<TextStyle['openType']>>) => {
-    const next = { ...ot, ...patch };
-    const clean = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined));
-    actions.patch({ textStyle: { ...style, openType: Object.keys(clean).length ? clean : undefined } });
-  };
-  const setAxis = (tag: string, value: number) => {
-    const nextAxes = { ...axes, [tag]: value };
-    actions.patch({
-      textStyle: {
-        ...style,
-        ...(tag === 'wght' ? { fontWeight: Math.round(value) } : {}),
-        fontAxes: nextAxes,
-      },
-    }, `axis:${tag}`);
-  };
-  const resetAxes = () => actions.patch({ textStyle: { ...style, fontAxes: undefined } });
-
-  return (
-    <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
-      <button type="button" className="btn btn--secondary btn--sm" onClick={() => setOpen((v) => !v)}>
-        {say('advancedType')} {open ? '▾' : '▸'}
-      </button>
-      {open && (
-        <div style={{ display: 'grid', gap: 6, padding: '6px 0 2px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
-              <input type="checkbox" checked={ot.ligatures !== false} onChange={(e) => setOt({ ligatures: e.target.checked })} />
-              {say('otLigatures')}
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
-              <input type="checkbox" checked={!!ot.tabularNums} onChange={(e) => setOt({ tabularNums: e.target.checked || undefined })} />
-              {say('otTabularNums')}
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
-              <input type="checkbox" checked={!!ot.oldstyleNums} onChange={(e) => setOt({ oldstyleNums: e.target.checked || undefined })} />
-              {say('otOldstyleNums')}
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
-              <input type="checkbox" checked={!!ot.smallCaps} onChange={(e) => setOt({ smallCaps: e.target.checked || undefined })} />
-              {say('otSmallCaps')}
-            </label>
-          </div>
-          {ot.smallCaps && info && !info.features.includes('smcp') && <p className="de-hint">{say('smallCapsMade')}</p>}
-          {info && info.stylisticSets.length > 0 && (
-            <SelectField
-              label={say('otStylisticSet')}
-              value={ot.stylisticSet ? String(ot.stylisticSet) : '-'}
-              options={[
-                { value: '-', label: say('tokenNone') },
-                ...info.stylisticSets.map((n) => ({ value: String(n), label: `ss${String(n).padStart(2, '0')}` })),
-              ]}
-              onChange={(v) => setOt({ stylisticSet: v === '-' ? undefined : Number(v) })}
-            />
-          )}
-          {info && info.axes.length > 0 && (
-            <div style={{ display: 'grid', gap: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, opacity: 0.8 }}>
-                <span>{say('variableAxes')}</span>
-                {Object.keys(axes).length > 0 && (
-                  <button type="button" className="btn btn--secondary btn--sm" onClick={resetAxes}>{say('resetAxes')}</button>
-                )}
-              </div>
-              {info.axes.map((ax) => {
-                const current = axes[ax.tag] ?? (ax.tag === 'wght' ? style.fontWeight : ax.default);
-                const step = ax.max - ax.min <= 20 ? 0.5 : 1;
-                return (
-                  <label key={ax.tag} style={{ display: 'grid', gap: 2, fontSize: 11 }}>
-                    <span style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span>{ax.name} ({ax.tag})</span>
-                      <span>{Math.round(current * 10) / 10}</span>
-                    </span>
-                    <input
-                      type="range"
-                      min={ax.min}
-                      max={ax.max}
-                      step={step}
-                      value={Math.max(ax.min, Math.min(ax.max, current))}
-                      onChange={(e) => setAxis(ax.tag, Number(e.target.value))}
-                    />
-                  </label>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -1204,7 +1101,7 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
             onPickImage={() => onPickImage((imageId) => set(list.map((q, j) => (j === open.index
               ? (q.type === 'pattern'
                 ? { ...q, imageId, sourceFrameId: undefined }
-                : { id: q.id, visible: q.visible, opacity: q.opacity, type: 'image', imageId, fit: 'fill', zoom: 1, panX: 0, panY: 0 })
+                : { id: q.id, visible: q.visible, opacity: q.opacity, ...(q.blendMode ? { blendMode: q.blendMode } : {}), type: 'image', imageId, fit: 'fill', zoom: 1, panX: 0, panY: 0 })
               : q))))}
             onEditGradientOnCanvas={field === 'fills' && nodes.length === 1 && current.type === 'linear'
               ? () => { actions.editor.set({ editingGradient: { nodeId: nodes[0].id, fillIndex: open.index } }); setOpen(null); }
@@ -1213,6 +1110,13 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
               ? () => { actions.editor.set({ editingCrop: nodes[0].id, editingText: null, editingVector: null }); setOpen(null); }
               : undefined}
           />
+          {list.length > 1 && open.index > 0 && (
+            <label className="de-range">
+              <span>{say('fillBlend')}</span>
+              <SelectField<BlendMode> label={say('fillBlend')} value={current.blendMode ?? 'normal'} options={BLENDS.map(([value, key]) => ({ value, label: say(key) }))}
+                onChange={(mode) => set(list.map((q, j) => (j === open.index ? { ...q, blendMode: mode === 'normal' ? undefined : mode } : q)))} />
+            </label>
+          )}
           {current.type === 'solid' && <ColorStylePicker actions={actions} paint={current} onChange={(p) => set(list.map((q, j) => (j === open.index ? p : q)), 'name-color')} />}
         </Popover>
       )}

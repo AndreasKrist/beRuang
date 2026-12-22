@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronRight, Circle, Component, Diamond, Eye, EyeOff, Frame, Group, Image as ImageIcon, Lock, LockOpen, Minus, MoveRight, Plus, Search, Spline, Square, SquareDashed, Star, Triangle, Type,
+  ChevronDown, ChevronRight, Circle, CornerDownRight, Component, Diamond, Eye, EyeOff, Frame, Group, Image as ImageIcon, Lock, LockOpen, Minus, MoveRight, Plus, Search, Spline, Square, SquareDashed, Star, Triangle, Type,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
@@ -9,6 +9,7 @@ import { FontPicker } from './FontPicker';
 import { addPage, removePage, reparent } from '../model/commands';
 import { instanceRoot } from '../model/components';
 import { ancestorsOf, childrenOf, hasChildren, pageOf, sortedPages } from '../model/document';
+import { isPlainList, runsOf } from '../model/runs';
 import type { DesignNode } from '../model/types';
 import { useSay, shownName } from '../strings';
 import { EditableName, focusCanvas, IconButton, Menu } from './controls';
@@ -22,6 +23,16 @@ export function NodeIcon({ node }: { node: DesignNode }) {
         : node.fills.some((f) => f.type === 'image') ? ImageIcon : Square;
   return <Icon size={14} aria-hidden="true" />;
 }
+
+/** A square with a hole: filled where the layers show. */
+const MaskIcon = ({ light, inverted }: { light: boolean; inverted: boolean }) => (
+  <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
+    <rect x="0.5" y="0.5" width="12" height="12" rx="2" fill={inverted ? 'currentColor' : 'none'} stroke="currentColor" />
+    {light
+      ? <path d="M6.5 3a3.5 3.5 0 0 1 0 7z" fill={inverted ? 'var(--color-surface)' : 'currentColor'} />
+      : <circle cx="6.5" cy="6.5" r="3" fill={inverted ? 'var(--color-surface)' : 'currentColor'} />}
+  </svg>
+);
 
 interface Row { node: DesignNode; depth: number; full: boolean; open: boolean; faded: boolean; held: boolean }
 interface Drop { id: string; where: 'above' | 'inside' | 'below' }
@@ -66,6 +77,17 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
     walk(pageId, 0, false, false);
     return out;
   }, [nodes, pageId, opened]);
+
+  /** Layers a mask is holding, so the list can show what belongs together. */
+  const masked = useMemo(() => {
+    const out = new Set<string>();
+    for (const parent of new Set(rows.map((r) => r.node.parentId))) {
+      const kids = childrenOf(nodes, parent);
+      if (isPlainList(kids)) continue;
+      for (const run of runsOf(kids)) if (run.kind === 'mask') run.content.forEach((n) => out.add(n.id));
+    }
+    return out;
+  }, [rows, nodes]);
 
   useEffect(() => {
     const el = list.current!;
@@ -167,11 +189,20 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
                 <div
                   key={node.id} id={`de-row-${node.id}`} role="treeitem" aria-level={depth + 1} aria-selected={picked}
                   aria-expanded={full ? open : undefined}
-                  className="de-row" data-hover={hover === node.id || undefined} data-faded={faded || undefined} data-mask={node.mask || undefined} data-component={node.component || !!instanceRoot(nodes, node.id) || undefined} data-slot={node.slot || undefined}
+                  className="de-row" data-hover={hover === node.id || undefined} data-faded={faded || undefined} data-mask={node.mask ? (node.maskOff ? 'off' : 'on') : undefined} data-masked={masked.has(node.id) || undefined} data-component={node.component || !!instanceRoot(nodes, node.id) || undefined} data-slot={node.slot || undefined}
                   data-drop={drop?.id === node.id ? drop.where : undefined}
                   style={{ top: (first + i) * ROW, paddingLeft: 6 + depth * 14 }}
                   draggable={renaming !== node.id}
-                  onClick={(e) => choose(node.id, e)}
+                  onClick={(e) => {
+                    if (e.altKey) {
+                      // Alt+click on the line between two layers clips the upper one to the lower one.
+                      const r = e.currentTarget.getBoundingClientRect();
+                      const above = (e.clientY - r.top) / r.height < 0.5 ? rows[first + i - 1]?.node : node;
+                      if (above && above.parentId === node.parentId) actions.clipBelow(above.id);
+                      return;
+                    }
+                    choose(node.id, e);
+                  }}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     if (!picked) choose(node.id, { shiftKey: false, ctrlKey: false, metaKey: false });
@@ -203,7 +234,17 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
                       {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                     </button>
                   ) : <span className="de-twist" />}
+                  {node.clipBelow && <CornerDownRight size={12} className="de-row__clip" role="img" aria-label={say('clipBelowIt')} />}
                   <NodeIcon node={node} />
+                  {node.mask && (
+                    <button
+                      type="button" className="de-mask-badge" tabIndex={-1} data-off={node.maskOff || undefined}
+                      title={say(node.maskOff ? 'maskIsOff' : 'maskUse')} aria-label={say(node.maskOff ? 'maskIsOff' : 'maskUse')} aria-pressed={!node.maskOff}
+                      onClick={(e) => { e.stopPropagation(); actions.patchOne(node.id, { maskOff: !node.maskOff || undefined }); }}
+                    >
+                      <MaskIcon light={node.maskMode === 'luminance'} inverted={!!node.maskInvert} />
+                    </button>
+                  )}
                   <EditableName
                     value={layerName(node)} label={say('rename')} editing={renaming === node.id}
                     onEditing={(on) => onRenaming(on ? node.id : null)} onSave={(name) => actions.patchOne(node.id, { name })}

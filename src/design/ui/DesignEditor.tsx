@@ -15,7 +15,8 @@ import type { SpaceComponentLibrary } from '../model/library';
 import { extractFrameTemplate, type DesignTemplate } from '../model/templates';
 import { friendlyError } from '../../utils/friendlyError';
 import type { DesignDocument, DesignImage, DesignStyles, Point } from '../model/types';
-import { useSay, type StringKey } from '../strings';
+import { pictureNames } from '../model/fallback';
+import { shownName, useSay, type Say, type StringKey } from '../strings';
 import { AssetsPanel, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { CommentsOverlay } from './CommentsOverlay';
@@ -418,6 +419,12 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'detach', label: say('detach'), group: say('component'), keys: 'Ctrl+Alt+B', disabled: !instances || devMode, run: actions.detachInstances },
       { id: 'reset-changes', label: say('resetChanges'), group: say('component'), disabled: !changed || devMode, run: actions.resetChanges },
       { id: 'mask', label: say('mask'), group: say('layer'), keys: 'Ctrl+Alt+M', disabled: none || devMode, run: actions.mask },
+      { id: 'mask-shapes', label: say('maskShapes'), group: say('layer'), disabled: none || devMode, run: actions.maskTogether },
+      { id: 'clip-below', label: say(actions.isClipped ? 'unclip' : 'clipBelowIt'), group: say('layer'), keys: 'Ctrl+Alt+Shift+M', disabled: !actions.canClip || devMode, run: () => actions.clipBelow() },
+      { id: 'distort', label: say('distort'), group: say('transform'), disabled: editor.state.selection.length !== 1 || devMode, run: () => actions.editWarp(2) },
+      { id: 'warp-3', label: say('warpBy', { n: 3 }), group: say('transform'), disabled: editor.state.selection.length !== 1 || devMode, run: () => actions.editWarp(3) },
+      { id: 'warp-4', label: say('warpBy', { n: 4 }), group: say('transform'), disabled: editor.state.selection.length !== 1 || devMode, run: () => actions.editWarp(4) },
+      { id: 'reset-transform', label: say('resetTransform'), group: say('transform'), disabled: none || devMode, run: actions.resetTransform },
       { id: 'flatten', label: say('flatten'), group: say('vector'), keys: 'Ctrl+E', disabled: none || devMode, run: actions.flatten },
       { id: 'outline-stroke', label: say('outlineStroke'), group: say('vector'), keys: 'Ctrl+Shift+O', disabled: !actions.canOutlineStroke || devMode, run: actions.outlineStroke },
       { id: 'outline', label: say('outlineText'), group: say('text'), keys: 'Ctrl+E', disabled: !actions.isText || devMode, run: outlineText },
@@ -469,6 +476,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { label: say('groupIt'), keys: 'Ctrl+G', disabled: none, run: actions.group },
       { label: say('frameIt'), keys: 'Ctrl+Alt+G', disabled: none, run: actions.frame },
       { label: say('mask'), keys: 'Ctrl+Alt+M', disabled: none, run: actions.mask },
+      ...(editor.state.selection.length > 1 ? [{ label: say('maskShapes'), run: actions.maskTogether }] : []),
+      ...(actions.canClip ? [{ label: say(actions.isClipped ? 'unclip' : 'clipBelowIt'), keys: 'Ctrl+Alt+Shift+M', run: () => actions.clipBelow() }] : []),
       actions.isText ? { label: say('outlineText'), keys: 'Ctrl+E', run: outlineText } : { label: say('flatten'), keys: 'Ctrl+E', disabled: none, run: actions.flatten },
       ...(actions.canOutlineStroke ? [{ label: say('outlineStroke'), keys: 'Ctrl+Shift+O', run: actions.outlineStroke }] : []),
       ...(actions.canCrop ? [{ label: say('cropImage'), run: actions.startCrop }] : []),
@@ -981,6 +990,10 @@ function saveFile(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+/** "A, B and 3 more". */
+const shortList = (names: string[], say: Say): string =>
+  (names.length > 3 ? say('andMore', { names: names.slice(0, 2).join(', '), count: names.length - 2 }) : names.join(', '));
+
 const fileName = (name: string): string => name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').trim().slice(0, 80) || 'design';
 
 function ExportSection({ actions, engine, host, inspectOnly }: { actions: Actions; engine: Engine; host: DesignHost; inspectOnly?: boolean }) {
@@ -994,7 +1007,12 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
   const [pdfBleed, setPdfBleed] = useState<'0' | '3' | '5'>('0');
   const [pdfCropMarks, setPdfCropMarks] = useState(false);
   const [pdfCmyk, setPdfCmyk] = useState(false);
+  const [svgShapes, setSvgShapes] = useState(false);
   const [busy, setBusy] = useState(false);
+  const pictures = useMemo(
+    () => (format === 'svg' || (format === 'pdf' && pdfMode === 'vector') ? pictureNames(editor.state.doc, selection.filter((id) => nodes[id]), format) : { page: false, names: [] }),
+    [editor, nodes, selection, format, pdfMode],
+  );
 
   const run = async (work: () => Promise<void>, failure: StringKey) => {
     setBusy(true);
@@ -1021,7 +1039,7 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
       const base = fileName(layerName(doc.nodes[id])) + (scale === '1' || format === 'svg' ? '' : `@${scale}x`);
       const n = (used.get(base) ?? 0) + 1;
       used.set(base, n);
-      saveFile(format === 'svg' ? await engine.exportSvg(doc, id) : await engine.exportNode(doc, id, Number(scale), format), `${base}${n > 1 ? ` ${n}` : ''}.${format}`);
+      saveFile(format === 'svg' ? await engine.exportSvg(doc, id, svgShapes) : await engine.exportNode(doc, id, Number(scale), format), `${base}${n > 1 ? ` ${n}` : ''}.${format}`);
     }
   }, 'exportFailed');
   const copyCode = (kind: 'brief' | 'page') => run(async () => {
@@ -1082,7 +1100,10 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
             )}
           </div>
         )}
-        {(format === 'svg' || format === 'pdf') && <p className="de-hint">{say(format === 'svg' ? 'svgHint' : pdfMode === 'vector' ? 'pdfHintVector' : 'pdfHintRaster')}</p>}
+        {format === 'svg' && <label className="de-check"><input type="checkbox" checked={svgShapes} onChange={(e) => setSvgShapes(e.target.checked)} />{say('svgShapes')}</label>}
+        {(format === 'svg' || format === 'pdf') && <p className="de-hint">{say(format === 'svg' ? (svgShapes ? 'svgShapesHint' : 'svgHint') : pdfMode === 'vector' ? 'pdfHintVector' : 'pdfHintRaster')}</p>}
+        {pictures.page && <p className="de-hint">{say('exportPagePicture')}</p>}
+        {!pictures.page && pictures.names.length > 0 && <p className="de-hint">{say('exportPictures', { names: shortList(pictures.names.map(shownName), say) })}</p>}
         <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={busy} onClick={() => void download()}>
           <Download size={15} />
           <span>{selection.length > 1 && format !== 'pdf' ? say('downloadMany', { count: selection.length }) : say('download', { name: nodes[selection[0]] ? layerName(nodes[selection[0]]) : '' })}</span>

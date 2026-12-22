@@ -7,6 +7,8 @@ import { canAcceptChildren, claimSlot, componentAbove, detach, instanceRoot, ins
 import { DEFAULT_LAYOUT, inFlow, keepTextSize, scaleAlong, stretch } from './layout.ts';
 import { orderBetween, ordersBetween } from './order.ts';
 import { moveRuns } from './richText.ts';
+import { clipBase } from './runs.ts';
+import { warpPaths } from './warp.ts';
 import { outlineOf, shapeFrom, transformPaths } from './vector.ts';
 import type { AutoLayout, DesignImage, DesignNode, Effect, Point, Rect, TextRun, VectorPath } from './types.ts';
 
@@ -567,6 +569,7 @@ export function setPaths(edit: Edit, id: string, paths: VectorPath[], evenOdd = 
 export function toVector(edit: Edit, id: string): boolean {
   const n = edit.nodes[id];
   const outline = n.type === 'frame' ? null : outlineOf(n);
+  if (n.warp && bakeWarp(edit, id)) return true;
   if (!outline || isInsideInstance(edit.nodes, id)) return n.type === 'vector';
   if (n.type === 'vector') return true;
   // Keep the layer's box even where the outline doesn't reach it, like a triangle's.
@@ -663,18 +666,65 @@ export function combineShapes(edit: Edit, ids: string[], op: BooleanOp, combine:
   return made.id;
 }
 
-/** The backmost layer becomes a mask for the others, in a group of their own. A single layer is switched on or off. */
+const holdsContent = (n: DesignNode): boolean => n.type === 'text' || n.type === 'frame' || (n.type === 'group' && !n.booleanOp && !n.mask) || n.fills.some((p) => p.visible && p.type === 'image');
+
+/**
+ * The backmost layer becomes a mask for the others, in a group of their own. With pictures or text among
+ * them, all the plain shapes mask together instead. A single layer is switched on or off.
+ */
 export function maskWith(edit: Edit, ids: string[]): string[] {
   const items = topLevel(edit.nodes, ids).filter((id) => !isInsideInstance(edit.nodes, id));
   if (!items.length) return ids;
   if (items.length === 1) {
-    edit.patch(items[0], { mask: edit.nodes[items[0]].mask ? undefined : true });
+    const on = !edit.nodes[items[0]].mask;
+    edit.patch(items[0], { mask: on || undefined, ...(on ? { clipBelow: undefined } : { maskMode: undefined, maskInvert: undefined, maskOff: undefined }) });
     return items;
   }
+  const shapes = items.filter((id) => !holdsContent(edit.nodes[id]));
+  return maskGroup(edit, items, shapes.length > 1 && shapes.length < items.length ? shapes : [items[0]]);
+}
+
+/** Everything selected works together as one mask for the layers above it, without merging the shapes. */
+export function maskTogether(edit: Edit, ids: string[]): string[] {
+  const items = topLevel(edit.nodes, ids).filter((id) => !isInsideInstance(edit.nodes, id));
+  if (!items.length) return ids;
+  const shapes = items.filter((id) => !holdsContent(edit.nodes[id]));
+  if (shapes.length && shapes.length < items.length) return maskGroup(edit, items, shapes);
+  const mask = items.length > 1 ? wrap(edit, items, 'group')! : items[0];
+  edit.patch(mask, { mask: true, clipBelow: undefined, ...(items.length > 1 ? { name: 'Mask' } : {}) });
+  return [mask];
+}
+
+function maskGroup(edit: Edit, items: string[], shapes: string[]): string[] {
   const group = wrap(edit, items, 'group')!;
-  edit.patch(items[0], { mask: true });
+  const mask = shapes.length > 1 ? wrap(edit, shapes, 'group')! : shapes[0];
+  const kids = edit.children(group);
+  if (kids[0].id !== mask) edit.patch(mask, { order: orderBetween(null, kids[0].order) });
+  edit.patch(mask, { mask: true, clipBelow: undefined, ...(shapes.length > 1 ? { name: 'Mask' } : {}) });
   edit.patch(group, { name: 'Mask' });
   return [group];
+}
+
+/** Whether these layers have something below them to be clipped to. */
+export const canClipBelow = (nodes: Nodes, ids: string[]): boolean =>
+  topLevel(nodes, ids).some((id) => !nodes[id].mask && !isInsideInstance(nodes, id) && !!clipBase(childrenOf(nodes, nodes[id].parentId), id));
+
+/** Shows layers only where the layer below them is, or lets them free again. */
+export function toggleClipBelow(edit: Edit, ids: string[]): void {
+  const items = topLevel(edit.nodes, ids).filter((id) => canClipBelow(edit.nodes, [id]));
+  const on = items.some((id) => !edit.nodes[id].clipBelow);
+  for (const id of items) edit.patch(id, { clipBelow: on || undefined });
+}
+
+/** Bakes a bend into the points of a shape, so it can be edited as an ordinary drawing. */
+export function bakeWarp(edit: Edit, id: string): boolean {
+  const n = edit.nodes[id];
+  const outline = n.warp && n.type !== 'frame' ? outlineOf(n) : null;
+  if (!outline || isInsideInstance(edit.nodes, id)) return false;
+  const paths = warpPaths(n, outline.paths);
+  edit.patch(id, { type: 'vector', radius: [0, 0, 0, 0], sides: undefined, starRatio: undefined, arc: undefined, warp: undefined });
+  setPaths(edit, id, paths, outline.evenOdd);
+  return true;
 }
 
 /** Changes the words of a text layer and keeps its looks on the right ones. */

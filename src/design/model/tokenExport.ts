@@ -1,4 +1,5 @@
 import { applyTextCase, compositeHex, contrastRatio, worstContrastRatio, type ContrastResult } from './contrast.ts';
+import { turnCss } from './geometry.ts';
 import { fontFeatureSettingsCss, fontVariationSettingsCss } from './typography.ts';
 import { formatDisplayP3, formatOklch, isInSrgbGamut } from './colorSpace.ts';
 import { childrenOf } from './document.ts';
@@ -789,7 +790,8 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
     lines.push(`-webkit-backdrop-filter: blur(${px(bgBlur)});`);
   }
   if (n.opacity < 1) lines.push(`opacity: ${Math.round(n.opacity * 100) / 100};`);
-  if (n.rotation) lines.push(`transform: rotate(${n.rotation}deg);`);
+  if (turnCss(n).length) lines.push(`transform: ${turnCss(n).join(' ')};`);
+  if (n.warp) lines.push('/* Bent with free transform: export this layer as SVG or PNG. */');
   if (n.blendMode !== 'normal') lines.push(`mix-blend-mode: ${n.blendMode};`);
   if (n.clip && n.type === 'frame') lines.push('overflow: hidden;');
 
@@ -1355,7 +1357,7 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
 
     const styleEntries = gradientStyleEntries(n);
     const angle = !isRoot ? Math.round(n.rotation * 100) / 100 : 0;
-    if (angle) styleEntries.push(`transform: 'rotate(${angle}deg)'`);
+    if (angle || n.skewX || n.skewY) styleEntries.push(`transform: '${turnCss({ ...n, rotation: angle }).join(' ')}'`);
     const styleProp = styleEntries.length ? ` style={{ ${styleEntries.join(', ')} }}` : '';
 
     let jsx = '';

@@ -16,6 +16,8 @@ export interface FontFamily {
   italic?: boolean;
   variable?: boolean;
   bundled?: boolean;
+  /** The complete font from its makers, with the swashes and alternates that Google's web files leave out. */
+  full?: boolean;
   subsets?: string[];
 }
 

@@ -6,7 +6,7 @@ Panduan jangka panjang untuk editor desain ala Figma di dalam beRuang, dari fond
 
 **✅ berarti fondasinya jalan, bukan berarti sudah mentok.** Ide untuk mengembangkan fitur yang sudah ada, referensi dari Figma, dan peta kodenya ada di [design-editor-improvements.md](./design-editor-improvements.md). Rencana detail untuk Design System per-space, Developer Handoff (Inspect/Dev mode, export token, Copy for AI terstruktur), dan MCP server ada di [design-system-and-handoff.md](./design-system-and-handoff.md). Rencana paket harga, kuota Bear AI, visibilitas pemakaian, dan kontrol admin production ada di [pricing-plans-and-ai-limits.md](./pricing-plans-and-ai-limits.md).
 
-Terakhir diupdate: 2026-12-22. Sudah live di production, dari branch `feature/design-editor` dan sudah digabung ke `master`.
+Terakhir diupdate: 2026-12-22. Tahap **kelengkapan desain** (nomor 3.17 dan seterusnya) dikerjakan di branch `feature/design-completeness`. Sumber dan lisensi aset pihak ketiga: [THIRD_PARTY_ASSETS.md](./THIRD_PARTY_ASSETS.md).
 
 ## Status
 
@@ -144,7 +144,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 3.02 Pencil / gambar bebas (Shift+P, otomatis dihaluskan jadi vector Bézier)
 - ✅ 3.03 Boolean: gabung, potong, iris, exclude
 - ✅ 3.04 Masking
-- 🧪 3.05 Blend mode: _12 mode tersedia, baru Multiply yang dicek_
+- 🧪 3.05 Blend mode: 17 mode (termasuk Hue, Saturation, Color, Luminosity, Plus lighter) untuk layer **dan per fill**, sama di kanvas, prototipe, PNG, SVG, dan PDF: _PDF tidak mengenal Plus lighter, jadi halaman itu disimpan sebagai gambar_
 - ✅ 3.06 Outline stroke (`Ctrl+Shift+O` via Skia path stroking), flatten (`Ctrl+E`), ubah teks jadi path, dan **Tidy Up** otomatis
 - ✅ 3.07 Teks mengikuti path (teks bisa ditempel ke path vektor atau elips mana pun, dengan pengaturan offset awal, perataan awal/tengah/akhir, balik sisi, tetap editable, serta export SVG `<textPath>`)
 - ✅ 3.08 Tipografi lanjutan: OpenType (ligatur, angka tabular/klasik, small caps yang dibuat otomatis kalau font tidak punya, stylistic sets saat tersedia di font) dan slider sumbu variable font (`wght`, `wdth`, `slnt`, `opsz`, serta sumbu kustom) yang tampil di kanvas, editor teks, dan export CSS
@@ -156,6 +156,9 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 3.14 Warna OkLCH dan Display P3 (tab OkLCH di color picker dengan input `oklch()`, slider L/C/H, salin `oklch()`, output Display P3 di kanvas Skia & CSS saat layar mendukung dengan fallback sRGB hex otomatis)
 - 🟡 3.15 Vector networks, brush, dan shape builder: _Kuas vektor (`B`, goresan bebas jadi vektor isi editable) dan Shape Builder (`Shift+M`, klik/tarik untuk gabung & Alt+klik/tarik untuk potong) sudah jalan; Vector Networks penuh bergaya Figma (3+ sisi bertemu di 1 simpul dengan pengisian wajah planar) masih 🟡_
 - 🟡 3.16 PDF siap cetak: bleed (`3 mm` / `5 mm`), `/BleedBox`, `/TrimBox`, tanda potong (`crop marks`), serta opsi DeviceCMYK dasar sudah jalan di PDF vektor & raster; _separasi warna CMYK berbasis profil ICC (ISO Coated / SWOP / PDF/X-4) masih 🟡_
+- 🧪 3.17 Masking lengkap: beberapa bentuk jadi satu mask tanpa digabung, balik mask, mask menurut terang (luminance), potong ke layer di bawah (`Ctrl+Alt+Shift+M` atau Alt+klik di antara dua layer), matikan mask tanpa menghapus, serta tanda mask di panel Layer. Export SVG `<mask>`, PDF, dan kode
+- 🧪 3.18 Glif dan fitur font: ekor hias (`swsh`, `cswh`), alternatif (`salt`), `calt`, `titl`, `ornm`, `ss01`-`ss20`, `cv01`-`cv99`, berlaku per huruf terpilih; panel Glif menampilkan semua bentuk lain dari satu huruf; huruf penggantinya ikut di PDF. _File Google Fonts dari web sudah dibuang fitur-fiturnya, jadi 8 font lengkap (OFL) dibawa sendiri oleh editor; font unggahan juga bisa_
+- 🧪 3.19 Transformasi bebas: miringkan (skew), tarik 4 sudut, perspektif, serta lengkungan 3 × 3 dan 4 × 4 untuk gambar, vektor, grup, dan teks yang tetap bisa diedit. Ctrl di sudut, Ctrl+Shift untuk perspektif, Ctrl di sisi untuk skew. _Isi di dalam grup yang dilengkungkan bisa diklik, tapi kotak pilihannya mengikuti bentuk aslinya saat digeser_
 
 ---
 

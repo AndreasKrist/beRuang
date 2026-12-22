@@ -1,6 +1,7 @@
 import { resolveTextPathInLocalSpace, textPathBox } from './textPath.ts';
 import { followComponents, instanceRoot, recordOverrides } from './components.ts';
 import { arrangeFrame } from './layout.ts';
+import { isWarp } from './warp.ts';
 import { byOrder, orderBetween } from './order.ts';
 import { applyColors, applyTextStyles, applyTokens, emptyStyles } from './styles.ts';
 import { IDENTITY, localMatrix, multiply, transformRect, type Matrix } from './geometry.ts';
@@ -178,6 +179,7 @@ export function parseDocument(input: unknown): DesignDocument {
     if (!Array.isArray(node.effects)) node.effects = [];
     if (!Array.isArray(node.radius) || node.radius.length !== 4) node.radius = [0, 0, 0, 0];
     if (n.type === 'text') node.textStyle = { ...DEFAULT_TEXT, ...n.textStyle };
+    if (n.warp && !isWarp(n.warp)) node.warp = undefined;
     if (n.type === 'vector' && !(n.vector?.width && n.vector.height && Array.isArray(n.vector.paths))) continue;
     nodes[id] = node;
   }
