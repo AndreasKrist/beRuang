@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, ChevronDown, Circle, Code2, Download, Frame, Hand, History, Image as ImageIcon, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Share2, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, Waypoints, X,
+  ArrowLeft, ChevronDown, Circle, Code2, Combine, Download, Frame, Hand, History, Image as ImageIcon, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, Paintbrush, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Share2, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, Waypoints, X,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
@@ -110,6 +110,8 @@ const TOOLBAR: { tool: Tool; icon: typeof Square; key: string; primary?: boolean
   { tool: 'arrow', icon: MoveRight, key: 'Shift+L' },
   { tool: 'pen', icon: PenTool, key: 'P' },
   { tool: 'pencil', icon: Pencil, key: 'Shift+P' },
+  { tool: 'brush', icon: Paintbrush, key: 'B' },
+  { tool: 'shape-builder', icon: Combine, key: 'Shift+M' },
   { tool: 'text', icon: Type, key: 'T', primary: true },
   { tool: 'comment', icon: MessageSquare, key: 'C' },
 ];

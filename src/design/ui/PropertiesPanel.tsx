@@ -46,20 +46,37 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
   const nodeMap = useStore(editor.store, (s) => s.doc.nodes);
   const selection = useStore(editor.store, (s) => s.selection);
   const tool = useStore(editor.store, (s) => s.tool);
+  const brushWidth = useStore(editor.store, (s) => s.brushWidth);
   const nodes = useMemo(() => selection.map((id) => nodeMap[id]).filter(Boolean), [nodeMap, selection]);
 
-  if (tool === 'frame' || !nodes.length) {
+  if (tool === 'frame' || tool === 'brush' || tool === 'shape-builder' || !nodes.length) {
     return (
       <div className="de-props">
-        {!nodes.length && <PageSettings actions={actions} />}
-        {tool !== 'frame' && <FileStyles actions={actions} />}
-        <Section title={say('framePresets')}>
-          <ul className="de-presets">
-            {PRESETS.map(([key, w, h]) => (
-              <li key={key}><button type="button" onClick={() => { actions.addFrame(say(key), w, h); focusCanvas(); }}><span>{say(key)}</span><small>{w} × {h}</small></button></li>
-            ))}
-          </ul>
-        </Section>
+        {tool === 'brush' && (
+          <Section title={say('brush')}>
+            <label className="de-range">
+              <span>{say('brushSize')} ({brushWidth}px)</span>
+              <input type="range" min={2} max={64} step={1} value={brushWidth} onChange={(e) => editor.set({ brushWidth: Number(e.target.value) })} />
+            </label>
+            <p className="de-hint">{say('brushHint')}</p>
+          </Section>
+        )}
+        {tool === 'shape-builder' && (
+          <Section title={say('shape-builder')}>
+            <p className="de-hint">{say('shapeBuilderHint')}</p>
+          </Section>
+        )}
+        {!nodes.length && tool !== 'brush' && tool !== 'shape-builder' && <PageSettings actions={actions} />}
+        {tool !== 'frame' && tool !== 'brush' && tool !== 'shape-builder' && <FileStyles actions={actions} />}
+        {(tool === 'frame' || (!nodes.length && tool !== 'brush' && tool !== 'shape-builder')) && (
+          <Section title={say('framePresets')}>
+            <ul className="de-presets">
+              {PRESETS.map(([key, w, h]) => (
+                <li key={key}><button type="button" onClick={() => { actions.addFrame(say(key), w, h); focusCanvas(); }}><span>{say(key)}</span><small>{w} × {h}</small></button></li>
+              ))}
+            </ul>
+          </Section>
+        )}
       </div>
     );
   }

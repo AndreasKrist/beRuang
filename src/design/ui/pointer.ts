@@ -6,6 +6,8 @@ import { childrenOf, createNode, newId, solid, worldBounds, worldMatrix, worldRo
 import { applyTo, corners, invert, multiply, normalizeAngle, rectFrom, transformRect, unionRects, type Matrix } from '../model/geometry';
 import { imageOf } from '../model/crop';
 import { smoothFreehandPath } from '../model/pencil';
+import { brushStrokeToVector } from '../model/brush';
+import { shapeBuilderApply } from '../model/shapeBuilder';
 import { addInteraction, screenFramesOf } from '../model/prototype';
 import { CropTool } from './crop';
 import { PenTool } from './pen';
@@ -266,6 +268,8 @@ export class PointerTools {
     if (tool === 'comment') return;
     if (tool === 'pen') this.gesture = this.pen.startPoint(p);
     else if (tool === 'pencil') this.gesture = this.pencilDrawing(p);
+    else if (tool === 'brush') this.gesture = this.brushDrawing(p);
+    else if (tool === 'shape-builder') this.gesture = this.shapeBuilderGesture(p);
     else if (tool === 'text') this.gesture = this.drawing(p, 'text');
     else if (tool !== 'select' && tool !== 'scale') this.gesture = this.drawing(p, tool);
     else {
@@ -716,6 +720,71 @@ export class PointerTools {
           }));
           setPaths(e, v.id, [path], false);
           return [v.id];
+        });
+      },
+    };
+  }
+
+  /** Brush tool (B): pressure-free freehand stroke converted into an editable filled vector path. */
+  private brushDrawing(p: Pointer): Gesture {
+    const { editor } = this;
+    const { doc, pageId, camera, brushWidth } = editor.state;
+    const first = this.toPage(p);
+    const trail: Point[] = [first];
+    this.overlay.pencil = trail;
+    return {
+      move: (q) => {
+        const pt = this.toPage(q);
+        const last = trail[trail.length - 1];
+        if (Math.hypot(pt.x - last.x, pt.y - last.y) >= 2 / camera.zoom) trail.push(pt);
+        this.overlay.pencil = trail;
+      },
+      end: () => {
+        this.overlay.pencil = null;
+        const parentId = frameAt(doc.nodes, pageId, first);
+        const toParent = invert(worldMatrix(doc.nodes, parentId));
+        const localPts = trail.map((pt) => applyTo(toParent, pt));
+        const path = brushStrokeToVector(localPts, brushWidth, Math.max(1.2, 2 / camera.zoom));
+        editor.edit((e) => {
+          const v = e.insert(createNode('vector', {
+            parentId,
+            order: e.topOrder(parentId),
+            name: 'Brush',
+            fills: [solid('#16161A')],
+            strokes: [],
+            strokeWidth: 0,
+          }));
+          setPaths(e, v.id, [path], false);
+          return [v.id];
+        });
+      },
+    };
+  }
+
+  /** Shape Builder tool (Shift+M): click or drag across overlapping shapes to merge; Alt+click/drag to subtract. */
+  private shapeBuilderGesture(p: Pointer): Gesture {
+    const { editor } = this;
+    const { pageId, selection, camera } = editor.state;
+    const first = this.toPage(p);
+    const trail: Point[] = [first];
+    this.overlay.pencil = trail;
+    this.overlay.badge = p.alt ? '−' : '+';
+    return {
+      move: (q) => {
+        const pt = this.toPage(q);
+        const last = trail[trail.length - 1];
+        if (Math.hypot(pt.x - last.x, pt.y - last.y) >= 4 / camera.zoom) trail.push(pt);
+        this.overlay.pencil = trail;
+        this.overlay.badge = q.alt ? '−' : '+';
+      },
+      end: (q) => {
+        this.overlay.pencil = null;
+        this.overlay.badge = null;
+        if (!editor.combine) return;
+        const mode = q.alt ? 'subtract' : 'merge';
+        editor.edit((e) => {
+          const created = shapeBuilderApply(e, pageId, selection, trail, mode, editor.combine!);
+          return created ? [created] : selection;
         });
       },
     };

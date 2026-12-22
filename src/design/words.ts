@@ -280,6 +280,11 @@ const en = {
   copyOklch: 'Copy as oklch()',
   p3Active: 'Display P3 (wide gamut)',
   p3Fallback: 'Display P3 (sRGB preview)',
+  brush: 'Brush',
+  'shape-builder': 'Shape builder',
+  brushSize: 'Brush size',
+  brushHint: 'Draw freehand to create a smooth, editable filled vector stroke.',
+  shapeBuilderHint: 'Click or drag across overlapping shapes to merge them. Hold Alt to subtract.',
 };
 
 export type StringKey = keyof typeof en;
@@ -554,6 +559,11 @@ const id: Record<StringKey, string> = {
   copyOklch: 'Salin sebagai oklch()',
   p3Active: 'Display P3 (gamut luas)',
   p3Fallback: 'Display P3 (pratinjau sRGB)',
+  brush: 'Kuas',
+  'shape-builder': 'Pembentuk bentuk',
+  brushSize: 'Ukuran kuas',
+  brushHint: 'Gambar bebas untuk membuat goresan vektor isi yang halus dan bisa diedit.',
+  shapeBuilderHint: 'Klik atau tarik melintasi bentuk yang tumpang tindih untuk menggabungkan. Tahan Alt untuk memotong.',
 };
 
 export const tables = { en, id };

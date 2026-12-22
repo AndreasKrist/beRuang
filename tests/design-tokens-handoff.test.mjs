@@ -23,6 +23,8 @@ import { fontFeatureSettingsCss, fontVariationSettingsCss, fontVariationsList, o
 import { deriveFontFamilyName, detectFontFormatFromBytes, validateFontUpload } from '../src/design/model/customFonts.ts';
 import { writePdf, writeVectorPdf } from '../src/design/model/pdf.ts';
 import { formatDisplayP3, formatOklch, hexToOklch, isInSrgbGamut, oklchToDisplayP3, oklchToHex, parseOklch } from '../src/design/model/colorSpace.ts';
+import { brushStrokeToVector } from '../src/design/model/brush.ts';
+import { shapeBuilderApply } from '../src/design/model/shapeBuilder.ts';
 import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
 import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
@@ -1927,4 +1929,51 @@ test('B10 OkLCH color math round-trips sRGB, clamps Display P3 gamut, parses okl
   const css = toNodeCss(doc, rid);
   assert.match(css, /background: #[0-9a-f]{6};/i); // sRGB fallback first
   assert.match(css, /background: color\(display-p3 /); // Display P3 override second
+});
+
+test('B11 brush converts freehand trail to closed editable vector and shape builder merges/subtracts regions', () => {
+  const stroke = brushStrokeToVector([{ x: 0, y: 0 }, { x: 40, y: 10 }, { x: 90, y: 5 }, { x: 140, y: 20 }], 16);
+  assert.equal(stroke.closed, true);
+  assert.ok(stroke.points.length >= 8);
+  const dot = brushStrokeToVector([{ x: 50, y: 50 }], 12);
+  assert.equal(dot.closed, true);
+  assert.equal(dot.points.length, 4);
+
+  let doc = createDocument('ShapeBuilder');
+  const pageId = Object.keys(doc.pages)[0];
+  let aId = '';
+  let bId = '';
+  doc = runEdit(doc, (e) => {
+    aId = e.insert(createNode('rectangle', { parentId: pageId, order: 'V', name: 'A', x: 0, y: 0, width: 100, height: 100 })).id;
+    bId = e.insert(createNode('rectangle', { parentId: pageId, order: 'W', name: 'B', x: 50, y: 0, width: 100, height: 100 })).id;
+  });
+
+  const ops = [];
+  const stubCombine = (shapes, op) => {
+    ops.push(op);
+    return { paths: shapes.flatMap((s) => s.paths), evenOdd: false };
+  };
+
+  // Click overlap at (75, 50) in merge mode -> union
+  let mergedId = '';
+  doc = runEdit(doc, (e) => {
+    mergedId = shapeBuilderApply(e, pageId, [aId, bId], [{ x: 75, y: 50 }], 'merge', stubCombine) ?? '';
+  });
+  assert.ok(mergedId);
+  assert.equal(ops[0], 'union');
+  assert.equal(doc.nodes[mergedId].type, 'vector');
+
+  // Alt+click overlap in subtract mode -> subtract
+  let cId = '';
+  let dId = '';
+  doc = runEdit(doc, (e) => {
+    cId = e.insert(createNode('rectangle', { parentId: pageId, order: 'X', name: 'C', x: 200, y: 0, width: 100, height: 100 })).id;
+    dId = e.insert(createNode('rectangle', { parentId: pageId, order: 'Y', name: 'D', x: 240, y: 0, width: 100, height: 100 })).id;
+  });
+  let subId = '';
+  doc = runEdit(doc, (e) => {
+    subId = shapeBuilderApply(e, pageId, [cId, dId], [{ x: 260, y: 50 }], 'subtract', stubCombine) ?? '';
+  });
+  assert.ok(subId);
+  assert.equal(ops[1], 'subtract');
 });

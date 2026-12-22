@@ -6,7 +6,7 @@ import { Edit, pageOf, sortedPages, worldBounds, type TextMeasure } from './mode
 import { unionRects } from './model/geometry';
 import type { DesignDocument, DesignNode, Rect, VectorPath } from './model/types';
 
-export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil' | 'comment';
+export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil' | 'brush' | 'shape-builder' | 'comment';
 
 interface Snapshot { doc: DesignDocument; selection: string[]; pageId: string }
 
@@ -39,6 +39,8 @@ export interface EditorState {
   editingGradient: { nodeId: string; fillIndex: number } | null;
   /** Toggleable Figma-style top & left pixel rulers with draggable guides. */
   showRulers: boolean;
+  /** Brush stroke thickness in px when using the Brush tool (3.15). */
+  brushWidth: number;
   canUndo: boolean;
   canRedo: boolean;
   /** Increments ONLY when the user edits, undoes, redoes, or restores the document (not on font refit, selection, zoom, or pan). */
@@ -66,7 +68,7 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, selectedVectorPoint: null, editingCrop: null, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, canUndo: false, canRedo: false, userChangeVersion: 0,
+      editingText: null, editingVector: null, selectedVectorPoint: null, editingCrop: null, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, brushWidth: 14, canUndo: false, canRedo: false, userChangeVersion: 0,
     }));
   }
 
