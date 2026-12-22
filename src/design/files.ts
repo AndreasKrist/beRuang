@@ -85,6 +85,38 @@ export interface DesignCloud {
   getShareLink?: (designId: string) => Promise<DesignShareLink | null>;
   createOrUpdateShareLink?: (designId: string, mode: 'design' | 'prototype') => Promise<DesignShareLink>;
   revokeShareLink?: (designId: string) => Promise<void>;
+  listOwnedForBackup?: () => Promise<{
+    designs: { id: string; spaceId: string; name: string; preview: string | null; createdAt: number; updatedAt: number; imageStorageIds: string[] }[];
+    designSystems: { spaceId: string; tokensJson: string; libraryJson?: string; updatedAt: number }[];
+  }>;
+  exportDesignForBackup?: (id: string) => Promise<{
+    id: string;
+    spaceId: string;
+    name: string;
+    preview: string | null;
+    createdAt: number;
+    updatedAt: number;
+    parts: string[];
+    versions: { name: string; docJson: string; createdByName?: string; createdAt: number }[];
+    comments: { pageId: string; x: number; y: number; text: string; authorName: string; resolved: boolean; replies: { id: string; text: string; authorName: string; createdAt: number }[]; createdAt: number }[];
+    pictures: { nodeId: string; data: string }[];
+    shareSettings?: { enabled: boolean; mode: 'design' | 'prototype' };
+    imageUrls: Record<string, string>;
+  } | null>;
+  restoreDesignFromBackup?: (payload: {
+    id: string;
+    spaceId: string;
+    name: string;
+    doc: string;
+    imageStorageIds: string[];
+    preview?: string;
+    createdAt?: number;
+    updatedAt?: number;
+    versions?: { name: string; docJson: string; createdByName?: string; createdAt: number }[];
+    comments?: { pageId: string; x: number; y: number; text: string; authorName: string; resolved: boolean; replies: { id: string; text: string; authorName: string; createdAt: number }[]; createdAt: number }[];
+    pictures?: { nodeId: string; data: string }[];
+    shareSettings?: { enabled: boolean; mode: 'design' | 'prototype' };
+  }) => Promise<{ ok: true; revision: number; missing: string[] }>;
 }
 
 export interface OpenedDesign { doc: DesignDocument; spaceId: string; revision?: number }

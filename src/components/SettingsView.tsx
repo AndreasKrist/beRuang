@@ -641,6 +641,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [quality, setQuality] = useState<ImageQualityPreset>(() => getSavedImageQuality());
   const [nameDraft, setNameDraft] = useState(auth.user?.name ?? '');
   const [savingName, setSavingName] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
   const [restoreWarnOpen, setRestoreWarnOpen] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -917,13 +918,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               className="btn btn--secondary"
-              onClick={() => {
-                exportBackup();
-                onToast(tr('settings.backupDownloaded'));
+              disabled={backingUp}
+              onClick={async () => {
+                setBackingUp(true);
+                try {
+                  const summary = await exportBackup();
+                  onToast(
+                    tr('settings.backupSummary', {
+                      spaces: summary.spaces,
+                      designs: summary.designs,
+                    })
+                  );
+                } catch {
+                  onToast(tr('settings.backupFailed'));
+                } finally {
+                  setBackingUp(false);
+                }
               }}
             >
               <Download size={15} />
-              <span>{tr('settings.backup')}</span>
+              <span>{backingUp ? tr('settings.backingUp') : tr('settings.backup')}</span>
             </button>
             <button
               type="button"

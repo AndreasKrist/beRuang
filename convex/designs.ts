@@ -873,3 +873,284 @@ export const getPublicSharedDesign = query({
     };
   },
 });
+
+/** Lists owned designs and space design systems for workspace backup export (never includes shared-space designs owned by others). */
+export const listOwnedForBackup = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const { userId } = await requireSessionUser(ctx, sessionToken);
+    const [designs, systems] = await Promise.all([
+      ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).take(MAX_DESIGNS),
+      ctx.db.query('spaceDesignSystems').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+    ]);
+    return {
+      designs: designs.map((d) => ({
+        id: d.clientId,
+        spaceId: d.spaceId,
+        name: d.name,
+        preview: d.preview ?? null,
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt,
+        imageStorageIds: d.imageStorageIds,
+      })),
+      designSystems: systems.map((s) => ({
+        spaceId: s.spaceId,
+        tokensJson: s.tokensJson,
+        ...(s.libraryJson ? { libraryJson: s.libraryJson } : {}),
+        updatedAt: s.updatedAt,
+      })),
+    };
+  },
+});
+
+/** Exports one owned design with its versions, comments, pictures, image URLs, and share-link settings (NEVER share tokens). */
+export const exportDesignForBackup = query({
+  args: { sessionToken: v.string(), id: v.string() },
+  handler: async (ctx, { sessionToken, id }) => {
+    const { userId } = await requireSessionUser(ctx, sessionToken);
+    const design = await findDesign(ctx, userId, id);
+    if (!design) return null;
+    const [parts, versions, comments, pictures, share] = await Promise.all([
+      partsOf(ctx, userId, id),
+      ctx.db.query('designVersions').withIndex('by_owner_design', (q) => q.eq('ownerId', userId).eq('designId', id)).collect(),
+      ctx.db.query('designComments').withIndex('by_owner_design', (q) => q.eq('ownerId', userId).eq('designId', id)).collect(),
+      picturesOf(ctx, userId, id),
+      ctx.db.query('designShares').withIndex('by_owner_design', (q) => q.eq('ownerId', userId).eq('designId', id)).first(),
+    ]);
+    const imageUrls: Record<string, string> = {};
+    for (const storageId of design.imageStorageIds) {
+      const url = await ctx.storage.getUrl(storageId);
+      if (url) imageUrls[String(storageId)] = url;
+    }
+    return {
+      id: design.clientId,
+      spaceId: design.spaceId,
+      name: design.name,
+      preview: design.preview ?? null,
+      createdAt: design.createdAt,
+      updatedAt: design.updatedAt,
+      parts: parts.sort((a, b) => a.part - b.part).map((p) => p.data),
+      versions: versions
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .map((ver) => ({
+          name: ver.name,
+          docJson: ver.docJson,
+          ...(ver.createdByName ? { createdByName: ver.createdByName } : {}),
+          createdAt: ver.createdAt,
+        })),
+      comments: comments
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .map((c) => ({
+          pageId: c.pageId,
+          x: c.x,
+          y: c.y,
+          text: c.text,
+          authorName: c.authorName,
+          resolved: c.resolved,
+          replies: c.replies.map((r) => ({ id: r.id, text: r.text, authorName: r.authorName, createdAt: r.createdAt })),
+          createdAt: c.createdAt,
+        })),
+      pictures: pictures.map((p) => ({ nodeId: p.nodeId, data: p.data })),
+      shareSettings: share ? { enabled: true as const, mode: share.mode } : undefined,
+      imageUrls,
+    };
+  },
+});
+
+/** Restores one owned design from a workspace backup (documents, versions, comments, pictures, and share settings with fresh token). */
+export const restoreDesignFromBackup = mutation({
+  args: {
+    sessionToken: v.string(),
+    id: v.string(),
+    spaceId: v.string(),
+    name: v.string(),
+    parts: v.array(v.string()),
+    imageStorageIds: v.array(v.id('_storage')),
+    preview: v.optional(v.string()),
+    createdAt: v.optional(v.number()),
+    updatedAt: v.optional(v.number()),
+    versions: v.optional(
+      v.array(
+        v.object({
+          name: v.string(),
+          docJson: v.string(),
+          createdByName: v.optional(v.string()),
+          createdAt: v.number(),
+        }),
+      ),
+    ),
+    comments: v.optional(
+      v.array(
+        v.object({
+          pageId: v.string(),
+          x: v.number(),
+          y: v.number(),
+          text: v.string(),
+          authorName: v.string(),
+          resolved: v.boolean(),
+          replies: v.array(
+            v.object({
+              id: v.string(),
+              text: v.string(),
+              authorName: v.string(),
+              createdAt: v.number(),
+            }),
+          ),
+          createdAt: v.number(),
+        }),
+      ),
+    ),
+    pictures: v.optional(v.array(v.object({ nodeId: v.string(), data: v.string() }))),
+    shareSettings: v.optional(
+      v.object({
+        enabled: v.boolean(),
+        mode: v.union(v.literal('design'), v.literal('prototype')),
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireSessionUser(ctx, args.sessionToken);
+    const { userId } = user;
+    await limitWrites(ctx, user);
+    assertId(args.id);
+    assertId(args.spaceId);
+    if (args.parts.some((p) => p.length > MAX_PART_CHARS) || args.parts.reduce((n, p) => n + p.length, 0) > MAX_DESIGN_CHARS) {
+      throw new ConvexError('Design is too large to restore.');
+    }
+
+    const ownedSpace = await ctx.db
+      .query('spaces')
+      .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', args.spaceId))
+      .first();
+    if (!ownedSpace) throw new ConvexError('Space not found.');
+
+    const existing = await findDesign(ctx, userId, args.id);
+    const images = [...new Set(args.imageStorageIds)].slice(0, 500);
+    const missing = await claimImages(ctx, user, userId, args.spaceId, images);
+    const imageStorageIds = images.filter((i) => !missing.includes(i));
+    const preview =
+      args.preview && args.preview.length <= MAX_LIST_PICTURE_CHARS && PICTURE_RE.test(args.preview)
+        ? args.preview
+        : existing?.preview;
+    const now = Date.now();
+    const fields = {
+      spaceId: args.spaceId,
+      name: args.name.trim().slice(0, 120) || 'Untitled',
+      revision: (existing?.revision ?? 0) + 1,
+      saveId: `restore-${now.toString(36)}`,
+      imageStorageIds,
+      preview,
+      updatedAt: args.updatedAt && Number.isFinite(args.updatedAt) ? args.updatedAt : now,
+    };
+
+    if (existing) {
+      await ctx.db.patch(existing._id, fields);
+      await releaseImages(ctx, userId, existing.imageStorageIds.filter((i) => !imageStorageIds.includes(i)), args.id);
+    } else {
+      const own = await ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).take(MAX_DESIGNS);
+      if (own.length >= MAX_DESIGNS) throw new ConvexError(`You can keep up to ${MAX_DESIGNS} designs. Delete some to make room.`);
+      await ctx.db.insert('designs', {
+        ownerId: userId,
+        clientId: args.id,
+        createdAt: args.createdAt && Number.isFinite(args.createdAt) ? args.createdAt : now,
+        ...fields,
+      });
+    }
+
+    const oldParts = await partsOf(ctx, userId, args.id);
+    for (let i = 0; i < Math.max(oldParts.length, args.parts.length); i++) {
+      if (i >= args.parts.length) await ctx.db.delete(oldParts[i]._id);
+      else if (!oldParts[i]) await ctx.db.insert('designParts', { ownerId: userId, designId: args.id, part: i, data: args.parts[i] });
+      else if (oldParts[i].data !== args.parts[i]) await ctx.db.patch(oldParts[i]._id, { data: args.parts[i] });
+    }
+
+    if (args.pictures) {
+      const oldPics = await picturesOf(ctx, userId, args.id);
+      for (const row of oldPics) await ctx.db.delete(row._id);
+      for (const pic of args.pictures.slice(0, 20)) {
+        if (!pic.nodeId || pic.nodeId.length > 64) continue;
+        if (pic.data.length > MAX_PICTURE_CHARS || !PICTURE_RE.test(pic.data)) continue;
+        await ctx.db.insert('designPictures', { ownerId: userId, designId: args.id, nodeId: pic.nodeId, data: pic.data });
+      }
+    }
+
+    if (args.versions) {
+      const oldVers = await ctx.db
+        .query('designVersions')
+        .withIndex('by_owner_design', (q) => q.eq('ownerId', userId).eq('designId', args.id))
+        .collect();
+      for (const row of oldVers) await ctx.db.delete(row._id);
+      const validVers = args.versions
+        .filter((ver) => ver.docJson.length <= MAX_VERSION_CHARS)
+        .slice(-MAX_VERSIONS_PER_DESIGN);
+      for (const ver of validVers) {
+        await ctx.db.insert('designVersions', {
+          ownerId: userId,
+          designId: args.id,
+          name: ver.name.trim().slice(0, 80) || 'Snapshot',
+          docJson: ver.docJson,
+          createdByName: ver.createdByName?.slice(0, 80) || user.name,
+          createdAt: Number.isFinite(ver.createdAt) ? ver.createdAt : now,
+        });
+      }
+    }
+
+    if (args.comments) {
+      const oldComments = await ctx.db
+        .query('designComments')
+        .withIndex('by_owner_design', (q) => q.eq('ownerId', userId).eq('designId', args.id))
+        .collect();
+      for (const row of oldComments) await ctx.db.delete(row._id);
+      for (const c of args.comments.slice(0, MAX_COMMENTS_PER_DESIGN)) {
+        const clean = c.text.trim().slice(0, 1000);
+        if (!clean) continue;
+        await ctx.db.insert('designComments', {
+          ownerId: userId,
+          designId: args.id,
+          pageId: c.pageId.slice(0, 64),
+          x: Math.round(c.x),
+          y: Math.round(c.y),
+          text: clean,
+          authorName: c.authorName.trim().slice(0, 80) || user.name,
+          authorUserId: userId,
+          resolved: Boolean(c.resolved),
+          replies: c.replies.slice(-50).map((r, idx) => ({
+            id: r.id.slice(0, 64) || `r-${idx}`,
+            text: r.text.trim().slice(0, 1000),
+            authorName: r.authorName.trim().slice(0, 80) || user.name,
+            authorUserId: userId,
+            createdAt: Number.isFinite(r.createdAt) ? r.createdAt : now,
+          })),
+          createdAt: Number.isFinite(c.createdAt) ? c.createdAt : now,
+        });
+      }
+    }
+
+    if (args.shareSettings) {
+      const existingShares = await ctx.db
+        .query('designShares')
+        .withIndex('by_owner_design', (q) => q.eq('ownerId', userId).eq('designId', args.id))
+        .collect();
+      if (args.shareSettings.enabled) {
+        if (existingShares.length > 0) {
+          await ctx.db.patch(existingShares[0]._id, { mode: args.shareSettings.mode, spaceId: args.spaceId, updatedAt: now });
+          for (const extra of existingShares.slice(1)) await ctx.db.delete(extra._id);
+        } else {
+          await ctx.db.insert('designShares', {
+            token: generateShareToken(),
+            ownerId: userId,
+            designId: args.id,
+            spaceId: args.spaceId,
+            mode: args.shareSettings.mode,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      } else {
+        for (const row of existingShares) await ctx.db.delete(row._id);
+      }
+    }
+
+    return { ok: true as const, revision: fields.revision, missing };
+  },
+});

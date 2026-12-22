@@ -345,6 +345,7 @@ export const App: React.FC = () => {
   });
   const [restoring, setRestoring] = useState(false);
   const [backupFile, setBackupFile] = useState<File | null>(null);
+  const [backupPreview, setBackupPreview] = useState<{ spaces: number; thoughts: number; designs: number } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [upgradeFor, setUpgradeFor] = useState<'spaces' | 'anything' | null>(null);
   const [sharingSpace, setSharingSpace] = useState<Space | null>(null);
@@ -909,14 +910,29 @@ export const App: React.FC = () => {
     showToast(saved[2], () => openItem(saved[0], saved[1], spaceId), 'Open');
   };
 
+  const handleRequestRestore = (file: File) => {
+    setBackupFile(file);
+    setBackupPreview(null);
+    void file.text().then(async (text) => {
+      try {
+        const { parseBackup, summarizeBackup } = await import('./utils/workspaceText');
+        const summary = summarizeBackup(parseBackup(text));
+        setBackupPreview({ spaces: summary.spaces, thoughts: summary.thoughts, designs: summary.designs });
+      } catch {
+        setBackupPreview(null);
+      }
+    });
+  };
+
   const handleRestore = async (file: File) => {
     setBackupFile(null);
+    setBackupPreview(null);
     setRestoring(true);
     try {
-      await importBackup(file);
-      showToast('Backup restored');
+      const summary = await importBackup(file);
+      showToast(tr('settings.restoreSummary', { spaces: summary.spaces, designs: summary.designs }));
     } catch (err) {
-      showToast(friendlyError(err, 'The backup didn’t finish restoring. Please try again.'));
+      showToast(friendlyError(err, tr('settings.restoreFailed')));
     } finally {
       setRestoring(false);
     }
@@ -1027,14 +1043,28 @@ export const App: React.FC = () => {
       )}
       {backupFile && (
         <ConfirmDialog
-          title="Restore this backup?"
-          action="Restore"
+          title={tr('settings.restoreConfirmTitle')}
+          action={tr('settings.restoreConfirmAction')}
           onConfirm={() => void handleRestore(backupFile)}
-          onClose={() => setBackupFile(null)}
+          onClose={() => {
+            setBackupFile(null);
+            setBackupPreview(null);
+          }}
         >
-          {syncMode === 'local'
-            ? 'It replaces everything on this device with what’s in the backup.'
-            : 'Things you’ve changed since the backup go back to how they were. Newer things stay.'}
+          <>
+            {syncMode === 'local'
+              ? tr('settings.restoreConfirmLocal')
+              : tr('settings.restoreConfirmCloud')}
+            {backupPreview && (
+              <p style={{ marginTop: 8, fontWeight: 600 }}>
+                {tr('settings.restorePreviewSummary', {
+                  spaces: backupPreview.spaces,
+                  thoughts: backupPreview.thoughts,
+                  designs: backupPreview.designs,
+                })}
+              </p>
+            )}
+          </>
         </ConfirmDialog>
       )}
       {upgradeFor && auth.user?.plan && (
@@ -1432,7 +1462,7 @@ export const App: React.FC = () => {
         <div className="studio-main studio-main--settings" inert={drawerOpen}>
           <SettingsView
             onClose={() => setSettingsOpen(false)}
-            onRequestRestore={(file) => setBackupFile(file)}
+            onRequestRestore={handleRequestRestore}
             restoring={restoring}
             onToast={showToast}
           />

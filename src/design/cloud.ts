@@ -48,5 +48,8 @@ export function connectCloud(sessionToken: string): DesignCloud {
     getShareLink: (designId) => ask('getShareLink', { designId }),
     createOrUpdateShareLink: (designId, mode) => tell('createOrUpdateShareLink', { designId, mode }),
     revokeShareLink: async (designId) => { await tell('revokeShareLink', { designId }); },
+    listOwnedForBackup: () => ask('listOwnedForBackup', {}, SLOW),
+    exportDesignForBackup: (id) => ask('exportDesignForBackup', { id }, SLOW),
+    restoreDesignFromBackup: ({ doc, ...rest }) => tell('restoreDesignFromBackup', { ...rest, parts: cutParts(doc) }, SLOW),
   };
 }

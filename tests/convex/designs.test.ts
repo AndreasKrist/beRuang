@@ -595,4 +595,99 @@ describe('designs', () => {
     const saver = new DesignSaver(new DesignFiles('owner-1', mockCloud), doc, 'space-1', 2);
     expect(saver.status.getState().status).toBe('saved');
   });
+
+  test('workspace backup exports designs, versions, comments, systems, images without share tokens and restores cleanly', async () => {
+    const t = convexTest(schema, modules);
+    const ana = await makeUser(t, 'ana');
+    const budi = await makeUser(t, 'budi');
+
+    const img = await upload(t, 16, 'image/webp');
+    await save(t, ana, { id: 'd-bak', name: 'Brand Deck', parts: ['{"name":"Brand Deck"}'], imageStorageIds: [img] });
+    await t.mutation(api.designs.savePictures, { sessionToken: ana.sessionToken, id: 'd-bak', pictures: [{ nodeId: 'n1', data: PICTURE }] });
+    await t.mutation(api.designs.saveVersion, { sessionToken: ana.sessionToken, designId: 'd-bak', name: 'Milestone 1', docJson: '{"snap":1}' });
+    const c = await t.mutation(api.designs.addComment, {
+      sessionToken: ana.sessionToken, designId: 'd-bak', pageId: 'p1', x: 50, y: 80, text: 'Check alignment',
+    });
+    await t.mutation(api.designs.replyComment, {
+      sessionToken: ana.sessionToken, designId: 'd-bak', commentId: c.id as Id<'designComments'>, text: 'Fixed',
+    });
+    await t.mutation(api.designs.resolveComment, {
+      sessionToken: ana.sessionToken, designId: 'd-bak', commentId: c.id as Id<'designComments'>, resolved: true,
+    });
+    const oldShare = await t.mutation(api.designs.createOrUpdateShareLink, {
+      sessionToken: ana.sessionToken, designId: 'd-bak', mode: 'prototype',
+    });
+    const tokensJson = JSON.stringify({ modes: { base: { id: 'base', name: 'Light', order: 'V' } }, colors: { c1: { id: 'c1', name: 'Brand', order: 'V', values: { base: '#2653F5' } } }, texts: {}, numbers: {}, shadows: {} });
+    const libJson = JSON.stringify({ version: 1, sourceDesignId: 'd-bak', sourceDesignName: 'Brand Deck', updatedAt: 1, items: [{ id: 'btn', name: 'Button', nodes: [] }] });
+    await t.mutation(api.designs.saveSpaceTokens, { sessionToken: ana.sessionToken, spaceId: ana.spaceId, tokensJson });
+    await t.mutation(api.designs.saveSpaceLibrary, { sessionToken: ana.sessionToken, spaceId: ana.spaceId, libraryJson: libJson });
+
+    // Owner lists & exports backup data
+    const listed = await t.query(api.designs.listOwnedForBackup, { sessionToken: ana.sessionToken });
+    expect(listed.designs).toHaveLength(1);
+    expect(listed.designSystems).toHaveLength(1);
+    expect(listed.designSystems[0].libraryJson).toBe(libJson);
+
+    const exported = await t.query(api.designs.exportDesignForBackup, { sessionToken: ana.sessionToken, id: 'd-bak' });
+    expect(exported).toBeTruthy();
+    expect(exported?.versions).toHaveLength(1);
+    expect(exported?.comments).toHaveLength(1);
+    expect(exported?.comments[0].resolved).toBe(true);
+    expect(exported?.comments[0].replies).toHaveLength(1);
+    expect(exported?.pictures).toEqual([{ nodeId: 'n1', data: PICTURE }]);
+    expect(exported?.shareSettings).toEqual({ enabled: true, mode: 'prototype' });
+    expect(JSON.stringify(exported)).not.toContain(oldShare.token);
+    expect(exported?.imageUrls[String(img)]).toBeTruthy();
+
+    // Non-owner cannot export Ana's designs or restore into Ana's space
+    expect((await t.query(api.designs.listOwnedForBackup, { sessionToken: budi.sessionToken })).designs).toEqual([]);
+    expect(await t.query(api.designs.exportDesignForBackup, { sessionToken: budi.sessionToken, id: 'd-bak' })).toBeNull();
+    await expect(
+      t.mutation(api.designs.restoreDesignFromBackup, {
+        sessionToken: budi.sessionToken,
+        id: 'd-bak',
+        spaceId: ana.spaceId,
+        name: 'Hijack',
+        parts: ['{}'],
+        imageStorageIds: [],
+      }),
+    ).rejects.toThrow('Space not found');
+
+    // Wipe design, then restore from backup payload with a freshly uploaded image
+    await t.mutation(api.designs.remove, { sessionToken: ana.sessionToken, id: 'd-bak' });
+    expect(await t.query(api.designs.load, { sessionToken: ana.sessionToken, id: 'd-bak' })).toBeNull();
+    expect(await t.query(api.designs.getPublicSharedDesign, { token: oldShare.token })).toBeNull();
+
+    const restoredImg = await upload(t, 16, 'image/webp');
+    const restored = await t.mutation(api.designs.restoreDesignFromBackup, {
+      sessionToken: ana.sessionToken,
+      id: exported!.id,
+      spaceId: exported!.spaceId,
+      name: exported!.name,
+      parts: exported!.parts,
+      imageStorageIds: [restoredImg],
+      preview: exported!.preview ?? undefined,
+      createdAt: exported!.createdAt,
+      updatedAt: exported!.updatedAt,
+      versions: exported!.versions,
+      comments: exported!.comments,
+      pictures: exported!.pictures,
+      shareSettings: exported!.shareSettings,
+    });
+    expect(restored.ok).toBe(true);
+    expect((await t.query(api.designs.load, { sessionToken: ana.sessionToken, id: 'd-bak' }))?.parts).toEqual(['{"name":"Brand Deck"}']);
+    expect(await t.query(api.designs.listVersions, { sessionToken: ana.sessionToken, designId: 'd-bak' })).toHaveLength(1);
+    const restoredComments = await t.query(api.designs.listComments, { sessionToken: ana.sessionToken, designId: 'd-bak' });
+    expect(restoredComments).toHaveLength(1);
+    expect(restoredComments[0].resolved).toBe(true);
+    expect(restoredComments[0].replies[0].text).toBe('Fixed');
+
+    // Share settings restored with a brand-new token (old token stays dead)
+    const newShare = await t.query(api.designs.getShareLink, { sessionToken: ana.sessionToken, designId: 'd-bak' });
+    expect(newShare?.mode).toBe('prototype');
+    expect(newShare?.token).toBeTruthy();
+    expect(newShare?.token).not.toBe(oldShare.token);
+    expect(await t.query(api.designs.getPublicSharedDesign, { token: oldShare.token })).toBeNull();
+    expect((await t.query(api.designs.getPublicSharedDesign, { token: newShare!.token }))?.name).toBe('Brand Deck');
+  });
 });

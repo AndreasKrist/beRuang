@@ -28,10 +28,11 @@ import { friendlyError } from '../utils/friendlyError';
 import { mergeLegacyToThoughts, thoughtHeadline } from '../utils/thoughtsMigration';
 import { extractInlineTags, extractWikiLinkTitles } from '../utils/wikiLinks';
 import { parseSocialEmbed, type LinkPreviewMetadata } from '../utils/linkPreview';
-import { parseBackup } from '../utils/workspaceText';
+import { parseBackup, summarizeBackup } from '../utils/workspaceText';
 import type { UserPlanSummary, UserRole, UserUsageSummary } from '../utils/planLimits';
 import type {
   AccentColor,
+  BackupSummary,
   CanvasItem,
   CommonplaceEntry,
   Connection,
@@ -44,6 +45,7 @@ import type {
   ThoughtAttachment,
   TodoItem,
   TodoPriority,
+  WorkspaceBackup,
   WorkspaceState,
 } from '../types/workspace';
 
@@ -139,7 +141,7 @@ function mergeTagsWithInline(existing: string[], text: string): string[] {
   return next;
 }
 
-export function downloadWorkspaceJson(snapshot: WorkspaceState): void {
+export function downloadWorkspaceJson(snapshot: WorkspaceBackup): void {
   const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -432,8 +434,8 @@ export interface WorkspaceActions {
     label?: string
   ) => void;
   deleteConnection: (id: string) => Undo;
-  exportBackup: () => void;
-  importBackup: (file: File) => Promise<void>;
+  exportBackup: () => Promise<BackupSummary>;
+  importBackup: (file: File) => Promise<BackupSummary>;
 }
 
 const WorkspaceContext = createContext<WorkspaceActions | null>(null);
@@ -1029,12 +1031,27 @@ export const LocalWorkspaceProvider: React.FC<{
     }));
   }, []);
 
-  const exportBackup = useCallback(() => {
-    downloadWorkspaceJson(state);
+  const exportBackup = useCallback(async (): Promise<BackupSummary> => {
+    const { collectDesignBackup } = await import('../design/backup');
+    const designBackup = await collectDesignBackup({
+      ownerId: 'local',
+      spaceIds: state.spaces.map((s) => s.id),
+      sessionToken: null,
+    });
+    const backup: WorkspaceBackup = { ...state, designBackup };
+    downloadWorkspaceJson(backup);
+    return summarizeBackup(backup);
   }, [state]);
 
-  const importBackup = useCallback(async (file: File) => {
-    setState(parseBackup(await file.text()));
+  const importBackup = useCallback(async (file: File): Promise<BackupSummary> => {
+    const backup = parseBackup(await file.text());
+    const { designBackup, ...workspaceOnly } = backup;
+    setState(workspaceOnly);
+    if (designBackup) {
+      const { restoreDesignBackup } = await import('../design/backup');
+      await restoreDesignBackup({ ownerId: 'local', designBackup, sessionToken: null });
+    }
+    return summarizeBackup(backup);
   }, []);
 
   const base = useMemo<WorkspaceBase>(
@@ -2476,15 +2493,25 @@ export const ConvexWorkspaceProvider: React.FC<{
     [sessionToken, patchHttpWorkspace, deleteConnectionMut, callMutation, runSafe]
   );
 
-  const exportBackup = useCallback(() => {
-    downloadWorkspaceJson(state);
-  }, [state]);
+  const exportBackup = useCallback(async (): Promise<BackupSummary> => {
+    const { collectDesignBackup } = await import('../design/backup');
+    const designBackup = await collectDesignBackup({
+      ownerId: authUserId ?? 'local',
+      spaceIds: state.spaces.map((s) => s.id),
+      sessionToken,
+    });
+    const backup: WorkspaceBackup = { ...state, designBackup };
+    downloadWorkspaceJson(backup);
+    return summarizeBackup(backup);
+  }, [state, authUserId, sessionToken]);
 
   const importBackup = useCallback(
-    async (file: File) => {
-      if (!sessionToken) return;
-      if (file.size > 20 * 1024 * 1024) {
-        throw new Error('That backup is too large to restore (20 MB at most).');
+    async (file: File): Promise<BackupSummary> => {
+      if (!sessionToken) {
+        return { spaces: 0, thoughts: 0, todos: 0, canvasItems: 0, designs: 0, designSystems: 0, designImages: 0 };
+      }
+      if (file.size > 50 * 1024 * 1024) {
+        throw new Error('That backup is too large to restore (50 MB at most).');
       }
       const backup = parseBackup(await file.text());
       // The server accepts a limited number of changes per minute. A big backup
@@ -2546,12 +2573,22 @@ export const ConvexWorkspaceProvider: React.FC<{
       for (const c of [...backup.connections, ...restoredThoughts.newConnections]) {
         await save(() => callMutation('workspace:createConnection', (a) => createConnectionMut(a), { sessionToken, ...c }, { refreshWorkspaceAfterHttp: false }));
       }
+      if (backup.designBackup) {
+        const { restoreDesignBackup } = await import('../design/backup');
+        await restoreDesignBackup({
+          ownerId: authUserId ?? 'local',
+          designBackup: backup.designBackup,
+          sessionToken,
+        });
+      }
       if (!wsConnectedRef.current) {
         void fetchWorkspaceOverHttp(sessionToken);
       }
+      return summarizeBackup(backup);
     },
     [
       sessionToken,
+      authUserId,
       state.canvasItems,
       callMutation,
       fetchWorkspaceOverHttp,

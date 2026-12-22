@@ -107,7 +107,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 1.38 Tetap lancar dengan ratusan sampai ribuan layer
 - ✅ 1.39 Tes otomatis untuk format dokumen, perintah, dan undo
 - 🟡 1.40 Bahasa Indonesia & Inggris, plus aksesibilitas dasar panel: _bahasa sudah lengkap; panel bisa dipakai dengan keyboard, belum diuji dengan screen reader_
-- ⬜ 1.41 Desain ikut di backup/restore workspace
+- ✅ 1.41 Desain ikut di backup/restore workspace (dokumen, versi, komentar, pengaturan share link tanpa token, design system/token/library komponen, gambar desain, serta ringkasan jumlah desain)
 - ✅ 1.42 Desain di ruang bersama bisa dibuka dan diedit anggota (mengikuti aturan shared space)
 - ✅ 1.43 Beberapa gaya dalam satu teks (font, ukuran, ketebalan, warna per kata) + **Text case (UPPER / lower / Title)**
 - ✅ 1.44 Putar 90°, balik horizontal/vertikal, dan kunci rasio

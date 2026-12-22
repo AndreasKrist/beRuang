@@ -1,4 +1,19 @@
-import type { CanvasItem, CommonplaceEntry, EntityKind, WorkspaceState } from '../types/workspace';
+import type {
+  BackupDesignComment,
+  BackupDesignEntry,
+  BackupDesignImage,
+  BackupDesignPicture,
+  BackupDesignShareSettings,
+  BackupDesignSystem,
+  BackupDesignVersion,
+  BackupSummary,
+  CanvasItem,
+  CommonplaceEntry,
+  EntityKind,
+  WorkspaceBackup,
+  WorkspaceDesignBackup,
+  WorkspaceState,
+} from '../types/workspace';
 import { notePreview } from './noteBlocks.ts';
 import { mergeLegacyToThoughts, normalizeSearchTokens, thoughtHeadline } from './thoughtsMigration.ts';
 import { stripWikiBrackets } from './wikiLinks.ts';
@@ -125,9 +140,146 @@ export function searchWorkspace(state: WorkspaceState, query: string, limit = 30
     .map(({ text: _text, ...found }) => ({ ...found, detail: shorten(found.detail, 110) }));
 }
 
-/** Reads a backup file (including older backups without `thoughts`), or explains why it can't be used. */
-export function parseBackup(text: string): WorkspaceState {
-  let data: Partial<WorkspaceState> | null = null;
+const SAFE_BACKUP_IMAGE_RE = /^data:image\/(webp|jpeg|png|gif);base64,[A-Za-z0-9+/]+=*$/;
+
+function sanitizeShareSettings(raw: unknown): BackupDesignShareSettings | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const enabled = Boolean(obj.enabled);
+  const mode = obj.mode === 'prototype' ? 'prototype' : 'design';
+  // Never preserve or pass through any share token from a backup file.
+  return { enabled, mode };
+}
+
+function sanitizeDesignBackup(raw: unknown): WorkspaceDesignBackup | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+
+  const designs: BackupDesignEntry[] = [];
+  if (Array.isArray(obj.designs)) {
+    for (const item of obj.designs) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const d = item as Record<string, unknown>;
+      if (typeof d.id !== 'string' || !d.id || typeof d.spaceId !== 'string' || !d.spaceId) continue;
+      if (!d.doc || typeof d.doc !== 'object') continue;
+      const versions: BackupDesignVersion[] = Array.isArray(d.versions)
+        ? d.versions
+            .filter((v): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v))
+            .filter((v) => typeof v.docJson === 'string')
+            .slice(0, 20)
+            .map((v) => ({
+              name: typeof v.name === 'string' ? v.name.slice(0, 80) : 'Snapshot',
+              docJson: v.docJson as string,
+              ...(typeof v.createdByName === 'string' ? { createdByName: v.createdByName.slice(0, 80) } : {}),
+              createdAt: typeof v.createdAt === 'number' && Number.isFinite(v.createdAt) ? v.createdAt : Date.now(),
+            }))
+        : [];
+      const comments: BackupDesignComment[] = Array.isArray(d.comments)
+        ? d.comments
+            .filter((c): c is Record<string, unknown> => !!c && typeof c === 'object' && !Array.isArray(c))
+            .filter((c) => typeof c.text === 'string' && typeof c.pageId === 'string')
+            .slice(0, 200)
+            .map((c) => ({
+              pageId: String(c.pageId).slice(0, 64),
+              x: typeof c.x === 'number' && Number.isFinite(c.x) ? Math.round(c.x) : 0,
+              y: typeof c.y === 'number' && Number.isFinite(c.y) ? Math.round(c.y) : 0,
+              text: String(c.text).slice(0, 1000),
+              authorName: typeof c.authorName === 'string' ? c.authorName.slice(0, 80) : 'User',
+              resolved: Boolean(c.resolved),
+              replies: Array.isArray(c.replies)
+                ? c.replies
+                    .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && !Array.isArray(r))
+                    .filter((r) => typeof r.text === 'string')
+                    .slice(0, 50)
+                    .map((r, idx) => ({
+                      id: typeof r.id === 'string' && r.id ? r.id.slice(0, 64) : `r-${idx}`,
+                      text: String(r.text).slice(0, 1000),
+                      authorName: typeof r.authorName === 'string' ? r.authorName.slice(0, 80) : 'User',
+                      createdAt: typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) ? r.createdAt : Date.now(),
+                    }))
+                : [],
+              createdAt: typeof c.createdAt === 'number' && Number.isFinite(c.createdAt) ? c.createdAt : Date.now(),
+            }))
+        : [];
+      const pictures: BackupDesignPicture[] = Array.isArray(d.pictures)
+        ? d.pictures
+            .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object' && !Array.isArray(p))
+            .filter((p) => typeof p.nodeId === 'string' && typeof p.data === 'string' && SAFE_BACKUP_IMAGE_RE.test(p.data))
+            .slice(0, 20)
+            .map((p) => ({ nodeId: String(p.nodeId).slice(0, 64), data: String(p.data) }))
+        : [];
+      const preview =
+        typeof d.preview === 'string' && SAFE_BACKUP_IMAGE_RE.test(d.preview) ? d.preview : null;
+      const shareSettings = sanitizeShareSettings(d.shareSettings);
+      designs.push({
+        id: d.id.slice(0, 64),
+        spaceId: d.spaceId.slice(0, 64),
+        name: typeof d.name === 'string' && d.name.trim() ? d.name.trim().slice(0, 120) : 'Untitled',
+        doc: d.doc,
+        preview,
+        createdAt: typeof d.createdAt === 'number' && Number.isFinite(d.createdAt) ? d.createdAt : Date.now(),
+        updatedAt: typeof d.updatedAt === 'number' && Number.isFinite(d.updatedAt) ? d.updatedAt : Date.now(),
+        ...(versions.length ? { versions } : {}),
+        ...(comments.length ? { comments } : {}),
+        ...(shareSettings ? { shareSettings } : {}),
+        ...(pictures.length ? { pictures } : {}),
+      });
+    }
+  }
+
+  const designSystems: BackupDesignSystem[] = [];
+  if (Array.isArray(obj.designSystems)) {
+    for (const item of obj.designSystems) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const s = item as Record<string, unknown>;
+      if (typeof s.spaceId !== 'string' || !s.spaceId || typeof s.tokensJson !== 'string') continue;
+      designSystems.push({
+        spaceId: s.spaceId.slice(0, 64),
+        tokensJson: s.tokensJson,
+        ...(typeof s.libraryJson === 'string' && s.libraryJson ? { libraryJson: s.libraryJson } : {}),
+        updatedAt: typeof s.updatedAt === 'number' && Number.isFinite(s.updatedAt) ? s.updatedAt : Date.now(),
+      });
+    }
+  }
+
+  const designImages: BackupDesignImage[] = [];
+  if (Array.isArray(obj.designImages)) {
+    for (const item of obj.designImages) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const img = item as Record<string, unknown>;
+      if (typeof img.id !== 'string' || !img.id || typeof img.dataUrl !== 'string') continue;
+      if (!SAFE_BACKUP_IMAGE_RE.test(img.dataUrl)) continue;
+      designImages.push({
+        id: img.id.slice(0, 64),
+        dataUrl: img.dataUrl,
+        ...(typeof img.contentType === 'string' ? { contentType: img.contentType.slice(0, 64) } : {}),
+        ...(typeof img.name === 'string' ? { name: img.name.slice(0, 120) } : {}),
+      });
+    }
+  }
+
+  return { designs, designSystems, designImages };
+}
+
+/** Summarizes counts in a workspace backup (including designs). */
+export function summarizeBackup(backup: WorkspaceBackup): BackupSummary {
+  const designs = backup.designBackup?.designs.length ?? 0;
+  const designSystems = backup.designBackup?.designSystems.length ?? 0;
+  const designImages = backup.designBackup?.designImages.length ?? 0;
+  return {
+    spaces: backup.spaces.length,
+    thoughts: backup.thoughts?.length ?? backup.notes.length + backup.commonplace.length,
+    todos: backup.todos.length,
+    canvasItems: backup.canvasItems.length,
+    designs,
+    designSystems,
+    designImages,
+  };
+}
+
+/** Reads a backup file (including older backups without `thoughts` or `designBackup`), or explains why it can't be used. */
+export function parseBackup(text: string): WorkspaceBackup {
+  let data: Partial<WorkspaceBackup> | null = null;
   try { data = JSON.parse(text); } catch { /* reported below */ }
   if (!data || !Array.isArray(data.spaces) || !data.spaces.length) {
     throw new Error('That isn’t a beRuang backup. Choose the .json file you saved with Back up.');
@@ -138,6 +290,7 @@ export function parseBackup(text: string): WorkspaceState {
   const connections = list(data.connections);
   const rawThoughts = Array.isArray(data.thoughts) ? data.thoughts : [];
   const merged = mergeLegacyToThoughts(notes, commonplace, rawThoughts, connections);
+  const designBackup = sanitizeDesignBackup(data.designBackup);
   return {
     spaces: data.spaces,
     thoughts: merged.thoughts,
@@ -147,5 +300,6 @@ export function parseBackup(text: string): WorkspaceState {
     drawings: list(data.drawings),
     commonplace,
     connections: [...connections, ...merged.newConnections],
+    ...(designBackup ? { designBackup } : {}),
   };
 }

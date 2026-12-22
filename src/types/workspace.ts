@@ -167,6 +167,85 @@ export interface Connection {
   createdAt: number;
 }
 
+export interface BackupDesignVersion {
+  name: string;
+  docJson: string;
+  createdByName?: string;
+  createdAt: number;
+}
+
+export interface BackupDesignCommentReply {
+  id: string;
+  text: string;
+  authorName: string;
+  createdAt: number;
+}
+
+export interface BackupDesignComment {
+  pageId: string;
+  x: number;
+  y: number;
+  text: string;
+  authorName: string;
+  resolved: boolean;
+  replies: BackupDesignCommentReply[];
+  createdAt: number;
+}
+
+export interface BackupDesignShareSettings {
+  enabled: boolean;
+  mode: 'design' | 'prototype';
+}
+
+export interface BackupDesignPicture {
+  nodeId: string;
+  data: string;
+}
+
+export interface BackupDesignEntry {
+  id: string;
+  spaceId: string;
+  name: string;
+  doc: unknown;
+  preview?: string | null;
+  createdAt: number;
+  updatedAt: number;
+  versions?: BackupDesignVersion[];
+  comments?: BackupDesignComment[];
+  shareSettings?: BackupDesignShareSettings;
+  pictures?: BackupDesignPicture[];
+}
+
+export interface BackupDesignSystem {
+  spaceId: string;
+  tokensJson: string;
+  libraryJson?: string;
+  updatedAt: number;
+}
+
+export interface BackupDesignImage {
+  id: string;
+  dataUrl: string;
+  contentType?: string;
+  name?: string;
+}
+
+export interface WorkspaceDesignBackup {
+  designs: BackupDesignEntry[];
+  designSystems: BackupDesignSystem[];
+  designImages: BackupDesignImage[];
+}
+
+export interface BackupSummary {
+  spaces: number;
+  thoughts: number;
+  todos: number;
+  canvasItems: number;
+  designs: number;
+  designSystems: number;
+  designImages: number;
+}
+
 export interface WorkspaceState {
   spaces: Space[];
   thoughts?: Thought[];
@@ -176,6 +255,10 @@ export interface WorkspaceState {
   drawings: DrawingStroke[];
   commonplace: CommonplaceEntry[];
   connections: Connection[];
+}
+
+export interface WorkspaceBackup extends WorkspaceState {
+  designBackup?: WorkspaceDesignBackup;
 }
 
 /** Shows a short message. Pass an action to add a button, labelled Undo by default. */

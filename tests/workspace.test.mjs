@@ -9,7 +9,7 @@ import {
 } from '../src/store/PendingDeletes.ts';
 import { dayKey, dueLabel, groupTodos, nextMonday } from '../src/utils/dueDates.ts';
 import { friendlyError } from '../src/utils/friendlyError.ts';
-import { captionOf, parseBackup, quoteLabel, searchWorkspace } from '../src/utils/workspaceText.ts';
+import { captionOf, parseBackup, quoteLabel, searchWorkspace, summarizeBackup } from '../src/utils/workspaceText.ts';
 import { freeSpot, spotNear } from '../src/utils/canvasGeometry.ts';
 
 const state = () => ({
@@ -183,8 +183,56 @@ test('server errors become plain sentences', () => {
 });
 
 test('backups fill in missing lists and reject other files', () => {
-  assert.deepEqual(parseBackup('{"spaces":[{"id":"a"}]}').notes, []);
+  const legacy = parseBackup('{"spaces":[{"id":"a"}]}');
+  assert.deepEqual(legacy.notes, []);
+  assert.equal(legacy.designBackup, undefined);
+  assert.equal(summarizeBackup(legacy).designs, 0);
   for (const bad of ['', 'hi', '[]', '{}', 'null', '{"spaces":[]}']) assert.throws(() => parseBackup(bad), /isn’t a beRuang backup/);
+});
+
+test('backups preserve designs, design systems, and safe images while stripping share tokens', () => {
+  const raw = JSON.stringify({
+    spaces: [{ id: 's1', name: 'Studio', accent: 'cobalt', motif: 'arch', createdAt: 1 }],
+    notes: [],
+    todos: [],
+    canvasItems: [],
+    drawings: [],
+    commonplace: [],
+    connections: [],
+    designBackup: {
+      designs: [
+        {
+          id: 'd1',
+          spaceId: 's1',
+          name: 'Hero Poster',
+          doc: { schemaVersion: 1, id: 'd1', name: 'Hero Poster', pages: {}, nodes: {}, styles: {}, images: {} },
+          createdAt: 10,
+          updatedAt: 20,
+          versions: [{ name: 'v1', docJson: '{}', createdAt: 15 }],
+          comments: [{ pageId: 'p1', x: 10, y: 20, text: 'Nice', authorName: 'Ana', resolved: true, replies: [], createdAt: 16 }],
+          shareSettings: { enabled: true, mode: 'prototype', token: 'SECRET_SHOULD_BE_STRIPPED' },
+        },
+      ],
+      designSystems: [
+        { spaceId: 's1', tokensJson: '{"modes":{},"colors":{},"texts":{}}', libraryJson: '{"items":[]}', updatedAt: 30 },
+      ],
+      designImages: [
+        { id: 'img1', dataUrl: 'data:image/webp;base64,AAAA', name: 'ok.webp' },
+        { id: 'xss', dataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', name: 'bad.svg' },
+      ],
+    },
+  });
+  const parsed = parseBackup(raw);
+  assert.equal(parsed.designBackup?.designs.length, 1);
+  assert.deepEqual(parsed.designBackup?.designs[0].shareSettings, { enabled: true, mode: 'prototype' });
+  assert.equal('token' in (parsed.designBackup?.designs[0].shareSettings ?? {}), false);
+  assert.equal(parsed.designBackup?.designSystems.length, 1);
+  assert.deepEqual(parsed.designBackup?.designImages.map((i) => i.id), ['img1']);
+  const summary = summarizeBackup(parsed);
+  assert.equal(summary.spaces, 1);
+  assert.equal(summary.designs, 1);
+  assert.equal(summary.designSystems, 1);
+  assert.equal(summary.designImages, 1);
 });
 
 test('new cards land on empty paper', () => {

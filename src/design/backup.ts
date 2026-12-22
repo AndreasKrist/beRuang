@@ -1,0 +1,423 @@
+import type {
+  BackupDesignComment,
+  BackupDesignEntry,
+  BackupDesignImage,
+  BackupDesignSystem,
+  BackupDesignVersion,
+  WorkspaceDesignBackup,
+} from '../types/workspace';
+import { friendlyError } from '../utils/friendlyError';
+import { connectCloud } from './cloud';
+import { DesignFiles, type DesignCloud } from './files';
+import { pictureKey } from './link';
+import { localDesigns, localImages } from './localDb';
+import { packDocument, parseDocument } from './model/document';
+import type { SpaceComponentLibrary } from './model/library';
+import type { DesignDocument, DesignStyles } from './model/types';
+
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(webp|jpeg|png|gif);base64,([A-Za-z0-9+/]+=*)$/;
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read image'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  const m = SAFE_IMAGE_DATA_URL_RE.exec(dataUrl);
+  if (!m) return null;
+  const mime = `image/${m[1]}`;
+  const b64 = m[2];
+  try {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+function stripStorageIds(doc: DesignDocument): DesignDocument {
+  const images: DesignDocument['images'] = {};
+  for (const [id, img] of Object.entries(doc.images)) {
+    images[id] = { id: img.id, name: img.name, width: img.width, height: img.height };
+  }
+  return { ...doc, images };
+}
+
+function usedImageIds(doc: DesignDocument): Set<string> {
+  return new Set(
+    Object.values(doc.nodes)
+      .flatMap((n) => [...n.fills, ...n.strokes])
+      .flatMap((p) => (p.type === 'image' ? [p.imageId] : [])),
+  );
+}
+
+function readLocalVersionsRaw(owner: string, designId: string): BackupDesignVersion[] {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`beruang:design-versions:${owner}:${designId}`) : null;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { name?: string; docJson?: string; createdByName?: string; createdAt?: number }[];
+    return Array.isArray(parsed)
+      ? parsed
+          .filter((v) => typeof v.docJson === 'string')
+          .map((v) => ({
+            name: v.name || 'Snapshot',
+            docJson: v.docJson!,
+            ...(v.createdByName ? { createdByName: v.createdByName } : {}),
+            createdAt: v.createdAt ?? Date.now(),
+          }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function readLocalCommentsRaw(owner: string, designId: string): BackupDesignComment[] {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(`beruang:design-comments:${owner}:${designId}`) : null;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as BackupDesignComment[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalVersionsRaw(owner: string, designId: string, versions: BackupDesignVersion[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const rows = versions.slice(-20).map((v, idx) => ({
+      id: `v-${idx}-${v.createdAt}`,
+      name: v.name,
+      createdByName: v.createdByName ?? 'Local',
+      createdAt: v.createdAt,
+      docJson: v.docJson,
+    }));
+    localStorage.setItem(`beruang:design-versions:${owner}:${designId}`, JSON.stringify(rows));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+function writeLocalCommentsRaw(owner: string, designId: string, comments: BackupDesignComment[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const rows = comments.slice(0, 200).map((c, idx) => ({
+      id: `c-${idx}-${c.createdAt}`,
+      pageId: c.pageId,
+      x: c.x,
+      y: c.y,
+      text: c.text,
+      authorName: c.authorName,
+      resolved: c.resolved,
+      replies: c.replies,
+      createdAt: c.createdAt,
+    }));
+    localStorage.setItem(`beruang:design-comments:${owner}:${designId}`, JSON.stringify(rows));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+async function runWithRateRetry<T>(work: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await work();
+    } catch (err) {
+      const wait = /Too many changes at once\. Try again in (\d+) seconds/.exec(friendlyError(err));
+      if (!wait || attempt > 2) throw err;
+      await new Promise((done) => setTimeout(done, (Number(wait[1]) + 1) * 1000));
+    }
+  }
+}
+
+/** Collects all owned designs, versions, comments, share settings (no tokens), design systems, and images for backup. */
+export async function collectDesignBackup(options: {
+  ownerId: string;
+  spaceIds: string[];
+  sessionToken?: string | null;
+  cloudOverride?: DesignCloud | null;
+}): Promise<WorkspaceDesignBackup> {
+  const { ownerId, spaceIds, sessionToken, cloudOverride } = options;
+  const cloud = cloudOverride !== undefined ? cloudOverride : sessionToken ? connectCloud(sessionToken) : null;
+  const allowedSpaces = new Set(spaceIds);
+  const designsMap = new Map<string, BackupDesignEntry>();
+  const systemsMap = new Map<string, BackupDesignSystem>();
+  const imagesMap = new Map<string, BackupDesignImage>();
+
+  const captureImage = async (id: string, name: string, storageUrl?: string) => {
+    if (imagesMap.has(id)) return;
+    let blob: Blob | null = (await localImages.get(id).catch(() => undefined)) ?? null;
+    if (!blob && storageUrl) {
+      try {
+        const res = await fetch(storageUrl);
+        if (res.ok) blob = await res.blob();
+      } catch {
+        // Offline or expired image URL: skip cleanly without failing whole backup.
+      }
+    }
+    if (!blob) return;
+    try {
+      const dataUrl = await blobToDataUrl(blob);
+      if (SAFE_IMAGE_DATA_URL_RE.test(dataUrl)) {
+        imagesMap.set(id, { id, dataUrl, contentType: blob.type || undefined, name });
+      }
+    } catch {
+      // Ignore unreadable blob.
+    }
+  };
+
+  // 1. Collect from Convex cloud if signed in
+  if (cloud?.listOwnedForBackup && cloud?.exportDesignForBackup) {
+    try {
+      const index = await cloud.listOwnedForBackup();
+      for (const ds of index.designSystems) {
+        if (allowedSpaces.size && !allowedSpaces.has(ds.spaceId)) continue;
+        systemsMap.set(ds.spaceId, {
+          spaceId: ds.spaceId,
+          tokensJson: ds.tokensJson,
+          ...(ds.libraryJson ? { libraryJson: ds.libraryJson } : {}),
+          updatedAt: ds.updatedAt,
+        });
+      }
+      for (const item of index.designs) {
+        if (allowedSpaces.size && !allowedSpaces.has(item.spaceId)) continue;
+        const bundle = await cloud.exportDesignForBackup(item.id).catch(() => null);
+        if (!bundle) continue;
+        let doc: DesignDocument;
+        try {
+          doc = parseDocument(JSON.parse(bundle.parts.join('')));
+        } catch {
+          continue;
+        }
+        for (const img of Object.values(doc.images)) {
+          const url = img.storageId ? bundle.imageUrls[img.storageId] : undefined;
+          await captureImage(img.id, img.name, url);
+        }
+        designsMap.set(bundle.id, {
+          id: bundle.id,
+          spaceId: bundle.spaceId,
+          name: bundle.name,
+          doc: packDocument(stripStorageIds(doc)),
+          preview: bundle.preview,
+          createdAt: bundle.createdAt,
+          updatedAt: bundle.updatedAt,
+          ...(bundle.versions.length ? { versions: bundle.versions } : {}),
+          ...(bundle.comments.length ? { comments: bundle.comments } : {}),
+          ...(bundle.shareSettings ? { shareSettings: { enabled: bundle.shareSettings.enabled, mode: bundle.shareSettings.mode } } : {}),
+          ...(bundle.pictures.length ? { pictures: bundle.pictures } : {}),
+        });
+      }
+    } catch {
+      // Fall through to local copies so offline backup still works.
+    }
+  }
+
+  // 2. Include local-only / dirty designs and local design systems (works for both local mode and offline unsent drafts)
+  const localRows = await localDesigns.byOwner(ownerId).catch(() => []);
+  for (const row of localRows) {
+    if (allowedSpaces.size && !allowedSpaces.has(row.spaceId)) continue;
+    if (designsMap.has(row.id) && !row.dirty) continue;
+    const doc = parseDocument(row.doc);
+    for (const img of Object.values(doc.images)) {
+      await captureImage(img.id, img.name);
+    }
+    const existing = designsMap.get(row.id);
+    const preview = row.preview ? await blobToDataUrl(row.preview).catch(() => existing?.preview ?? null) : existing?.preview ?? null;
+    const versions = existing?.versions?.length ? existing.versions : readLocalVersionsRaw(ownerId, row.id);
+    const comments = existing?.comments?.length ? existing.comments : readLocalCommentsRaw(ownerId, row.id);
+    designsMap.set(row.id, {
+      id: row.id,
+      spaceId: row.spaceId,
+      name: row.name,
+      doc: packDocument(stripStorageIds(doc)),
+      preview,
+      createdAt: existing?.createdAt ?? row.updatedAt,
+      updatedAt: row.updatedAt,
+      ...(versions.length ? { versions } : {}),
+      ...(comments.length ? { comments } : {}),
+      ...(existing?.shareSettings ? { shareSettings: existing.shareSettings } : {}),
+      ...(existing?.pictures?.length ? { pictures: existing.pictures } : {}),
+    });
+  }
+
+  // Local space tokens & component libraries for spaces not already captured from cloud
+  const files = new DesignFiles(ownerId, null);
+  for (const spaceId of spaceIds) {
+    if (systemsMap.has(spaceId)) continue;
+    const [tokensSnap, libSnap] = await Promise.all([
+      files.loadSpaceTokens(spaceId).catch(() => null),
+      files.loadSpaceLibrary(spaceId).catch(() => null),
+    ]);
+    if (tokensSnap || libSnap) {
+      systemsMap.set(spaceId, {
+        spaceId,
+        tokensJson: JSON.stringify(
+          tokensSnap?.styles ?? { modes: { base: { id: 'base', name: 'Light', order: 'V' } }, colors: {}, texts: {}, numbers: {}, shadows: {} },
+        ),
+        ...(libSnap ? { libraryJson: JSON.stringify(libSnap) } : {}),
+        updatedAt: Math.max(tokensSnap?.updatedAt ?? 0, libSnap?.updatedAt ?? 0) || Date.now(),
+      });
+    }
+  }
+
+  return {
+    designs: [...designsMap.values()],
+    designSystems: [...systemsMap.values()],
+    designImages: [...imagesMap.values()],
+  };
+}
+
+/** Restores designs, design systems, versions, comments, share settings (fresh tokens), and design images from a backup. */
+export async function restoreDesignBackup(options: {
+  ownerId: string;
+  designBackup?: WorkspaceDesignBackup;
+  sessionToken?: string | null;
+  cloudOverride?: DesignCloud | null;
+}): Promise<{ designs: number; designSystems: number; designImages: number }> {
+  const { ownerId, designBackup, sessionToken, cloudOverride } = options;
+  if (!designBackup) return { designs: 0, designSystems: 0, designImages: 0 };
+
+  const cloud = cloudOverride !== undefined ? cloudOverride : sessionToken ? connectCloud(sessionToken) : null;
+  const files = new DesignFiles(ownerId, cloud);
+
+  // 1. Restore images into IndexedDB first
+  const restoredBlobs = new Map<string, Blob>();
+  for (const img of designBackup.designImages) {
+    const blob = dataUrlToBlob(img.dataUrl);
+    if (!blob) continue;
+    restoredBlobs.set(img.id, blob);
+    await localImages.put(img.id, blob).catch(() => {});
+  }
+
+  // 2. Restore per-space Design Systems (tokens + component libraries)
+  let restoredSystems = 0;
+  for (const ds of designBackup.designSystems) {
+    let savedAny = false;
+    try {
+      const parsedTokens = JSON.parse(ds.tokensJson) as DesignStyles;
+      await runWithRateRetry(() => files.saveSpaceTokens(ds.spaceId, parsedTokens));
+      savedAny = true;
+    } catch {
+      // Skip corrupted or inaccessible space tokens without aborting rest of restore.
+    }
+    if (ds.libraryJson) {
+      try {
+        const parsedLib = JSON.parse(ds.libraryJson) as SpaceComponentLibrary;
+        await runWithRateRetry(() => files.saveSpaceLibrary(ds.spaceId, parsedLib));
+        savedAny = true;
+      } catch {
+        // Skip corrupted library entry.
+      }
+    }
+    if (savedAny) restoredSystems += 1;
+  }
+
+  // 3. Upload needed design images to Convex (once per unique image id) if online
+  const uploadedStorageIds = new Map<string, string>();
+  if (cloud) {
+    const needed = new Set<string>();
+    for (const entry of designBackup.designs) {
+      try {
+        const doc = parseDocument(entry.doc);
+        for (const id of usedImageIds(doc)) {
+          if (restoredBlobs.has(id)) needed.add(id);
+        }
+      } catch {
+        // Handled per-design below.
+      }
+    }
+    for (const imageId of needed) {
+      const blob = restoredBlobs.get(imageId);
+      if (!blob) continue;
+      try {
+        const storageId = await runWithRateRetry(() => cloud.uploadImage(blob));
+        uploadedStorageIds.set(imageId, storageId);
+      } catch {
+        // Storage quota or transient error: keep image in IndexedDB and still restore the design.
+      }
+    }
+  }
+
+  // 4. Restore designs (documents, versions, comments, pictures, share settings)
+  let restoredDesigns = 0;
+  for (const entry of designBackup.designs) {
+    let doc: DesignDocument;
+    try {
+      doc = parseDocument(entry.doc);
+    } catch {
+      continue;
+    }
+    // Rebind image storageIds to newly uploaded blobs (never trust foreign storageIds from backup)
+    const nextImages: DesignDocument['images'] = {};
+    for (const [imgId, img] of Object.entries(doc.images)) {
+      const storageId = uploadedStorageIds.get(imgId);
+      nextImages[imgId] = { id: img.id, name: img.name, width: img.width, height: img.height, ...(storageId ? { storageId } : {}) };
+    }
+    doc = { ...doc, id: entry.id, name: entry.name || doc.name, images: nextImages };
+
+    const previewBlob = entry.preview ? dataUrlToBlob(entry.preview) : null;
+    let revision = 0;
+    let dirty = !cloud;
+
+    if (cloud?.restoreDesignFromBackup) {
+      const used = usedImageIds(doc);
+      const imageStorageIds = Object.values(doc.images)
+        .filter((i) => i.storageId && used.has(i.id))
+        .map((i) => i.storageId!);
+      const res = await runWithRateRetry(() =>
+        cloud.restoreDesignFromBackup!({
+          id: entry.id,
+          spaceId: entry.spaceId,
+          name: doc.name,
+          doc: JSON.stringify(packDocument(doc)),
+          imageStorageIds,
+          preview: entry.preview ?? undefined,
+          createdAt: entry.createdAt,
+          updatedAt: entry.updatedAt,
+          versions: entry.versions,
+          comments: entry.comments,
+          pictures: entry.pictures,
+          shareSettings: entry.shareSettings,
+        }),
+      );
+      revision = res.revision;
+      dirty = false;
+    } else {
+      if (entry.versions?.length) writeLocalVersionsRaw(ownerId, entry.id, entry.versions);
+      if (entry.comments?.length) writeLocalCommentsRaw(ownerId, entry.id, entry.comments);
+      if (entry.pictures?.length) {
+        for (const pic of entry.pictures) {
+          const b = dataUrlToBlob(pic.data);
+          if (b) await localImages.put(pictureKey({ designId: entry.id, nodeId: pic.nodeId }), b).catch(() => {});
+        }
+      }
+    }
+
+    await localDesigns
+      .put({
+        id: entry.id,
+        owner: ownerId,
+        spaceId: entry.spaceId,
+        name: doc.name,
+        updatedAt: entry.updatedAt || Date.now(),
+        doc,
+        preview: previewBlob,
+        dirty,
+        revision,
+      })
+      .catch(() => {});
+    restoredDesigns += 1;
+  }
+
+  return {
+    designs: restoredDesigns,
+    designSystems: restoredSystems,
+    designImages: restoredBlobs.size,
+  };
+}
