@@ -505,8 +505,9 @@
 .de-share-modal__body { display: grid; gap: 12px; padding: 12px 14px 16px; }
 .de-share-modal__mode { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.78rem; }
 .de-share-modal__seg { display: inline-flex; padding: 2px; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-panel); }
-.de-share-modal__seg button { padding: 4px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--color-ink-muted); font: inherit; font-size: 0.74rem; font-weight: 600; cursor: pointer; }
-.de-share-modal__seg button.is-on { background: var(--color-surface); color: var(--color-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+.de-share-modal__seg button { padding: 4px 9px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--color-ink-muted); font: inherit; font-size: 0.74rem; font-weight: 600; cursor: pointer; }
+.de-share-modal__seg button.is-on,
+.de-share-modal__seg button[aria-checked=true] { background: var(--color-accent-soft); color: var(--color-accent-ink); border-color: var(--color-accent); }
 .de-share-modal__url { display: flex; gap: 6px; align-items: center; }
 .de-share-modal__url .de-hex { flex: 1; font-size: 0.75rem; }
 .de-share-modal__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

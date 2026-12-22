@@ -841,11 +841,91 @@ test('WCAG contrast measures text on gradient parents against the worst-case sto
   assert.equal(worstContrastRatio('#FFFFFF', ['#000000', '#3B1F6B'])?.bg, '#3b1f6b');
 });
 
-test('Mobile Design Editor top bar exposes Share, Version history, and Prototype mode via More actions menu', () => {
+test('Mobile Design Editor top bar exposes Share, Version history, and Prototype mode via More actions menu with proper menu a11y', () => {
   const src = readFileSync(new URL('../src/design/ui/DesignEditor.tsx', import.meta.url), 'utf8');
   assert.match(src, /mobileMoreMenu/);
   assert.match(src, /say\('moreActions'\)/);
   assert.match(src, /say\('exitProtoMode'\)/);
   assert.match(src, /setVersionsOpen\(true\)/);
   assert.match(src, /setShareOpen\(true\)/);
+  // Menu trigger uses aria-haspopup="menu" + aria-expanded (never aria-pressed / on={...})
+  const moreBlock = src.slice(src.indexOf("label={say('moreActions')}"), src.indexOf('<MoreHorizontal'));
+  assert.match(moreBlock, /aria-haspopup="menu"/);
+  assert.match(moreBlock, /aria-expanded=\{Boolean\(mobileMoreMenu\)\}/);
+  assert.doesNotMatch(moreBlock, /\bon=/);
+});
+
+test('Share dialog default view uses an accessible radio group with aria-checked', () => {
+  const src = readFileSync(new URL('../src/design/ui/ShareDesignModal.tsx', import.meta.url), 'utf8');
+  assert.match(src, /role="radiogroup"/);
+  assert.match(src, /role="radio"/);
+  assert.match(src, /aria-checked=\{checked\}/);
+});
+
+test('React export preserves x/y absolute positioning for non-auto-layout frames and exports lines with real length, angle, and stroke width', () => {
+  let doc = createDocument('Golden Hour Screen');
+  const pageId = Object.keys(doc.pages)[0];
+  let screenId = '';
+  let lineId = '';
+
+  doc = runEdit(doc, (e) => {
+    // Non-auto-layout phone frame
+    screenId = e.insert(createNode('frame', {
+      parentId: pageId, order: 'A', name: 'Phone Screen', x: 0, y: 0, width: 390, height: 844,
+      fills: [solid('#1B1446')],
+    })).id;
+    // Absolutely positioned rectangle child
+    e.insert(createNode('rectangle', {
+      parentId: screenId, order: 'A', name: 'Hero Banner', x: 24, y: 60, width: 342, height: 120,
+      fills: [solid('#3B1F6B')], radius: [12, 12, 12, 12],
+    }));
+    // Absolutely positioned text child
+    e.insert(createNode('text', {
+      parentId: screenId, order: 'B', name: 'Title', x: 24, y: 200, width: 240, height: 32,
+      text: 'Golden Hour',
+      textStyle: { fontFamily: 'Inter', fontWeight: 700, fontSize: 28 },
+      fills: [solid('#FFFFFF')],
+    }));
+    // 7px round-cap rotated line (height: 0, width: 220, strokeWidth: 7, rotation: -12)
+    lineId = e.insert(createNode('line', {
+      parentId: screenId, order: 'C', name: 'Stripe', x: 30, y: 260, width: 220, height: 0,
+      rotation: -12, strokes: [solid('#FF8A5B')], strokeWidth: 7, strokeCap: 'round',
+    })).id;
+    // Auto-layout child inside the non-auto-layout frame: the card itself is absolute, its flow kids are NOT
+    const stackId = e.insert(createNode('frame', {
+      parentId: screenId, order: 'D', name: 'Action Row', x: 24, y: 320, width: 342, height: 48,
+      fills: [],
+    })).id;
+    addLayout(e, [stackId]);
+    e.insert(createNode('rectangle', {
+      parentId: stackId, order: 'A', name: 'Pill', width: 80, height: 32, fills: [solid('#FFFFFF')],
+    }));
+  });
+
+  const tsx = toReactComponent(doc, screenId);
+  // Root non-auto-layout frame establishes containing block with `relative`
+  assert.match(tsx, /className=\{`relative w-\[390px\] h-\[844px\]/);
+  // Direct children inside non-auto-layout frame get absolute + left/top + width/height
+  assert.match(tsx, /className="absolute left-\[24px\] top-\[60px\] w-\[342px\] h-\[120px\]/);
+  assert.match(tsx, /className="absolute left-\[24px\] top-\[200px\]/);
+  // Line exports as SVG <line> with real length (220), strokeWidth (7), angle (-12deg), round cap, and centered top (260 - 3.5 = 256.5px)
+  assert.match(tsx, /<svg aria-hidden="true" width=\{220\} height=\{7\} viewBox="0 0 220 7" className="absolute left-\[30px\] top-\[256\.5px\] overflow-visible" style=\{\{ transform: 'rotate\(-12deg\)' \}\}>/);
+  assert.match(tsx, /<line x1=\{0\} y1=\{3\.5\} x2=\{220\} y2=\{3\.5\} stroke="#ff8a5b" strokeWidth=\{7\} strokeLinecap="round" \/>/);
+  assert.doesNotMatch(tsx, /border-\[7px\]/);
+  // Auto-layout child is positioned absolutely inside screen, while its own flow child is NOT absolute
+  assert.match(tsx, /className="absolute left-\[24px\] top-\[320px\] flex flex-row/);
+  assert.match(tsx, /<div className="w-\[80px\] h-\[32px\] bg-\[#ffffff\]" \/>/);
+
+  // Inspect CSS & Tailwind tabs for the 7px line also report 7px height (not 14px double border)
+  const lineCss = toNodeCss(doc, lineId);
+  assert.match(lineCss, /width: 220px;/);
+  assert.match(lineCss, /height: 7px;/);
+  assert.match(lineCss, /transform: rotate\(-12deg\);/);
+  assert.doesNotMatch(lineCss, /border: 7px/);
+
+  const lineTw = toTailwindClasses(doc, lineId);
+  assert.match(lineTw, /w-\[220px\]/);
+  assert.match(lineTw, /h-\[7px\]/);
+  assert.match(lineTw, /rotate-\[-12deg\]/);
+  assert.doesNotMatch(lineTw, /border-\[7px\]/);
 });

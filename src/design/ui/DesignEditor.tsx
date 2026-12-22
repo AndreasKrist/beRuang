@@ -172,10 +172,10 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   }, [editor, attempt]);
 
   useEffect(() => {
-    let last = editor.state.doc;
+    let lastVersion = editor.state.userChangeVersion;
     return editor.store.subscribe((s) => {
-      if (s.busy || s.doc === last) return;
-      last = s.doc;
+      if (s.busy || s.userChangeVersion === lastVersion) return;
+      lastVersion = s.userChangeVersion;
       hostRef.current.onChange(s.doc);
     });
   }, [editor]);
@@ -445,8 +445,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
           </IconButton>
           <IconButton
             label={say('moreActions')}
-            on={!!mobileMoreMenu || protoMode}
+            className={protoMode ? 'de-has-selection' : undefined}
             aria-haspopup="menu"
+            aria-expanded={Boolean(mobileMoreMenu)}
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               setMobileMoreMenu({ x: r.right, y: r.bottom + 4 });
@@ -631,9 +632,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             ))}
             <IconButton
               label={say('moreTools')}
-              on={secondaryActive || !!moreToolsMenu}
-              className="de-tool-mobile-only"
+              className={`de-tool-mobile-only${secondaryActive ? ' de-has-selection' : ''}`}
               aria-haspopup="menu"
+              aria-expanded={Boolean(moreToolsMenu)}
               onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect();
                 setMoreToolsMenu({ x: Math.max(8, r.left - 80), y: Math.max(56, r.top - 220) });

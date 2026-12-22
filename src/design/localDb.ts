@@ -22,36 +22,54 @@ export interface LocalDesign {
 
 const DESIGNS = 'designs';
 const IMAGES = 'images';
+const DB_TIMEOUT_MS = 4_000;
 let opening: Promise<IDBDatabase> | null = null;
 
+function withDbTimeout<T>(work: Promise<T>, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(label)), DB_TIMEOUT_MS);
+    work.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (err) => { clearTimeout(timer); reject(err); },
+    );
+  });
+}
+
 function open(): Promise<IDBDatabase> {
-  opening ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open('beruang-design', 1);
-    req.onupgradeneeded = () => {
-      req.result.createObjectStore(DESIGNS, { keyPath: 'id' }).createIndex('owner', 'owner');
-      req.result.createObjectStore(IMAGES);
-    };
-    req.onsuccess = () => {
-      req.result.onclose = () => { opening = null; };
-      req.result.onversionchange = () => { req.result.close(); opening = null; };
-      resolve(req.result);
-    };
-    req.onerror = () => reject(req.error);
-    req.onblocked = () => reject(new Error('storage-blocked'));
-  }).catch((e) => { opening = null; throw e; });
+  opening ??= withDbTimeout(
+    new Promise<IDBDatabase>((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') { reject(new Error('storage-unavailable')); return; }
+      const req = indexedDB.open('beruang-design', 1);
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore(DESIGNS, { keyPath: 'id' }).createIndex('owner', 'owner');
+        req.result.createObjectStore(IMAGES);
+      };
+      req.onsuccess = () => {
+        req.result.onclose = () => { opening = null; };
+        req.result.onversionchange = () => { req.result.close(); opening = null; };
+        resolve(req.result);
+      };
+      req.onerror = () => reject(req.error);
+      req.onblocked = () => reject(new Error('storage-blocked'));
+    }),
+    'storage-timeout',
+  ).catch((e) => { opening = null; throw e; });
   return opening;
 }
 
 async function run<T>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await open();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(store, mode);
-    const req = work(tx.objectStore(store));
-    // Writes only count once the whole transaction is on disk.
-    tx.oncomplete = () => resolve(req.result);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error ?? new Error('storage-failed'));
-  });
+  return withDbTimeout(
+    new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(store, mode);
+      const req = work(tx.objectStore(store));
+      // Writes only count once the whole transaction is on disk.
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('storage-failed'));
+    }),
+    'storage-tx-timeout',
+  );
 }
 
 export const localDesigns = {

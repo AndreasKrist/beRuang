@@ -39,6 +39,8 @@ export interface EditorState {
   showRulers: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  /** Increments ONLY when the user edits, undoes, redoes, or restores the document (not on font refit, selection, zoom, or pan). */
+  userChangeVersion: number;
 }
 
 const HISTORY = 200;
@@ -62,7 +64,7 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, editingCrop: null, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, canUndo: false, canRedo: false,
+      editingText: null, editingVector: null, editingCrop: null, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, canUndo: false, canRedo: false, userChangeVersion: 0,
     }));
   }
 
@@ -91,6 +93,7 @@ export class Editor {
       editingVector: null,
       editingCrop: null,
       editingGradient: null,
+      userChangeVersion: this.state.userChangeVersion + 1,
     });
   }
 
@@ -108,13 +111,20 @@ export class Editor {
     return { doc: edit.finish(), selection: selection ?? undefined };
   }
 
-  private apply(doc: DesignDocument, selection?: string[]): void {
+  private apply(doc: DesignDocument, selection?: string[], markUserChange = false): void {
     const next = (selection ?? this.state.selection).filter((id) => doc.nodes[id]);
     const pageId = doc.pages[this.state.pageId] ? this.state.pageId : sortedPages(doc)[0].id;
     const same = next.length === this.state.selection.length && next.every((id, i) => id === this.state.selection[i]);
     const { editingVector } = this.state;
     const stale = !!editingVector && !doc.nodes[editingVector]?.vector;
-    this.set({ doc, pageId, ...(same ? {} : { selection: next }), ...(stale ? { editingVector: null } : {}), ...(this.state.editingCrop && !doc.nodes[this.state.editingCrop] ? { editingCrop: null } : {}) });
+    this.set({
+      doc,
+      pageId,
+      ...(same ? {} : { selection: next }),
+      ...(stale ? { editingVector: null } : {}),
+      ...(this.state.editingCrop && !doc.nodes[this.state.editingCrop] ? { editingCrop: null } : {}),
+      ...(markUserChange ? { userChangeVersion: this.state.userChangeVersion + 1 } : {}),
+    });
   }
 
   private remember(snapshot: Snapshot): void {
@@ -132,13 +142,14 @@ export class Editor {
     this.commit();
     const before = this.snapshot();
     const { doc, selection } = this.run(before.doc, change);
-    if (doc !== before.doc) {
+    const changed = doc !== before.doc;
+    if (changed) {
       const now = Date.now();
       const merged = !!mergeKey && this.merge?.key === mergeKey && now - this.merge.at < MERGE_MS && this.past.length > 0;
       if (!merged) this.remember(before);
       this.merge = mergeKey ? { key: mergeKey, at: now } : null;
     }
-    this.apply(doc, selection);
+    this.apply(doc, selection, changed);
   }
 
   /** Starts a gesture: every `preview` replaces the last one, and `commit` makes one undo step of it. */
@@ -159,8 +170,12 @@ export class Editor {
     const { start } = this;
     if (!start) return;
     this.start = null;
-    if (this.state.doc !== start.doc) this.remember(start);
-    this.set({ busy: false });
+    const changed = this.state.doc !== start.doc;
+    if (changed) this.remember(start);
+    this.set({
+      busy: false,
+      ...(changed ? { userChangeVersion: this.state.userChangeVersion + 1 } : {}),
+    });
   }
 
   cancel(): void {
@@ -182,7 +197,9 @@ export class Editor {
     const { editingText, editingCrop } = this.state;
     this.set({
       ...target, editingText: editingText && target.doc.nodes[editingText] ? editingText : null,
-      editingCrop: editingCrop && imageOf(target.doc.nodes[editingCrop]) ? editingCrop : null, editingVector: target.doc.nodes[this.state.editingVector ?? '']?.vector ? this.state.editingVector : null, hover: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
+      editingCrop: editingCrop && imageOf(target.doc.nodes[editingCrop]) ? editingCrop : null, editingVector: target.doc.nodes[this.state.editingVector ?? '']?.vector ? this.state.editingVector : null, hover: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0,
+      userChangeVersion: this.state.userChangeVersion + 1,
+    });
   }
 
   /** Re-measures text after a font arrives. Not an undo step: the person didn't change anything. */

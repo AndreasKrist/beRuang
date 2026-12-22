@@ -96,30 +96,38 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
           <p className="de-hint">{say('shareLinkHint')}</p>
 
           <div className="de-share-modal__mode">
-            <span>{say('shareDefaultView')}</span>
-            <div className="de-share-modal__seg" role="group" aria-label={say('shareDefaultView')}>
-              <button
-                type="button"
-                className={mode === 'design' ? 'is-on' : undefined}
-                disabled={busy}
-                onClick={() => {
-                  setMode('design');
-                  if (link && link.mode !== 'design') void handleSave('design');
-                }}
-              >
-                {say('shareViewDesign')}
-              </button>
-              <button
-                type="button"
-                className={mode === 'prototype' ? 'is-on' : undefined}
-                disabled={busy}
-                onClick={() => {
-                  setMode('prototype');
-                  if (link && link.mode !== 'prototype') void handleSave('prototype');
-                }}
-              >
-                {say('shareViewProto')}
-              </button>
+            <span id="de-share-default-view-label">{say('shareDefaultView')}</span>
+            <div className="de-share-modal__seg" role="radiogroup" aria-labelledby="de-share-default-view-label">
+              {(['design', 'prototype'] as const).map((opt) => {
+                const checked = mode === opt;
+                const selectMode = (next: 'design' | 'prototype') => {
+                  setMode(next);
+                  if (link && link.mode !== next) void handleSave(next);
+                };
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    role="radio"
+                    aria-checked={checked}
+                    tabIndex={checked ? 0 : -1}
+                    className={checked ? 'is-on' : undefined}
+                    disabled={busy}
+                    onClick={() => selectMode(opt)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        const other = opt === 'design' ? 'prototype' : 'design';
+                        selectMode(other);
+                        const sibling = e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[role="radio"]:not([aria-checked="true"])`);
+                        sibling?.focus();
+                      }
+                    }}
+                  >
+                    {say(opt === 'design' ? 'shareViewDesign' : 'shareViewProto')}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

@@ -4,6 +4,9 @@ import { describe, expect, test } from 'vitest';
 import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
 import schema from '../../convex/schema';
+import { Editor } from '../../src/design/editorStore';
+import { DesignFiles, DesignSaver, withTimeout } from '../../src/design/files';
+import { createDocument, createNode, solid } from '../../src/design/model/document';
 
 const modules = import.meta.glob('../../convex/**/!(*.*.*)*.*s');
 type T = ReturnType<typeof convexTest>;
@@ -515,5 +518,81 @@ describe('designs', () => {
     expect(await t.query(api.designs.getPublicSharedDesign, { token: link2.token })).toBeNull();
     const shares = await t.run(async (ctx) => ctx.db.query('designShares').collect());
     expect(shares).toHaveLength(0);
+  });
+
+  test('withTimeout rejects stalled requests and DesignFiles.list settles cleanly when cloud fails', async () => {
+    await expect(withTimeout(Promise.resolve('fast'), 50)).resolves.toBe('fast');
+    await expect(withTimeout(new Promise(() => {}), 25, 'stalled')).rejects.toThrow('stalled');
+
+    const failingCloud = {
+      list: () => Promise.reject(new Error('network-down')),
+      load: async () => null,
+      save: async () => ({ ok: true as const, revision: 1, missing: [] }),
+      remove: async () => {},
+      uploadImage: async () => 'st1',
+      imageUrl: async () => null,
+      savePictures: async () => {},
+      cardPicture: async () => null,
+    };
+    const files = new DesignFiles('owner-1', failingCloud);
+    const result = await files.list('space-1');
+    expect(result.offline).toBe(true);
+    expect(result.designs).toEqual([]);
+  });
+
+  test('Editor only marks userChangeVersion dirty on real edits (not open, refitText, select, zoom, pan, or no-op commit)', () => {
+    const doc = createDocument('Clean Open');
+    const pageId = Object.keys(doc.pages)[0];
+    const textNode = createNode('text', {
+      parentId: pageId, order: 'A', name: 'Headline', text: 'Golden Hour', width: 100, height: 24,
+      fills: [solid('#16161A')],
+    });
+    doc.nodes[textNode.id] = textNode;
+
+    const editor = new Editor(doc);
+    // Simulate web font loading changing measured text width right after opening
+    editor.measure = () => ({ width: 142, height: 28 });
+    expect(editor.state.userChangeVersion).toBe(0);
+
+    editor.refitText();
+    expect(editor.state.doc).not.toBe(doc);
+    expect(editor.state.userChangeVersion).toBe(0);
+
+    editor.select([textNode.id]);
+    editor.pan(50, 20);
+    editor.zoomTo(1.5);
+    editor.zoomToFit();
+    editor.setDevMode(true);
+    editor.setDevMode(false);
+    editor.setProtoMode(true);
+    editor.setProtoMode(false);
+    editor.begin();
+    editor.commit();
+    editor.setImageStorage('missing', 's1');
+    expect(editor.state.userChangeVersion).toBe(0);
+
+    // Real edit increments userChangeVersion
+    editor.edit((e) => { e.patch(textNode.id, { x: 42 }); });
+    expect(editor.state.userChangeVersion).toBe(1);
+
+    // Undo and redo increment userChangeVersion
+    editor.undo();
+    expect(editor.state.userChangeVersion).toBe(2);
+    editor.redo();
+    expect(editor.state.userChangeVersion).toBe(3);
+
+    // Opening a synced cloud design in DesignSaver keeps status as 'saved' (not 'saving')
+    const mockCloud = {
+      list: async () => [],
+      load: async () => null,
+      save: async () => ({ ok: true as const, revision: 3, missing: [] }),
+      remove: async () => {},
+      uploadImage: async () => 'st1',
+      imageUrl: async () => null,
+      savePictures: async () => {},
+      cardPicture: async () => null,
+    };
+    const saver = new DesignSaver(new DesignFiles('owner-1', mockCloud), doc, 'space-1', 2);
+    expect(saver.status.getState().status).toBe('saved');
   });
 });

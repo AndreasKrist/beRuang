@@ -87,12 +87,25 @@ export interface DesignCloud {
   revokeShareLink?: (designId: string) => Promise<void>;
 }
 
-export interface OpenedDesign { doc: DesignDocument; spaceId: string }
+export interface OpenedDesign { doc: DesignDocument; spaceId: string; revision?: number }
 
 const LOCAL_DELAY = 250;
 const CLOUD_DELAY = 650;
 const CLOUD_MAX_WAIT = 4_000;
 const RETRY_DELAY = 10_000;
+const LIST_LOCAL_TIMEOUT = 4_000;
+const LIST_CLOUD_TIMEOUT = 12_000;
+
+/** Races a promise against a bounded timeout so first-open fetches never stall forever. */
+export function withTimeout<T>(work: Promise<T>, ms: number, message = 'timeout'): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    work.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (err) => { clearTimeout(timer); reject(err); },
+    );
+  });
+}
 
 const toDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -116,12 +129,16 @@ export class DesignFiles {
 
   /** Everything in a space, newest first. `offline` means only this device's copies could be read. */
   async list(spaceId: string): Promise<{ designs: (DesignSummary & { onlyHere: boolean })[]; offline: boolean }> {
-    const local = (await localDesigns.byOwner(this.owner).catch(() => [])).filter((d) => d.spaceId === spaceId);
-    let remote: DesignSummary[] = [];
-    let offline = false;
-    if (this.cloud) {
-      try { remote = await this.cloud.list(spaceId); } catch { offline = true; }
-    }
+    const localPromise = withTimeout(localDesigns.byOwner(this.owner), LIST_LOCAL_TIMEOUT, 'local-list-timeout')
+      .then((rows) => rows.filter((d) => d.spaceId === spaceId))
+      .catch(() => [] as LocalDesign[]);
+    const remotePromise = this.cloud
+      ? withTimeout(this.cloud.list(spaceId), LIST_CLOUD_TIMEOUT, 'cloud-list-timeout')
+        .then((rows) => ({ rows, offline: false }))
+        .catch(() => ({ rows: [] as DesignSummary[], offline: true }))
+      : Promise.resolve({ rows: [] as DesignSummary[], offline: false });
+
+    const [local, { rows: remote, offline }] = await Promise.all([localPromise, remotePromise]);
     const known = new Map(remote.map((r) => [r.id, r]));
     const out = new Map<string, DesignSummary & { onlyHere: boolean }>();
     for (const r of remote) out.set(r.id, { ...r, onlyHere: false });
@@ -173,7 +190,7 @@ export class DesignFiles {
         if (remote && (!local || remote.revision !== local.revision)) {
           const doc = parseDocument(remote.doc);
           await this.keep(doc, remote.spaceId, remote.revision, false, local?.preview ?? null).catch(() => {});
-          return { doc, spaceId: remote.spaceId };
+          return { doc, spaceId: remote.spaceId, revision: remote.revision };
         }
         if (!remote && local?.revision) {
           await localDesigns.remove(id);
@@ -184,7 +201,7 @@ export class DesignFiles {
       }
     }
     if (!local) throw new Error('design-gone');
-    return { doc: parseDocument(local.doc), spaceId: local.spaceId };
+    return { doc: parseDocument(local.doc), spaceId: local.spaceId, revision: local.revision };
   }
 
   async rename(id: string, name: string): Promise<void> {
@@ -554,13 +571,16 @@ export class DesignSaver {
   private previewStale = false;
   private sending: Promise<void> | null = null;
 
-  constructor(files: DesignFiles, doc: DesignDocument, spaceId: string) {
+  constructor(files: DesignFiles, doc: DesignDocument, spaceId: string, initialRevision?: number) {
     this.files = files;
     this.doc = doc;
     this.spaceId = spaceId;
+    if (typeof initialRevision === 'number' && initialRevision > 0) {
+      this.revision = initialRevision;
+    }
     if (!files.cloud) {
       this.status.setState({ status: 'local' });
-    } else {
+    } else if (this.revision < 0) {
       // If this design was opened from an unsynced local draft, start migrating it to Convex right away.
       void this.base().then(() => {
         if (this.needsInitialSync && !this.changed) {

@@ -1,5 +1,6 @@
 import { applyTextCase, compositeHex, contrastRatio, worstContrastRatio, type ContrastResult } from './contrast.ts';
 import { childrenOf } from './document.ts';
+import { inFlow } from './layout.ts';
 import { colorIn, firstMode, modeOf, numberTokens, shadowTokens, sorted } from './styles.ts';
 import type { DesignDocument, DesignNode, DesignStyles, Effect, Paint } from './types.ts';
 
@@ -546,7 +547,18 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
 
   const strokes = visiblePaints(n.strokes).filter((p): p is Extract<Paint, { type: 'solid' }> => p.type === 'solid');
   if (strokes.length && n.strokeWidth > 0) {
-    lines.push(`border: ${px(n.strokeWidth)} ${n.strokeDash > 0 ? 'dashed' : 'solid'} ${paintColor(strokes[strokes.length - 1])};`);
+    const last = strokes[strokes.length - 1];
+    if (n.type === 'line') {
+      if (n.strokeDash > 0) {
+        lines.push(`border-top: ${px(n.strokeWidth)} dashed ${paintColor(last)};`);
+      } else {
+        lines.push(`height: ${px(n.strokeWidth)};`);
+        lines.push(`background: ${paintColor(last)};`);
+        if (n.strokeCap === 'round') lines.push('border-radius: 9999px;');
+      }
+    } else {
+      lines.push(`border: ${px(n.strokeWidth)} ${n.strokeDash > 0 ? 'dashed' : 'solid'} ${paintColor(last)};`);
+    }
   }
 
   if (n.tokenRefs?.shadow && maps.shadows.has(n.tokenRefs.shadow)) {
@@ -643,7 +655,9 @@ export function toTailwindClasses(doc: DesignDocument, id: string): string {
   else if (!(n.layout && n.sizeX === 'hug') && !(n.type === 'text' && n.textResize === 'auto-width')) {
     cls.push(`w-[${px(n.width)}]`);
   }
-  if (n.sizeY === 'fill') cls.push('h-full');
+  if (n.type === 'line') {
+    if (n.strokeWidth > 0 && n.strokeDash <= 0) cls.push(`h-[${px(n.strokeWidth)}]`);
+  } else if (n.sizeY === 'fill') cls.push('h-full');
   else if (!(n.layout && n.sizeY === 'hug') && !(n.type === 'text' && n.textResize !== 'fixed')) {
     cls.push(`h-[${px(n.height)}]`);
   }
@@ -693,9 +707,22 @@ export function toTailwindClasses(doc: DesignDocument, id: string): string {
 
   const strokes = visiblePaints(n.strokes).filter((p): p is Extract<Paint, { type: 'solid' }> => p.type === 'solid');
   if (strokes.length && n.strokeWidth > 0) {
-    cls.push(n.strokeWidth === 1 ? 'border' : `border-[${px(n.strokeWidth)}]`);
-    if (n.strokeDash > 0) cls.push('border-dashed');
-    cls.push(colorTokenClass('border', strokes[strokes.length - 1]));
+    const last = strokes[strokes.length - 1];
+    if (n.type === 'line') {
+      if (n.strokeDash > 0) {
+        cls.push(n.strokeWidth === 1 ? 'border-t' : `border-t-[${px(n.strokeWidth)}]`, 'border-dashed', colorTokenClass('border', last));
+      } else {
+        cls.push(colorTokenClass('bg', last));
+        if (n.strokeCap === 'round') cls.push('rounded-full');
+      }
+    } else {
+      cls.push(n.strokeWidth === 1 ? 'border' : `border-[${px(n.strokeWidth)}]`);
+      if (n.strokeDash > 0) cls.push('border-dashed');
+      cls.push(colorTokenClass('border', last));
+    }
+  }
+  if (n.type === 'line' && n.rotation) {
+    cls.push(`rotate-[${Math.round(n.rotation * 100) / 100}deg]`);
   }
 
   if (n.tokenRefs?.shadow && maps.shadows.has(n.tokenRefs.shadow)) {
@@ -925,6 +952,11 @@ function jsString(raw: string): string {
   return `'${raw.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 }
 
+function posClass(side: 'left' | 'top', value: number): string {
+  const v = Math.round(value * 100) / 100 || 0;
+  return v === 0 ? `${side}-0` : `${side}-[${px(v)}]`;
+}
+
 function classesFromTailwindSnippet(snippet: string): string {
   const m = snippet.match(/class="([^"]*)"/);
   return m ? m[1] : '';
@@ -954,9 +986,9 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
     }
   }
 
-  const gradientStyleAttr = (n: DesignNode): string => {
+  const gradientStyleEntries = (n: DesignNode): string[] => {
     const fills = visiblePaints(n.fills).reverse();
-    if (!fills.some((p) => p.type === 'linear' || p.type === 'radial')) return '';
+    if (!fills.some((p) => p.type === 'linear' || p.type === 'radial')) return [];
     const modeId = modeOf(doc.nodes, doc.styles, n.id);
     const layers = fills
       .map((p, _i, arr) => {
@@ -969,26 +1001,83 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
         return null;
       })
       .filter((v): v is string => Boolean(v));
-    if (!layers.length) return '';
+    if (!layers.length) return [];
     const bg = layers.join(', ');
     if (n.type === 'text') {
-      return ` style={{ background: ${jsString(bg)}, WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' }}`;
+      return [
+        `background: ${jsString(bg)}`,
+        `WebkitBackgroundClip: 'text'`,
+        `backgroundClip: 'text'`,
+        `color: 'transparent'`,
+      ];
     }
-    return ` style={{ background: ${jsString(bg)} }}`;
+    return [`background: ${jsString(bg)}`];
+  };
+
+  const renderLine = (n: DesignNode, depth: number, abs: boolean): string => {
+    const pad = '  '.repeat(depth);
+    const isRoot = depth === 2;
+    const len = Math.max(0, Math.round(n.width * 100) / 100);
+    const sw = Math.max(1, Math.round((n.strokeWidth || 1) * 100) / 100);
+    const mid = Math.round((sw / 2) * 100) / 100;
+    const modeId = modeOf(doc.nodes, doc.styles, n.id);
+    const strokePaint = visiblePaints(n.strokes).at(-1);
+    let strokeColor = 'currentColor';
+    if (strokePaint?.type === 'solid') {
+      const st = strokePaint.style ? doc.styles.colors[strokePaint.style] : undefined;
+      strokeColor = withAlpha(st ? colorIn(doc.styles, st, modeId) : strokePaint.color, strokePaint.opacity);
+    } else if ((strokePaint?.type === 'linear' || strokePaint?.type === 'radial') && strokePaint.stops.length) {
+      strokeColor = withAlpha(strokePaint.stops[0].color, strokePaint.opacity);
+    }
+    const clsParts: string[] = [];
+    if (abs) clsParts.push('absolute', posClass('left', n.x), posClass('top', n.y - sw / 2));
+    clsParts.push('overflow-visible');
+    if (n.opacity < 1) clsParts.push(`opacity-${Math.round(n.opacity * 100)}`);
+    const cls = clsParts.join(' ');
+    const classProp = isRoot
+      ? ` className={\`${cls}\${className ? \` \${className}\` : ''}\`}`
+      : ` className="${cls}"`;
+    const angle = Math.round(n.rotation * 100) / 100;
+    const styleProp = angle ? ` style={{ transform: 'rotate(${angle}deg)' }}` : '';
+    const capAttr = n.strokeCap && n.strokeCap !== 'butt' ? ` strokeLinecap="${n.strokeCap}"` : '';
+    const dashAttr = n.strokeDash > 0 ? ` strokeDasharray="${Math.round(n.strokeDash * 100) / 100} ${Math.round(n.strokeDash * 100) / 100}"` : '';
+    return [
+      `${pad}<svg aria-hidden="true" width={${len}} height={${sw}} viewBox="0 0 ${len} ${sw}"${classProp}${styleProp}>`,
+      `${pad}  <line x1={0} y1={${mid}} x2={${len}} y2={${mid}} stroke="${strokeColor}" strokeWidth={${sw}}${capAttr}${dashAttr} />`,
+      `${pad}</svg>`,
+    ].join('\n');
   };
 
   const renderNode = (nodeId: string, depth: number, insideButton = false): string => {
     const n = doc.nodes[nodeId];
     if (!n || !n.visible) return '';
     const pad = '  '.repeat(depth);
-    const tag = semanticTag(n, depth === 2, insideButton);
-    const cls = classesFromTailwindSnippet(toTailwindClasses(doc, nodeId));
-    const classProp = depth === 2
+    const isRoot = depth === 2;
+    const abs = !isRoot && !inFlow(doc, n);
+    const boolKey = boolPropByNode.get(n.source ?? n.id);
+
+    if (n.type === 'line') {
+      const jsx = renderLine(n, depth, abs);
+      return boolKey ? `${pad}{${boolKey} && (\n${jsx}\n${pad})}` : jsx;
+    }
+
+    const visibleKids = childrenOf(doc.nodes, nodeId).filter((k) => k.visible && k.opacity > 0);
+    const hasAbsoluteKids = visibleKids.some((k) => !inFlow(doc, k));
+    const tag = semanticTag(n, isRoot, insideButton);
+    const baseCls = classesFromTailwindSnippet(toTailwindClasses(doc, nodeId));
+    const posCls: string[] = [];
+    if (abs) posCls.push('absolute', posClass('left', n.x), posClass('top', n.y));
+    else if (hasAbsoluteKids) posCls.push('relative');
+    const cls = [...posCls, baseCls].filter(Boolean).join(' ');
+    const classProp = isRoot
       ? ` className={\`${cls}\${className ? \` \${className}\` : ''}\`}`
       : cls ? ` className="${cls}"` : '';
     const extraAttr = tag === 'button' ? ' type="button"' : '';
-    const styleProp = gradientStyleAttr(n);
-    const boolKey = boolPropByNode.get(n.source ?? n.id);
+
+    const styleEntries = gradientStyleEntries(n);
+    const angle = !isRoot ? Math.round(n.rotation * 100) / 100 : 0;
+    if (angle) styleEntries.push(`transform: 'rotate(${angle}deg)'`);
+    const styleProp = styleEntries.length ? ` style={{ ${styleEntries.join(', ')} }}` : '';
 
     let jsx = '';
     if (n.type === 'text') {
@@ -1002,8 +1091,7 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
       jsx = `${pad}<${tag}${classProp}${styleProp}>${content}</${tag}>`;
     } else {
       const childInBtn = insideButton || tag === 'button';
-      const kids = childrenOf(doc.nodes, nodeId)
-        .filter((k) => k.visible && k.opacity > 0)
+      const kids = visibleKids
         .map((k) => renderNode(k.id, depth + 1, childInBtn))
         .filter(Boolean);
       jsx = kids.length

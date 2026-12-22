@@ -44,19 +44,35 @@ export default function DesignView({ files, spaceId, spaceName, references, open
   const [notice, setNotice] = useState<string | null>(null);
 
   const [offlineList, setOfflineList] = useState(false);
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
+  const requestIdRef = useRef(0);
 
   const refresh = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    setFailed(false);
+    setLoadTimedOut(false);
     try {
       const { designs: next, offline } = await files.list(spaceId);
+      if (reqId !== requestIdRef.current) return;
       setDesigns(next);
       setOfflineList(offline);
       setFailed(offline && !next.length);
     } catch {
+      if (reqId !== requestIdRef.current) return;
       setDesigns([]);
       setOfflineList(true);
       setFailed(true);
     }
   }, [files, spaceId]);
+
+  useEffect(() => {
+    if (designs !== null || failed) {
+      setLoadTimedOut(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setLoadTimedOut(true), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [designs, failed, files, spaceId]);
 
   useEffect(() => {
     let live = true;
@@ -67,6 +83,7 @@ export default function DesignView({ files, spaceId, spaceName, references, open
     if (openId) {
       void sync();
     } else {
+      setDesigns(null);
       void refresh().then(sync);
     }
     const onOnline = () => { void sync().then(() => { if (live && !openId) void refresh(); }); };
@@ -104,7 +121,7 @@ export default function DesignView({ files, spaceId, spaceName, references, open
           <button type="button" className="btn btn--primary btn--sm" disabled={busy} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
         </div>
       )}
-      {failed && (
+      {(failed || (designs === null && loadTimedOut)) && (
         <div className="designs__empty" role="alert">
           <p>{say('listFailed')}</p>
           <button type="button" className="btn btn--secondary" onClick={() => void refresh()}>{say('tryAgain')}</button>
@@ -117,7 +134,7 @@ export default function DesignView({ files, spaceId, spaceName, references, open
           <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
         </div>
       )}
-      {!designs && <div className="loading-skeleton" aria-busy="true"><div className="skeleton-card" /><div className="skeleton-card" /></div>}
+      {!designs && !failed && !loadTimedOut && <div className="loading-skeleton" aria-busy="true"><div className="skeleton-card" /><div className="skeleton-card" /></div>}
       <ul className="designs__grid">
         {designs?.map((d) => (
           <li key={d.id} className="design-card">
@@ -203,7 +220,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     let saver: DesignSaver | null = null;
     files.open(id).then((found) => {
       if (!live) return;
-      saver = new DesignSaver(files, found.doc, found.spaceId);
+      saver = new DesignSaver(files, found.doc, found.spaceId, found.revision);
       saver.copyName = (name) => words.current('copyOf', { name });
       setOpened({ ...found, saver });
       void files.loadSpaceTokens(found.spaceId).then((snap) => { if (live) setSpaceTokens(snap); }).catch(() => {});
