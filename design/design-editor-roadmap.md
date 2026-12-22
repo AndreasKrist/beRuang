@@ -6,7 +6,7 @@ Panduan jangka panjang untuk editor desain ala Figma di dalam beRuang, dari fond
 
 **✅ berarti fondasinya jalan, bukan berarti sudah mentok.** Ide untuk mengembangkan fitur yang sudah ada, referensi dari Figma, dan peta kodenya ada di [design-editor-improvements.md](./design-editor-improvements.md). Rencana detail untuk Design System per-space, Developer Handoff (Inspect/Dev mode, export token, Copy for AI terstruktur), dan MCP server ada di [design-system-and-handoff.md](./design-system-and-handoff.md). Rencana paket harga, kuota Bear AI, visibilitas pemakaian, dan kontrol admin production ada di [pricing-plans-and-ai-limits.md](./pricing-plans-and-ai-limits.md).
 
-Terakhir diupdate: 2026-12-22. Sudah live di production, dari branch `feature/design-editor` dan sudah digabung ke `master`.
+Terakhir diupdate: 2026-12-23. Tahap **kelengkapan desain** (1.46–1.52, 2.16–2.19, 3.17–3.39, 4.09–4.20) sudah dibuat dan perlu dites designer. Sumber dan lisensi aset pihak ketiga: [THIRD_PARTY_ASSETS.md](./THIRD_PARTY_ASSETS.md).
 
 ## Status
 
@@ -111,6 +111,14 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 1.42 Desain di ruang bersama bisa dibuka dan diedit anggota (mengikuti aturan shared space)
 - ✅ 1.43 Beberapa gaya dalam satu teks (font, ukuran, ketebalan, warna per kata) + **Text case (UPPER / lower / Title)**
 - ✅ 1.44 Putar 90°, balik horizontal/vertikal, dan kunci rasio
+- ⬜ 1.45 Titik putar yang bisa dipindah
+- 🧪 1.46 Paragraf: daftar poin dan nomor per paragraf (ketik `- ` atau `1. `, Enter melanjutkan, Enter di butir kosong keluar), jarak antar paragraf, dan potong teks dengan "…" setelah sekian baris; jadi `<ul>`/`<ol>` di export kode. _Belum ada daftar bertingkat_
+- 🧪 1.47 Foto ke dalam bentuk: jatuhkan foto ke bentuk, frame kosong, atau vektor tertutup dan foto itu jadi isinya (`Alt` untuk layer baru), plus **tempat foto** ("jatuhkan foto di sini") yang dipakai template; foto di kanvas juga bisa ditarik ke tempat foto
+- 🧪 1.48 Ganti gambar tanpa mengubah ukuran, crop, filter, opasitas, dan efeknya (menu klik kanan, Command Palette, panel Isian)
+- 🧪 1.49 Ukuran frame siap pakai per kategori (30 ukuran di `model/sizes.ts`, dengan tautan halaman resmi untuk media sosial, sampul, dan toko), bisa dicari dalam dua bahasa di Desain baru, Properti, dan Command Palette
+- 🧪 1.50 Satuan cetak (mm, cm, inci) dan DPI per frame, margin, area aman, dan bleed sebagai garis bantu; PDF memakai ukuran dan bleed-nya, PNG bisa diekspor 300 dpi
+- 🧪 1.51 Pengaturan ekspor tersimpan per layer, unduh semua sebagai ZIP (fflate), dan perkiraan ukuran file
+- 🧪 1.52 Panel Semua alat: alat, efek, ukuran, dan pustaka per kategori dengan pencarian (memakai daftar Command Palette)
 
 ---
 
@@ -133,6 +141,10 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 2.13 Cari dan ganti layer, teks, font, atau warna sekaligus di seluruh file
 - 🧪 2.14 Taruh komponen live di canvas space: _memakai jalur kartu live yang sama dengan frame, belum dicoba khusus komponen_
 - ✅ 2.15 Starter kit komponen UI (Button 3 varian, Input, Badge, Card, Navbar, Tab Bar, Modal Dialog — Auto Layout)
+- 🧪 2.16 Kisi foto / kolase 2, 3, 4, dan 6 kotak (10 susunan) dari auto layout + tempat foto; foto yang dipilih langsung mengisi kotaknya
+- 🧪 2.17 Salin frame ke beberapa ukuran sekaligus: latar mengikuti tepi, constraint dihormati, layer lain tetap proporsional. _Belum memindah susunan teks untuk rasio yang sangat berbeda_
+- 🧪 2.18 Tabel dari auto layout: tambah/hapus baris dan kolom, judul, garis, warna, edit semua sel, tempel dari spreadsheet
+- 🧪 2.19 18 komponen baru di Kit UI: formulir, tabel, navigasi, kartu produk, dan versi ponsel, dalam dua bahasa
 
 ---
 
@@ -144,7 +156,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 3.02 Pencil / gambar bebas (Shift+P, otomatis dihaluskan jadi vector Bézier)
 - ✅ 3.03 Boolean: gabung, potong, iris, exclude
 - ✅ 3.04 Masking
-- 🧪 3.05 Blend mode: _12 mode tersedia, baru Multiply yang dicek_
+- 🧪 3.05 Blend mode: 17 mode (termasuk Hue, Saturation, Color, Luminosity, Plus lighter) untuk layer **dan per fill**, sama di kanvas, prototipe, PNG, SVG, dan PDF: _PDF tidak mengenal Plus lighter, jadi halaman itu disimpan sebagai gambar_
 - ✅ 3.06 Outline stroke (`Ctrl+Shift+O` via Skia path stroking), flatten (`Ctrl+E`), ubah teks jadi path, dan **Tidy Up** otomatis
 - ✅ 3.07 Teks mengikuti path (teks bisa ditempel ke path vektor atau elips mana pun, dengan pengaturan offset awal, perataan awal/tengah/akhir, balik sisi, tetap editable, serta export SVG `<textPath>`)
 - ✅ 3.08 Tipografi lanjutan: OpenType (ligatur, angka tabular/klasik, small caps yang dibuat otomatis kalau font tidak punya, stylistic sets saat tersedia di font) dan slider sumbu variable font (`wght`, `wdth`, `slnt`, `opsz`, serta sumbu kustom) yang tampil di kanvas, editor teks, dan export CSS
@@ -156,6 +168,29 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 3.14 Warna OkLCH dan Display P3 (tab OkLCH di color picker dengan input `oklch()`, slider L/C/H, salin `oklch()`, output Display P3 di kanvas Skia & CSS saat layar mendukung dengan fallback sRGB hex otomatis)
 - 🟡 3.15 Vector networks, brush, dan shape builder: _Kuas vektor (`B`, goresan bebas jadi vektor isi editable) dan Shape Builder (`Shift+M`, klik/tarik untuk gabung & Alt+klik/tarik untuk potong) sudah jalan; Vector Networks penuh bergaya Figma (3+ sisi bertemu di 1 simpul dengan pengisian wajah planar) masih 🟡_
 - 🟡 3.16 PDF siap cetak: bleed (`3 mm` / `5 mm`), `/BleedBox`, `/TrimBox`, tanda potong (`crop marks`), serta opsi DeviceCMYK dasar sudah jalan di PDF vektor & raster; _separasi warna CMYK berbasis profil ICC (ISO Coated / SWOP / PDF/X-4) masih 🟡_
+- 🧪 3.17 Masking lengkap: beberapa bentuk jadi satu mask tanpa digabung, balik mask, mask menurut terang (luminance), potong ke layer di bawah (`Ctrl+Alt+Shift+M` atau Alt+klik di antara dua layer), matikan mask tanpa menghapus, serta tanda mask di panel Layer. Export SVG `<mask>`, PDF, dan kode
+- 🧪 3.18 Glif dan fitur font: ekor hias (`swsh`, `cswh`), alternatif (`salt`), `calt`, `titl`, `ornm`, `ss01`-`ss20`, `cv01`-`cv99`, berlaku per huruf terpilih; panel Glif menampilkan semua bentuk lain dari satu huruf; huruf penggantinya ikut di PDF. _File Google Fonts dari web sudah dibuang fitur-fiturnya, jadi 8 font lengkap (OFL) dibawa sendiri oleh editor; font unggahan juga bisa_
+- 🧪 3.19 Transformasi bebas: miringkan (skew), tarik 4 sudut, perspektif, serta lengkungan 3 × 3 dan 4 × 4 untuk gambar, vektor, grup, dan teks yang tetap bisa diedit. Ctrl di sudut, Ctrl+Shift untuk perspektif, Ctrl di sisi untuk skew. _Isi di dalam grup yang dilengkungkan bisa diklik, tapi kotak pilihannya mengikuti bentuk aslinya saat digeser_
+- 🧪 3.20 Laso (`Q`): lingkari layer, atau titik vektor saat mengedit bentuk
+- 🧪 3.21 Pengulangan (repeat) berderet dan melingkar tanpa menyalin layer: jumlah, jarak, sudut, salinan tegak; bisa dijadikan layer biasa. _Kotak grup dan auto layout tetap menghitung layer aslinya saja_
+- 🧪 3.22 Goresan berlebar beda (`Shift+W`): tarik garis di titik mana pun, atau isi angka per titik; Outline stroke mempertahankan bentuknya. _Garis putus-putus tidak berlaku untuk goresan ini_
+- 🧪 3.23 Pilih beberapa titik vektor sekaligus (Shift+klik, kotak seleksi, laso): geser, rata, hapus, sudut/halus, lebar
+- 🧪 3.24 Penghapus (`E`) untuk bentuk, garis, dan goresan kuas (Skia PathOps); garis tanpa isian jadi bentuk saat terpotong
+- ⬜ 3.25 Pisau dan gunting: potong bentuk dengan garis bebas
+- 🧪 3.26 Pendar luar dan dalam (outer/inner glow) dengan warna, blur, dan sebaran. _Sebaran hanya untuk bentuk, bukan teks dan grup_
+- 🧪 3.27 Blur bertahap (progressive) untuk layer dan latar: arah, mulai, dan penuh. _Blur latar tidak ada di SVG (diberi catatan saat export); blur layer bertahap diekspor sebagai gambar di SVG dan kode_
+- 🧪 3.28 Filter foto: suhu, rona, area terang, area gelap, kesegaran warna, hue, ketajaman, dan vinyet (shader SkSL, tidak mengubah file asli). _SVG dan PDF memakai gambar jadi untuk foto berfilter; export kode hanya untuk filter yang tidak dimiliki CSS_
+- 🧪 3.29 11 filter foto sekali klik (Hangat, Sejuk, Cerah, Film, Retro, Pudar, Senja, Hutan, Petang, Mono, Noir) dari penggeser 3.28, tetap bisa diubah
+- 🧪 3.30 Duotone dan peta gradien (2 atau 3 warna) dengan 10 pilihan siap pakai dan kekuatan
+- ⬜ 3.31 Levels dan curves untuk foto
+- 🧪 3.32 Tekstur sebagai efek: bintik di atas seluruh layer termasuk bayangannya; diekspor sebagai gambar di SVG, PDF, dan kode
+- ⬜ 3.33 Halftone, bokeh, dan moiré
+- 🧪 3.34 Efek teks siap pakai: bayangan, terangkat, garis tepi, neon, gema, geser, glitch (semuanya isian, garis, dan bayangan biasa), plus penggeser lengkung satu baris
+- ⬜ 3.35 Teks melengkung bebas (warp dengan bentuk siap pakai)
+- ⬜ 3.36 Teks vertikal
+- 🧪 3.37 Jejak gambar jadi vektor (imagetracerjs) dengan pilihan logo, ilustrasi, dan poster foto serta jumlah warna 2–32; satu bentuk per warna, gambar asli disembunyikan
+- 🧪 3.38 Grafik dari data (batang, garis, area, lingkaran, donat) sebagai vektor, data diubah di tabel kecil (d3-shape)
+- 🧪 3.39 Kode QR vektor dari tautan atau teks (qrcode-generator), kotak atau sudut lembut; dibaca ulang dengan dekoder terpisah
 
 ---
 
@@ -171,6 +206,18 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 4.06 Riwayat versi bernama: simpan milestone, lihat daftar, hapus, dan pulihkan (undoable)
 - ✅ 4.07 Mode presentasi & pemutar prototipe layar penuh (navigasi panah / hotspot klik & hover)
 - ✅ 4.08 Template buatan sendiri ("Simpan sebagai template" dari menu klik kanan frame & tab Aset, tampil di "Template saya" sejajar Starter UI Kit pada daftar desain baru & panel Aset, ganti nama/hapus, insert jadi layer editable dengan instance komponen tetap terhubung, dan menghitung batas `maxTemplates` di tabel `plans`)
+- 🧪 4.09 Galeri template bawaan: 41 template asli dalam 12 kategori, teks Inggris dan Indonesia, dengan kategori, pencarian, dan gambar kecil di dialog Desain baru dan panel Aset; tidak dihitung ke batas template. Cara membuatnya: [templates/README.md](./templates/README.md)
+- 🧪 4.10 Tekstur bawaan CC0: kertas, kertas terlipat, bintik film, grunge, kain, beton; sebagai layer baru atau isian (pattern untuk yang bisa diulang)
+- 🧪 4.11 16 pasangan font judul + isi dari Google Fonts, dipasang sekali klik ke teks terpilih atau disisipkan sebagai judul + teks
+- 🧪 4.12 Mockup buatan sendiri (ponsel, tablet, laptop, monitor, browser, poster berbingkai, tumpukan kertas) dengan 4 sudut pandang; menyesuaikan bentuk frame dan ikut berubah langsung. _Berfungsi untuk frame di file yang sama_
+- 🧪 4.13 Pustaka ikon: Lucide, Tabler, dan Phosphor (9.400+ ikon) jadi vektor editable, dimuat per kumpulan saat dibuka, pencarian juga mengerti kata Indonesia sehari-hari
+- 🧪 4.14 Pustaka bentuk: panah, gumpalan, lencana, pemisah, balon bicara, bingkai foto, dan stiker buatan sendiri
+- 🧪 4.15 Tiga desain contoh tampil otomatis di ruang yang belum punya desain; baru jadi desain (dan dihitung ke batas paket) saat dibuka
+- 🧪 4.16 20 gradien dan 14 palet siap pakai, plus palet dari satu warna (culori, OkLCH)
+- 🧪 4.17 780 emoji dari Noto Emoji v2.034 (Apache 2.0) sebagai vektor, dimuat per kelompok. _198 contoh dibandingkan dengan gambar aslinya: rata-rata beda 1% piksel_
+- ⬜ 4.18 Foto stok dari Openverse
+- ⬜ 4.19 Ilustrasi Open Peeps
+- 🧪 4.20 Kit merek per ruang: logo, warna, font, dan template merek, di atas Design System ruang; tersedia juga di panel Aset
 
 ---
 
@@ -236,7 +283,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ⬜ 7.16 AI membaca komentar dan mengusulkan perbaikan
 
 ### Gambar
-- ⬜ 7.17 Hapus background
+- ⬜ 7.17 Hapus background di browser (BiRefNet_lite, MIT, lewat transformers.js); menunggu fase AI
 - ⬜ 7.18 Buat dan edit gambar
 - ⬜ 7.19 Ubah gambar jadi vector
 
@@ -250,7 +297,7 @@ Belum dijanjikan. Dikerjakan hanya kalau user benar-benar butuh.
 - ⬜ 8.02 Shader dan efek visual
 - ⬜ 8.03 Layer yang dihasilkan script, misalnya chart dan pola
 - ⬜ 8.04 Plugin
-- ⬜ 8.05 Banyak aset sekaligus dari spreadsheet
+- ⬜ 8.05 Banyak aset sekaligus dari spreadsheet (CSV)
 - ⬜ 8.06 Komponen kode hidup di canvas
 - ⬜ 8.07 Beberapa AI agent bekerja paralel
 - ⬜ 8.08 Aplikasi desktop dan font lokal

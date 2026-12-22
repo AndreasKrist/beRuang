@@ -1,17 +1,22 @@
+import { printGuides } from '../model/units';
+import { eraseAlong, lassoPick } from '../model/erase';
 import type { Editor, Tool } from '../editorStore';
 import type { Camera } from '../engine/engine';
-import { addPageGuide, dropBefore, duplicate, isInFlow, moveBy, movePageGuide, removePageGuide, reparent, resizeLocal, resizeMany, rotateBy, scaleSelection, setPaths } from '../model/commands';
+import { addPageGuide, dropBefore, duplicate, isInFlow, lineToVector, moveBy, movePageGuide, removePageGuide, reparent, resizeLocal, resizeMany, rotateBy, scaleSelection, setPaths, toVector } from '../model/commands';
 import { isInsideInstance } from '../model/components';
 import { childrenOf, createNode, newId, solid, worldBounds, worldMatrix, worldRotation, type Edit } from '../model/document';
-import { applyTo, corners, invert, multiply, normalizeAngle, rectFrom, transformRect, unionRects, type Matrix } from '../model/geometry';
+import { applyTo, corners, invert, localMatrix, multiply, normalizeAngle, rectFrom, transformRect, unionRects, type Matrix } from '../model/geometry';
 import { imageOf } from '../model/crop';
+import { hasPhoto, isWaiting, photoTarget } from '../model/photos';
 import { smoothFreehandPath } from '../model/pencil';
 import { brushStrokeToVector } from '../model/brush';
 import { shapeBuilderApply } from '../model/shapeBuilder';
 import { addInteraction, screenFramesOf } from '../model/prototype';
 import { CropTool } from './crop';
+import { WarpTool } from './warpTool';
 import { PenTool } from './pen';
-import { frameAt, hitPath, homeOf, marqueePick, pickFrom } from '../model/hit';
+import { frameAt, hitPath, homeOf, inPolygon, marqueePick, pickFrom } from '../model/hit';
+import { flatWarp, tidyWarp, warpPoint } from '../model/warp';
 import { columnsOf, guidesFor, snapEdges, snapMove, type Gap, type Guide } from '../model/snap';
 import type { DesignNode, NodeType, Point, Rect } from '../model/types';
 
@@ -27,10 +32,14 @@ export interface Overlay {
   labels: { id: string; rect: Rect }[];
   /** Live freehand pencil trail in page coordinates. */
   pencil: Point[] | null;
+  /** The trail is this wide on the page, for the brush and the eraser. */
+  wide: number | null;
+  /** The trail closes on itself: it is a lasso. */
+  loop: boolean;
   /** Live prototype connector drag in page coordinates. */
   protoDrag: { fromId: string; from: Point; to: Point; targetFrameId: string | null } | null;
 }
-export const emptyOverlay = (): Overlay => ({ marquee: null, guides: [], gaps: [], badge: null, target: null, measure: false, labels: [], pencil: null, protoDrag: null });
+export const emptyOverlay = (): Overlay => ({ marquee: null, guides: [], gaps: [], badge: null, target: null, measure: false, labels: [], pencil: null, wide: null, loop: false, protoDrag: null });
 export const RULER_SIZE = 20;
 
 /** Page-space endpoints of a node's linear gradient for on-canvas dragging. */
@@ -62,6 +71,10 @@ export function selectionBox(editor: Editor): SelectionBox | null {
   return { m: [1, 0, 0, 1, b.x, b.y], width: b.width, height: b.height, rotation: 0, node: null };
 }
 
+/** The corners of the selection on the page, also when the layer is bent. */
+export const boxCorners = (box: SelectionBox): Point[] =>
+  corners({ x: 0, y: 0, width: box.width, height: box.height }).map((c) => applyTo(box.m, box.node ? warpPoint(box.node, c) : c));
+
 export const cameraMatrix = (c: Camera): Matrix => [c.zoom, 0, 0, c.zoom, -c.x * c.zoom, -c.y * c.zoom];
 
 type Side = -1 | 0 | 1;
@@ -80,7 +93,7 @@ function segmentDistance(p: Point, a: Point, b: Point): number {
 /** `p` in screen pixels. Corners win over edges, edges over the turning zone outside the corners. */
 export function handleAt(box: SelectionBox, camera: Camera, p: Point, touch = false): Handle | null {
   const m = multiply(cameraMatrix(camera), box.m);
-  const pts = corners({ x: 0, y: 0, width: box.width, height: box.height }).map((c) => applyTo(m, c));
+  const pts = boxCorners(box).map((c) => applyTo(cameraMatrix(camera), c));
   const grow = touch ? 2.5 : 1;
   const dist = pts.map((c) => Math.hypot(p.x - c.x, p.y - c.y));
   if (box.node?.type === 'line') {
@@ -119,6 +132,7 @@ export class PointerTools {
   space = false;
   readonly pen: PenTool;
   readonly crop: CropTool;
+  readonly warp: WarpTool;
   private gesture: Gesture | null = null;
   private down: Pointer = { x: 0, y: 0, shift: false, alt: false, ctrl: false };
   private last: Pointer = this.down;
@@ -131,7 +145,11 @@ export class PointerTools {
     this.redraw = redraw;
     this.pen = new PenTool(editor, (p) => this.toPage(p));
     this.crop = new CropTool(editor, (p) => this.toPage(p));
+    this.warp = new WarpTool(editor, (p) => this.toPage(p));
   }
+
+  /** The pointer is on the canvas, so holding Ctrl may light up something else there. */
+  over = false;
 
   get active(): boolean { return !!this.gesture; }
 
@@ -215,6 +233,7 @@ export class PointerTools {
     if (tool === 'text') return 'text';
     if (tool !== 'select' && tool !== 'scale') return 'crosshair';
     if (this.editor.state.editingCrop) return this.crop.cursor(p) ?? 'default';
+    if (this.editor.state.editingWarp) return this.warp.at(p) >= 0 ? 'grab' : 'default';
     const box = editingText || this.editor.state.editingVector ? null : selectionBox(this.editor);
     const handle = box && handleAt(box, camera, p, touch);
     return handle ? handleCursor(handle, box.rotation) : 'default';
@@ -269,6 +288,9 @@ export class PointerTools {
     if (tool === 'pen') this.gesture = this.pen.startPoint(p);
     else if (tool === 'pencil') this.gesture = this.pencilDrawing(p);
     else if (tool === 'brush') this.gesture = this.brushDrawing(p);
+    else if (tool === 'eraser') this.gesture = this.erasing(p);
+    else if (tool === 'lasso') this.gesture = this.lassoing(p);
+    else if (tool === 'width-tool') this.gesture = this.widening(p, !!options.double);
     else if (tool === 'shape-builder') this.gesture = this.shapeBuilderGesture(p);
     else if (tool === 'text') this.gesture = this.drawing(p, 'text');
     else if (tool !== 'select' && tool !== 'scale') this.gesture = this.drawing(p, tool);
@@ -279,16 +301,25 @@ export class PointerTools {
         this.editor.set({ editingCrop: null });
         if (options.double) return;
       }
+      if (this.editor.state.editingWarp) {
+        const drag = this.warp.start(p);
+        if (drag) { this.gesture = drag; return; }
+        this.editor.set({ editingWarp: null });
+      }
       const point = this.editor.state.editingVector ? this.pen.startEdit(p, !!options.double) : null;
       if (point === 'done') { this.redraw(); return; }
       if (point) { this.gesture = point; this.redraw(); return; }
-      // A click away from the line is done with editing it.
+      if (this.editor.state.editingVector && !options.double) { this.gesture = this.pointMarquee(p); return; }
       if (this.editor.state.editingVector) this.editor.set({ editingVector: null });
       const box = editingText ? null : selectionBox(this.editor);
       const handle = box && !options.double ? handleAt(box, camera, p, options.touch) : null;
       if (handle?.kind === 'rotate') this.gesture = this.rotating(p, box!);
       else if (handle?.kind === 'resize') {
-        if (tool === 'scale') this.gesture = this.scaling(p, handle.hx, handle.hy, box!);
+        // Ctrl on a handle bends the layer, like in photo editors.
+        const bends = p.ctrl && tool === 'select' && !!box!.node && box!.node.type !== 'line' && !isInsideInstance(this.editor.state.doc.nodes, box!.node.id);
+        if (bends && handle.hx && handle.hy) this.gesture = this.distorting(handle.hx, handle.hy, box!.node!);
+        else if (bends) this.gesture = this.skewing(p, handle.hx, handle.hy, box!);
+        else if (tool === 'scale') this.gesture = this.scaling(p, handle.hx, handle.hy, box!);
         else this.gesture = box!.node?.type === 'line' ? this.lineEnd(handle.hx, box!) : this.resizing(p, handle.hx, handle.hy, box!);
       } else if (options.double) this.goDeeper(p);
       else this.gesture = this.selecting(p);
@@ -307,7 +338,7 @@ export class PointerTools {
   /** Re-runs the gesture when Shift, Alt or Ctrl changes without the pointer moving. */
   modifiers(keys: Pick<Pointer, 'shift' | 'alt' | 'ctrl'>): void {
     if (this.gesture && this.moved) this.move({ ...this.last, ...keys });
-    else if (!this.gesture) this.hover({ ...this.last, ...keys });
+    else if (!this.gesture && this.over) this.hover({ ...this.last, ...keys });
   }
 
   end(p: Pointer): void {
@@ -406,6 +437,102 @@ export class PointerTools {
     };
   }
 
+  /** Around points of the shape being edited. A plain click is done with editing it. */
+  private pointMarquee(p: Pointer): Gesture {
+    const { editor } = this;
+    const from = this.toPage(p);
+    const before = p.shift ? editor.state.vectorPoints : [];
+    return {
+      move: (q) => {
+        const rect = rectFrom(from, this.toPage(q));
+        this.overlay.marquee = rect;
+        this.pen.selectPoints((at) => at.x >= rect.x && at.y >= rect.y && at.x <= rect.x + rect.width && at.y <= rect.y + rect.height, before);
+      },
+      end: (q, moved) => {
+        if (moved) return;
+        editor.set({ editingVector: null });
+        this.selecting(p).end(q, false);
+      },
+    };
+  }
+
+  /** A trail in page coordinates that grows with the pointer. */
+  private trail(p: Pointer, step: number): { points: Point[]; add: (q: Pointer) => void } {
+    const points = [this.toPage(p)];
+    this.overlay.pencil = points;
+    return {
+      points,
+      add: (q) => {
+        const at = this.toPage(q);
+        const last = points[points.length - 1];
+        if (Math.hypot(at.x - last.x, at.y - last.y) >= step / this.editor.state.camera.zoom) points.push(at);
+      },
+    };
+  }
+
+  /** Lasso (Q): picks layers, or points while a shape is being edited. */
+  private lassoing(p: Pointer): Gesture {
+    const { editor } = this;
+    const { doc, pageId, selection, editingVector, vectorPoints } = editor.state;
+    const { points, add } = this.trail(p, 3);
+    this.overlay.loop = true;
+    const pick = () => {
+      if (editingVector) this.pen.selectPoints((at) => inPolygon(points, at), p.shift ? vectorPoints : []);
+      else {
+        const found = lassoPick(doc.nodes, pageId, points);
+        editor.select(p.shift ? [...selection.filter((id) => !found.includes(id)), ...found.filter((id) => !selection.includes(id))] : found);
+      }
+    };
+    return {
+      move: (q) => { add(q); if (points.length > 2) pick(); },
+      end: (_q, moved) => {
+        if (!moved && !p.shift) { if (editingVector) editor.set({ selectedVectorPoint: null }); else editor.select([]); }
+        // What was picked is there to be moved.
+        if (moved) editor.set({ tool: 'select' });
+      },
+      cancel: () => (editingVector ? editor.set({ selectedVectorPoint: vectorPoints.at(-1) ?? null, vectorPoints }) : editor.select(selection)),
+    };
+  }
+
+  /** Eraser (E): rubs out shapes and lines along the way. */
+  private erasing(p: Pointer): Gesture {
+    const { editor } = this;
+    const { pageId, selection, brushWidth } = editor.state;
+    const { points, add } = this.trail(p, 2);
+    this.overlay.wide = brushWidth;
+    return {
+      move: add,
+      end: () => {
+        const { combine, outlineStroke } = editor;
+        if (!combine || !outlineStroke) return;
+        editor.edit((e) => {
+          eraseAlong(e, pageId, selection, points, brushWidth, combine, outlineStroke);
+          return selection.filter((id) => e.nodes[id]);
+        });
+      },
+    };
+  }
+
+  /** Width tool (Shift+W): pull a line thicker or thinner at any spot. */
+  private widening(p: Pointer, double: boolean): Gesture | null {
+    const { editor } = this;
+    const badge = (text: string | null) => { this.overlay.badge = text; };
+    const start = (): Gesture | 'done' | null => (editor.state.editingVector ? this.pen.startWidth(p, double, badge) : null);
+    let found = start();
+    if (!found) {
+      const id = this.pick({ ...p, ctrl: true });
+      const n = id ? editor.state.doc.nodes[id] : null;
+      const usable = !!n && ['vector', 'line', 'rectangle', 'ellipse', 'polygon'].includes(n.type) && n.strokeWidth > 0 && n.strokes.some((s) => s.visible) && !isInsideInstance(editor.state.doc.nodes, n.id);
+      if (usable && n.type === 'line') editor.edit((e) => { lineToVector(e, n.id); });
+      else if (usable && n.type !== 'vector') editor.edit((e) => { toVector(e, n.id); });
+      if (usable) editor.select([n.id]);
+      editor.set({ editingVector: usable ? n.id : null, selectedVectorPoint: null });
+      found = start();
+    }
+    this.redraw();
+    return found === 'done' ? null : found;
+  }
+
   /** Boxes to snap to: what's next to the layer in its frame, and the frame itself. */
   private snapTargets(parentId: string, moving: Set<string>): Rect[] {
     const { doc, camera, viewport } = this.editor.state;
@@ -429,7 +556,7 @@ export class PointerTools {
     );
     if (!parent) return [...list, ...pageGuides];
     const m = worldMatrix(nodes, parentId);
-    return [whole(worldBounds(nodes, parentId)), ...columnsOf(parent).map((r) => whole(transformRect(m, r))), ...list, ...pageGuides];
+    return [whole(worldBounds(nodes, parentId)), ...columnsOf(parent).map((r) => whole(transformRect(m, r))), ...printGuides(parent).filter((g) => g.kind !== 'bleed').map((g) => whole(transformRect(m, g.rect))), ...list, ...pageGuides];
   }
 
   private moving(p: Pointer): Gesture {
@@ -441,6 +568,14 @@ export class PointerTools {
     const homes = new Set(original.map((id) => homeOf(base.nodes, id)));
     const targets = new Map<string, Rect[]>();
     const moving = new Set(original);
+    // A photo let go over an empty photo frame goes into it.
+    const lone = original.length === 1 ? base.nodes[original[0]] : null;
+    const isPhoto = !!lone && !lone.placeholder && hasPhoto(lone) && !childrenOf(base.nodes, lone.id).length;
+    const photoOver = (q: Pointer): string | null => {
+      if (!isPhoto || q.alt || q.ctrl) return null;
+      const id = photoTarget(base.nodes, editor.state.pageId, this.toPage(q), moving);
+      return id && isWaiting(base.nodes[id]) ? id : null;
+    };
     editor.begin();
     return {
       move: (q) => {
@@ -471,7 +606,7 @@ export class PointerTools {
         if (snap && !(q.shift && !delta.y)) box.y += snap.dy;
         this.overlay.guides = snap?.guides ?? [];
         this.overlay.gaps = snap?.gaps ?? [];
-        this.overlay.target = changesHome && base.nodes[home] ? home : null;
+        this.overlay.target = photoOver(q) ?? (changesHome && base.nodes[home] ? home : null);
         editor.preview((e) => {
           const ids = q.alt ? duplicate(e, original, { x: 0, y: 0 }) : original;
           moveBy(e, ids, { x: box.x - bounds.x, y: box.y - bounds.y });
@@ -479,7 +614,14 @@ export class PointerTools {
           return ids;
         });
       },
-      end: () => editor.commit(),
+      end: (q) => {
+        const into = photoOver(q);
+        if (into) {
+          const photo = [...base.nodes[original[0]].fills].reverse().find((f) => f.type === 'image')!;
+          editor.preview((e) => { e.patch(into, { fills: [{ ...photo, id: newId() }] }); e.remove(original[0]); return [into]; });
+        }
+        editor.commit();
+      },
     };
   }
 
@@ -536,6 +678,61 @@ export class PointerTools {
         editor.preview((e) => {
           if (box.node) resizeLocal(e, box.node.id, next);
           else resizeMany(e, selection, from, { ...next, x: next.x + from.x, y: next.y + from.y });
+        });
+      },
+      end: () => editor.commit(),
+    };
+  }
+
+  /** Pulls one corner. With Shift the corner next to it goes the other way, which looks like depth. */
+  private distorting(hx: Side, hy: Side, node: DesignNode): Gesture {
+    const { editor } = this;
+    const start = node.warp?.cols === 2 ? node.warp : { ...flatWarp(2, 2), ...(node.warp ? { points: flatWarp(2, 2).points.map((c) => {
+      const q = warpPoint(node, { x: c.x * node.width, y: c.y * node.height });
+      return { x: q.x / node.width, y: q.y / node.height };
+    }) } : {}) };
+    const at = (hy > 0 ? 2 : 0) + (hx > 0 ? 1 : 0);
+    const back = invert(worldMatrix(editor.state.doc.nodes, node.id));
+    const from = start.points[at];
+    editor.begin();
+    return {
+      move: (q) => {
+        const p = applyTo(back, this.toPage(q));
+        const to = { x: p.x / (node.width || 1), y: p.y / (node.height || 1) };
+        const d = { x: to.x - from.x, y: to.y - from.y };
+        const points = start.points.map((c) => ({ ...c }));
+        if (q.shift) {
+          const wide = Math.abs(d.x * node.width) > Math.abs(d.y * node.height);
+          const other = wide ? at ^ 1 : at ^ 2;
+          if (wide) { points[at].x += d.x; points[other].x -= d.x; } else { points[at].y += d.y; points[other].y -= d.y; }
+        } else points[at] = to;
+        editor.preview((e) => e.patch(node.id, { warp: tidyWarp({ cols: 2, rows: 2, points }) }));
+      },
+      end: () => editor.commit(),
+    };
+  }
+
+  /** Slants a layer by one of its sides; the opposite side stays where it is. */
+  private skewing(p: Pointer, hx: Side, hy: Side, box: SelectionBox): Gesture {
+    const { editor } = this;
+    const node = box.node!;
+    const straight = invert(multiply(worldMatrix(editor.state.doc.nodes, node.parentId), localMatrix({ ...node, skewX: undefined, skewY: undefined })));
+    const from = applyTo(straight, this.toPage(p));
+    editor.begin();
+    return {
+      move: (q) => {
+        const at = applyTo(straight, this.toPage(q));
+        const limit = (deg: number) => Math.max(-80, Math.min(80, q.shift ? Math.round(deg / 15) * 15 : Math.round(deg)));
+        const slant = (moved: number, reach: number) => (Math.atan(moved / (reach || 1)) * 180) / Math.PI;
+        const change = hy
+          ? { skewX: limit((node.skewX ?? 0) + slant((at.x - from.x) * hy, node.height)) || undefined }
+          : { skewY: limit((node.skewY ?? 0) + slant((at.y - from.y) * hx, node.width)) || undefined };
+        this.overlay.badge = `${Object.values(change)[0] ?? 0}°`;
+        editor.preview((e) => {
+          const fixed = applyTo(localMatrix(e.nodes[node.id]), { x: hx ? (hx > 0 ? 0 : node.width) : node.width / 2, y: hy ? (hy > 0 ? 0 : node.height) : node.height / 2 });
+          e.patch(node.id, change);
+          const now = applyTo(localMatrix(e.nodes[node.id]), { x: hx ? (hx > 0 ? 0 : node.width) : node.width / 2, y: hy ? (hy > 0 ? 0 : node.height) : node.height / 2 });
+          e.patch(node.id, { x: node.x + fixed.x - now.x, y: node.y + fixed.y - now.y });
         });
       },
       end: () => editor.commit(),
@@ -732,6 +929,7 @@ export class PointerTools {
     const first = this.toPage(p);
     const trail: Point[] = [first];
     this.overlay.pencil = trail;
+    this.overlay.wide = brushWidth;
     return {
       move: (q) => {
         const pt = this.toPage(q);

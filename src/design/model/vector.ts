@@ -63,6 +63,7 @@ const mapPaths = (paths: VectorPath[], point: (p: Point) => Point, vector: (p: P
       const round = (o: Point) => { const v = vector(o); return { x: tidy(v.x), y: tidy(v.y) }; };
       if (p.in) out.in = round(p.in);
       if (p.out) out.out = round(p.out);
+      if (p.w !== undefined) out.w = p.w;
       return out;
     }),
   }));
@@ -367,7 +368,9 @@ export function splitAt(path: VectorPath, segment: number, t: number): VectorPat
   const b = points[(segment + 1) % points.length];
   const mix = (p: Point, q: Point): Point => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
   const off = (p: Point, from: Point): Point => ({ x: tidy(p.x - from.x), y: tidy(p.y - from.y) });
-  if (isStraight(a, b)) points.splice(segment + 1, 0, mix(a, b));
+  // A new point is as thick as the line was there.
+  const thick = a.w === undefined && b.w === undefined ? {} : { w: tidy((a.w ?? 1) + ((b.w ?? 1) - (a.w ?? 1)) * t * t * (3 - 2 * t)) };
+  if (isStraight(a, b)) points.splice(segment + 1, 0, { ...mix(a, b), ...thick });
   else {
     const [p0, p1, p2, p3] = segmentsOf(path)[segment];
     const q0 = mix(p0, p1), q1 = mix(p1, p2), q2 = mix(p2, p3);
@@ -375,7 +378,7 @@ export function splitAt(path: VectorPath, segment: number, t: number): VectorPat
     const at = mix(r0, r1);
     a.out = off(q0, a);
     b.in = off(q2, b);
-    points.splice(segment + 1, 0, { ...at, in: off(r0, at), out: off(r1, at) });
+    points.splice(segment + 1, 0, { ...at, in: off(r0, at), out: off(r1, at), ...thick });
   }
   return { closed: path.closed, points };
 }
@@ -457,6 +460,7 @@ function reversePath(path: VectorPath): VectorPath {
       const next: VectorPoint = { x: p.x, y: p.y };
       if (p.out) next.in = { ...p.out };
       if (p.in) next.out = { ...p.in };
+      if (p.w !== undefined) next.w = p.w;
       return next;
     }),
   };

@@ -1,4 +1,5 @@
 import type { DesignNode, TextRun, TextRunLook, TextStyle } from './types.ts';
+import { mergeOpenType } from './typography.ts';
 
 /*
  * One text layer can hold several looks. The layer's own style applies everywhere; `runs` list
@@ -6,12 +7,13 @@ import type { DesignNode, TextRun, TextRunLook, TextStyle } from './types.ts';
  * never touch when equal, so the same look always gives the same data.
  */
 
-const KEYS = ['fontFamily', 'fontWeight', 'fontSize', 'italic', 'letterSpacing', 'decoration', 'color'] as const satisfies readonly (keyof TextRunLook)[];
+const KEYS = ['fontFamily', 'fontWeight', 'fontSize', 'italic', 'letterSpacing', 'decoration', 'openType', 'list', 'color'] as const satisfies readonly (keyof TextRunLook)[];
 
 /** A style key belongs to runs unless it can only apply to a whole layer, like alignment. */
 export const isRunKey = (key: string): key is keyof TextRunLook => (KEYS as readonly string[]).includes(key);
 
-const same = (a: TextRunLook, b: TextRunLook): boolean => KEYS.every((k) => a[k] === b[k]);
+const alike = (a: unknown, b: unknown): boolean => a === b || (!!a && !!b && typeof a === 'object' && JSON.stringify(a) === JSON.stringify(b));
+const same = (a: TextRunLook, b: TextRunLook): boolean => KEYS.every((k) => alike(a[k], b[k]));
 const empty = (look: TextRunLook): boolean => KEYS.every((k) => look[k] === undefined);
 
 function clean(look: TextRunLook): TextRunLook {
@@ -55,7 +57,9 @@ export function styleRange(n: DesignNode, start: number, end: number, change: Te
     for (const [a, b] of [[p.start, Math.min(p.end, start)], [Math.max(p.start, start), Math.min(p.end, end)], [Math.max(p.start, end), p.end]] as const) {
       if (a >= b) continue;
       const inside = a >= start && b <= end;
-      const look = inside ? { ...p.look, ...change } : p.look;
+      // Letters keep the features they already had: a swash on one doesn't undo its small caps.
+      const openType = inside && change.openType ? mergeOpenType(styleWith(n.textStyle!, p.look).openType, change.openType) : p.look.openType;
+      const look = inside ? { ...p.look, ...change, ...(openType ? { openType } : {}) } : p.look;
       out.push({ start: a, end: b, look: inside ? againstStyle(n.textStyle!, look) : look });
     }
   }
@@ -63,7 +67,7 @@ export function styleRange(n: DesignNode, start: number, end: number, change: Te
 }
 
 function againstStyle(style: TextStyle, look: TextRunLook): TextRunLook {
-  return Object.fromEntries(Object.entries(look).filter(([k, v]) => k === 'color' || style[k as keyof TextStyle] !== v)) as TextRunLook;
+  return Object.fromEntries(Object.entries(look).filter(([k, v]) => k === 'color' || !alike(style[k as keyof TextStyle], v))) as TextRunLook;
 }
 
 /** Drops some settings from every run, for when they are set on the whole layer. */

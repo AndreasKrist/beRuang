@@ -62,7 +62,7 @@ function fontDataUrlToBlob(dataUrl: string, format: CustomFontFormat): Blob | nu
 function stripStorageIds(doc: DesignDocument): DesignDocument {
   const images: DesignDocument['images'] = {};
   for (const [id, img] of Object.entries(doc.images)) {
-    images[id] = { id: img.id, name: img.name, width: img.width, height: img.height };
+    images[id] = { id: img.id, name: img.name, width: img.width, height: img.height, ...(img.asset ? { asset: img.asset } : {}) };
   }
   return { ...doc, images };
 }
@@ -439,7 +439,7 @@ export async function restoreDesignBackup(options: {
     const nextImages: DesignDocument['images'] = {};
     for (const [imgId, img] of Object.entries(doc.images)) {
       const storageId = uploadedStorageIds.get(imgId);
-      nextImages[imgId] = { id: img.id, name: img.name, width: img.width, height: img.height, ...(storageId ? { storageId } : {}) };
+      nextImages[imgId] = { id: img.id, name: img.name, width: img.width, height: img.height, ...(img.asset ? { asset: img.asset } : storageId ? { storageId } : {}) };
     }
     doc = { ...doc, id: entry.id, name: entry.name || doc.name, images: nextImages };
 

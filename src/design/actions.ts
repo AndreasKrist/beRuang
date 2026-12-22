@@ -1,18 +1,22 @@
 import type { Editor, Tool } from './editorStore';
 import { shownName } from './strings';
 import {
-  addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setPaths, setText, tidyUpSelection, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
+  flattenRepeat, setSize,
+  addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setPaths, setText, tidyUpSelection, toVector, arrange, canClipBelow, distribute, duplicate, isInFlow, maskTogether, toggleClipBelow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
-import { addPointAfter, deleteVectorPoint, joinEnds, localPaths, setPointMode, splitPathAt } from './model/vector';
+import { addPointAfter, deleteVectorPoint, joinEnds, localPaths, splitPathAt } from './model/vector';
 import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides, resetSlot, resolveInstanceInsertTarget, toggleSlot } from './model/components';
-import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix } from './model/document';
+import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix, type Edit } from './model/document';
 import { imageOf } from './model/crop';
+import { canHoldPhoto, fillWithImage, hasPhoto, isWaiting, togglePlaceholder } from './model/photos';
 import { flip, quarterTurn, type FlipAxis } from './model/flip';
+import { flatWarp, warpPoint } from './model/warp';
 import { addVariant, combineVariants } from './model/variants';
 import { applyTo, intersects, invert, unionRects } from './model/geometry';
 import { placeSvg, readSvg, type SvgDrawing } from './engine/svgImport';
 import { frameAt } from './model/hit';
-import type { DesignImage, DesignNode, Point } from './model/types';
+import { alignPoints, deletePoints, movePoints, setPointModes, widenPoints, type PointRef } from './model/points';
+import type { DesignImage, DesignNode, Point, PrintSettings, Repeat, VectorPath } from './model/types';
 
 const CLIP_PREFIX = 'beruang-design:';
 
@@ -31,7 +35,7 @@ export class Actions {
   get has(): boolean { return this.s.selection.length > 0; }
   private withSelection(run: (ids: string[]) => void): void { if (this.has) run(this.s.selection); }
 
-  setTool = (tool: Tool) => this.editor.set({ tool, editingText: null, editingVector: null, editingCrop: null });
+  setTool = (tool: Tool) => this.editor.set({ tool, editingText: null, editingCrop: null, ...(['select', 'lasso', 'width-tool'].includes(tool) ? {} : { editingVector: null }) });
 
   combineShapes = (op: BooleanOp) => this.withSelection((ids) => {
     this.editor.edit((e) => {
@@ -70,6 +74,17 @@ export class Actions {
     return { id: n.id, paths, sel };
   }
 
+  /** The points selected in the shape being edited. */
+  private get points(): PointRef[] { return this.s.editingVector ? this.s.vectorPoints : []; }
+  private editPoints(change: (paths: VectorPath[], list: PointRef[]) => VectorPath[], key?: string): boolean {
+    const v = this.activeVector();
+    const list = this.points;
+    if (!v || !list.length) return false;
+    this.editor.edit((e) => setPaths(e, v.id, change(v.paths, list)), key);
+    return true;
+  }
+  setPointWidth = (w: number) => { this.editPoints((paths, list) => widenPoints(paths, list, w), 'point-width'); };
+
   toggleEditVector = () => {
     const { doc, editingVector, selection } = this.s;
     if (editingVector) {
@@ -88,6 +103,13 @@ export class Actions {
     }
   };
 
+  resizeEach = (size: (n: DesignNode) => { width?: number; height?: number }) => this.withSelection((ids) => this.editor.edit((e) => ids.forEach((id) => setSize(e, id, size(e.nodes[id])))));
+
+  /** Repeats what is selected, changes how, or stops with null. */
+  setRepeat = (change: ((r: Repeat | undefined, n: DesignNode) => Repeat) | null, key?: string) =>
+    this.patch((n) => ({ repeat: change ? change(n.repeat, n) : undefined }), key);
+  flattenRepeat = () => this.withSelection((ids) => this.editor.edit((e) => ids.map((id) => flattenRepeat(e, id) ?? id)));
+
   addVectorPoint = () => {
     const v = this.activeVector();
     if (!v) return;
@@ -100,7 +122,7 @@ export class Actions {
   deleteVectorPoint = () => {
     const v = this.activeVector();
     if (!v) return;
-    const next = deleteVectorPoint(v.paths, v.sel.path, v.sel.index);
+    const next = this.points.length > 1 ? deletePoints(v.paths, this.points) : deleteVectorPoint(v.paths, v.sel.path, v.sel.index);
     this.editor.edit((e) => {
       if (next.length) setPaths(e, v.id, next);
       else e.remove(v.id);
@@ -111,7 +133,7 @@ export class Actions {
   setVectorPointMode = (mode: 'corner' | 'smooth') => {
     const v = this.activeVector();
     if (!v) return;
-    const next = v.paths.map((p, i) => (i === v.sel.path ? setPointMode(p, v.sel.index, mode) : p));
+    const next = setPointModes(v.paths, this.points.length ? this.points : [v.sel], mode);
     this.editor.edit((e) => setPaths(e, v.id, next));
   };
 
@@ -241,6 +263,32 @@ export class Actions {
     return true;
   };
   mask = () => this.withSelection((ids) => this.editor.edit((e) => maskWith(e, ids)));
+  maskTogether = () => this.withSelection((ids) => this.editor.edit((e) => maskTogether(e, ids)));
+  get canClip(): boolean { return this.has && canClipBelow(this.s.doc.nodes, this.s.selection); }
+  get isClipped(): boolean { return this.has && this.s.selection.every((id) => this.s.doc.nodes[id].clipBelow); }
+  clipBelow = (id?: string) => {
+    const ids = id ? [id] : this.s.selection;
+    if (ids.length && canClipBelow(this.s.doc.nodes, ids)) this.editor.edit((e) => { toggleClipBelow(e, ids); });
+  };
+
+  /** Opens the handles of a bend: 2 for the corners, 3 or 4 for a grid. */
+  editWarp = (size: 2 | 3 | 4) => {
+    const { doc, selection, editingWarp } = this.s;
+    if (selection.length !== 1) return;
+    const n = doc.nodes[selection[0]];
+    const same = n.warp?.cols === size;
+    if (editingWarp?.id === n.id && editingWarp.size === size) { this.editor.set({ editingWarp: null }); return; }
+    // Another kind of bend starts from the shape the layer has now.
+    if (n.warp && !same) {
+      const points = flatWarp(size, size).points.map((p) => { const q = warpPoint(n, { x: p.x * n.width, y: p.y * n.height }); return { x: q.x / n.width, y: q.y / n.height }; });
+      this.editor.edit((e) => e.patch(n.id, { warp: { cols: size, rows: size, points } }));
+    }
+    this.editor.set({ editingWarp: { id: n.id, size }, editingText: null, editingVector: null, editingCrop: null, tool: 'select' });
+  };
+  resetTransform = () => {
+    this.patch({ warp: undefined, skewX: undefined, skewY: undefined });
+    this.editor.set({ editingWarp: null });
+  };
   get canCombine(): boolean { return canCombine(this.s.doc.nodes, this.s.selection); }
   get canOutlineStroke(): boolean { return !!this.editor.outlineStroke && canOutlineStroke(this.s.doc.nodes, this.s.selection); }
   outlineStroke = () => this.withSelection((ids) => {
@@ -265,7 +313,8 @@ export class Actions {
   frame = () => this.withSelection((ids) => this.editor.edit((e) => [wrap(e, ids, 'frame')!]));
   ungroup = () => this.withSelection((ids) => this.editor.edit((e) => unwrap(e, ids)));
   arrange = (how: Arrange) => this.withSelection((ids) => this.editor.edit((e) => arrange(e, ids, how)));
-  align = (to: AlignTo) => this.withSelection((ids) => this.editor.edit((e) => align(e, ids, to)));
+  align = (to: AlignTo) => (this.points.length > 1 ? this.editPoints((paths, list) => alignPoints(paths, list, to)) : this.alignLayers(to));
+  private alignLayers = (to: AlignTo) => this.withSelection((ids) => this.editor.edit((e) => align(e, ids, to)));
   distribute = (axis: 'x' | 'y') => this.withSelection((ids) => this.editor.edit((e) => distribute(e, ids, axis)));
   makeComponents = () => this.withSelection((ids) => this.editor.edit((e) => createComponents(e, ids)));
   addVariant = (property: string) => this.withSelection((ids) => this.editor.edit((e) => {
@@ -358,6 +407,7 @@ export class Actions {
 
   /** Arrow keys: moves a layer, or moves it up and down the line inside auto layout. */
   nudge = (delta: Point) => this.withSelection((ids) => {
+    if (this.editPoints((paths, list) => movePoints(paths, list, delta), 'nudge')) return;
     const { nodes } = this.s.doc;
     if (ids.every((id) => isInFlow(nodes, id))) this.arrange(delta.x + delta.y < 0 ? 'backward' : 'forward');
     else this.editor.edit((e) => moveBy(e, ids, delta), 'nudge');
@@ -483,8 +533,22 @@ export class Actions {
     })).id]);
   }
 
-  addImages(images: DesignImage[], at?: Point): void {
+  /** Puts a picture into shapes. Ones that have a picture keep their crop, filters and effects. */
+  fillWithImage = (ids: string[], imageId: string) => this.editor.edit((e) => { ids.forEach((id) => fillWithImage(e, id, imageId)); return ids; });
+  togglePlaceholder = () => this.withSelection((ids) => this.editor.edit((e) => togglePlaceholder(e, ids)));
+  get holdsPhoto(): boolean { return this.has && this.s.selection.every((id) => canHoldPhoto(this.s.doc.nodes[id])); }
+  get hasPhoto(): boolean { return this.has && this.s.selection.every((id) => hasPhoto(this.s.doc.nodes[id])); }
+  get isPlaceholder(): boolean { return this.has && this.s.selection.every((id) => this.s.doc.nodes[id].placeholder); }
+
+  addImages(images: DesignImage[], at?: Point, into: string | null = null): void {
     if (!images.length) return;
+    const waiting = !at && this.s.selection.length === 1 && isWaiting(this.s.doc.nodes[this.s.selection[0]]) ? this.s.selection[0] : null;
+    const target = into ?? waiting;
+    if (target && images.length === 1) {
+      const [image] = images;
+      this.editor.edit((e) => { e.images = { ...e.images, [image.id]: image }; fillWithImage(e, target, image.id); return [target]; });
+      return;
+    }
     const point = at ?? this.center();
     const { doc, pageId } = this.s;
     const parentId = at ? frameAt(doc.nodes, pageId, at) : this.pasteParent();
@@ -511,15 +575,44 @@ export class Actions {
     });
   }
 
-  addDrawing(drawing: SvgDrawing, name: string, at?: Point, resolvedImages?: Map<string, DesignImage>): void {
-    const point = at ?? this.center();
+  /** Where a new thing goes: the middle of the selected frame, or of the screen. `room` is how wide it may be. */
+  spot(): { parentId: string; x: number; y: number; room: number } {
+    const { nodes } = this.s.doc;
+    let parentId = this.pasteParent();
+    // Something small, like the icon that was just added, is not a place to put things in.
+    while (nodes[parentId] && Math.min(nodes[parentId].width, nodes[parentId].height) < 100) parentId = nodes[parentId].parentId;
+    const parent = nodes[parentId];
+    const at = parent ? { x: parent.width / 2, y: parent.height / 2 } : this.center();
+    const room = parent ? Math.min(parent.width, parent.height) : Math.round(Math.min(this.s.viewport.width, this.s.viewport.height) / this.s.camera.zoom);
+    // Step aside when the same spot was just used.
+    const middles = childrenOf(nodes, parentId).map((n) => ({ x: n.x + n.width / 2, y: n.y + n.height / 2, big: parent && n.width >= parent.width }));
+    const step = Math.max(8, Math.round(room * 0.04));
+    while (middles.some((m) => !m.big && Math.abs(m.x - at.x) < 2 && Math.abs(m.y - at.y) < 2)) { at.x += step; at.y += step; }
+    return { parentId, ...at, room };
+  }
+
+  /** Puts a whole screen or poster on the page, next to what is there, and shows it. */
+  placeFrame(width: number, height: number, make: (edit: Edit, parentId: string, x: number, y: number) => string | null): void {
     const { doc, pageId } = this.s;
-    const parentId = at ? frameAt(doc.nodes, pageId, at) : this.pasteParent();
-    const local = applyTo(invert(worldMatrix(doc.nodes, parentId)), point);
+    const all = unionRects(childrenOf(doc.nodes, pageId).map((n) => worldBounds(doc.nodes, n.id)));
+    const c = this.center();
+    const x = all ? Math.round(all.x + all.width + 80) : c.x - Math.round(width / 2);
+    const y = all ? Math.round(all.y) : c.y - Math.round(height / 2);
+    this.editor.edit((e) => { const made = make(e, pageId, x, y); return made ? [made] : undefined; });
+    this.setTool('select');
+    if (this.has) this.editor.showRect(worldBounds(this.s.doc.nodes, this.s.selection[0]));
+  }
+
+  addDrawing(drawing: SvgDrawing, name: string, at?: Point, resolvedImages?: Map<string, DesignImage>): void {
+    const { doc, pageId } = this.s;
+    // Several in a row step aside, so none of them hides another.
+    const free = at ? null : this.spot();
+    const parentId = free?.parentId ?? frameAt(doc.nodes, pageId, at!);
+    const local = free ?? applyTo(invert(worldMatrix(doc.nodes, parentId)), at!);
     this.editor.edit((e) => [placeSvg(e, drawing, name, parentId, Math.round(local.x - drawing.width / 2), Math.round(local.y - drawing.height / 2), resolvedImages)]);
   }
 
-  addFrame(name: string, width: number, height: number): void {
+  addFrame(name: string, width: number, height: number, print?: PrintSettings): void {
     const { doc, pageId } = this.s;
     const others = childrenOf(doc.nodes, pageId).map((n) => worldBounds(doc.nodes, n.id));
     const all = unionRects(others);
@@ -527,7 +620,7 @@ export class Actions {
     const spot = { x: c.x - Math.round(width / 2), y: c.y - Math.round(height / 2), width, height };
     const free = !others.some((o) => intersects(o, spot));
     this.editor.edit((e) => [e.insert(createNode('frame', {
-      parentId: pageId, order: e.topOrder(pageId), name, width, height,
+      parentId: pageId, order: e.topOrder(pageId), name, width, height, ...(print ? { print } : {}),
       x: free || !all ? spot.x : Math.round(all.x + all.width + 80), y: free || !all ? spot.y : Math.round(all.y),
     })).id]);
     this.setTool('select');

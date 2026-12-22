@@ -1,14 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { lazy, Suspense, useMemo, useState } from 'react';
 import { BookmarkPlus, CloudUpload, Component, FileText, Image as ImageIcon, LayoutTemplate, Layers, Palette, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useStore } from 'zustand';
+import { useLanguage } from '../../i18n/translations';
 import type { Actions } from '../actions';
 import { childrenOf } from '../model/document';
 import { extractSpaceLibrary, insertLibraryComponent, type LibraryComponentEntry, type SpaceComponentLibrary } from '../model/library';
 import { insertStarterKitItem, STARTER_KIT_ITEMS, type StarterKitId } from '../model/starterKit';
 import { insertTemplate, type DesignTemplate } from '../model/templates';
 import { importPaletteColors } from '../model/styles';
-import { useSay, KIT_NAMES, shownName } from '../strings';
+import { useSay, kitSize, KIT_NAMES, shownName } from '../strings';
 import { EditableName, focusCanvas, IconButton, Section } from './controls';
+import type { BrandInUse, LibraryPart } from './Library';
+
+const Library = lazy(() => import('./Library').then((m) => ({ default: m.Library })));
+export type AssetsPart = 'components' | LibraryPart;
+const PARTS = [['components', 'partComponents'], ['brand', 'partBrand'], ['templates', 'templates'], ['text', 'text'], ['elements', 'partElements'], ['icons', 'partIcons'], ['emoji', 'partEmoji'], ['textures', 'partTextures'], ['mockups', 'partMockups'], ['data', 'partData']] as const;
 
 export interface SpaceRefImage {
   id: string;
@@ -39,7 +45,13 @@ export function AssetsPanel({
   onDeleteTemplate,
   onNotice,
   readOnly,
+  part,
+  onPart,
+  brand,
 }: {
+  brand?: BrandInUse;
+  part: AssetsPart;
+  onPart: (part: AssetsPart) => void;
   actions: Actions;
   spaceLibrary?: SpaceComponentLibrary | null;
   onPublishLibrary?: (lib: SpaceComponentLibrary) => Promise<SpaceComponentLibrary | null>;
@@ -51,6 +63,7 @@ export function AssetsPanel({
   readOnly?: boolean;
 }) {
   const say = useSay();
+  const [lang] = useLanguage();
   const doc = useStore(actions.editor.store, (s) => s.doc);
   const pageId = useStore(actions.editor.store, (s) => s.pageId);
   const selection = useStore(actions.editor.store, (s) => s.selection);
@@ -111,7 +124,7 @@ export function AssetsPanel({
 
   const handlePublish = async () => {
     if (!onPublishLibrary || publishing || readOnly) return;
-    const lib = extractSpaceLibrary(doc, (spaceLibrary?.version ?? 0) + 1);
+    const lib = { ...extractSpaceLibrary(doc, (spaceLibrary?.version ?? 0) + 1), ...(spaceLibrary?.brand ? { brand: spaceLibrary.brand } : {}) };
     if (!lib.items.length) return;
     setPublishing(true);
     try {
@@ -138,7 +151,7 @@ export function AssetsPanel({
     if (readOnly) return;
     const c = viewCenter();
     actions.editor.edit((e) => {
-      const made = insertStarterKitItem(e, kitId, pageId, c.x - 140, c.y - 60);
+      const made = insertStarterKitItem(e, kitId, pageId, c.x - 140, c.y - 60, lang);
       return made ? [made] : undefined;
     });
     focusCanvas();
@@ -147,15 +160,18 @@ export function AssetsPanel({
   return (
     <div className="de-assets">
       <div className="de-assets__search">
+        <div className="de-pills" role="group" aria-label={say('categories')}>
+          {PARTS.map(([id, key]) => <button key={id} type="button" aria-pressed={part === id} onClick={() => onPart(id)}>{say(key)}</button>)}
+        </div>
         <input
           className="de-hex"
           type="search"
-          aria-label={say('searchAssets')}
-          placeholder={say('searchAssets')}
+          aria-label={say(part === 'icons' ? 'searchIcons' : 'searchAssets')}
+          placeholder={say(part === 'icons' ? 'searchIcons' : 'searchAssets')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        {onPublishLibrary && items.length > 0 && !readOnly && (
+        {part === 'components' && onPublishLibrary && items.length > 0 && !readOnly && (
           <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={publishing} onClick={() => void handlePublish()}>
             <CloudUpload size={13} />
             <span>{say('publishLibrary')}</span>
@@ -163,7 +179,8 @@ export function AssetsPanel({
         )}
       </div>
 
-      <Section title={say('fileComponents')}>
+      {part !== 'components' && <Suspense fallback={<p className="de-hint de-library">{say('loading')}</p>}><Library part={part} query={query} actions={actions} brand={brand} onNotice={onNotice} readOnly={readOnly} /></Suspense>}
+      {part === 'components' && <Section title={say('fileComponents')}>
         {items.length === 0 ? (
           <p className="de-hint">{say('noAssetsHint')}</p>
         ) : (
@@ -192,9 +209,9 @@ export function AssetsPanel({
             })}
           </ul>
         )}
-      </Section>
+      </Section>}
 
-      <Section title={say('spaceLibrary')}>
+      {part === 'components' && <Section title={say('spaceLibrary')}>
         {libItems.length === 0 ? (
           <p className="de-hint">{say('libraryEmpty')}</p>
         ) : (
@@ -218,11 +235,9 @@ export function AssetsPanel({
             ))}
           </ul>
         )}
-      </Section>
+      </Section>}
 
-      <Section
-        title={say('myTemplates')}
-      >
+      {(part === 'components' || part === 'templates') && <Section title={say('myTemplates')}>
         {onSaveTemplate && selectedFrameId && !readOnly && (
           <button type="button" className="btn btn--secondary btn--sm btn--full" style={{ marginBottom: 6 }} disabled={savingTpl} onClick={() => void handleSaveSelectedTemplate()}>
             <BookmarkPlus size={13} />
@@ -272,9 +287,9 @@ export function AssetsPanel({
             ))}
           </ul>
         )}
-      </Section>
+      </Section>}
 
-      <Section title={say('starterKit')}>
+      {part === 'components' && <Section title={say('starterKit')}>
         <ul className="de-assets__grid de-assets__grid--inline">
           {starterItems.map((kit) => (
             <li key={kit.id}>
@@ -286,12 +301,12 @@ export function AssetsPanel({
               >
                 <span className="de-asset-card__icon de-asset-card__icon--accent"><Sparkles size={14} /></span>
                 <strong className="de-asset-card__name">{say(KIT_NAMES[kit.id])}</strong>
-                <small className="de-asset-card__meta">{kit.sizeLabel}</small>
+                <small className="de-asset-card__meta">{kitSize(kit.sizeLabel, say)}</small>
               </button>
             </li>
           ))}
         </ul>
-      </Section>
+      </Section>}
     </div>
   );
 }

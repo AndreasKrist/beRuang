@@ -1,7 +1,7 @@
 import { createNode, newId, type Edit } from '../model/document';
 import { applyTo, IDENTITY, multiply, type Matrix } from '../model/geometry';
-import { dataImageToBlob, parseSvgFontFamily, parseSvgFontWeight, parseSvgImageFit, parseSvgTextAlign, readSvgText, sanitizeSvgImageHref, type SvgTextSource } from '../model/svgImportHelpers';
-import type { DesignImage, DesignNode, ImageFit, Paint, VectorPath } from '../model/types';
+import { dataImageToBlob, parseSvgFontFamily, parseSvgFontWeight, parseSvgImageFit, parseSvgTextAlign, readSvgPieces, sanitizeSvgImageHref, type SvgTextSource } from '../model/svgImportHelpers';
+import type { DesignImage, DesignNode, ImageFit, Paint, TextRun, VectorPath } from '../model/types';
 import { boundsOfPaths, fromPathText, outlineOf, shapeFrom, transformPaths } from '../model/vector';
 
 interface SvgTextItem {
@@ -16,6 +16,7 @@ interface SvgTextItem {
   align: 'left' | 'center' | 'right';
   decoration: 'none' | 'underline' | 'line-through';
   rotation: number;
+  runs?: TextRun[];
 }
 
 interface SvgImageItem {
@@ -142,16 +143,25 @@ export function readSvg(text: string): SvgDrawing | null {
     return c ? { id: newId(), type: 'solid', color: c.color, opacity: Math.min(1, c.alpha * (parseFloat(alpha ?? '1') || 0)), visible: true } : undefined;
   };
 
-  const read = (el: Element, above: Style, m: Matrix, depth: number): Item | null => {
-    const tag = el.tagName.toLowerCase().replace(/^svg:/, '');
-    if (SKIP.has(tag) || count > MOST || depth > 60) return null;
+  /** What an element says about itself, by attribute, stylesheet and `style`, the last one winning. */
+  const ownStyle = (el: Element): Style => {
     const own: Style = {};
     for (const key of [...INHERITED, 'opacity', 'display', 'visibility']) { const v = el.getAttribute(key); if (v !== null) own[key] = v; }
     for (const rule of sheet) { try { if (el.matches(rule.selector)) Object.assign(own, rule.style); } catch { /* Not a selector. */ } }
-    Object.assign(own, readStyle(el.getAttribute('style') ?? ''));
-    if (own.display === 'none' || own.visibility === 'hidden') return null;
+    return Object.assign(own, readStyle(el.getAttribute('style') ?? ''));
+  };
+  const inherit = (above: Style, own: Style): Style => {
     const style: Style = { ...above };
     for (const key of INHERITED) if (own[key] && own[key] !== 'inherit') style[key] = own[key];
+    return style;
+  };
+
+  const read = (el: Element, above: Style, m: Matrix, depth: number): Item | null => {
+    const tag = el.tagName.toLowerCase().replace(/^svg:/, '');
+    if (SKIP.has(tag) || count > MOST || depth > 60) return null;
+    const own = ownStyle(el);
+    if (own.display === 'none' || own.visibility === 'hidden') return null;
+    const style = inherit(above, own);
     const world = multiply(m, readTransform(el.getAttribute('transform')));
     const name = (el.getAttribute('id') ?? '').slice(0, 80);
     const opacity = Math.min(1, Math.max(0, parseFloat(own.opacity ?? '1')));
@@ -178,20 +188,35 @@ export function readSvg(text: string): SvgDrawing | null {
 
     if (tag === 'text') {
       const preserve = el.getAttribute('xml:space') === 'preserve' || /pre/.test(own['white-space'] ?? '');
-      const { content, x, y } = readSvgText(el as unknown as SvgTextSource, preserve);
+      const { content, x, y, pieces } = readSvgPieces(el as unknown as SvgTextSource, preserve);
       const baseX = size(x, view[2]);
       const baseY = size(y, view[3]);
       if (!content.trim()) return null;
-      const fontSize = Math.max(1, (parseFloat(style['font-size'] ?? '16') || 16) * scale);
-      const fontFamily = parseSvgFontFamily(style['font-family']);
-      const fontWeight = parseSvgFontWeight(style['font-weight']);
-      const italic = /italic|oblique/i.test(style['font-style'] ?? '');
-      const letterSpacing = (parseFloat(style['letter-spacing'] ?? '0') || 0) * scale;
+      const letters = (s: Style, from: number) => {
+        const em = /^[\d.]+(em|%)$/.exec((s['font-size'] ?? '').trim());
+        const line = (s['text-decoration'] ?? '').toLowerCase();
+        // A size in em or % counts from the text around it.
+        const px = em ? (parseFloat(s['font-size']) / (em[1] === '%' ? 100 : 1)) * from : parseFloat(s['font-size'] ?? '16') || 16;
+        return {
+          fontFamily: parseSvgFontFamily(s['font-family']), fontWeight: parseSvgFontWeight(s['font-weight']), italic: /italic|oblique/i.test(s['font-style'] ?? ''),
+          fontSize: Math.round(Math.max(1, px * scale) * 100) / 100, letterSpacing: Math.round((parseFloat(s['letter-spacing'] ?? '0') || 0) * scale * 100) / 100,
+          decoration: line.includes('underline') ? 'underline' as const : line.includes('line-through') ? 'line-through' as const : 'none' as const,
+        };
+      };
+      const plain = letters(style, 16);
       const align = parseSvgTextAlign(style['text-anchor']);
-      const decRaw = (style['text-decoration'] ?? '').toLowerCase();
-      const decoration = decRaw.includes('underline') ? 'underline' : decRaw.includes('line-through') ? 'line-through' : 'none';
       const fill = paint(style.fill ?? '#000', style['fill-opacity'], style);
       const stroke = paint(style.stroke, style['stroke-opacity'], style);
+      // Words in a <tspan> can look different from the rest.
+      const runs = pieces.flatMap(({ start, end, path }): TextRun[] => {
+        if (!path.length) return [];
+        const last = path.reduce((s, part) => inherit(s, ownStyle(part as unknown as Element)), style);
+        const look = letters(last, plain.fontSize / scale);
+        const ink = last.fill !== style.fill ? paint(last.fill, undefined, last) : undefined;
+        const change = Object.fromEntries(Object.entries(look).filter(([key, value]) => value !== plain[key as keyof typeof plain])) as TextRun['look'];
+        if (ink?.type === 'solid' && !(fill?.type === 'solid' && fill.color === ink.color)) change.color = ink.color;
+        return Object.keys(change).length ? [{ start, end, look: change }] : [];
+      });
       const pos = applyTo(world, { x: baseX, y: baseY - (parseFloat(style['font-size'] ?? '16') || 16) * 0.85 });
       count++;
       return {
@@ -204,14 +229,10 @@ export function readSvg(text: string): SvgDrawing | null {
           content,
           x: Math.round(pos.x * 100) / 100,
           y: Math.round(pos.y * 100) / 100,
-          fontFamily,
-          fontSize: Math.round(fontSize * 100) / 100,
-          fontWeight,
-          italic,
-          letterSpacing: Math.round(letterSpacing * 100) / 100,
+          ...plain,
           align,
-          decoration,
           rotation,
+          ...(runs.length ? { runs } : {}),
         },
       };
     }
@@ -365,6 +386,7 @@ export function placeSvg(
         height: estH,
         rotation: t.rotation,
         text: t.content,
+        ...(t.runs ? { runs: t.runs } : {}),
         textResize: 'auto-width',
         textStyle: {
           fontFamily: t.fontFamily,

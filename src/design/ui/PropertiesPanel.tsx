@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignCenterHorizontal, AlignLeft, AlignRight, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignHorizontalSpaceBetween, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, CheckSquare, Columns3, ExternalLink, Eye, EyeOff, FileText, FlipHorizontal2, FlipVertical2, FoldVertical,
@@ -7,14 +7,26 @@ import {
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
 import { findFont, hasItalic } from '../engine/fonts';
+import { hasPhoto, isWaiting } from '../model/photos';
+import { tableAbove } from '../model/table';
+import type { TraceKind } from '../model/trace';
+import { EffectsPanel } from './EffectsPanel';
+import { PrintSettings } from './PrintSettings';
+import { RepeatSettings } from './RepeatSettings';
+import { SizePicker } from './SizePicker';
+
+const DataSettings = lazy(() => import('./DataSettings'));
+const TraceSettings = lazy(() => import('./TraceSettings').then((m) => ({ default: m.TraceSettings })));
+import { ParagraphControls, TextEffectControls } from './TextExtras';
 import { FontPicker } from './FontPicker';
+import { MaskSettings, TransformSettings } from './MaskAndTransform';
+import { TypeFeatures } from './TypeFeatures';
 import type { CustomFontRecord } from '../model/customFonts';
 import type { WorkspaceLinksApi } from './LayerLinksOverlay';
-import { isInFlow, setSize } from '../model/commands';
-import { canMarkSlot, isInstanceSlot, slotsInInstance } from '../model/components';
+import { isInFlow, setSize, setBooleanOp } from '../model/commands';
+import { canMarkSlot, isInstanceSlot, slotsInInstance, isInsideInstance } from '../model/components';
 import { newId, pageOf } from '../model/document';
 import { isTextPathTarget } from '../model/textPath';
-import type { FontTypographyInfo } from '../model/typography';
 import { normalizeAngle } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
 import { addShadowToken, booleanIn, booleanTokens, firstMode, numberTokens, resolveNumberToken, shadowTokens, sorted } from '../model/styles';
@@ -34,16 +46,12 @@ interface Props {
   onDeleteFont?: (id: string) => Promise<void>;
   workspaceLinks?: WorkspaceLinksApi;
   onNotice?: (message: string) => void;
+  /** Turns the picture of a layer into shapes. */
+  onTrace?: (id: string, kind: TraceKind, colors: number) => Promise<boolean>;
   children?: React.ReactNode;
 }
 
-const PRESETS: [StringKey, number, number][] = [
-  ['presetPhone', 390, 844], ['presetTablet', 834, 1194], ['presetDesktop', 1440, 900],
-  ['presetPost', 1080, 1080], ['presetPortrait', 1080, 1350], ['presetStory', 1080, 1920], ['presetThumb', 1280, 720],
-  ['presetSlide', 1920, 1080], ['presetA4', 794, 1123], ['presetA3', 1123, 1587],
-];
-
-export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFont, onDeleteFont, workspaceLinks, onNotice, children }: Props) {
+export function PropertiesPanel({ actions, onPickImage, onTrace, customFonts, onUploadFont, onDeleteFont, workspaceLinks, onNotice, children }: Props) {
   const say = useSay();
   const { editor } = actions;
   const nodeMap = useStore(editor.store, (s) => s.doc.nodes);
@@ -52,7 +60,9 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
   const brushWidth = useStore(editor.store, (s) => s.brushWidth);
   const nodes = useMemo(() => selection.map((id) => nodeMap[id]).filter(Boolean), [nodeMap, selection]);
 
-  if (tool === 'frame' || tool === 'brush' || tool === 'shape-builder' || !nodes.length) {
+  // These tools show their own settings instead of those of a layer.
+  const drawing = tool === 'brush' || tool === 'eraser' || tool === 'shape-builder';
+  if (tool === 'frame' || drawing || !nodes.length) {
     return (
       <div className="de-props">
         {tool === 'brush' && (
@@ -64,20 +74,26 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
             <p className="de-hint">{say('brushHint')}</p>
           </Section>
         )}
+        {tool === 'eraser' && (
+          <Section title={say('eraser')}>
+            <label className="de-range">
+              <span>{say('eraserSize')} ({brushWidth}px)</span>
+              <input type="range" min={2} max={64} step={1} value={brushWidth} onChange={(e) => editor.set({ brushWidth: Number(e.target.value) })} />
+            </label>
+            <p className="de-hint">{say('eraserHint')}</p>
+          </Section>
+        )}
+        {(tool === 'lasso' || tool === 'width-tool') && <Section title={say(tool)}><p className="de-hint">{say(tool === 'lasso' ? 'lassoHint' : 'widthHint')}</p></Section>}
         {tool === 'shape-builder' && (
           <Section title={say('shape-builder')}>
             <p className="de-hint">{say('shapeBuilderHint')}</p>
           </Section>
         )}
-        {!nodes.length && tool !== 'brush' && tool !== 'shape-builder' && <PageSettings actions={actions} />}
-        {tool !== 'frame' && tool !== 'brush' && tool !== 'shape-builder' && <FileStyles actions={actions} />}
-        {(tool === 'frame' || (!nodes.length && tool !== 'brush' && tool !== 'shape-builder')) && (
+        {!nodes.length && !drawing && <PageSettings actions={actions} />}
+        {tool !== 'frame' && !drawing && <FileStyles actions={actions} />}
+        {(tool === 'frame' || (!nodes.length && !drawing)) && (
           <Section title={say('framePresets')}>
-            <ul className="de-presets">
-              {PRESETS.map(([key, w, h]) => (
-                <li key={key}><button type="button" onClick={() => { actions.addFrame(say(key), w, h); focusCanvas(); }}><span>{say(key)}</span><small>{w} × {h}</small></button></li>
-              ))}
-            </ul>
+            <SizePicker folded onPick={(name, w, h, print) => { actions.addFrame(name, w, h, print); focusCanvas(); }} />
           </Section>
         )}
       </div>
@@ -92,6 +108,7 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
       <SlotSettings actions={actions} nodes={nodes} say={say} />
       <BooleanSettings actions={actions} nodes={nodes} say={say} />
       <VectorPathSettings actions={actions} nodes={nodes} say={say} onNotice={onNotice ?? (() => {})} />
+      {nodes.length === 1 && !isInsideInstance(nodeMap, nodes[0].id) && (nodes[0].chart || nodes[0].qr || tableAbove(nodeMap, nodes[0].id)) && <Suspense fallback={null}><DataSettings actions={actions} node={nodes[0]} say={say} /></Suspense>}
       <OverrideChips actions={actions} nodes={nodes} say={say} />
       <VariantSettings actions={actions} />
       {actions.canCombine && (
@@ -124,7 +141,17 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
       {all((n) => n.type === 'text') && (
         <TextSettings actions={actions} nodes={nodes} say={say} customFonts={customFonts} onUploadFont={onUploadFont} onDeleteFont={onDeleteFont} />
       )}
+      <MaskSettings actions={actions} nodes={nodes} say={say} />
+      {all((n) => n.type !== 'line') && <TransformSettings actions={actions} nodes={nodes} say={say} />}
+      {all((n) => !isInsideInstance(nodeMap, n.id)) && <RepeatSettings actions={actions} nodes={nodes} say={say} />}
+      {all(isWaiting) && (
+        <Section title={say('image')}>
+          <p className="de-hint">{say('placeholderHint')}</p>
+          <button type="button" className="btn btn--secondary btn--sm btn--full" onClick={() => onPickImage((imageId) => actions.fillWithImage(nodes.map((n) => n.id), imageId))}>{say('choosePhoto')}</button>
+        </Section>
+      )}
       <Appearance actions={actions} nodes={nodes} say={say} />
+      {all((n) => n.type === 'text') && <Section title={say('textEffects')}><TextEffectControls actions={actions} nodes={nodes} say={say} /></Section>}
       {all((n) => (n.type !== 'group' || Boolean(n.booleanOp)) && n.type !== 'line') && (
         <Paints actions={actions} nodes={nodes} field="fills" title={say('fill')} add={say('addFill')} say={say} onPickImage={onPickImage} />
       )}
@@ -133,7 +160,8 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
           <StrokeSettings actions={actions} nodes={nodes} say={say} />
         </Paints>
       )}
-      <Effects actions={actions} nodes={nodes} say={say} />
+      <EffectsPanel actions={actions} nodes={nodes} say={say} />
+      {onTrace && nodes.length === 1 && hasPhoto(nodes[0]) && nodes[0].type !== 'text' && !isInsideInstance(nodeMap, nodes[0].id) && <Suspense fallback={null}><TraceSettings nodes={nodes} say={say} onTrace={onTrace} /></Suspense>}
       {workspaceLinks && nodes.length === 1 && (
         <LayerLinksSection node={nodes[0]} workspaceLinks={workspaceLinks} say={say} />
       )}
@@ -262,7 +290,7 @@ function BooleanSettings({ actions, nodes, say }: Part) {
             { value: 'intersect', label: say('intersect') },
             { value: 'exclude', label: say('exclude') },
           ]}
-          onChange={(booleanOp) => actions.patch({ booleanOp })}
+          onChange={(op) => actions.editor.edit((e) => setBooleanOp(e, n.id, op))}
         />
         <button type="button" className="btn btn--secondary btn--sm" onClick={actions.flatten}>
           {say('flatten')}
@@ -276,6 +304,8 @@ function BooleanSettings({ actions, nodes, say }: Part) {
 function VectorPathSettings({ actions, nodes, say, onNotice }: Part & { onNotice: (message: string) => void }) {
   const editingVector = useStore(actions.editor.store, (s) => s.editingVector);
   const selPoint = useStore(actions.editor.store, (s) => s.selectedVectorPoint);
+  const points = useStore(actions.editor.store, (s) => s.vectorPoints);
+  const tool = useStore(actions.editor.store, (s) => s.tool);
   if (nodes.length !== 1) return null;
   const [n] = nodes;
   const isEditing = editingVector === n.id;
@@ -299,6 +329,17 @@ function VectorPathSettings({ actions, nodes, say, onNotice }: Part & { onNotice
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => onNotice(say(({ split: 'splitDone', 'pick-point': 'splitPick', 'end-point': 'splitEnd' } as const)[actions.splitVectorPath()]))}>{say('splitPath')}</button>
         <button type="button" className="btn btn--secondary btn--sm" disabled={!hasOpen && pathCount < 2} onClick={() => onNotice(say(actions.joinVectorPaths() === 'joined' ? 'joinDone' : 'joinNothing'))}>{say('joinPath')}</button>
       </div>
+      {tool === 'width-tool' && <p className="de-hint">{say('widthHint')}</p>}
+      {isEditing && points.length > 1 && <p className="de-hint" role="status">{say('pointsPicked', { count: points.length })}</p>}
+      {isEditing && points.length > 0 && n.strokeWidth > 0 && n.strokes.length > 0 && (
+        <div className="de-grid">
+          <NumberField
+            label={say('pointWidth')} icon={<Spline size={13} />} min={0} mixedLabel={say('mixed')}
+            value={shared(points, (p) => Math.round((n.vector?.paths[p.path]?.points[p.index]?.w ?? 1) * n.strokeWidth * 10) / 10)}
+            onChange={(v) => actions.setPointWidth(Math.round((v / n.strokeWidth) * 100) / 100)}
+          />
+        </div>
+      )}
     </Section>
   );
 }
@@ -398,7 +439,7 @@ function OverrideChips({ actions, nodes, say }: Part) {
   );
 }
 
-interface Part { actions: Actions; nodes: DesignNode[]; say: Say }
+export interface Part { actions: Actions; nodes: DesignNode[]; say: Say }
 
 function PageSettings({ actions }: { actions: Actions }) {
   const say = useSay();
@@ -424,7 +465,8 @@ function PageSettings({ actions }: { actions: Actions }) {
 }
 
 function AlignRow({ actions, count, inFrame, say }: { actions: Actions; count: number; inFrame: boolean; say: Say }) {
-  const off = count < 2 && !inFrame;
+  const points = useStore(actions.editor.store, (s) => (s.editingVector ? s.vectorPoints.length : 0));
+  const off = count < 2 && !inFrame && points < 2;
   return (
     <div className="de-align" role="group" aria-label={say('position')}>
       <IconButton label={say('alignLeft')} hint="Alt+A" disabled={off} onClick={() => actions.align('left')}><AlignStartVertical size={16} /></IconButton>
@@ -563,6 +605,7 @@ function FrameExtras({ actions, nodes, say }: Part) {
           </div>
         )}
       </Section>
+      <PrintSettings actions={actions} nodes={nodes} say={say} />
     </>
   );
 }
@@ -686,9 +729,10 @@ function AutoLayoutSettings({ actions, nodes, say }: Part) {
   );
 }
 
-const BLENDS: [BlendMode, StringKey][] = [
+export const BLENDS: [BlendMode, StringKey][] = [
   ['normal', 'bNormal'], ['darken', 'bDarken'], ['multiply', 'bMultiply'], ['color-burn', 'bColorBurn'], ['lighten', 'bLighten'], ['screen', 'bScreen'],
   ['color-dodge', 'bColorDodge'], ['overlay', 'bOverlay'], ['soft-light', 'bSoftLight'], ['hard-light', 'bHardLight'], ['difference', 'bDifference'], ['exclusion', 'bExclusion'],
+  ['hue', 'bHue'], ['saturation', 'bSaturation'], ['color', 'bColor'], ['luminosity', 'bLuminosity'], ['plus-lighter', 'bPlusLighter'],
 ];
 
 function Appearance({ actions, nodes, say }: Part) {
@@ -974,116 +1018,10 @@ function TextSettings({
           onChange={(next) => set({ textCase: next === 'none' ? undefined : next })}
         />
       )}
+      <ParagraphControls actions={actions} nodes={nodes} say={say} range={nodes.length === 1 && editing === nodes[0].id ? range : null} />
       {!picked && nodes.length === 1 && <TextPathControls actions={actions} node={nodes[0]} say={say} />}
-      {!picked && nodes.length === 1 && <AdvancedTypographyControls actions={actions} node={nodes[0]} say={say} />}
+      {nodes.length === 1 && <TypeFeatures actions={actions} node={nodes[0]} picked={picked} say={say} />}
     </Section>
-  );
-}
-
-function AdvancedTypographyControls({ actions, node, say }: { actions: Actions; node: DesignNode; say: Say }) {
-  const [open, setOpen] = useState(false);
-  const [info, setInfo] = useState<FontTypographyInfo | null>(null);
-  const style = node.textStyle;
-  useEffect(() => {
-    if (!open || !style) return;
-    let alive = true;
-    import('../engine/glyphs')
-      .then((m) => m.inspectFontTypography(style.fontFamily, style.italic, style.fontWeight))
-      .then((res) => { if (alive) setInfo(res); })
-      .catch(() => { if (alive) setInfo({ features: [], stylisticSets: [], axes: [] }); });
-    return () => { alive = false; };
-  }, [open, style?.fontFamily, style?.italic, style?.fontWeight]);
-
-  if (!style) return null;
-  const ot = style.openType ?? {};
-  const axes = style.fontAxes ?? {};
-  const setOt = (patch: Partial<NonNullable<TextStyle['openType']>>) => {
-    const next = { ...ot, ...patch };
-    const clean = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined));
-    actions.patch({ textStyle: { ...style, openType: Object.keys(clean).length ? clean : undefined } });
-  };
-  const setAxis = (tag: string, value: number) => {
-    const nextAxes = { ...axes, [tag]: value };
-    actions.patch({
-      textStyle: {
-        ...style,
-        ...(tag === 'wght' ? { fontWeight: Math.round(value) } : {}),
-        fontAxes: nextAxes,
-      },
-    }, `axis:${tag}`);
-  };
-  const resetAxes = () => actions.patch({ textStyle: { ...style, fontAxes: undefined } });
-
-  return (
-    <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
-      <button type="button" className="btn btn--secondary btn--sm" onClick={() => setOpen((v) => !v)}>
-        {say('advancedType')} {open ? '▾' : '▸'}
-      </button>
-      {open && (
-        <div style={{ display: 'grid', gap: 6, padding: '6px 0 2px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
-              <input type="checkbox" checked={ot.ligatures !== false} onChange={(e) => setOt({ ligatures: e.target.checked })} />
-              {say('otLigatures')}
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
-              <input type="checkbox" checked={!!ot.tabularNums} onChange={(e) => setOt({ tabularNums: e.target.checked || undefined })} />
-              {say('otTabularNums')}
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
-              <input type="checkbox" checked={!!ot.oldstyleNums} onChange={(e) => setOt({ oldstyleNums: e.target.checked || undefined })} />
-              {say('otOldstyleNums')}
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
-              <input type="checkbox" checked={!!ot.smallCaps} onChange={(e) => setOt({ smallCaps: e.target.checked || undefined })} />
-              {say('otSmallCaps')}
-            </label>
-          </div>
-          {ot.smallCaps && info && !info.features.includes('smcp') && <p className="de-hint">{say('smallCapsMade')}</p>}
-          {info && info.stylisticSets.length > 0 && (
-            <SelectField
-              label={say('otStylisticSet')}
-              value={ot.stylisticSet ? String(ot.stylisticSet) : '-'}
-              options={[
-                { value: '-', label: say('tokenNone') },
-                ...info.stylisticSets.map((n) => ({ value: String(n), label: `ss${String(n).padStart(2, '0')}` })),
-              ]}
-              onChange={(v) => setOt({ stylisticSet: v === '-' ? undefined : Number(v) })}
-            />
-          )}
-          {info && info.axes.length > 0 && (
-            <div style={{ display: 'grid', gap: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, opacity: 0.8 }}>
-                <span>{say('variableAxes')}</span>
-                {Object.keys(axes).length > 0 && (
-                  <button type="button" className="btn btn--secondary btn--sm" onClick={resetAxes}>{say('resetAxes')}</button>
-                )}
-              </div>
-              {info.axes.map((ax) => {
-                const current = axes[ax.tag] ?? (ax.tag === 'wght' ? style.fontWeight : ax.default);
-                const step = ax.max - ax.min <= 20 ? 0.5 : 1;
-                return (
-                  <label key={ax.tag} style={{ display: 'grid', gap: 2, fontSize: 11 }}>
-                    <span style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span>{ax.name} ({ax.tag})</span>
-                      <span>{Math.round(current * 10) / 10}</span>
-                    </span>
-                    <input
-                      type="range"
-                      min={ax.min}
-                      max={ax.max}
-                      step={step}
-                      value={Math.max(ax.min, Math.min(ax.max, current))}
-                      onChange={(e) => setAxis(ax.tag, Number(e.target.value))}
-                    />
-                  </label>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -1204,7 +1142,8 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
             onPickImage={() => onPickImage((imageId) => set(list.map((q, j) => (j === open.index
               ? (q.type === 'pattern'
                 ? { ...q, imageId, sourceFrameId: undefined }
-                : { id: q.id, visible: q.visible, opacity: q.opacity, type: 'image', imageId, fit: 'fill', zoom: 1, panX: 0, panY: 0 })
+                : q.type === 'image' ? { ...q, imageId }
+                : { id: q.id, visible: q.visible, opacity: q.opacity, ...(q.blendMode ? { blendMode: q.blendMode } : {}), type: 'image', imageId, fit: 'fill', zoom: 1, panX: 0, panY: 0 })
               : q))))}
             onEditGradientOnCanvas={field === 'fills' && nodes.length === 1 && current.type === 'linear'
               ? () => { actions.editor.set({ editingGradient: { nodeId: nodes[0].id, fillIndex: open.index } }); setOpen(null); }
@@ -1213,6 +1152,13 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
               ? () => { actions.editor.set({ editingCrop: nodes[0].id, editingText: null, editingVector: null }); setOpen(null); }
               : undefined}
           />
+          {list.length > 1 && open.index > 0 && (
+            <label className="de-range">
+              <span>{say('fillBlend')}</span>
+              <SelectField<BlendMode> label={say('fillBlend')} value={current.blendMode ?? 'normal'} options={BLENDS.map(([value, key]) => ({ value, label: say(key) }))}
+                onChange={(mode) => set(list.map((q, j) => (j === open.index ? { ...q, blendMode: mode === 'normal' ? undefined : mode } : q)))} />
+            </label>
+          )}
           {current.type === 'solid' && <ColorStylePicker actions={actions} paint={current} onChange={(p) => set(list.map((q, j) => (j === open.index ? p : q)), 'name-color')} />}
         </Popover>
       )}
@@ -1310,99 +1256,6 @@ function StrokeSettings({ actions, nodes, say }: Part) {
   );
 }
 
-type Shadow = Extract<Effect, { color: string }>;
-
-function Effects({ actions, nodes, say }: Part) {
-  const [open, setOpen] = useState<{ index: number; anchor: HTMLElement } | null>(null);
-  const styles = useStore(actions.editor.store, (s) => s.doc.styles);
-  const shadows = shadowTokens(styles);
-  const shadowTok = shared(nodes, (n) => n.tokenRefs?.shadow ?? '-');
-  const used = useUsedColors(actions.editor);
-  const list = nodes[0].effects;
-  const same = nodes.every((n) => JSON.stringify(n.effects.map((e) => ({ ...e, id: 0 }))) === JSON.stringify(list.map((e) => ({ ...e, id: 0 }))));
-  const set = (next: Effect[], key?: string) => actions.patch((n) => ({
-    effects: next,
-    ...(n.tokenRefs?.shadow ? { tokenRefs: { ...n.tokenRefs, shadow: undefined } } : {}),
-  }), key && `effects${key}`);
-  const change = (i: number, next: Effect, key?: string) => set(list.map((e, j) => (j === i ? next : e)), key && `${key}${i}`);
-  const shadow = (type: Shadow['type']): Shadow => ({ id: newId(), type, visible: true, color: '#000000', opacity: 0.2, x: 0, y: 4, blur: 12 });
-  // Inner shadows and background blur need a shape surface.
-  const boxed = nodes.every((n) => !['text', 'group', 'line'].includes(n.type));
-  const options = [
-    { value: 'drop-shadow' as const, label: say('dropShadow') },
-    ...(boxed ? [{ value: 'inner-shadow' as const, label: say('innerShadow') }] : []),
-    { value: 'layer-blur' as const, label: say('layerBlur') },
-    ...(boxed ? [{ value: 'background-blur' as const, label: say('backgroundBlur') }] : []),
-  ];
-  const isBlur = (e: Effect): e is Extract<Effect, { type: 'layer-blur' | 'background-blur' }> =>
-    e.type === 'layer-blur' || e.type === 'background-blur';
-  return (
-    <Section title={say('effects')} action={(
-      <IconButton label={say('addEffect')} onClick={() => set([...(same ? list : []), shadow('drop-shadow')])}><Plus size={15} /></IconButton>
-    )}>
-      {(shadows.length > 0 || (nodes.length === 1 && list.length > 0 && shadowTok === '-')) && (
-        <div className="de-with-button">
-          {shadows.length > 0 && (
-            <SelectField
-              label={say('shadowTokens')}
-              value={shadowTok}
-              mixedLabel={say('mixed')}
-              options={[{ value: '-', label: say('tokenNone') }, ...shadows.map((t) => ({ value: t.id, label: t.name }))]}
-              onChange={(id) => actions.patch((n) => ({ tokenRefs: { ...(n.tokenRefs ?? {}), shadow: id === '-' ? undefined : id } }))}
-            />
-          )}
-          {nodes.length === 1 && list.length > 0 && shadowTok === '-' && (
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              onClick={() => {
-                const [n] = nodes;
-                actions.editor.edit((e) => {
-                  const id = addShadowToken(e, `${n.name} shadow`, n.effects);
-                  e.patch(n.id, { tokenRefs: { ...(n.tokenRefs ?? {}), shadow: id } });
-                });
-              }}
-            >
-              {say('saveShadowToken')}
-            </button>
-          )}
-        </div>
-      )}
-      {!same && <p className="de-hint">{say('mixedPaints')}</p>}
-      {same && list.map((e, i) => (
-        <div className="de-effect" key={e.id} data-off={!e.visible || undefined}>
-          <div className="de-paint-row">
-            <SelectField<Effect['type']> label={say('effectType')} value={e.type} options={options} onChange={(type) => {
-              if (type === e.type) return;
-              change(i, type === 'layer-blur' || type === 'background-blur'
-                ? { id: e.id, type, visible: e.visible, blur: e.blur }
-                : { ...shadow(type), ...(isBlur(e) ? { blur: e.blur } : e), id: e.id, type });
-            }} />
-            <IconButton label={say(e.visible ? 'hide' : 'show')} onClick={() => change(i, { ...e, visible: !e.visible })}>{e.visible ? <Eye size={14} /> : <EyeOff size={14} />}</IconButton>
-            <IconButton label={say('remove')} onClick={() => { setOpen(null); set(list.filter((_, j) => j !== i)); }}><Minus size={14} /></IconButton>
-          </div>
-          <div className="de-effect__values">
-            {!isBlur(e) && (
-              <>
-                <button type="button" className="de-chip" aria-label={say('editColor', { name: say('effects') })} aria-expanded={open?.index === i} style={{ background: e.color }}
-                  onClick={(ev) => setOpen(open?.index === i ? null : { index: i, anchor: ev.currentTarget })} />
-                <NumberField label="X" icon="X" value={e.x} mixedLabel="" onChange={(x) => change(i, { ...e, x }, 'x')} />
-                <NumberField label="Y" icon="Y" value={e.y} mixedLabel="" onChange={(y) => change(i, { ...e, y }, 'y')} />
-              </>
-            )}
-            <NumberField label={say('blur')} icon={<Square size={11} />} min={0} max={500} value={e.blur} mixedLabel="" onChange={(blur) => change(i, { ...e, blur }, 'b')} />
-          </div>
-        </div>
-      ))}
-      {open && same && list[open.index] && !isBlur(list[open.index]) && (
-        <Popover anchor={open.anchor} label={say('effects')} onClose={() => setOpen(null)}>
-          <ColorArea color={(list[open.index] as Shadow).color} opacity={(list[open.index] as Shadow).opacity} used={used}
-            onChange={(color, opacity) => change(open.index, { ...(list[open.index] as Shadow), color, opacity }, 'c')} />
-        </Popover>
-      )}
-    </Section>
-  );
-}
 
 /** Two overlapping squares; the filled part is what stays. */
 function CombineIcon({ op }: { op: 'union' | 'subtract' | 'intersect' | 'exclude' }) {

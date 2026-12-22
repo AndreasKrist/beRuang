@@ -1,3 +1,4 @@
+import { builtinImage } from './builtins';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Code2, ExternalLink, Maximize2, Play } from 'lucide-react';
 import { useStore } from 'zustand';
@@ -139,6 +140,7 @@ function SharedViewer({
     let gone = false;
     Engine.create(async (id) => {
       const img = doc.images[id];
+      if (img?.asset) return builtinImage(img);
       const url = img?.storageId ? imageUrls[img.storageId] : undefined;
       if (!url) return null;
       const res = await fetch(url);

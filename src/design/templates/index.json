@@ -1,0 +1,330 @@
+[
+ {
+  "id": "ethereal-swans",
+  "category": "poster",
+  "en": "Ethereal Swans",
+  "idn": "Angsa Sunyi",
+  "width": 1123,
+  "height": 1587
+ },
+ {
+  "id": "ig-sale",
+  "category": "ig-post",
+  "en": "Weekend sale",
+  "idn": "Promo akhir pekan",
+  "width": 1080,
+  "height": 1080
+ },
+ {
+  "id": "ig-quote",
+  "category": "ig-post",
+  "en": "Quiet quote",
+  "idn": "Kutipan tenang",
+  "width": 1080,
+  "height": 1080
+ },
+ {
+  "id": "ig-product",
+  "category": "ig-post",
+  "en": "New arrival",
+  "idn": "Produk baru",
+  "width": 1080,
+  "height": 1080
+ },
+ {
+  "id": "ig-tips",
+  "category": "ig-post",
+  "en": "Five tips",
+  "idn": "Lima tips",
+  "width": 1080,
+  "height": 1350
+ },
+ {
+  "id": "ig-coffee",
+  "category": "ig-post",
+  "en": "Coffee of the week",
+  "idn": "Kopi minggu ini",
+  "width": 1080,
+  "height": 1080
+ },
+ {
+  "id": "story-sale",
+  "category": "story",
+  "en": "Flash sale",
+  "idn": "Flash sale",
+  "width": 1080,
+  "height": 1920
+ },
+ {
+  "id": "story-question",
+  "category": "story",
+  "en": "Ask me anything",
+  "idn": "Tanya aku apa saja",
+  "width": 1080,
+  "height": 1920
+ },
+ {
+  "id": "story-event",
+  "category": "story",
+  "en": "Save the date",
+  "idn": "Catat tanggalnya",
+  "width": 1080,
+  "height": 1920
+ },
+ {
+  "id": "story-photo",
+  "category": "story",
+  "en": "Photo diary",
+  "idn": "Diari foto",
+  "width": 1080,
+  "height": 1920
+ },
+ {
+  "id": "yt-tutorial",
+  "category": "youtube",
+  "en": "Tutorial",
+  "idn": "Tutorial",
+  "width": 1280,
+  "height": 720
+ },
+ {
+  "id": "yt-vlog",
+  "category": "youtube",
+  "en": "Travel vlog",
+  "idn": "Vlog perjalanan",
+  "width": 1280,
+  "height": 720
+ },
+ {
+  "id": "yt-versus",
+  "category": "youtube",
+  "en": "This or that",
+  "idn": "Ini atau itu",
+  "width": 1280,
+  "height": 720
+ },
+ {
+  "id": "poster-music",
+  "category": "poster",
+  "en": "Night concert",
+  "idn": "Konser malam",
+  "width": 1123,
+  "height": 1587
+ },
+ {
+  "id": "poster-shapes",
+  "category": "poster",
+  "en": "Shape exhibition",
+  "idn": "Pameran bentuk",
+  "width": 1123,
+  "height": 1587
+ },
+ {
+  "id": "poster-film",
+  "category": "poster",
+  "en": "Film week",
+  "idn": "Pekan film",
+  "width": 1123,
+  "height": 1587
+ },
+ {
+  "id": "flyer-class",
+  "category": "flyer",
+  "en": "Yoga class",
+  "idn": "Kelas yoga",
+  "width": 559,
+  "height": 794
+ },
+ {
+  "id": "flyer-bazaar",
+  "category": "flyer",
+  "en": "Neighbourhood bazaar",
+  "idn": "Bazar kampung",
+  "width": 559,
+  "height": 794
+ },
+ {
+  "id": "flyer-kids",
+  "category": "flyer",
+  "en": "Kids art workshop",
+  "idn": "Lokakarya seni anak",
+  "width": 559,
+  "height": 794
+ },
+ {
+  "id": "cv-clean",
+  "category": "cv",
+  "en": "Clean CV",
+  "idn": "CV rapi",
+  "width": 794,
+  "height": 1123
+ },
+ {
+  "id": "cv-side",
+  "category": "cv",
+  "en": "CV with photo",
+  "idn": "CV dengan foto",
+  "width": 794,
+  "height": 1123
+ },
+ {
+  "id": "cv-bold",
+  "category": "cv",
+  "en": "Bold CV",
+  "idn": "CV berani",
+  "width": 794,
+  "height": 1123
+ },
+ {
+  "id": "card-minimal",
+  "category": "business-card",
+  "en": "Minimal card",
+  "idn": "Kartu nama minimalis",
+  "width": 340,
+  "height": 208
+ },
+ {
+  "id": "card-bold",
+  "category": "business-card",
+  "en": "Colour block card",
+  "idn": "Kartu nama warna",
+  "width": 340,
+  "height": 208
+ },
+ {
+  "id": "card-photo",
+  "category": "business-card",
+  "en": "Photo card",
+  "idn": "Kartu nama foto",
+  "width": 340,
+  "height": 208
+ },
+ {
+  "id": "invite-wedding",
+  "category": "invitation",
+  "en": "Wedding invitation",
+  "idn": "Undangan pernikahan",
+  "width": 480,
+  "height": 672
+ },
+ {
+  "id": "invite-birthday",
+  "category": "invitation",
+  "en": "Birthday party",
+  "idn": "Pesta ulang tahun",
+  "width": 480,
+  "height": 672
+ },
+ {
+  "id": "invite-house",
+  "category": "invitation",
+  "en": "Housewarming",
+  "idn": "Syukuran rumah",
+  "width": 480,
+  "height": 672
+ },
+ {
+  "id": "menu-cafe",
+  "category": "menu",
+  "en": "Café menu",
+  "idn": "Menu kafe",
+  "width": 794,
+  "height": 1123
+ },
+ {
+  "id": "menu-warung",
+  "category": "menu",
+  "en": "Warung menu",
+  "idn": "Menu warung",
+  "width": 794,
+  "height": 1123
+ },
+ {
+  "id": "menu-dessert",
+  "category": "menu",
+  "en": "Dessert list",
+  "idn": "Daftar hidangan manis",
+  "width": 559,
+  "height": 794
+ },
+ {
+  "id": "slide-title",
+  "category": "presentation",
+  "en": "Opening slide",
+  "idn": "Slide pembuka",
+  "width": 1920,
+  "height": 1080
+ },
+ {
+  "id": "slide-agenda",
+  "category": "presentation",
+  "en": "Agenda",
+  "idn": "Agenda",
+  "width": 1920,
+  "height": 1080
+ },
+ {
+  "id": "slide-numbers",
+  "category": "presentation",
+  "en": "Three numbers",
+  "idn": "Tiga angka",
+  "width": 1920,
+  "height": 1080
+ },
+ {
+  "id": "slide-team",
+  "category": "presentation",
+  "en": "Meet the team",
+  "idn": "Kenalan dengan tim",
+  "width": 1920,
+  "height": 1080
+ },
+ {
+  "id": "app-onboarding",
+  "category": "app-screen",
+  "en": "App welcome",
+  "idn": "Sambutan aplikasi",
+  "width": 390,
+  "height": 844
+ },
+ {
+  "id": "app-home",
+  "category": "app-screen",
+  "en": "Finance home",
+  "idn": "Beranda keuangan",
+  "width": 390,
+  "height": 844
+ },
+ {
+  "id": "app-detail",
+  "category": "app-screen",
+  "en": "Recipe page",
+  "idn": "Halaman resep",
+  "width": 390,
+  "height": 844
+ },
+ {
+  "id": "hero-saas",
+  "category": "landing",
+  "en": "Software hero",
+  "idn": "Hero aplikasi",
+  "width": 1440,
+  "height": 900
+ },
+ {
+  "id": "hero-shop",
+  "category": "landing",
+  "en": "Shop hero",
+  "idn": "Hero toko",
+  "width": 1440,
+  "height": 900
+ },
+ {
+  "id": "hero-portfolio",
+  "category": "landing",
+  "en": "Portfolio hero",
+  "idn": "Hero portofolio",
+  "width": 1440,
+  "height": 900
+ }
+]

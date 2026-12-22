@@ -16,6 +16,7 @@ export function useSay(): Say {
 const GIVEN_NAMES: Record<string, StringKey> = {
   Frame: 'frame', Group: 'group', Rectangle: 'rectangle', Ellipse: 'ellipse', Polygon: 'polygon', Star: 'star',
   Line: 'line', Arrow: 'arrow', Text: 'text', Image: 'image', Vector: 'vector', Pencil: 'pencil', Brush: 'brush',
+  Union: 'union', Subtract: 'subtract', Intersect: 'intersect', Exclude: 'exclude',
   Component: 'component', Mask: 'maskName', Light: 'modeLight', Dark: 'modeDark', Label: 'propLabel',
   Radius: 'radiusName', Space: 'spaceName', Shadow: 'shadowName', Visible: 'visibleName', Snapshot: 'snapshotName',
 };
@@ -33,6 +34,10 @@ export function shownName(name: string): string {
   return stroke ? `${shownName(stroke[1])} (${table.stroke})` : name;
 }
 
+/** The line under a kit item: a size, or in words how it sizes itself. */
+export const kitSize = (label: string, say: Say): string => (label === 'Variants' ? say('kitVariants') : label === 'Auto hug' ? say('kitHug') : label);
+
 export const KIT_NAMES: Record<StarterKitId, StringKey> = {
   'button-set': 'kitButton', 'input-field': 'kitInput', badge: 'kitBadge', card: 'kitCard', navbar: 'kitNavbar', 'tab-bar': 'kitTabBar', dialog: 'kitDialog',
+  'checkbox': 'kitCheckbox', 'radio': 'kitRadio', 'switch': 'kitSwitch', 'select': 'kitSelect', 'search-bar': 'kitSearchBar', 'login-form': 'kitLoginForm', 'contact-form': 'kitContactForm', 'data-table': 'kitDataTable', 'pagination': 'kitPagination', 'breadcrumb': 'kitBreadcrumb', 'sidebar': 'kitSidebar', 'footer': 'kitFooter', 'product-card': 'kitProductCard', 'product-grid': 'kitProductGrid', 'pricing-card': 'kitPricingCard', 'toast': 'kitToast', 'mobile-header': 'kitMobileHeader', 'mobile-list': 'kitMobileList',
 };

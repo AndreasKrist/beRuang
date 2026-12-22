@@ -56,6 +56,16 @@ function mirrorInside(edit: Edit, id: string, axis: FlipAxis): void {
       [...kids].reverse().forEach((k, i) => edit.patch(k.id, { order: orders[i] }));
     }
   }
+  if (n.skewX) change.skewX = -n.skewX;
+  if (n.skewY) change.skewY = -n.skewY;
+  if (n.warp) {
+    const { cols, rows, points } = n.warp;
+    change.warp = { cols, rows, points: points.map((_, i) => {
+      const [c, r] = [i % cols, Math.floor(i / cols)];
+      const from = points[(axis === 'y' ? rows - 1 - r : r) * cols + (axis === 'x' ? cols - 1 - c : c)];
+      return { x: axis === 'x' ? 1 - from.x : from.x, y: axis === 'y' ? 1 - from.y : from.y };
+    }) };
+  }
   edit.patch(id, change);
   if (!hasChildren(n)) return;
   for (const k of edit.children(id)) {

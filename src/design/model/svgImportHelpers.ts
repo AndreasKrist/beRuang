@@ -45,11 +45,18 @@ export interface SvgTextSource {
  * A piece that is moved to another line starts a new line. Also says where the first word is placed.
  */
 export function readSvgText(text: SvgTextSource, preserve = false): { content: string; x: string | null; y: string | null } {
+  const { content, x, y } = readSvgPieces(text, preserve);
+  return { content, x, y };
+}
+
+/** The same, and which words came from which `<tspan>`: `path` is the elements they are in, outermost first. */
+export function readSvgPieces(text: SvgTextSource, preserve = false): { content: string; x: string | null; y: string | null; pieces: { start: number; end: number; path: SvgTextSource[] }[] } {
   let content = '';
+  const pieces: { start: number; end: number; path: SvgTextSource[] }[] = [];
   let x: string | null = null;
   let y: string | null = null;
   let lineY: string | null = null;
-  const read = (el: SvgTextSource): void => {
+  const read = (el: SvgTextSource, path: SvgTextSource[]): void => {
     const own = (name: string) => el.getAttribute?.(name)?.trim().split(/[\s,]+/)[0] || null;
     const [atX, atY, down] = [own('x'), own('y'), own('dy')];
     const moved = (atY !== null && lineY !== null && atY !== lineY) || (down !== null && Math.abs(parseFloat(down)) > 0.5 && atX !== null);
@@ -64,12 +71,17 @@ export function readSvgText(text: SvgTextSource, preserve = false): { content: s
         const raw = (child.textContent ?? '').replace(/\r\n?/g, '\n');
         // As in a web page: line breaks and rows of spaces in the file are one space.
         const words = preserve ? raw.replace(/\n/g, ' ') : raw.replace(/\s+/g, ' ');
+        const start = content.length;
         content += !preserve && /(^|[\s])$/.test(content) ? words.replace(/^ /, '') : words;
-      } else if (child.nodeType === 1 && /^(svg:)?(tspan|a|textpath)$/i.test(child.nodeName)) read(child);
+        if (content.length > start) pieces.push({ start, end: content.length, path });
+      } else if (child.nodeType === 1 && /^(svg:)?(tspan|a|textpath)$/i.test(child.nodeName)) read(child, [...path, child]);
     }
   };
-  read(text);
-  return { content: preserve ? content : content.trim(), x, y };
+  read(text, []);
+  if (preserve) return { content, x, y, pieces };
+  const cut = content.length - content.trimStart().length;
+  const trimmed = content.trim();
+  return { content: trimmed, x, y, pieces: pieces.map((p) => ({ ...p, start: Math.max(0, p.start - cut), end: Math.min(trimmed.length, p.end - cut) })).filter((p) => p.end > p.start) };
 }
 
 /** Extracts the primary font family from an SVG `font-family` attribute/style value. */

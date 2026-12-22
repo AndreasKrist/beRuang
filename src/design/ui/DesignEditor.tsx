@@ -1,7 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ArrowLeft, ChevronDown, Circle, Code2, Combine, Download, Frame, Hand, History, Image as ImageIcon, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, Paintbrush, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Share2, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, Waypoints, X,
-} from 'lucide-react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ChevronDown, Circle, Code2, Combine, Download, Eraser, Frame, Hand, History, Image as ImageIcon, Lasso, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, Paintbrush, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Shapes, Share2, SlidersHorizontal, Spline, Square, Star, Triangle, Type, Undo2, Waypoints, X } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
 import { Editor, type Tool } from '../editorStore';
@@ -15,8 +13,23 @@ import type { SpaceComponentLibrary } from '../model/library';
 import { extractFrameTemplate, type DesignTemplate } from '../model/templates';
 import { friendlyError } from '../../utils/friendlyError';
 import type { DesignDocument, DesignImage, DesignStyles, Point } from '../model/types';
-import { useSay, type StringKey } from '../strings';
-import { AssetsPanel, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
+import { useLanguage } from '../../i18n/translations';
+import { newRepeat } from '../model/repeat';
+import { brandOf } from '../model/brand';
+import { newEffect } from './EffectsPanel';
+import { TEXT_EFFECTS, textEffect } from '../model/textEffects';
+import { FX_NAMES } from './TextExtras';
+import { setPaths } from '../model/commands';
+import type { TraceKind } from '../model/trace';
+import { FRAME_SIZES } from '../model/sizes';
+import { NEW_PRINT } from '../model/units';
+import { isInsideInstance } from '../model/components';
+import { newId } from '../model/document';
+import type { DesignNode } from '../model/types';
+import { cleanName, exportAll, savedExports, sizeText } from '../exportAll';
+import { losesBackdrop, pictureNames } from '../model/fallback';
+import { shownName, useSay, type Say, type StringKey } from '../strings';
+import { AssetsPanel, type AssetsPart, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { CommentsOverlay } from './CommentsOverlay';
 import { LayerLinksOverlay, type WorkspaceLinksApi } from './LayerLinksOverlay';
@@ -114,14 +127,20 @@ const TOOLBAR: { tool: Tool; icon: typeof Square; key: string; primary?: boolean
   { tool: 'pen', icon: PenTool, key: 'P' },
   { tool: 'pencil', icon: Pencil, key: 'Shift+P' },
   { tool: 'brush', icon: Paintbrush, key: 'B' },
+  { tool: 'eraser', icon: Eraser, key: 'E' },
+  { tool: 'lasso', icon: Lasso, key: 'Q' },
+  { tool: 'width-tool', icon: Spline, key: 'Shift+W' },
   { tool: 'shape-builder', icon: Combine, key: 'Shift+M' },
   { tool: 'text', icon: Type, key: 'T', primary: true },
   { tool: 'comment', icon: MessageSquare, key: 'C' },
 ];
 const SECONDARY_TOOLS = TOOLBAR.filter((t) => !t.primary);
 
+const ResizeDialog = lazy(() => import('./ResizeDialog'));
+
 export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const say = useSay();
+  const [lang] = useLanguage();
   const [editor] = useState(() => new Editor(doc));
   const [actions] = useState(() => new Actions(editor));
   const [engine, setEngine] = useState<Engine | null>(null);
@@ -133,8 +152,10 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [finding, setFinding] = useState(false);
   const [renamingFile, setRenamingFile] = useState(false);
   const [mobileSheet, setMobileSheet] = useState<'layers' | 'props' | null>(null);
+  const [assetsPart, setAssetsPart] = useState<AssetsPart>('components');
   const [leftTab, setLeftTab] = useState<'layers' | 'tokens' | 'assets' | 'refs'>('layers');
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -144,6 +165,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
   const [commentDraft, setCommentDraft] = useState<Point | null>(null);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
+  const [resizing, setResizing] = useState<string | null>(null);
   const [moreToolsMenu, setMoreToolsMenu] = useState<Point | null>(null);
   const [mobileMoreMenu, setMobileMoreMenu] = useState<Point | null>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -207,6 +229,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const syncedSpaceRev = useStore(editor.store, (s) => s.doc.spaceTokensRevision ?? 0);
   const hasSpaceTokenUpdate = Boolean(host.spaceTokens && host.spaceTokens.revision > syncedSpaceRev);
   const canRetry = (status === 'failed' || status === 'offline') && !!host.onRetry;
+  // Side panels can leave the canvas too narrow for every tool, also on a wide screen.
+  const narrow = useStore(editor.store, (s) => s.viewport.width > 0 && s.viewport.width < 860);
+  const brandInUse = useMemo(() => ({ kit: brandOf(host.spaceLibrary), styles: host.spaceTokens?.styles ?? null, addImage: host.addImage }), [host.spaceLibrary, host.spaceTokens, host.addImage]);
   const secondaryActive = SECONDARY_TOOLS.some((t) => t.tool === tool);
 
   useEffect(() => {
@@ -257,7 +282,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     return () => { live = false; };
   }, [host.comments]);
 
-  const addFiles = useCallback(async (files: File[], at?: Point) => {
+  const addFiles = useCallback(async (files: File[], at?: Point, into: string | null = null) => {
     const images: DesignImage[] = [];
     for (const file of files) {
       if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
@@ -272,13 +297,41 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       if (image) images.push(image);
       else hostRef.current.onNotice(say('imageFailed', { name: file.name }));
     }
-    actions.addImages(images, at);
+    actions.addImages(images, at, into);
   }, [actions, say]);
 
   const pickImage = useCallback((use?: (imageId: string) => void) => {
     useImage.current = use ?? null;
     picker.current?.click();
   }, []);
+
+  /** The one selected frame that can be resized, if there is one. */
+  const oneFrame = useCallback((): string | null => {
+    const { doc, selection: ids } = editor.state;
+    const n = ids.length === 1 ? doc.nodes[ids[0]] : null;
+    return n?.type === 'frame' && !isInsideInstance(doc.nodes, n.id) ? n.id : null;
+  }, [editor]);
+
+  const replaceImage = useCallback(() => {
+    const ids = editor.state.selection;
+    pickImage((imageId) => actions.fillWithImage(ids, imageId));
+  }, [editor, actions, pickImage]);
+
+  const traceImage = useCallback(async (id: string, kind: TraceKind, colors: number): Promise<boolean> => {
+    const { doc, pageId } = editor.state;
+    const n = doc.nodes[id];
+    if (!engine || !n) return false;
+    const { tracePicture } = await import('../trace');
+    const { insertTrace } = await import('../model/trace');
+    // What gets traced is what the layer shows: cropped, filtered and cut to its shape, but lying flat.
+    const flat = { ...n, parentId: pageId, x: 0, y: 0, rotation: 0, skewX: undefined, skewY: undefined, warp: undefined, effects: [], strokes: [], opacity: 1, blendMode: 'normal' as const, repeat: undefined, mask: undefined, clipBelow: undefined };
+    const picture = await engine.exportNode({ ...doc, nodes: { ...doc.nodes, [id]: flat } }, id, Math.min(4, 900 / Math.max(n.width, n.height)), 'png');
+    const traced = await tracePicture(picture, kind, colors);
+    if (!editor.state.doc.nodes[id]) return false;
+    let made: string | null = null;
+    editor.edit((e) => { made = insertTrace(e, id, traced.colors, traced.width, traced.height, setPaths); return made ? [made] : undefined; });
+    return !!made;
+  }, [editor, engine]);
 
   const outlineText = useCallback(() => {
     void actions.outlineText().catch(() => false).then((ok) => { if (!ok) hostRef.current.onNotice(say('outlineFailed')); });
@@ -382,7 +435,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   useShortcuts(actions, extra);
 
   const paletteCommands = useMemo((): PaletteCommand[] => {
-    if (!paletteOpen) return [];
+    if (!paletteOpen && !toolsOpen) return [];
     const none = !actions.has;
     const { canMake, instances, changed } = actions.components;
     return [
@@ -394,6 +447,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'rulers', label: say('rulers'), group: say('canvas'), keys: 'Shift+R', run: () => editor.set({ showRulers: !editor.state.showRulers }) },
       { id: 'clear-guides', label: say('clearGuides'), group: say('canvas'), disabled: !hasGuides || devMode, run: actions.clearGuides },
       { id: 'tab-tokens', label: say('tokens'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('tokens'); } },
+      ...([['templates', 'templates'], ['text', 'fontPairs'], ['elements', 'partElements'], ['icons', 'partIcons'], ['emoji', 'partEmoji'], ['textures', 'partTextures'], ['mockups', 'partMockups'], ['data', 'partData']] as const).map(([part, key]) => ({ id: `library-${part}`, label: say(key), group: say('tabAssets'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); setAssetsPart(part); if (window.innerWidth < 900) setMobileSheet('layers'); } })),
       { id: 'tab-assets', label: say('tabAssets'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); } },
       { id: 'tab-refs', label: say('refsTitle'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('refs'); } },
       { id: 'find', label: say('find'), group: say('layersPanel'), keys: 'Ctrl+F', run: find },
@@ -418,6 +472,12 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'detach', label: say('detach'), group: say('component'), keys: 'Ctrl+Alt+B', disabled: !instances || devMode, run: actions.detachInstances },
       { id: 'reset-changes', label: say('resetChanges'), group: say('component'), disabled: !changed || devMode, run: actions.resetChanges },
       { id: 'mask', label: say('mask'), group: say('layer'), keys: 'Ctrl+Alt+M', disabled: none || devMode, run: actions.mask },
+      { id: 'mask-shapes', label: say('maskShapes'), group: say('layer'), disabled: none || devMode, run: actions.maskTogether },
+      { id: 'clip-below', label: say(actions.isClipped ? 'unclip' : 'clipBelowIt'), group: say('layer'), keys: 'Ctrl+Alt+Shift+M', disabled: !actions.canClip || devMode, run: () => actions.clipBelow() },
+      { id: 'distort', label: say('distort'), group: say('transform'), disabled: editor.state.selection.length !== 1 || devMode, run: () => actions.editWarp(2) },
+      { id: 'warp-3', label: say('warpBy', { n: 3 }), group: say('transform'), disabled: editor.state.selection.length !== 1 || devMode, run: () => actions.editWarp(3) },
+      { id: 'warp-4', label: say('warpBy', { n: 4 }), group: say('transform'), disabled: editor.state.selection.length !== 1 || devMode, run: () => actions.editWarp(4) },
+      { id: 'reset-transform', label: say('resetTransform'), group: say('transform'), disabled: none || devMode, run: actions.resetTransform },
       { id: 'flatten', label: say('flatten'), group: say('vector'), keys: 'Ctrl+E', disabled: none || devMode, run: actions.flatten },
       { id: 'outline-stroke', label: say('outlineStroke'), group: say('vector'), keys: 'Ctrl+Shift+O', disabled: !actions.canOutlineStroke || devMode, run: actions.outlineStroke },
       { id: 'outline', label: say('outlineText'), group: say('text'), keys: 'Ctrl+E', disabled: !actions.isText || devMode, run: outlineText },
@@ -429,12 +489,20 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'paste-style', label: say('pasteStyle'), group: say('layer'), keys: 'Ctrl+Alt+V', disabled: none || !actions.hasCopiedStyle || devMode, run: pasteStyle },
       { id: 'copy-png', label: say('copyAsPng'), group: say('export'), disabled: none || !engine, run: () => void copyAsPng() },
       { id: 'copy-svg', label: say('copyAsSvg'), group: say('export'), disabled: none || !engine, run: () => void copyAsSvg() },
-      { id: 'preset-phone', label: `${say('frame')}: ${say('presetPhone')} (390 × 844)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetPhone'), 390, 844) },
-      { id: 'preset-desktop', label: `${say('frame')}: ${say('presetDesktop')} (1440 × 900)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetDesktop'), 1440, 900) },
-      { id: 'preset-post', label: `${say('frame')}: ${say('presetPost')} (1080 × 1080)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetPost'), 1080, 1080) },
-      { id: 'preset-slide', label: `${say('frame')}: ${say('presetSlide')} (1920 × 1080)`, group: say('framePresets'), disabled: devMode, run: () => actions.addFrame(say('presetSlide'), 1920, 1080) },
+      { id: 'resize-copies', label: say('resizeMenu'), group: say('frame'), disabled: devMode || !oneFrame(), run: () => setResizing(oneFrame()) },
+      { id: 'repeat', label: say('repeatAdd'), group: say('layer'), disabled: !actions.has || devMode, run: () => actions.setRepeat((r, n) => r ?? newRepeat('linear', n)) },
+      { id: 'repeat-circle', label: `${say('repeat')}: ${say('repeatRadial')}`, group: say('layer'), disabled: !actions.has || devMode, run: () => actions.setRepeat((r, n) => (r?.kind === 'radial' ? r : newRepeat('radial', n))) },
+      { id: 'repeat-flatten', label: `${say('repeat')}: ${say('repeatFlatten')}`, group: say('layer'), disabled: !editor.state.selection.some((id) => editor.state.doc.nodes[id]?.repeat) || devMode, run: actions.flattenRepeat },
+      ...(([['drop-shadow', 'dropShadow'], ['inner-shadow', 'innerShadow'], ['outer-glow', 'outerGlow'], ['inner-glow', 'innerGlow'], ['layer-blur', 'layerBlur'], ['background-blur', 'backgroundBlur'], ['texture', 'textureEffect']] as const).map(([type, key]) => ({
+        id: `fx-${type}`, label: say('addEffectNamed', { name: say(key) }), group: say('effects'), disabled: devMode || !actions.has || (['inner-shadow', 'inner-glow', 'background-blur'].includes(type) && editor.state.selection.some((id) => ['text', 'group', 'line'].includes(editor.state.doc.nodes[id]?.type))),
+        run: () => actions.patch((n) => ({ effects: [...n.effects, newEffect(type)] })),
+      }))),
+      ...TEXT_EFFECTS.map((kind) => ({ id: `text-${kind}`, label: say(FX_NAMES[kind]), group: say('textEffects'), disabled: devMode || !actions.isText, run: () => actions.patch((n) => textEffect(n, kind)) })),
+      { id: 'replace-image', label: say(actions.hasPhoto ? 'replaceImage' : 'choosePhoto'), group: say('image'), disabled: !actions.holdsPhoto || devMode, run: replaceImage },
+      { id: 'placeholder', label: say(actions.isPlaceholder ? 'placeholderOff' : 'placeholderOn'), group: say('image'), disabled: !actions.holdsPhoto || devMode, run: actions.togglePlaceholder },
+      ...FRAME_SIZES.map((s) => ({ id: `size-${s.id}`, label: `${say('frame')}: ${lang === 'id' ? s.idn : s.en} (${s.width} × ${s.height})`, group: say('framePresets'), find: s.find, disabled: devMode, run: () => actions.addFrame(lang === 'id' ? s.idn : s.en, s.width, s.height, s.mm ? NEW_PRINT : undefined) })),
     ];
-  }, [paletteOpen, actions, editor, say, find, outlineText, hasGuides, devMode, copyStyle, pasteStyle, copyAsPng, copyAsSvg, engine, host.versions]);
+  }, [paletteOpen, toolsOpen, actions, editor, say, find, outlineText, hasGuides, devMode, copyStyle, pasteStyle, copyAsPng, copyAsSvg, engine, host.versions]);
 
   const statusText = say(({
     saved: 'saved', local: 'savedHere', saving: 'saving', offline: 'savedOffline', failed: 'saveFailed', 'too-large': 'tooLarge',
@@ -469,9 +537,13 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { label: say('groupIt'), keys: 'Ctrl+G', disabled: none, run: actions.group },
       { label: say('frameIt'), keys: 'Ctrl+Alt+G', disabled: none, run: actions.frame },
       { label: say('mask'), keys: 'Ctrl+Alt+M', disabled: none, run: actions.mask },
+      ...(editor.state.selection.length > 1 ? [{ label: say('maskShapes'), run: actions.maskTogether }] : []),
+      ...(actions.canClip ? [{ label: say(actions.isClipped ? 'unclip' : 'clipBelowIt'), keys: 'Ctrl+Alt+Shift+M', run: () => actions.clipBelow() }] : []),
       actions.isText ? { label: say('outlineText'), keys: 'Ctrl+E', run: outlineText } : { label: say('flatten'), keys: 'Ctrl+E', disabled: none, run: actions.flatten },
       ...(actions.canOutlineStroke ? [{ label: say('outlineStroke'), keys: 'Ctrl+Shift+O', run: actions.outlineStroke }] : []),
+      ...(oneFrame() ? [{ label: say('resizeMenu'), run: () => setResizing(oneFrame()) }] : []),
       ...(actions.canCrop ? [{ label: say('cropImage'), run: actions.startCrop }] : []),
+      ...(actions.holdsPhoto ? [{ label: say(actions.hasPhoto ? 'replaceImage' : 'choosePhoto'), run: replaceImage }, { label: say(actions.isPlaceholder ? 'placeholderOff' : 'placeholderOn'), run: actions.togglePlaceholder }] : []),
       ...(editor.state.selection.length >= 2 ? [{ label: say('tidyUp'), run: actions.tidyUp }] : []),
       { label: say('flipX'), keys: 'Shift+H', disabled: none, run: () => actions.flip('x') },
       { label: say('flipY'), keys: 'Shift+V', disabled: none, run: () => actions.flip('y') },
@@ -638,6 +710,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               actions={actions}
               spaceLibrary={host.spaceLibrary ?? null}
               onPublishLibrary={host.onSaveSpaceLibrary}
+              brand={brandInUse}
+              part={assetsPart}
+              onPart={setAssetsPart}
               templates={templates}
               onSaveTemplate={host.templates ? saveFrameAsTemplate : undefined}
               onRenameTemplate={host.templates ? async (id, nextName) => {
@@ -670,7 +745,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             <DesignCanvas
               editor={editor} engine={engine} label={say('canvas')}
               onContextMenu={(x, y) => { if (!editor.state.devMode) setMenu({ x, y }); }}
-              onDropFiles={(files, at) => { if (!editor.state.devMode) void addFiles(files, at); }}
+              onDropFiles={(files, at, into) => { if (!editor.state.devMode) void addFiles(files, at, into); }}
               onCommentAt={(at) => { setActiveCommentId(null); setCommentDraft(at); }}
             />
             {host.workspaceLinks && (
@@ -741,7 +816,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             </button>
           </div>
         ) : (
-          <div className="de-toolbar" role="toolbar" aria-label={say('tools')}>
+          <div className={`de-toolbar${narrow ? ' de-toolbar--short' : ''}`} role="toolbar" aria-label={say('tools')}>
             {hidden && <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>}
             {TOOLBAR.map(({ tool: t, icon: Icon, key, primary }) => (
               <IconButton
@@ -749,7 +824,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
                 label={say(t)}
                 hint={key || undefined}
                 on={tool === t}
-                className={primary ? undefined : 'de-tool-desktop-only'}
+                className={primary ? undefined : 'de-tool-desktop-only de-tool-extra'}
                 onClick={() => { actions.setTool(t); focusCanvas(); }}
               >
                 <Icon size={18} />
@@ -757,7 +832,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             ))}
             <IconButton
               label={say('moreTools')}
-              className={`de-tool-mobile-only${secondaryActive ? ' de-has-selection' : ''}`}
+              className={`de-tool-mobile-only de-tool-rest${secondaryActive ? ' de-has-selection' : ''}`}
               aria-haspopup="menu"
               aria-expanded={Boolean(moreToolsMenu)}
               onClick={(e) => {
@@ -767,6 +842,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             >
               <Plus size={18} />
             </IconButton>
+            <IconButton label={say('allTools')} onClick={() => setToolsOpen(true)}><Shapes size={18} /></IconButton>
             <IconButton label={say('image')} hint="Ctrl+Shift+K" onClick={() => pickImage()}><ImageIcon size={18} /></IconButton>
             <span className="de-toolbar__line de-tool-desktop-only" />
             <IconButton label={say('undo')} hint="Ctrl+Z" className="de-tool-desktop-only" disabled={!canUndo} onClick={() => editor.undo()}><Undo2 size={18} /></IconButton>
@@ -853,7 +929,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
           ) : protoMode ? (
             <PrototypePanel actions={actions} device={previewDevice} onDevice={setPreviewDevice} onPlay={() => setPlaying(true)} />
           ) : (
-            <PropertiesPanel
+            <PropertiesPanel onTrace={devMode ? undefined : traceImage}
               actions={actions}
               onPickImage={pickImage}
               customFonts={customFonts}
@@ -866,6 +942,16 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             </PropertiesPanel>
           )}
         </aside>
+      )}
+
+      {resizing && editor.state.doc.nodes[resizing] && (
+        <Suspense fallback={null}>
+          <ResizeDialog
+            name={layerName(editor.state.doc.nodes[resizing])} width={editor.state.doc.nodes[resizing].width} height={editor.state.doc.nodes[resizing].height}
+            onClose={() => { setResizing(null); focusCanvas(); }}
+            onResize={(sizes) => { const id = resizing; setResizing(null); void import('../model/resizeCopies').then((m) => { editor.edit((e) => m.resizeCopies(e, id, sizes)); editor.zoomToSelection(); focusCanvas(); }); }}
+          />
+        </Suspense>
       )}
 
       {moreToolsMenu && (
@@ -922,6 +1008,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
         }}
       />
       {menu && <Menu x={menu.x} y={menu.y} label={say('layer')} items={menuItems()} onClose={() => setMenu(null)} />}
+      {toolsOpen && <CommandPalette browse commands={paletteCommands} onClose={() => setToolsOpen(false)} />}
       {paletteOpen && <CommandPalette commands={paletteCommands} onClose={() => setPaletteOpen(false)} />}
       {versionsOpen && host.versions && (
         <VersionHistoryModal
@@ -981,10 +1068,15 @@ function saveFile(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-const fileName = (name: string): string => name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').trim().slice(0, 80) || 'design';
+/** "A, B and 3 more". */
+const shortList = (names: string[], say: Say): string =>
+  (names.length > 3 ? say('andMore', { names: names.slice(0, 2).join(', '), count: names.length - 2 }) : names.join(', '));
+
+const fileName = cleanName;
 
 function ExportSection({ actions, engine, host, inspectOnly }: { actions: Actions; engine: Engine; host: DesignHost; inspectOnly?: boolean }) {
   const say = useSay();
+  const [lang] = useLanguage();
   const { editor } = actions;
   const selection = useStore(editor.store, (s) => s.selection);
   const nodes = useStore(editor.store, (s) => s.doc.nodes);
@@ -994,7 +1086,16 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
   const [pdfBleed, setPdfBleed] = useState<'0' | '3' | '5'>('0');
   const [pdfCropMarks, setPdfCropMarks] = useState(false);
   const [pdfCmyk, setPdfCmyk] = useState(false);
+  const [svgShapes, setSvgShapes] = useState(false);
   const [busy, setBusy] = useState(false);
+  // A frame with a size on paper can go out at what a printer wants.
+  const lone = selection.length === 1 ? nodes[selection[0]] : null;
+  const printScale = lone?.print && lone.print.dpi < 300 ? Math.round((300 / lone.print.dpi) * 1000) / 1000 : null;
+  const bleedFor = (n: DesignNode | undefined) => Math.max(Number(pdfBleed), n?.print?.bleed ?? 0);
+  const pictures = useMemo(
+    () => (format === 'svg' || (format === 'pdf' && pdfMode === 'vector') ? pictureNames(editor.state.doc, selection.filter((id) => nodes[id]), format) : { page: false, names: [] }),
+    [editor, nodes, selection, format, pdfMode],
+  );
 
   const run = async (work: () => Promise<void>, failure: StringKey) => {
     setBusy(true);
@@ -1002,13 +1103,32 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
       host.onNotice(say(e instanceof Error && e.message === 'export-too-large' ? 'exportTooLarge' : failure));
     } finally { setBusy(false); }
   };
+  const suffix = format === 'svg' || format === 'pdf' || scale === '1' ? '' : printScale && scale === String(printScale) ? '-300dpi' : `@${scale}x`;
+  /** How big the file gets. Worked out a moment after the last change, and not for very big pictures. */
+  const [size, setSize] = useState<number | null>(null);
+  const only = selection.length === 1 ? nodes[selection[0]] : null;
+  useEffect(() => {
+    setSize(null);
+    if (!only || only.width * only.height * (format === 'svg' || format === 'pdf' ? 1 : Number(scale) ** 2) > 12_000_000) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      const { doc } = editor.state;
+      const made = format === 'pdf' ? engine.exportPdf(doc, [only.id], { mode: pdfMode, bleedMm: bleedFor(only), cropMarks: pdfCropMarks, colorSpace: pdfMode === 'vector' && pdfCmyk ? 'cmyk' : 'rgb' })
+        : format === 'svg' ? engine.exportSvg(doc, only.id, svgShapes) : engine.exportNode(doc, only.id, Number(scale), format);
+      made.then((b) => { if (live) setSize(b.size); }, () => {});
+    }, 900);
+    return () => { live = false; clearTimeout(timer); };
+  }, [only, format, scale, pdfMode, pdfBleed, pdfCropMarks, pdfCmyk, svgShapes, editor, engine]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keep = () => actions.patch((n) => ((n.exports ?? []).some((s) => s.format === format && s.scale === Number(scale)) ? {} : { exports: [...(n.exports ?? []), { id: newId(), format, scale: Number(scale), suffix }] }));
+  const everything = useMemo(() => savedExports(editor.state.doc).length, [nodes]); // eslint-disable-line react-hooks/exhaustive-deps
+  const downloadAll = () => run(async () => { saveFile(await exportAll(engine, editor.state.doc, layerName), `${fileName(editor.state.doc.name)}.zip`); }, 'exportFailed');
   const download = () => run(async () => {
     const { doc } = editor.state;
     if (format === 'pdf') {
       saveFile(
         await engine.exportPdf(doc, selection, {
           mode: pdfMode,
-          bleedMm: Number(pdfBleed),
+          bleedMm: Math.max(...selection.map((id) => bleedFor(doc.nodes[id]))),
           cropMarks: pdfCropMarks,
           colorSpace: pdfMode === 'vector' && pdfCmyk ? 'cmyk' : 'rgb',
         }),
@@ -1018,10 +1138,10 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
     }
     const used = new Map<string, number>();
     for (const id of selection) {
-      const base = fileName(layerName(doc.nodes[id])) + (scale === '1' || format === 'svg' ? '' : `@${scale}x`);
+      const base = fileName(layerName(doc.nodes[id])) + suffix;
       const n = (used.get(base) ?? 0) + 1;
       used.set(base, n);
-      saveFile(format === 'svg' ? await engine.exportSvg(doc, id) : await engine.exportNode(doc, id, Number(scale), format), `${base}${n > 1 ? ` ${n}` : ''}.${format}`);
+      saveFile(format === 'svg' ? await engine.exportSvg(doc, id, svgShapes) : await engine.exportNode(doc, id, Number(scale), format), `${base}${n > 1 ? ` ${n}` : ''}.${format}`);
     }
   }, 'exportFailed');
   const copyCode = (kind: 'brief' | 'page') => run(async () => {
@@ -1044,7 +1164,7 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
     <>
       <Section title={say('export')}>
         <div className="de-grid">
-          {format !== 'svg' && format !== 'pdf' && <SelectField label={say('exportScale')} value={scale} onChange={setScale} options={['0.5', '1', '2', '3', '4'].map((v) => ({ value: v, label: `${v}x` }))} />}
+          {format !== 'svg' && format !== 'pdf' && <SelectField label={say('exportScale')} value={scale} onChange={setScale} options={[...['0.5', '1', '2', '3', '4'].map((v) => ({ value: v, label: `${v}x` })), ...(printScale ? [{ value: String(printScale), label: '300 dpi' }] : [])]} />}
           {format === 'pdf' && (
             <SelectField<'vector' | 'raster'>
               label={say('pdfMode')}
@@ -1082,11 +1202,25 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
             )}
           </div>
         )}
-        {(format === 'svg' || format === 'pdf') && <p className="de-hint">{say(format === 'svg' ? 'svgHint' : pdfMode === 'vector' ? 'pdfHintVector' : 'pdfHintRaster')}</p>}
+        {format === 'svg' && <label className="de-check"><input type="checkbox" checked={svgShapes} onChange={(e) => setSvgShapes(e.target.checked)} />{say('svgShapes')}</label>}
+        {(format === 'svg' || format === 'pdf') && <p className="de-hint">{say(format === 'svg' ? (svgShapes ? 'svgShapesHint' : 'svgHint') : pdfMode === 'vector' ? 'pdfHintVector' : 'pdfHintRaster')}</p>}
+        {pictures.page && <p className="de-hint">{say('exportPagePicture')}</p>}
+        {format === 'svg' && selection.some((id) => losesBackdrop(editor.state.doc, id)) && <p className="de-hint">{say('exportNoBackdrop')}</p>}
+        {!pictures.page && pictures.names.length > 0 && <p className="de-hint">{say('exportPictures', { names: shortList(pictures.names.map(shownName), say) })}</p>}
+        {size !== null && <p className="de-hint" role="status">{say('exportSize', { size: sizeText(size, lang) })}</p>}
         <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={busy} onClick={() => void download()}>
           <Download size={15} />
           <span>{selection.length > 1 && format !== 'pdf' ? say('downloadMany', { count: selection.length }) : say('download', { name: nodes[selection[0]] ? layerName(nodes[selection[0]]) : '' })}</span>
         </button>
+        {!inspectOnly && <button type="button" className="de-link" onClick={keep}>{say('exportKeep')}</button>}
+        {lone?.exports && lone.exports.length > 0 && (
+          <ul className="de-saved-exports" aria-label={say('exportSaved')}>
+            {lone.exports.map((s) => (
+              <li key={s.id}><span>{s.format.toUpperCase()}{s.format === 'svg' || s.format === 'pdf' ? '' : ` ${s.suffix.replace(/^[@-]/, '') || '1x'}`}</span><IconButton label={say('remove')} onClick={() => actions.patch((n) => ({ exports: (n.exports ?? []).length > 1 ? n.exports!.filter((k) => k.id !== s.id) : undefined }))}><Minus size={13} /></IconButton></li>
+            ))}
+          </ul>
+        )}
+        {everything > 0 && <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={busy} onClick={() => void downloadAll()}><Download size={15} /><span>{say('exportAllZip', { count: everything })}</span></button>}
       </Section>
       {!inspectOnly && selection.length === 1 && (
         <Section title={say('code')}>

@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { combineShapes } from '../src/design/model/commands.ts';
+import { combineShapes, createBooleanGroup, setBooleanOp } from '../src/design/model/commands.ts';
 import { pickFontName } from '../src/design/model/customFonts.ts';
 import { childrenOf, createDocument, createNode, Edit, patternSources } from '../src/design/model/document.ts';
 import { shapeBuilderApply } from '../src/design/model/shapeBuilder.ts';
-import { dataImageToBlob, readSvgText } from '../src/design/model/svgImportHelpers.ts';
+import { dataImageToBlob, readSvgPieces, readSvgText } from '../src/design/model/svgImportHelpers.ts';
 import { fontFeatureSettingsCss, smallCapsRuns } from '../src/design/model/typography.ts';
 import { joinEnds, splitPathAt } from '../src/design/model/vector.ts';
 import { tables } from '../src/design/words.ts';
@@ -124,4 +124,36 @@ test('the PDF hint matches the chosen mode in both languages', () => {
   assert.match(tables.en.pdfHintRaster, /picture/);
   assert.doesNotMatch(tables.id.pdfHintVector, /gambar/);
   assert.match(tables.id.pdfHintRaster, /gambar/);
+});
+
+test('a boolean group is named after how it combines, until somebody names it', () => {
+  let doc = createDocument('Names');
+  let id;
+  [doc, id] = change(doc, (e, p) => createBooleanGroup(e, [0, 50].map((x) => add(e, 'rectangle', { parentId: p, x, y: 0, width: 100, height: 100 })), 'union'));
+  const named = (name, op) => { const [next] = change(doc, (e) => { e.patch(id, { name }); setBooleanOp(e, id, op); }); return [next.nodes[id].name, next.nodes[id].booleanOp]; };
+  assert.equal(doc.nodes[id].name, 'Union');
+  assert.deepEqual(named('Union', 'intersect'), ['Intersect', 'intersect']);
+  assert.deepEqual(named('Union 2', 'exclude'), ['Exclude 2', 'exclude']);
+  assert.deepEqual(named('Moon', 'subtract'), ['Moon', 'subtract']);
+  const strings = fs.readFileSync(new URL('../src/design/strings.ts', import.meta.url), 'utf8');
+  for (const name of ['Union', 'Subtract', 'Intersect', 'Exclude']) { assert.match(strings, new RegExp(`${name}: '${name.toLowerCase()}'`)); assert.notEqual(tables.id[name.toLowerCase()], name); }
+});
+
+test('imported SVG text knows which words came from which tspan', () => {
+  const read = (...a) => { const { content, pieces } = readSvgPieces(...a); return pieces.map((p) => [content.slice(p.start, p.end), p.path.map((q) => q.getAttribute('fill')).join('>')]); };
+  assert.deepEqual(read(el('text', {}, '\n  Buy ', el('tspan', { fill: 'red' }, 'milk', el('tspan', { fill: 'blue' }, ' now')), ' please \n')), [['Buy ', ''], ['milk', 'red'], [' now', 'red>blue'], [' please', '']]);
+  assert.deepEqual(read(el('text', {}, el('tspan', { x: '5', y: '10', fill: 'red' }, 'One'), el('tspan', { x: '5', y: '30' }, 'Two'))), [['One', 'red'], ['Two', '']]);
+});
+
+test('merging a photo with a shape in the shape builder keeps the photo', () => {
+  const photo = { id: 'p', type: 'image', imageId: 'swan', fit: 'fill', zoom: 1, panX: 0, panY: 0, opacity: 1, visible: true };
+  const [doc, made] = change(createDocument('Photo'), (e, p) => {
+    const ids = [add(e, 'rectangle', { parentId: p, x: 0, y: 0, width: 100, height: 100 }), add(e, 'rectangle', { parentId: p, x: 50, y: 0, width: 100, height: 100, fills: [photo] })];
+    return shapeBuilderApply(e, p, ids, [{ x: 20, y: 50 }, { x: 120, y: 50 }], 'merge', combine);
+  });
+  assert.equal(doc.nodes[made].fills[0].imageId, 'swan');
+});
+
+test('Indonesian has its own words for blend modes, export and kit sizes', () => {
+  for (const key of ['bMultiply', 'bScreen', 'bOverlay', 'bDarken', 'bLighten', 'bColorDodge', 'bColorBurn', 'bHardLight', 'bSoftLight', 'bDifference', 'bExclusion', 'bHue', 'export', 'kitVariants', 'kitHug']) assert.notEqual(tables.id[key], tables.en[key], key);
 });

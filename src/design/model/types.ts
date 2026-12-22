@@ -10,17 +10,31 @@ export const SCHEMA_VERSION = 1;
 export type NodeType = 'frame' | 'group' | 'rectangle' | 'ellipse' | 'polygon' | 'line' | 'text' | 'vector';
 export type BlendMode =
   | 'normal' | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten'
-  | 'color-dodge' | 'color-burn' | 'hard-light' | 'soft-light' | 'difference' | 'exclusion';
+  | 'color-dodge' | 'color-burn' | 'hard-light' | 'soft-light' | 'difference' | 'exclusion'
+  | 'hue' | 'saturation' | 'color' | 'luminosity' | 'plus-lighter';
 
 export interface GradientStop { offset: number; color: string }
 export type ImageFit = 'fill' | 'fit' | 'stretch';
 
-interface PaintBase { id: string; visible: boolean; opacity: number }
+interface PaintBase {
+  id: string; visible: boolean; opacity: number;
+  /** How this fill mixes with the fills under it in the same layer. Missing means normal. */
+  blendMode?: BlendMode;
+}
 /** Colors are #RRGGBB; transparency is always the separate `opacity`. Stops may be #RRGGBBAA. */
 /** `style` links to a named color; `color` always holds the sRGB hex fallback, `oklch` optionally holds wide-gamut [L, C, H]. */
 export interface SolidPaint extends PaintBase { type: 'solid'; color: string; style?: string; oklch?: [number, number, number] }
 export interface GradientPaint extends PaintBase { type: 'linear' | 'radial' | 'angular' | 'diamond'; angle: number; stops: GradientStop[] }
-export interface ImageAdjustments { exposure: number; contrast: number; saturation: number }
+/** Photo filters, from -1 to 1. See `adjust.ts`. */
+export interface ImageAdjustments {
+  exposure: number; contrast: number; saturation: number;
+  highlights?: number; shadows?: number; vibrance?: number; temperature?: number; tint?: number;
+  /** 1 is half a turn around the color wheel. */
+  hue?: number;
+  sharpen?: number; vignette?: number;
+  /** Replaces brightness by colors, from dark to light: two make a duotone. */
+  map?: { colors: string[]; amount: number };
+}
 /** `zoom`, `panX` and `panY` crop a filled image: pan runs from -1 to 1, 0 is centered. */
 export interface ImagePaint extends PaintBase {
   type: 'image'; imageId: string; fit: ImageFit; zoom: number; panX: number; panY: number;
@@ -48,12 +62,20 @@ export interface PatternPaint extends PaintBase {
   spacing: number;
   offsetX: number;
   offsetY: number;
+  /** Shown once, as big as it has to be to cover the layer, instead of repeated. */
+  cover?: boolean;
 }
 export type Paint = SolidPaint | GradientPaint | ImagePaint | NoisePaint | PatternPaint;
 
 export type Effect =
   | { id: string; type: 'drop-shadow' | 'inner-shadow'; visible: boolean; color: string; opacity: number; x: number; y: number; blur: number }
-  | { id: string; type: 'layer-blur' | 'background-blur'; visible: boolean; blur: number };
+  /** Light around the layer or along its inside edge. `spread` makes it reach further before it fades. */
+  | { id: string; type: 'outer-glow' | 'inner-glow'; visible: boolean; color: string; opacity: number; blur: number; spread: number }
+  | { id: string; type: 'layer-blur' | 'background-blur'; visible: boolean; blur: number; progressive?: ProgressiveBlur }
+  /** Grain over everything the layer shows, its shadows included. */
+  | { id: string; type: 'texture'; visible: boolean; amount: number; size: number; mono: boolean; opacity: number };
+/** Blur that grows along `angle` (180 is downward): none before `from`, full from `to` on, as parts of the layer. */
+export interface ProgressiveBlur { angle: number; from: number; to: number }
 
 export type StrokeAlign = 'inside' | 'center' | 'outside';
 export type StrokeCap = 'butt' | 'round' | 'square';
@@ -75,8 +97,12 @@ export interface Interaction {
 
 export type TextCase = 'none' | 'upper' | 'lower' | 'title';
 export interface TextPathConfig {
-  /** Target vector or ellipse layer id whose outline this text follows. */
+  /** Target vector or ellipse layer id whose outline this text follows. Empty with `curve`. */
   targetId: string;
+  /** Bends the line by itself: 1 is a full circle, -1 one from the inside. */
+  curve?: number;
+  /** With `curve`: how long the words are on one line, as last measured. */
+  length?: number;
   /** Starting offset fraction (0..1) along the path. */
   offset: number;
   align: 'start' | 'center' | 'end';
@@ -90,6 +116,8 @@ export interface OpenTypeFeatures {
   smallCaps?: boolean;
   /** Stylistic set index 1..20 (ss01..ss20). */
   stylisticSet?: number;
+  /** Any other feature by its tag, like `swsh`, `salt` or `cv05`. The number picks the alternate; 0 turns it off. */
+  tags?: Record<string, number>;
 }
 export interface TextStyle {
   fontFamily: string;
@@ -107,6 +135,12 @@ export interface TextStyle {
   openType?: OpenTypeFeatures;
   /** Variable font axis values keyed by 4-letter OpenType tag (wght, wdth, slnt, opsz, custom). */
   fontAxes?: Record<string, number>;
+  /** Every paragraph is a list item, unless its letters say otherwise. */
+  list?: 'bullet' | 'number' | 'none';
+  /** Extra room between paragraphs, in px. */
+  paragraphSpacing?: number;
+  /** Cuts the text off with "…" after this many lines. */
+  maxLines?: number;
 }
 
 export interface ComponentPropDef {
@@ -137,7 +171,7 @@ export interface AutoLayout {
 export type TextLook = Pick<TextStyle, 'fontFamily' | 'fontWeight' | 'fontSize' | 'lineHeight' | 'letterSpacing' | 'italic'>;
 
 /** What can differ between stretches of one text layer. `color` replaces the layer's fill there. */
-export type TextRunLook = Partial<Pick<TextStyle, 'fontFamily' | 'fontWeight' | 'fontSize' | 'italic' | 'letterSpacing' | 'decoration'>> & { color?: string };
+export type TextRunLook = Partial<Pick<TextStyle, 'fontFamily' | 'fontWeight' | 'fontSize' | 'italic' | 'letterSpacing' | 'decoration' | 'openType' | 'list'>> & { color?: string };
 /** From `start` up to, not including, `end`, counted like JavaScript strings. */
 export interface TextRun { start: number; end: number; look: TextRunLook }
 
@@ -196,6 +230,49 @@ export interface NodeTokenRefs {
   visible?: string;
 }
 
+export type PrintUnit = 'px' | 'mm' | 'cm' | 'in';
+/** The real size of a frame, and lines to keep to that are never exported. */
+export interface PrintSettings {
+  unit: PrintUnit;
+  /** How many px of the design make an inch. */
+  dpi: number;
+  /** In px, from the edge inward. */
+  margin?: number;
+  safe?: number;
+  /** In mm, how far color runs past where the paper is cut. */
+  bleed?: number;
+}
+/** How a table looks; see `table.ts`. */
+export interface TableLook { header: boolean; borders: 'all' | 'rows' | 'none'; line: string; headFill: string; headText: string }
+export type ChartKind = 'bar' | 'line' | 'area' | 'pie' | 'donut';
+/** What a chart is drawn from; see `charts.ts`. */
+export interface ChartSpec {
+  kind: ChartKind;
+  /** As typed. The first row names the series, the first column the labels. */
+  data: string[][];
+  colors: string[];
+  legend: boolean; grid: boolean; values: boolean; smooth: boolean;
+  /** One series only: every bar gets a color of its own. */
+  varied?: boolean;
+  ink: string; paper: string; font: string;
+}
+export interface QrSpec { text: string; /** How much of it may be damaged or covered: 7, 15, 25 or 30%. */ level: 'L' | 'M' | 'Q' | 'H'; /** Squares with soft corners. */ soft: boolean }
+
+/** One way a layer gets exported, kept with the layer. */
+export interface ExportSetting { id: string; format: 'png' | 'jpg' | 'webp' | 'svg' | 'pdf'; scale: number; /** Goes after the name, like "@2x". */ suffix: string }
+
+/** Draws a layer several times. See `repeat.ts`. */
+export interface Repeat {
+  kind: 'linear' | 'radial';
+  count: number;
+  /** From one copy to the next, or from the layer to the middle of the circle. */
+  spacing: number;
+  /** Degrees: which way the row goes (0 is right, 90 is down), or how much of the circle is used. */
+  angle: number;
+  /** Copies around a circle stay upright instead of turning along. */
+  upright?: boolean;
+}
+
 /** Columns to line things up with. Only a guide, never exported. */
 export interface ColumnGrid { columns: number; gutter: number; margin: number }
 
@@ -212,6 +289,11 @@ export interface DesignNode {
   width: number;
   height: number;
   rotation: number;
+  /** Slant in degrees, like CSS `skew()`, inside the rotation. */
+  skewX?: number;
+  skewY?: number;
+  /** Bends everything in the layer. The box stays the layout box; the bend happens inside it. */
+  warp?: Warp;
   /** Width and height keep their proportion when resized. */
   lockRatio?: boolean;
   opacity: number;
@@ -276,8 +358,29 @@ export interface DesignNode {
   arrowEnd?: boolean;
   /** Vectors only. */
   vector?: VectorShape;
+  /** Frames only: size on paper, margins and bleed. */
+  print?: PrintSettings;
+  exports?: ExportSetting[];
+  /** Frames only: this one is a table. */
+  table?: TableLook;
+  /** Frames only: this one is a chart, and its layers are drawn from this. */
+  chart?: ChartSpec;
+  /** Vectors only: this one is a QR code. */
+  qr?: QrSpec;
+  /** Drawn more than once, in a row or around a circle. */
+  repeat?: Repeat;
+  /** A place for a picture: shows a hint until it has one. */
+  placeholder?: boolean;
   /** Only lets the layers above it, in the same frame or group, show where this one is. */
   mask?: boolean;
+  /** Masks only: `luminance` shows by brightness, light parts show and dark parts hide. Missing means by shape. */
+  maskMode?: 'alpha' | 'luminance';
+  /** Masks only: shows what would be hidden, and hides the rest. */
+  maskInvert?: boolean;
+  /** Masks only: keeps the mask but doesn't use it. */
+  maskOff?: boolean;
+  /** Shows only on the nearest layer below that isn't clipped itself (a clipping mask). */
+  clipBelow?: boolean;
   /** Groups only: non-destructive boolean operation combining child shapes live until flattened. */
   booleanOp?: BooleanOp;
   /** Text only. */
@@ -298,8 +401,18 @@ export interface DesignNode {
   libraryRef?: { componentId: string; version: number };
 }
 
+/**
+ * Handles spread over the layer, row by row, as parts of its width and height, so resizing keeps the
+ * shape. 2 x 2 is a perspective; 3 x 3 and 4 x 4 bend smoothly through every handle.
+ */
+export interface Warp { cols: number; rows: number; points: Point[] }
+
 /** A point of a drawn shape. The curve handles are offsets from the point. */
-export interface VectorPoint { x: number; y: number; in?: Point; out?: Point }
+export interface VectorPoint {
+  x: number; y: number; in?: Point; out?: Point;
+  /** How thick the stroke is here, as a multiple of the layer's stroke width. Missing means 1. */
+  w?: number;
+}
 export interface VectorPath { closed: boolean; points: VectorPoint[] }
 export interface VectorShape {
   /** Size the points were drawn at; the layer's own size stretches them. */
@@ -319,6 +432,8 @@ export interface DesignImage {
   name: string;
   /** Bytes are kept outside the document; this is the uploaded copy once there is one. */
   storageId?: string;
+  /** A picture that comes with the editor, by name. Never uploaded. */
+  asset?: string;
 }
 
 export interface DesignDocument {

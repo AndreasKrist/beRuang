@@ -1,4 +1,4 @@
-import type { OpenTypeFeatures, TextStyle } from './types.ts';
+import type { DesignNode, OpenTypeFeatures, TextStyle } from './types.ts';
 
 export interface FontAxisMeta {
   tag: string;
@@ -10,6 +10,8 @@ export interface FontAxisMeta {
 
 export interface FontTypographyInfo {
   features: string[];
+  /** How many shapes a feature can choose from. Missing means one. */
+  choices?: Record<string, number>;
   stylisticSets: number[];
   axes: FontAxisMeta[];
 }
@@ -43,8 +45,28 @@ export function openTypeFeatureList(ot?: OpenTypeFeatures): { name: string; valu
   if (ot.stylisticSet && ot.stylisticSet >= 1 && ot.stylisticSet <= 20) {
     out.push({ name: `ss${String(Math.round(ot.stylisticSet)).padStart(2, '0')}`, value: 1 });
   }
+  for (const [name, value] of Object.entries(ot.tags ?? {})) {
+    if (/^[a-zA-Z0-9]{4}$/.test(name) && Number.isFinite(value)) out.push({ name, value: Math.max(0, Math.round(value)) });
+  }
   return out;
 }
+
+/** Puts changes on top of features that are already set. A key that is `undefined` in the change goes back to the font's own way. */
+export function mergeOpenType(old: OpenTypeFeatures | undefined, change: OpenTypeFeatures): OpenTypeFeatures {
+  const tags = Object.fromEntries(Object.entries({ ...old?.tags, ...change.tags }).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const { tags: _tags, ...rest } = { ...old, ...change };
+  return { ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)), ...(Object.keys(tags).length ? { tags } : {}) };
+}
+
+/** What the panel offers when the font has it: a switch, or a choice between numbered alternates. */
+export const TYPE_FEATURES = ['swsh', 'cswh', 'salt', 'calt', 'titl', 'ornm', 'dlig', 'hist', 'init', 'fina'] as const;
+/** On by themselves in every text engine, so the switch can only turn them off. */
+export const ON_BY_DEFAULT = new Set(['calt', 'liga', 'clig', 'init', 'fina']);
+export const isCharacterVariant = (tag: string): boolean => /^cv\d\d$/.test(tag);
+
+/** Whether some letters use shapes that plain characters can't stand for, so an export has to take them from the font. */
+export const hasSpecialGlyphs = (n: Pick<DesignNode, 'textStyle' | 'runs'>): boolean =>
+  [n.textStyle?.openType, ...(n.runs ?? []).map((r) => r.look.openType)].some((ot) => openTypeFeatureList(ot).some((f) => f.value > 0 && f.name !== 'smcp'));
 
 /** Made small caps are this much smaller than the capitals next to them. */
 export const SMALL_CAP_SCALE = 0.8;

@@ -4,18 +4,19 @@ import { createNode, newId, solid, worldMatrix } from '../model/document';
 import { applyTo, invert, type Matrix } from '../model/geometry';
 import { frameAt } from '../model/hit';
 import type { DesignNode, Point, VectorPath, VectorPoint } from '../model/types';
+import { deletePoints, hasPoint, movePoints, samePoint, widenPoints, type PointRef } from '../model/points';
 import { localPaths, nearestOn, splitAt, toggleSmooth } from '../model/vector';
 import type { Gesture, Pointer } from './pointer';
 
 const REACH = 8;
 
-export interface PointRef { path: number; index: number }
 type Grip = PointRef & { part: 'point' | 'in' | 'out' };
 
 /** What the overlay shows while drawing or editing a shape. All in page coordinates. */
 export interface PenView {
   paths: VectorPath[];
   selected: PointRef | null;
+  points: PointRef[];
   /** From the last point to the pointer, while drawing. */
   next: { from: VectorPoint; to: Point } | null;
   closing: boolean;
@@ -189,18 +190,31 @@ export class PenTool {
       this.selected = { path: hit.path, index: hit.segment + 1 };
       return 'done';
     }
-    this.selected = { path: grip.path, index: grip.index };
+    const ref = { path: grip.path, index: grip.index };
+    const chosen = this.editor.state.vectorPoints;
+    if (p.shift && grip.part === 'point' && !double) {
+      const list = hasPoint(chosen, ref) ? chosen.filter((q) => !samePoint(q, ref)) : [...chosen, ref];
+      this.editor.set({ selectedVectorPoint: list.at(-1) ?? null, vectorPoints: list });
+      return 'done';
+    }
+    // Grabbing one of several selected points moves them all.
+    const together = grip.part === 'point' && !double && chosen.length > 1 && hasPoint(chosen, ref);
+    if (together) this.editor.set({ selectedVectorPoint: ref, vectorPoints: chosen });
+    else this.selected = ref;
     if (double) {
       if (grip.part === 'point') save(grip.path, toggleSmooth(paths[grip.path], grip.index));
       return 'done';
     }
     const from = applyTo(back, page);
+    let moved = false;
     this.editor.begin();
     return {
       move: (q) => {
+        moved = true;
         const at = applyTo(back, this.toPage(q));
         const d = { x: Math.round(at.x - from.x), y: Math.round(at.y - from.y) };
         if (q.shift) d[Math.abs(d.x) > Math.abs(d.y) ? 'y' : 'x'] = 0;
+        if (together) { this.editor.preview((e) => setPaths(e, node.id, movePoints(paths, chosen, d))); return; }
         const next = paths.map((path, pi) => (pi !== grip.path ? path : {
           closed: path.closed,
           points: path.points.map((o, i) => {
@@ -217,6 +231,54 @@ export class PenTool {
         }));
         this.editor.preview((e) => setPaths(e, node.id, next));
       },
+      end: () => { this.editor.commit(); if (together && !moved) this.selected = ref; },
+    };
+  }
+
+  /** Points of the shape being edited, on the page. */
+  private pagePoints(): { ref: PointRef; at: Point }[] {
+    const shape = this.shape();
+    if (!shape) return [];
+    const m = this.matrix(shape.node.id);
+    return shape.paths.flatMap((path, pi) => path.points.map((q, index) => ({ ref: { path: pi, index }, at: applyTo(m, q) })));
+  }
+
+  /** Selects every point that `inside` accepts. With `keep`, on top of what was selected. */
+  selectPoints(inside: (at: Point) => boolean, keep: PointRef[] = []): void {
+    const found = this.pagePoints().filter((q) => inside(q.at)).map((q) => q.ref);
+    const list = [...keep.filter((k) => !hasPoint(found, k)), ...found];
+    this.editor.set({ selectedVectorPoint: list.at(-1) ?? null, vectorPoints: list });
+  }
+
+  /** Width tool: drags the line thicker or thinner where it was grabbed. Null when it isn't on the line. */
+  startWidth(p: Pointer, double: boolean, badge: (text: string | null) => void): Gesture | 'done' | null {
+    const shape = this.shape();
+    if (!shape) return null;
+    const { node } = shape;
+    const m = this.matrix(node.id);
+    const at = applyTo(invert(m), this.toPage(p));
+    const hit = nearestOn(shape.paths, at);
+    const base = Math.max(0.5, node.strokeWidth);
+    const thick = hit ? base * Math.max(shape.paths[hit.path].points[hit.segment].w ?? 1, shape.paths[hit.path].points[(hit.segment + 1) % shape.paths[hit.path].points.length].w ?? 1) : 0;
+    const near = this.pagePoints().find((q) => this.near(q.at, applyTo(m, at)));
+    if (!near && (!hit || hit.distance > thick / 2 + REACH / this.zoom)) return null;
+    const ref = near?.ref ?? { path: hit!.path, index: hit!.segment + 1 };
+    const paths = near ? shape.paths : shape.paths.map((path, i) => (i === ref.path ? splitAt(path, hit!.segment, hit!.t) : path));
+    this.selected = ref;
+    if (double) {
+      if (near) this.editor.edit((e) => setPaths(e, node.id, widenPoints(paths, [ref], 1)));
+      return 'done';
+    }
+    const point = paths[ref.path].points[ref.index];
+    this.editor.begin();
+    return {
+      move: (q) => {
+        const to = applyTo(invert(m), this.toPage(q));
+        const step = q.shift ? 0.25 : 0.05;
+        const w = Math.min(100, Math.round((Math.hypot(to.x - point.x, to.y - point.y) * 2) / base / step) * step);
+        badge(`${Math.round(w * base * 10) / 10} px`);
+        this.editor.preview((e) => setPaths(e, node.id, widenPoints(paths, [ref], Math.round(w * 100) / 100)));
+      },
       end: () => this.editor.commit(),
     };
   }
@@ -227,7 +289,7 @@ export class PenTool {
     const s = this.selected;
     if (!shape || !s) return false;
     const { node, paths } = shape;
-    const next = paths.map((path, i) => (i === s.path ? { ...path, points: path.points.filter((_, k) => k !== s.index) } : path)).filter((path) => path.points.length > 1);
+    const next = deletePoints(paths, this.editor.state.vectorPoints);
     this.selected = null;
     this.editor.edit((e) => {
       if (next.length) setPaths(e, node.id, next);
@@ -245,13 +307,13 @@ export class PenTool {
       const last = d.points[d.points.length - 1];
       const closing = !!this.pointer && d.points.length > 1 && this.near(this.pointer, applyTo(m, d.points[0]));
       return {
-        paths: toPagePaths(paths, m), selected: last ? { path: 0, index: d.points.length - 1 } : null, closing,
+        paths: toPagePaths(paths, m), selected: last ? { path: 0, index: d.points.length - 1 } : null, points: [], closing,
         next: last && this.pointer ? { from: toPagePaths([{ closed: false, points: [last] }], m)[0].points[0], to: closing ? applyTo(m, d.points[0]) : this.pointer } : null,
       };
     }
     const shape = this.shape();
     if (!shape) { this.selected = null; return null; }
-    return { paths: toPagePaths(shape.paths, this.matrix(shape.node.id)), selected: this.selected, next: null, closing: false };
+    return { paths: toPagePaths(shape.paths, this.matrix(shape.node.id)), selected: this.selected, points: this.editor.state.vectorPoints, next: null, closing: false };
   }
 }
 

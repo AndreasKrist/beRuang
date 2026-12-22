@@ -1,3 +1,4 @@
+import { evenBlur, progressiveBlur, shadesOf } from './effects.ts';
 import { childrenOf } from './document.ts';
 import { inFlow } from './layout.ts';
 import {
@@ -9,6 +10,11 @@ import { piecesOf, styleWith } from './richText.ts';
 import { fontFeatureSettingsCss, fontVariationSettingsCss } from './typography.ts';
 import { effectsToBoxShadow, tokenMapsOf } from './tokenExport.ts';
 import type { DesignDocument, DesignNode, Paint, TextRunLook } from './types.ts';
+import { hasParagraphs, parasOf } from './paragraphs.ts';
+import { bendsAsPath, jobKey, needsPicture } from './fallback.ts';
+import { turnCss } from './geometry.ts';
+import { isPlainList } from './runs.ts';
+import { isPerspective, perspectiveMatrix } from './warp.ts';
 
 /*
  * Turns a layer into HTML and CSS by fixed rules, without AI: the same design always gives the
@@ -89,6 +95,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     }
     if (p.type === 'pattern') {
       const href = p.imageId ? fileOf(p.imageId) : `pattern-${slug(doc.nodes[p.sourceFrameId ?? '']?.name ?? 'tile')}.png`;
+      if (p.cover) return `url("${href}") center / cover no-repeat`;
       const pos = p.offsetX || p.offsetY ? `${px(p.offsetX)} ${px(p.offsetY)}` : '0 0';
       const tileW = p.imageId ? doc.images[p.imageId]?.width : doc.nodes[p.sourceFrameId ?? '']?.width;
       const size = tileW ? `${px(tileW * (p.scale || 1) + (p.spacing || 0))}` : `${Math.round((p.scale || 1) * 100)}%`;
@@ -138,7 +145,12 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       if (v === 'top-bottom') out.push(`bottom: ${px(bottom)}`); else if (ownHeight) out.push(`height: ${px(n.height)}`);
     }
     for (const [key, name] of [['minWidth', 'min-width'], ['maxWidth', 'max-width'], ['minHeight', 'min-height'], ['maxHeight', 'max-height']] as const) if (n[key]) out.push(`${name}: ${px(n[key]!)}`);
-    const turns = n.rotation && !root ? [`rotate(${n.rotation}deg)`] : [];
+    const turns = root ? [] : turnCss(n);
+    if (n.warp && isPerspective(n.warp)) {
+      const [a, b, c, d, e, f, g, h] = perspectiveMatrix(n).map((v) => Math.round(v * 1e8) / 1e8 || 0);
+      // CSS turns around the middle, the perspective starts in the corner.
+      turns.push(`translate(${px(-n.width / 2)}, ${px(-n.height / 2)})`, `matrix3d(${a}, ${d}, 0, ${g}, ${b}, ${e}, 0, ${h}, 0, 0, 1, 0, ${c}, ${f}, 0, 1)`, `translate(${px(n.width / 2)}, ${px(n.height / 2)})`);
+    }
     // CSS can't mirror a background, only a whole element.
     const picture = childrenOf(nodes, n.id).length ? undefined : n.fills.find((p) => p.type === 'image' && p.visible);
     if (picture?.type === 'image' && (picture.flipX || picture.flipY)) turns.push(`scale(${picture.flipX ? -1 : 1}, ${picture.flipY ? -1 : 1})`);
@@ -153,6 +165,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     const fills = visible(n.fills).reverse(); // CSS lists the front one first.
     const strokes = visible(n.strokes).filter((p) => p.type === 'solid');
     if (fills.length) out.push(`background: ${fills.map((p) => background(p, fills.length === 1)).join(', ')}`);
+    if (fills.some((p) => p.blendMode && p.blendMode !== 'normal')) out.push(`background-blend-mode: ${fills.map((p) => p.blendMode ?? 'normal').join(', ')}`);
     if (n.type === 'ellipse') out.push('border-radius: 50%');
     else if (n.tokenRefs?.radius && tokenMaps.radius.has(n.tokenRefs.radius)) {
       const rTok = tokenMaps.radius.get(n.tokenRefs.radius)!;
@@ -175,7 +188,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       usedShadows.add(n.tokenRefs.shadow);
       out.push(`box-shadow: var(${shTok.css})`);
     } else {
-      const shadows = n.effects.flatMap((e) => (e.visible && (e.type === 'drop-shadow' || e.type === 'inner-shadow') ? [`${e.type === 'inner-shadow' ? 'inset ' : ''}${px(e.x)} ${px(e.y)} ${px(e.blur)} ${withAlpha(e.color, e.opacity)}`] : []));
+      const shadows = shadesOf(n).map((e) => `${e.inner ? 'inset ' : ''}${px(e.x)} ${px(e.y)} ${px(e.blur)}${e.spread ? ` ${px(e.spread)}` : ''} ${withAlpha(e.color, e.opacity)}`);
       if (shadows.length) out.push(`box-shadow: ${shadows.join(', ')}`);
     }
     return out.concat(blurOf(n));
@@ -183,7 +196,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
   const blurOf = (n: DesignNode): string[] => {
     const out: string[] = [];
     const filters: string[] = [];
-    const blur = n.effects.reduce((sum, e) => (e.visible && e.type === 'layer-blur' ? sum + e.blur / 2 : sum), 0);
+    const blur = evenBlur(n, 'layer-blur') / 2;
     if (blur) filters.push(`blur(${px(blur)})`);
     const img = n.fills.find((p) => p.type === 'image' && p.visible && p.adjust);
     if (img?.type === 'image' && img.adjust) {
@@ -192,7 +205,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       if (img.adjust.saturation) filters.push(`saturate(${Math.round((1 + img.adjust.saturation) * 100)}%)`);
     }
     if (filters.length) out.push(`filter: ${filters.join(' ')}`);
-    const bgBlur = n.effects.reduce((sum, e) => (e.visible && e.type === 'background-blur' ? sum + e.blur / 2 : sum), 0);
+    const bgBlur = evenBlur(n, 'background-blur') / 2;
     if (bgBlur) out.push(`backdrop-filter: blur(${px(bgBlur)})`, `-webkit-backdrop-filter: blur(${px(bgBlur)})`);
     return out;
   };
@@ -208,6 +221,11 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     if (look.letterSpacing !== undefined) out.push(`letter-spacing: ${px(look.letterSpacing)}`);
     if (look.decoration && look.decoration !== 'none') out.push(`text-decoration: ${look.decoration}`);
     if (look.color) out.push(`color: ${look.color.toLowerCase()}`);
+    if (look.openType) {
+      const features = fontFeatureSettingsCss(look.openType);
+      if (features) out.push(`font-feature-settings: ${features}`);
+      if (look.openType.smallCaps !== undefined) out.push(`font-variant-caps: ${look.openType.smallCaps ? 'small-caps' : 'normal'}`);
+    }
     return out;
   };
 
@@ -233,22 +251,22 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     if (n.textResize === 'fixed' && s.verticalAlign !== 'top') out.push('display: flex', 'flex-direction: column', `justify-content: ${s.verticalAlign === 'middle' ? 'center' : 'flex-end'}`);
     const fills = visible(n.fills).reverse();
     if (fills.length === 1 && fills[0].type === 'solid') out.push(`color: ${color(fills[0])}`);
-    else if (fills.length) out.push(`background: ${fills.map((p) => background(p, false)).join(', ')}`, '-webkit-background-clip: text', 'background-clip: text', 'color: transparent');
+    else if (fills.length) out.push(`background: ${fills.map((p) => background(p, false)).join(', ')}`, '-webkit-background-clip: text', 'background-clip: text', 'color: transparent', ...(fills.some((p) => p.blendMode && p.blendMode !== 'normal') ? [`background-blend-mode: ${fills.map((p) => p.blendMode ?? 'normal').join(', ')}`] : []));
     else out.push('color: transparent');
-    const shadows = n.effects.flatMap((e) => (e.visible && e.type === 'drop-shadow' ? [`${px(e.x)} ${px(e.y)} ${px(e.blur)} ${withAlpha(e.color, e.opacity)}`] : []));
+    const shadows = shadesOf(n).filter((e) => !e.inner).map((e) => `${px(e.x)} ${px(e.y)} ${px(e.blur)} ${withAlpha(e.color, e.opacity)}`);
     if (shadows.length) out.push(`text-shadow: ${shadows.join(', ')}`);
     return out.concat(blurOf(n));
   };
 
   /** Lines, stars, drawn shapes and masks: CSS has no word for these. */
   const drawing = (n: DesignNode): string => {
-    const flat = { ...n, x: 0, y: 0, rotation: 0, opacity: 1, blendMode: 'normal' as const, parentId: '', mask: undefined };
+    const flat = { ...n, x: 0, y: 0, rotation: 0, skewX: undefined, skewY: undefined, opacity: 1, blendMode: 'normal' as const, parentId: '', mask: undefined, clipBelow: undefined };
     const box = { x: 0, y: 0, width: Math.max(1, n.width), height: Math.max(1, n.height) };
     return toSvg({ ...doc, nodes: { ...nodes, [n.id]: flat } }, n.id, box, help)
       .replace('<svg ', '<svg aria-hidden="true" style="display:block;overflow:visible" ')
       .replace(/(id="|url\(#)d/g, `$1${slug(n.id)}-d`);
   };
-  const needsDrawing = (n: DesignNode): boolean => n.type === 'line' || n.type === 'polygon' || n.type === 'vector' || childrenOf(nodes, n.id).some((k) => k.mask && k.visible)
+  const needsDrawing = (n: DesignNode): boolean => n.type === 'line' || n.type === 'polygon' || n.type === 'vector' || !isPlainList(childrenOf(nodes, n.id)) || bendsAsPath(n)
     || (n.type === 'ellipse' && (n.strokeDash > 0 || !!(n.arc && (n.arc.sweep < 360 || n.arc.innerRatio > 0))));
 
   const write = (n: DesignNode, depth: number, root: boolean): string => {
@@ -256,23 +274,59 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     const name = className(n);
     const css = placing(n, root);
     const rule = (extra: string[]) => rules.push(`.${name} {\n${[...css, ...extra].map((l) => `  ${l};`).join('\n')}\n}`);
+    const kind = needsPicture(doc, n, 'code');
+    if (kind) {
+      const drawn = help.picture?.(jobKey(kind, n.id));
+      const file = `images/${name}.png`;
+      images.add(file);
+      rule(n.type === 'text' || kind === 'all' ? [] : looks({ ...n, fills: [] }));
+      const box = drawn ?? { x: 0, y: 0, width: n.width, height: n.height };
+      const kids = kind === 'all' ? [] : childrenOf(nodes, n.id).filter((k) => k.visible && k.opacity > 0).map((k) => write(k, depth + 1, false));
+      const art = `${pad}  <img src="${file}" alt="${n.type === 'text' ? esc(n.text ?? '').replace(/"/g, '&quot;') : ''}" style="position: absolute; left: ${px(box.x)}; top: ${px(box.y)}; width: ${px(box.width)}; height: ${px(box.height)}">`;
+      return `${pad}<div class="${name}">\n${[art, ...kids].join('\n')}\n${pad}</div>`;
+    }
     if (n.type === 'text') {
-      rule(words(n));
-      const inside = piecesOf(n).map((p) => {
-        const words = esc((n.text ?? '').slice(p.start, p.end));
+      const clamp = n.textStyle!.maxLines ? ['display: -webkit-box', '-webkit-box-orient: vertical', `-webkit-line-clamp: ${n.textStyle!.maxLines}`, 'overflow: hidden'] : [];
+      rule([...words(n), ...clamp]);
+      const between = (from: number, to: number) => piecesOf(n).map((p) => {
+        const [a, b] = [Math.max(from, p.start), Math.min(to, p.end)];
+        const words = a < b ? esc((n.text ?? '').slice(a, b)) : '';
+        if (!words) return '';
         const look = runCss(n, p.look);
         if (!look.length) return words;
         const part = className({ ...n, name: `${name}-part` });
         rules.push(`.${part} {\n${look.map((l) => `  ${l};`).join('\n')}\n}`);
         return `<span class="${part}">${words}</span>`;
       }).join('');
-      return `${pad}<p class="${name}">${inside}</p>`;
+      if (!hasParagraphs(n)) return `${pad}<p class="${name}">${between(0, n.text?.length ?? 0)}</p>`;
+      // Lists and spaced paragraphs. Written on one line: the layer keeps its own line breaks and spaces.
+      const paras = parasOf(n);
+      const gap = n.textStyle!.paragraphSpacing ?? 0;
+      let html = '';
+      paras.forEach((p, i) => {
+        const [before, after] = [paras[i - 1], paras[i + 1]];
+        const margin = gap && after ? `0 0 ${px(gap)}` : '0';
+        const body = between(p.start, p.end) || '&nbsp;';
+        if (!p.list) { html += `<p style="margin: ${margin}">${body}</p>`; return; }
+        const tag = p.list === 'bullet' ? 'ul' : 'ol';
+        if (before?.list !== p.list) html += `<${tag} style="margin: 0; padding: 0 0 0 ${px(p.indent)}; list-style: ${p.list === 'bullet' ? 'disc' : 'decimal'}">`;
+        html += `<li style="margin: ${margin}">${body}</li>`;
+        if (after?.list !== p.list) html += `</${tag}>`;
+      });
+      return `${pad}<div class="${name}">${html}</div>`;
     }
     if (needsDrawing(n)) {
       rule([]);
       return `${pad}<div class="${name}">${drawing(n)}</div>`;
     }
     const extra = n.type === 'group' ? blurOf(n) : looks(n);
+    const soft = progressiveBlur(n, 'background-blur');
+    if (soft) {
+      // The blur fades in with a mask, which would hide the content too, so it gets a layer of its own.
+      const { angle, from, to } = soft.progressive;
+      const mask = `linear-gradient(${angle}deg, transparent ${Math.round(from * 100)}%, #000 ${Math.round(to * 100)}%)`;
+      rules.push(`.${name}::before {\n  content: "";\n  position: absolute;\n  inset: 0;\n  border-radius: inherit;\n  -webkit-backdrop-filter: blur(${px(soft.blur / 2)});\n  backdrop-filter: blur(${px(soft.blur / 2)});\n  -webkit-mask-image: ${mask};\n  mask-image: ${mask};\n}`);
+    }
     const l = n.layout;
     if (l) {
       const pushPadding = () => {

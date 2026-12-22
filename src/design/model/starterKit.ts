@@ -1,4 +1,5 @@
 import { createNode, newId, solid, type Edit } from './document.ts';
+import { insertMoreKitItem, isMoreKit, MORE_KIT, type MoreKitId } from './starterKitMore.ts';
 import type { DesignNode } from './types.ts';
 
 /*
@@ -6,13 +7,13 @@ import type { DesignNode } from './types.ts';
  * frames, components, and variants — zero flat bitmaps, 100% customizable.
  */
 
-export type StarterKitId = 'button-set' | 'input-field' | 'card' | 'navbar' | 'tab-bar' | 'badge' | 'dialog';
+export type StarterKitId = MoreKitId | 'button-set' | 'input-field' | 'card' | 'navbar' | 'tab-bar' | 'badge' | 'dialog';
 
 export interface StarterKitItem {
   id: StarterKitId;
   name: string;
   sizeLabel: string;
-  category: 'Controls' | 'Layout' | 'Feedback';
+  category: 'Controls' | 'Layout' | 'Feedback' | 'Forms' | 'Tables' | 'Navigation' | 'Shop' | 'Phone';
 }
 
 export const STARTER_KIT_ITEMS: StarterKitItem[] = [
@@ -23,6 +24,7 @@ export const STARTER_KIT_ITEMS: StarterKitItem[] = [
   { id: 'navbar', name: 'Top Navbar', sizeLabel: '960 × 68', category: 'Layout' },
   { id: 'tab-bar', name: 'Mobile Tab Bar', sizeLabel: '390 × 68', category: 'Layout' },
   { id: 'dialog', name: 'Modal Dialog', sizeLabel: '400 × 220', category: 'Feedback' },
+  ...MORE_KIT,
 ];
 
 function insertText(
@@ -57,7 +59,8 @@ function insertText(
 }
 
 /** Inserts a Starter UI Kit component/pattern at (x, y) inside `parentId` and returns its root node id. */
-export function insertStarterKitItem(edit: Edit, kitId: StarterKitId, parentId: string, x: number, y: number): string {
+export function insertStarterKitItem(edit: Edit, kitId: StarterKitId, parentId: string, x: number, y: number, lang = 'en'): string {
+  if (isMoreKit(kitId)) return insertMoreKitItem(edit, kitId, parentId, x, y, lang);
   const order = edit.topOrder(parentId);
 
   if (kitId === 'button-set') {

@@ -1,4 +1,6 @@
+import { evenBlur, shadesOf } from './effects.ts';
 import { applyTextCase, compositeHex, contrastRatio, worstContrastRatio, type ContrastResult } from './contrast.ts';
+import { turnCss } from './geometry.ts';
 import { fontFeatureSettingsCss, fontVariationSettingsCss } from './typography.ts';
 import { formatDisplayP3, formatOklch, isInSrgbGamut } from './colorSpace.ts';
 import { childrenOf } from './document.ts';
@@ -70,11 +72,7 @@ function gradientToCss(p: Extract<Paint, { type: 'linear' | 'radial' | 'angular'
 }
 
 export function effectsToBoxShadow(effects: Effect[]): string {
-  const shadows = effects.flatMap((e) =>
-    e.visible && (e.type === 'drop-shadow' || e.type === 'inner-shadow')
-      ? [`${e.type === 'inner-shadow' ? 'inset ' : ''}${px(e.x)} ${px(e.y)} ${px(e.blur)} ${withAlpha(e.color, e.opacity)}`]
-      : [],
-  );
+  const shadows = shadesOf({ effects }).map((e) => `${e.inner ? 'inset ' : ''}${px(e.x)} ${px(e.y)} ${px(e.blur)}${e.spread ? ` ${px(e.spread)}` : ''} ${withAlpha(e.color, e.opacity)}`);
   return shadows.join(', ');
 }
 
@@ -781,15 +779,16 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
     if (sh) lines.push(`${n.type === 'text' ? 'text-shadow' : 'box-shadow'}: ${sh};`);
   }
 
-  const blur = n.effects.reduce((sum, e) => (e.visible && e.type === 'layer-blur' ? sum + e.blur / 2 : sum), 0);
+  const blur = evenBlur(n, 'layer-blur') / 2;
   if (blur) lines.push(`filter: blur(${px(blur)});`);
-  const bgBlur = n.effects.reduce((sum, e) => (e.visible && e.type === 'background-blur' ? sum + e.blur / 2 : sum), 0);
+  const bgBlur = evenBlur(n, 'background-blur') / 2;
   if (bgBlur) {
     lines.push(`backdrop-filter: blur(${px(bgBlur)});`);
     lines.push(`-webkit-backdrop-filter: blur(${px(bgBlur)});`);
   }
   if (n.opacity < 1) lines.push(`opacity: ${Math.round(n.opacity * 100) / 100};`);
-  if (n.rotation) lines.push(`transform: rotate(${n.rotation}deg);`);
+  if (turnCss(n).length) lines.push(`transform: ${turnCss(n).join(' ')};`);
+  if (n.warp) lines.push('/* Bent with free transform: export this layer as SVG or PNG. */');
   if (n.blendMode !== 'normal') lines.push(`mix-blend-mode: ${n.blendMode};`);
   if (n.clip && n.type === 'frame') lines.push('overflow: hidden;');
 
@@ -951,7 +950,7 @@ export function toTailwindClasses(doc: DesignDocument, id: string): string {
   } else if (effectsToBoxShadow(n.effects)) {
     cls.push(`shadow-[${effectsToBoxShadow(n.effects).replace(/,\s*/g, ',').replace(/\s+/g, '_')}]`);
   }
-  const bgBlur = n.effects.reduce((sum, e) => (e.visible && e.type === 'background-blur' ? sum + e.blur / 2 : sum), 0);
+  const bgBlur = evenBlur(n, 'background-blur') / 2;
   if (bgBlur) cls.push(`backdrop-blur-[${px(bgBlur)}]`);
 
   if (n.opacity < 1) cls.push(`opacity-${Math.round(n.opacity * 100)}`);
@@ -1355,7 +1354,7 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
 
     const styleEntries = gradientStyleEntries(n);
     const angle = !isRoot ? Math.round(n.rotation * 100) / 100 : 0;
-    if (angle) styleEntries.push(`transform: 'rotate(${angle}deg)'`);
+    if (angle || n.skewX || n.skewY) styleEntries.push(`transform: '${turnCss({ ...n, rotation: angle }).join(' ')}'`);
     const styleProp = styleEntries.length ? ` style={{ ${styleEntries.join(', ')} }}` : '';
 
     let jsx = '';

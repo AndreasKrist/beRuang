@@ -1,11 +1,16 @@
+import { ptPerPx } from './units.ts';
+import { hasWidths, widthOutline } from './widths.ts';
 import { SMALL_CAP_SCALE, smallCapsRuns } from './typography.ts';
 import { applyTextCase } from './contrast.ts';
 import { childrenOf, hasChildren, worldMatrix } from './document.ts';
+import { jobKey, needsPicture, pageIsPicture, runId, runNeedsPicture, visualBox } from './fallback.ts';
 import { localMatrix, type Matrix } from './geometry.ts';
+import { runsOf } from './runs.ts';
+import { warpPaths } from './warp.ts';
 import type { TextLine } from './svgExport.ts';
-import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from './textPath.ts';
-import type { DesignDocument, DesignNode, GradientPaint, Paint, Rect, VectorPath, VectorShape } from './types.ts';
-import { isStraight, outlineOf, segmentsOf } from './vector.ts';
+import { buildPathPolyline, isOnPath, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from './textPath.ts';
+import type { BlendMode, DesignDocument, DesignNode, GradientPaint, Paint, Rect, VectorPath, VectorShape } from './types.ts';
+import { isStraight, outlineOf, segmentsOf, transformPaths } from './vector.ts';
 
 /** One raster page: a JPEG that fills a page of this many points (1/72 inch). */
 export interface PdfPage {
@@ -109,7 +114,14 @@ export interface VectorPdfImage {
   pixelHeight: number;
 }
 
+/** A picture with see-through parts: colors and how solid each pixel is, both packed with zlib. */
+export interface PdfPicture { rgb: Uint8Array; alpha: Uint8Array; pixelWidth: number; pixelHeight: number; box: Rect }
+
 export interface VectorPdfHelp {
+  /** Layers PDF has no words for, drawn by the engine. See `fallback.ts`. */
+  picture?: (pageId: string, key: string) => PdfPicture | null;
+  /** The real letter shapes of a text layer, with swashes and all. The words go under them, unseen, so they can still be selected. */
+  letters?: (pageId: string, nodeId: string) => { color?: string; paths: VectorPath[] }[] | null;
   lines: (n: DesignNode) => TextLine[];
   image: (imageId: string) => VectorPdfImage | null;
   imageBox: (p: Extract<Paint, { type: 'image' }>, iw: number, ih: number, w: number, h: number) => Rect;
@@ -122,6 +134,14 @@ export interface VectorPdfPageInput {
   id: string;
   bounds: Rect;
 }
+
+/** PDF has every mixing mode except plus lighter; a page with that one is a picture. */
+const PDF_BLENDS: Record<BlendMode, string> = {
+  normal: 'Normal', multiply: 'Multiply', screen: 'Screen', overlay: 'Overlay', darken: 'Darken', lighten: 'Lighten',
+  'color-dodge': 'ColorDodge', 'color-burn': 'ColorBurn', 'hard-light': 'HardLight', 'soft-light': 'SoftLight',
+  difference: 'Difference', exclusion: 'Exclusion', hue: 'Hue', saturation: 'Saturation', color: 'Color', luminosity: 'Luminosity',
+  'plus-lighter': 'Screen',
+};
 
 const num = (v: number): string => {
   const r = Math.round(v * 1000) / 1000;
@@ -289,16 +309,16 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
 
   // Shared ExtGState cache (opacity quantized to 0.01)
   const gsRegistry = new Map<string, { pdfName: string; objId: number }>();
-  const getGs = (alpha: number): string => {
+  const getGs = (alpha: number, blend: BlendMode = 'normal'): string => {
     const a = Math.max(0, Math.min(1, Math.round(alpha * 100) / 100));
-    const key = a.toFixed(2);
+    const key = `${a.toFixed(2)} ${blend}`;
     const existing = gsRegistry.get(key);
     if (existing) return existing.pdfName;
     const pdfName = `GS${gsRegistry.size + 1}`;
     const objId = alloc();
     deferredObjs.push({
       id: objId,
-      body: [`<< /Type /ExtGState /ca ${num(a)} /CA ${num(a)} >>`],
+      body: [`<< /Type /ExtGState /ca ${num(a)} /CA ${num(a)}${blend === 'normal' ? '' : ` /BM /${PDF_BLENDS[blend]}`} >>`],
     });
     gsRegistry.set(key, { pdfName, objId });
     return pdfName;
@@ -326,11 +346,32 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
   };
 
   const pageIds: number[] = [];
+  // Pages and the groups on them all look things up in the same place.
+  const resId = alloc();
+  const shadings: { pdfName: string; objId: number }[] = [];
+  const forms: { pdfName: string; objId: number }[] = [];
+  const pictures = new Map<string, string>();
+  const getPicture = (pageKey: string, key: string): { pdfName: string; box: Rect } | null => {
+    const data = help.picture?.(pageKey, key);
+    if (!data) return null;
+    const known = pictures.get(`${pageKey} ${key}`);
+    if (known) return { pdfName: known, box: data.box };
+    const pdfName = `Pic${pictures.size + 1}`;
+    const objId = alloc();
+    const maskId = alloc();
+    const head = (space: string, size: number) => `<< /Type /XObject /Subtype /Image /Width ${data.pixelWidth} /Height ${data.pixelHeight} /ColorSpace /${space} /BitsPerComponent 8 /Filter /FlateDecode /Length ${size}`;
+    deferredObjs.push({ id: maskId, body: [`${head('DeviceGray', data.alpha.length)} >>\nstream\n`, data.alpha, '\nendstream'] });
+    deferredObjs.push({ id: objId, body: [`${head('DeviceRGB', data.rgb.length)} /SMask ${maskId} 0 R >>\nstream\n`, data.rgb, '\nendstream'] });
+    pictures.set(`${pageKey} ${key}`, pdfName);
+    forms.push({ pdfName, objId });
+    return { pdfName, box: data.box };
+  };
 
   for (const page of pages) {
     const { doc, id: rootId, bounds } = page;
-    const trimW = Math.max(1, bounds.width * 0.75);
-    const trimH = Math.max(1, bounds.height * 0.75);
+    const pt = ptPerPx(doc.nodes[rootId]);
+    const trimW = Math.max(1, bounds.width * pt);
+    const trimH = Math.max(1, bounds.height * pt);
     const boxes = computePrintBoxes(trimW, trimH, printOpts);
     const useCmyk = printOpts?.colorSpace === 'cmyk';
     const fillColorOp = (hex: string): string => {
@@ -349,8 +390,30 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
       }
       return `${num(r)} ${num(g)} ${num(b)} RG`;
     };
-    const ops: string[] = [];
-    const shadings: { pdfName: string; objId: number }[] = [];
+    let ops: string[] = [];
+    /** Draws something as one piece, so it can be see-through or mix as a whole. */
+    const together = (box: Rect, alpha: number, blend: BlendMode, draw: () => void) => {
+      const outside = ops;
+      ops = [];
+      draw();
+      const bytes = enc.encode(ops.join('\n'));
+      ops = outside;
+      const objId = alloc();
+      const pdfName = `Fm${objId}`;
+      forms.push({ pdfName, objId });
+      deferredObjs.push({
+        id: objId,
+        body: [`<< /Type /XObject /Subtype /Form /BBox [${[box.x, box.y, box.x + box.width, box.y + box.height].map(num).join(' ')}] /Group << /S /Transparency /I true >> /Resources ${resId} 0 R /Length ${bytes.length} >>\nstream\n`, bytes, '\nendstream'],
+      });
+      ops.push('q', `/${getGs(alpha, blend)} gs`, `/${pdfName} Do`, 'Q');
+    };
+    const place = (key: string): boolean => {
+      const pic = getPicture(rootId, key);
+      if (!pic) return false;
+      const { box } = pic;
+      ops.push('q', `${num(box.width)} 0 0 ${num(-box.height)} ${num(box.x)} ${num(box.y + box.height)} cm`, `/${pic.pdfName} Do`, 'Q');
+      return true;
+    };
 
     const addLinearShading = (p: GradientPaint, w: number, h: number): string => {
       const stops = [...p.stops].sort((a, b) => a.offset - b.offset);
@@ -379,30 +442,69 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
 
     const visible = (paints: Paint[]) => paints.filter((p) => p.visible && p.opacity > 0);
 
-    const drawNode = (n: DesignNode, parentAlpha: number) => {
+    /** Layers in a row, with the masks and clips between them. */
+    const drawList = (all: DesignNode[]) => {
+      for (const run of runsOf(all)) {
+        if (run.kind === 'plain') { drawNode(run.node); continue; }
+        if (runNeedsPicture(run, 'pdf') && place(jobKey('run', runId(run)))) continue;
+        if (run.kind === 'mask') {
+          if (!run.content.length) continue;
+          const cut = run.masks.flatMap((m) => transformPaths(warpPaths(m, outlineOf(m)?.paths ?? []), localMatrix(m)));
+          ops.push('q', pathOps(cut), run.masks.some((m) => outlineOf(m)?.evenOdd) ? 'W* n' : 'W n');
+          drawList(run.content);
+          ops.push('Q');
+          continue;
+        }
+        const { base, clipped } = run;
+        if (!base.visible || base.opacity <= 0) continue;
+        drawNode(base);
+        const o = outlineOf(base);
+        if (!o) continue;
+        ops.push('q', pathOps(transformPaths(warpPaths(base, o.paths), localMatrix(base))), o.evenOdd ? 'W* n' : 'W n');
+        for (const k of clipped) drawNode({ ...k, opacity: k.opacity * base.opacity });
+        ops.push('Q');
+      }
+    };
+
+    const drawNode = (n: DesignNode) => {
       if (!n.visible || n.opacity <= 0) return;
-      const alpha = parentAlpha * n.opacity;
-      const isBoolGroup = n.type === 'group' && Boolean(n.booleanOp);
+      const kids = hasChildren(n) && !n.booleanOp ? childrenOf(doc.nodes, n.id) : [];
+      const layers = visible(n.fills);
+      const strokesToo = visible(n.strokes).length > 0 && n.strokeWidth > 0;
+      const mixes = layers.some((p) => p.blendMode && p.blendMode !== 'normal');
+      const loose = n.opacity < 1 || n.blendMode !== 'normal';
       ops.push('q');
       ops.push(pdfMatrix(localMatrix(n)));
+      if (mixes || (loose && (kids.length > 0 || layers.length + (strokesToo ? 1 : 0) > 1 || n.type === 'text' || needsPicture(doc, n, 'pdf') !== null))) {
+        together(visualBox(doc.nodes, n), n.opacity, n.blendMode, () => paintNode(n, kids, 1, 'normal'));
+      } else paintNode(n, kids, n.opacity, n.blendMode);
+      ops.push('Q');
+    };
 
-      const shapeOutline: { paths: VectorPath[]; evenOdd: boolean } | null = isBoolGroup
+    const paintNode = (n: DesignNode, kids: DesignNode[], alpha: number, layerBlend: BlendMode) => {
+      const isBoolGroup = n.type === 'group' && Boolean(n.booleanOp);
+      const gsFor = (p: { opacity: number; blendMode?: BlendMode }) => getGs(alpha * p.opacity, p.blendMode ?? layerBlend);
+      const flat: { paths: VectorPath[]; evenOdd: boolean } | null = isBoolGroup
         ? (help.booleanOutline?.(doc, n) ?? null)
         : (n.type !== 'text' && n.type !== 'group' ? outlineOf(n) : null);
+      const shapeOutline = flat && { ...flat, paths: warpPaths(n, flat.paths) };
+      const kind = needsPicture(doc, n, 'pdf');
+      const drawn = kind ? place(jobKey(kind, n.id)) : false;
+      if (drawn && n.type === 'text') hiddenWords(n);
+      if (drawn && (kind === 'all' || !kids.length)) return;
 
-      if (shapeOutline && shapeOutline.paths.length) {
+      if (!drawn && shapeOutline && shapeOutline.paths.length) {
         const dOps = pathOps(shapeOutline.paths);
         if (dOps) {
           // Fills
           for (const p of visible(n.fills)) {
-            const pAlpha = alpha * p.opacity;
             if (p.type === 'solid') {
-              ops.push('q', `/${getGs(pAlpha)} gs`, fillColorOp(p.color), dOps, shapeOutline.evenOdd ? 'f*' : 'f', 'Q');
+              ops.push('q', `/${gsFor(p)} gs`, fillColorOp(p.color), dOps, shapeOutline.evenOdd ? 'f*' : 'f', 'Q');
             } else if (p.type === 'linear') {
               const sh = addLinearShading(p, n.width, n.height);
-              ops.push('q', `/${getGs(pAlpha)} gs`, dOps, shapeOutline.evenOdd ? 'W* n' : 'W n', `/${sh} sh`, 'Q');
+              ops.push('q', `/${gsFor(p)} gs`, dOps, shapeOutline.evenOdd ? 'W* n' : 'W n', `/${sh} sh`, 'Q');
             } else if (p.type === 'radial' || p.type === 'angular' || p.type === 'diamond') {
-              ops.push('q', `/${getGs(pAlpha)} gs`, fillColorOp(p.stops[0]?.color ?? '#888888'), dOps, shapeOutline.evenOdd ? 'f*' : 'f', 'Q');
+              ops.push('q', `/${gsFor(p)} gs`, fillColorOp(p.stops[0]?.color ?? '#888888'), dOps, shapeOutline.evenOdd ? 'f*' : 'f', 'Q');
             } else if (p.type === 'image') {
               const img = getImage(p.imageId);
               if (img) {
@@ -410,9 +512,10 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
                 // Flip image Y back upright inside our flipped page space
                 ops.push(
                   'q',
-                  `/${getGs(pAlpha)} gs`,
+                  `/${gsFor(p)} gs`,
                   dOps,
                   shapeOutline.evenOdd ? 'W* n' : 'W n',
+                  ...(p.flipX || p.flipY ? [`${p.flipX ? -1 : 1} 0 0 ${p.flipY ? -1 : 1} ${num(p.flipX ? box.x * 2 + box.width : 0)} ${num(p.flipY ? box.y * 2 + box.height : 0)} cm`] : []),
                   `${num(box.width)} 0 0 ${num(-box.height)} ${num(box.x)} ${num(box.y + box.height)} cm`,
                   `/${img.pdfName} Do`,
                   'Q',
@@ -421,7 +524,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
             }
           }
         }
-      } else if (n.type === 'text' && n.textStyle) {
+      } else if (!drawn && n.type === 'text' && n.textStyle) {
         const s = n.textStyle;
         const fills = visible(n.fills);
         const solidFill = fills.find((f): f is Extract<Paint, { type: 'solid' }> => f.type === 'solid')
@@ -430,14 +533,18 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
           const hex = solidFill.type === 'solid' ? solidFill.color : (solidFill.stops[0]?.color ?? '#16161A');
           const fName = getFontName(s.fontFamily, s.fontWeight, s.italic);
           const pAlpha = alpha * solidFill.opacity;
-          const curve = n.textPath?.targetId ? resolveTextPathInLocalSpace(doc.nodes, n) : null;
-          if (curve && n.textPath) {
+          const shapes = help.letters?.(rootId, n.id);
+          const curve = isOnPath(n) ? resolveTextPathInLocalSpace(doc.nodes, n) : null;
+          if (shapes) {
+            for (const part of shapes) ops.push('q', `/${getGs(pAlpha, layerBlend)} gs`, fillColorOp(part.color ?? hex), pathOps(part.paths), 'f', 'Q');
+            hiddenWords(n);
+          } else if (curve && n.textPath) {
             const raw = applyTextCase((n.text ?? '').replace(/\r?\n/g, ' '), s.textCase);
             const chars = splitGraphemes(raw);
             const poly = buildPathPolyline(curve);
             const estW = chars.map((ch) => (ch.trim() ? s.fontSize * 0.56 : s.fontSize * 0.3));
             const placed = layoutCharsOnPath(poly, estW, s.letterSpacing, n.textPath);
-            ops.push('q', `/${getGs(pAlpha)} gs`, fillColorOp(hex), 'BT', `/${fName} ${num(s.fontSize)} Tf`);
+            ops.push('q', `/${getGs(pAlpha, layerBlend)} gs`, fillColorOp(hex), 'BT', `/${fName} ${num(s.fontSize)} Tf`);
             for (let i = 0; i < chars.length; i++) {
               const pt = placed[i];
               if (!pt?.visible) continue;
@@ -457,7 +564,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
                   baseline: s.fontSize * (idx * s.lineHeight + 0.85),
                 })).filter((l) => l.text);
             if (fallbackLines.length) {
-              ops.push('q', `/${getGs(pAlpha)} gs`, fillColorOp(hex), 'BT', `/${fName} ${num(s.fontSize)} Tf`);
+              ops.push('q', `/${getGs(pAlpha, layerBlend)} gs`, fillColorOp(hex), 'BT', `/${fName} ${num(s.fontSize)} Tf`);
               if (s.letterSpacing) ops.push(`${num(s.letterSpacing)} Tc`);
               for (const line of fallbackLines) {
                 ops.push(`1 0 0 -1 ${num(line.x)} ${num(line.baseline)} Tm`);
@@ -473,14 +580,13 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
       }
 
       // Children (clipped if frame has clip)
-      const kids = hasChildren(n) && !isBoolGroup ? childrenOf(doc.nodes, n.id) : [];
       if (kids.length) {
         ops.push('q');
         if (n.clip && shapeOutline?.paths.length) {
           const clipD = pathOps(shapeOutline.paths);
           if (clipD) ops.push(clipD, shapeOutline.evenOdd ? 'W* n' : 'W n');
         }
-        for (const k of kids) drawNode(k, alpha);
+        drawList(kids);
         ops.push('Q');
       }
 
@@ -505,7 +611,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
             for (const sp of strokePaints) {
               ops.push(
                 'q',
-                `/${getGs(alpha * sp.opacity)} gs`,
+                `/${gsFor(sp)} gs`,
                 fillColorOp(sp.color),
                 `${num(ox)} ${num(oy)} ${num(ow)} ${num(oh)} re`,
                 `${num(ix)} ${num(iy)} ${num(iw)} ${num(ih)} re`,
@@ -513,17 +619,26 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
                 'Q',
               );
             }
+          } else if (hasWidths(n)) {
+            for (const sp of strokePaints) ops.push('q', `/${gsFor(sp)} gs`, fillColorOp(sp.color), pathOps(widthOutline(n)), 'f', 'Q');
           } else {
             const dOps = pathOps(shapeOutline.paths);
             if (dOps) {
               const cap = { butt: 0, round: 1, square: 2 }[n.strokeCap ?? (n.type === 'vector' ? 'round' : 'butt')];
               const join = { miter: 0, round: 1, bevel: 2 }[n.strokeJoin ?? (n.type === 'vector' ? 'round' : 'miter')];
+              const open = n.type === 'line' || !!n.vector?.paths.some((p) => !p.closed);
+              const center = n.strokeAlign === 'center' || open;
+              // PDF strokes sit on the line: draw them twice as wide and keep the right half.
+              const reach = n.strokeWidth * 3 + Math.max(n.width, n.height);
+              const half = center ? [] : n.strokeAlign === 'inside' ? [dOps, shapeOutline.evenOdd ? 'W* n' : 'W n']
+                : [`${num(-reach)} ${num(-reach)} ${num(n.width + reach * 2)} ${num(n.height + reach * 2)} re`, dOps, 'W* n'];
               for (const sp of strokePaints) {
                 ops.push(
                   'q',
-                  `/${getGs(alpha * sp.opacity)} gs`,
+                  `/${gsFor(sp)} gs`,
+                  ...half,
                   strokeColorOp(sp.color),
-                  `${num(n.strokeWidth)} w`,
+                  `${num(center ? n.strokeWidth : n.strokeWidth * 2)} w`,
                   `${cap} J`,
                   `${join} j`,
                   ...(n.strokeDash > 0 ? [`[${num(n.strokeDash)} ${num(n.strokeDash)}] 0 d`] : []),
@@ -536,8 +651,16 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
           }
         }
       }
+    };
 
-      ops.push('Q');
+    /** Text that can be selected and searched but isn't drawn. */
+    const hiddenWords = (n: DesignNode) => {
+      const s = n.textStyle!;
+      const lines = help.lines(n);
+      if (!lines.length) return;
+      ops.push('q', 'BT', `/${getFontName(s.fontFamily, s.fontWeight, s.italic)} ${num(s.fontSize)} Tf`, '3 Tr');
+      for (const line of lines) ops.push(`1 0 0 -1 ${num(line.x)} ${num(line.baseline)} Tm ${pdfLiteral(line.text)} Tj`);
+      ops.push('ET', 'Q');
     };
 
     const root = doc.nodes[rootId];
@@ -546,11 +669,12 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
       const [tx0, ty0] = boxes.trimBox;
       ops.push('q');
       ops.push(`${num(bx0)} ${num(by0)} ${num(bx1 - bx0)} ${num(by1 - by0)} re W n`);
-      ops.push(`0.75 0 0 -0.75 ${num(tx0)} ${num(ty0 + trimH)} cm`);
+      ops.push(`${pt} 0 0 ${-pt} ${num(tx0)} ${num(ty0 + trimH)} cm`);
       ops.push(`1 0 0 1 ${num(-bounds.x)} ${num(-bounds.y)} cm`);
-      const parentM = worldMatrix(doc.nodes, root.parentId);
-      ops.push(pdfMatrix(parentM));
-      drawNode({ ...root, visible: true }, 1);
+      const whole = pageIsPicture(doc, rootId) ? getPicture(rootId, 'page') : null;
+      if (!whole) ops.push(pdfMatrix(worldMatrix(doc.nodes, root.parentId)));
+      if (whole) place('page');
+      else drawNode({ ...root, visible: true });
       ops.push('Q');
     }
     if (printOpts?.cropMarks) ops.push(cropMarkOps(boxes));
@@ -560,19 +684,6 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
     const pageId = alloc();
     pageIds.push(pageId);
 
-    const fontDict = fontRegistry.size
-      ? `/Font << ${[...fontRegistry.values()].map((f) => `/${f.pdfName} ${f.objId} 0 R`).join(' ')} >>`
-      : '';
-    const gsDict = gsRegistry.size
-      ? `/ExtGState << ${[...gsRegistry.values()].map((g) => `/${g.pdfName} ${g.objId} 0 R`).join(' ')} >>`
-      : '';
-    const xobjDict = imgRegistry.size
-      ? `/XObject << ${[...imgRegistry.values()].map((im) => `/${im.pdfName} ${im.objId} 0 R`).join(' ')} >>`
-      : '';
-    const shDict = shadings.length
-      ? `/Shading << ${shadings.map((s) => `/${s.pdfName} ${s.objId} 0 R`).join(' ')} >>`
-      : '';
-    const resources = `<< ${[fontDict, gsDict, xobjDict, shDict].filter(Boolean).join(' ')} >>`;
     const boxesStr = (printOpts?.bleedMm || printOpts?.cropMarks)
       ? ` /BleedBox [${boxes.bleedBox.map(num).join(' ')}] /TrimBox [${boxes.trimBox.map(num).join(' ')}]`
       : '';
@@ -585,10 +696,25 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
     deferredObjs.push({
       id: pageId,
       body: [
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(boxes.mediaW)} ${num(boxes.mediaH)}]${boxesStr} /Resources ${resources} /Contents ${contentId} 0 R >>`,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(boxes.mediaW)} ${num(boxes.mediaH)}]${boxesStr} /Resources ${resId} 0 R /Contents ${contentId} 0 R >>`,
       ],
     });
   }
+
+  const fontDict = fontRegistry.size
+    ? `/Font << ${[...fontRegistry.values()].map((f) => `/${f.pdfName} ${f.objId} 0 R`).join(' ')} >>`
+    : '';
+  const gsDict = gsRegistry.size
+    ? `/ExtGState << ${[...gsRegistry.values()].map((g) => `/${g.pdfName} ${g.objId} 0 R`).join(' ')} >>`
+    : '';
+  const xobjDict = imgRegistry.size || forms.length
+    ? `/XObject << ${[...imgRegistry.values(), ...forms].map((im) => `/${im.pdfName} ${im.objId} 0 R`).join(' ')} >>`
+    : '';
+  const shDict = shadings.length
+    ? `/Shading << ${shadings.map((s) => `/${s.pdfName} ${s.objId} 0 R`).join(' ')} >>`
+    : '';
+  const resources = `<< ${[fontDict, gsDict, xobjDict, shDict].filter(Boolean).join(' ')} >>`;
+  deferredObjs.push({ id: resId, body: [resources] });
 
   writeObj(1, '<< /Type /Catalog /Pages 2 0 R >>');
   writeObj(2, `<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] >>`);

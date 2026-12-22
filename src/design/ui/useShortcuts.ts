@@ -15,7 +15,7 @@ interface Extra {
 }
 
 const TOOLS: Record<string, Tool> = {
-  v: 'select', k: 'scale', h: 'hand', f: 'frame', r: 'rectangle', o: 'ellipse', l: 'line', t: 'text', p: 'pen', b: 'brush', c: 'comment',
+  v: 'select', k: 'scale', h: 'hand', f: 'frame', r: 'rectangle', o: 'ellipse', l: 'line', t: 'text', p: 'pen', b: 'brush', c: 'comment', e: 'eraser', q: 'lasso',
 };
 
 /** Fields keep their own keys; so does anything inside an open dialog or menu. */
@@ -65,6 +65,7 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
         if (key === 'e') return on(actions.isText ? extra.outlineText : actions.flatten);
         if (e.altKey && key === 'c') return on(extra.copyStyle);
         if (e.altKey && key === 'v') return on(extra.pasteStyle);
+        if (e.altKey && e.shiftKey && key === 'm') return on(() => actions.clipBelow());
         if (e.altKey && key === 'm') return on(actions.mask);
         if (key === 'f') return on(extra.find);
         if (key === 'y') return on(() => editor.redo());
@@ -102,6 +103,7 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
         if (key === 'l') return on(() => actions.setTool('arrow'));
         if (key === 'p') return on(() => actions.setTool('pencil'));
         if (key === 'm') return on(() => actions.setTool('shape-builder'));
+        if (key === 'w') return on(() => actions.setTool('width-tool'));
         if (key === 'a') return on(actions.autoLayout);
         if (key === 'h') return on(() => actions.flip('x'));
         if (key === 'v') return on(() => actions.flip('y'));

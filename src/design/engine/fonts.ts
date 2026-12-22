@@ -12,7 +12,7 @@ import { localImages } from '../localDb';
 export type { FontFamily, ScriptKind };
 
 /**
- * Open-licensed default fonts that ship with the app (15 bundled families).
+ * Open-licensed default fonts that ship with the app (23 bundled families).
  * Full Google Fonts catalog (~1,900+ families) is loaded once on demand, cached locally,
  * and individual font binaries are only downloaded when a design uses them.
  */
@@ -20,6 +20,11 @@ const urls = import.meta.glob<string>(
   '../../../node_modules/@fontsource-variable/*/files/*-{latin,latin-ext}-wght-{normal,italic}.woff2',
   { query: '?url', import: 'default', eager: true },
 );
+
+/** Complete files from the makers (OFL, see `../fonts/OFL.txt`), for their swashes, alternates and ornaments. Only fetched when used. */
+const fullUrls = import.meta.glob<string>('../fonts/*.woff2', { query: '?url', import: 'default', eager: true });
+const full = (name: string, slug: string, kind: FontFamily['kind'], min = 400, max = 400, italic = false): FontFamily =>
+  ({ name, slug, min, max, kind, variable: max > min, weights: max > min ? undefined : [min], bundled: true, full: true, italic });
 
 export const FONTS: FontFamily[] = [
   { name: 'Archivo', slug: 'archivo', min: 100, max: 900, kind: 'sans', variable: true, bundled: true, italic: true },
@@ -37,6 +42,14 @@ export const FONTS: FontFamily[] = [
   { name: 'Plus Jakarta Sans', slug: 'plus-jakarta-sans', min: 200, max: 800, kind: 'sans', variable: true, bundled: true, italic: true },
   { name: 'Space Grotesk', slug: 'space-grotesk', min: 300, max: 700, kind: 'sans', variable: true, bundled: true, italic: false },
   { name: 'Syne', slug: 'syne', min: 400, max: 800, kind: 'sans', variable: true, bundled: true, italic: false },
+  full('Allura', 'allura', 'hand'),
+  full('Cormorant', 'cormorant', 'serif', 300, 700, true),
+  full('EB Garamond', 'eb-garamond', 'serif', 400, 800, true),
+  full('Great Vibes', 'great-vibes', 'hand'),
+  full('Italianno', 'italianno', 'hand'),
+  full('Luxurious Script', 'luxurious-script', 'hand'),
+  full('Style Script', 'style-script', 'hand'),
+  full('WindSong', 'windsong', 'hand'),
 ];
 
 export const FALLBACK_FONT = 'Inter';
@@ -70,7 +83,7 @@ export function findCustomFont(name: string): CustomFontRecord | undefined {
 function mergeIntoIndex(list: FontFamily[]): FontFamily[] {
   const merged = new Map<string, FontFamily>();
   for (const f of list) merged.set(f.name.toLowerCase(), f);
-  // Keep bundled flags/specs authoritative for the 15 default fonts
+  // Keep bundled flags/specs authoritative for the bundled fonts
   for (const b of FONTS) merged.set(b.name.toLowerCase(), { ...merged.get(b.name.toLowerCase()), ...b, bundled: true });
   for (const [k, v] of merged) byName.set(k, v);
   return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -138,7 +151,7 @@ export async function loadGoogleFontsCatalog(): Promise<FontFamily[]> {
   return catalogPromise;
 }
 
-/** Synchronous lookup over uploaded custom fonts + 15 bundled fonts + any cached Google Fonts catalog. */
+/** Synchronous lookup over uploaded custom fonts + bundled fonts + any cached Google Fonts catalog. */
 export const findFont = (name: string): FontFamily | undefined => {
   const custom = findCustomFont(name);
   if (custom) {
@@ -161,7 +174,8 @@ export const findFont = (name: string): FontFamily | undefined => {
 };
 
 const bundledUrl = (slug: string, subset: string, italic: boolean): string | undefined =>
-  urls[`../../../node_modules/@fontsource-variable/${slug}/files/${slug}-${subset}-wght-${italic ? 'italic' : 'normal'}.woff2`];
+  (subset === 'latin' ? fullUrls[`../fonts/${slug}${italic ? '-italic' : ''}.woff2`] : undefined)
+  ?? urls[`../../../node_modules/@fontsource-variable/${slug}/files/${slug}-${subset}-wght-${italic ? 'italic' : 'normal'}.woff2`];
 
 export const isBundledFont = (name: string): boolean => Boolean(FONTS.find((f) => f.name === name) || findCustomFont(name));
 

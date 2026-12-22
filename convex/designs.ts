@@ -1448,7 +1448,7 @@ export const listSpaceFonts = query({
       .query('spaceFonts')
       .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
       .collect();
-    return Promise.all(
+    const fonts = await Promise.all(
       rows
         .sort((a, b) => a.family.localeCompare(b.family))
         .map(async (r) => ({
@@ -1461,6 +1461,8 @@ export const listSpaceFonts = query({
           createdAt: r.createdAt,
         })),
     );
+    // A font whose file is gone can't be used. The daily clean-up removes its record.
+    return fonts.filter((f) => f.url);
   },
 });
 
@@ -1489,7 +1491,7 @@ export const registerSpaceFont = mutation({
     // An upload nobody claimed yet has no record. Anything else already belongs to something.
     if (await fileOf(ctx, storageId)) throw new ConvexError('That font file is already in use.');
 
-    const [plan, existingFonts, userFiles] = await Promise.all([
+    const [plan, allFonts, userFiles] = await Promise.all([
       resolveEffectivePlanForUser(ctx, {
         userDocId: user.userDocId,
         planId: user.planId,
@@ -1499,6 +1501,12 @@ export const registerSpaceFont = mutation({
       ctx.db.query('spaceFonts').withIndex('by_ownerId', (q) => q.eq('ownerId', access.spaceOwnerId)).collect(),
       ctx.db.query('userFiles').withIndex('by_ownerId', (q) => q.eq('ownerId', user.userId)).collect(),
     ]);
+    // Records without a file don't show up anywhere, so they mustn't use up the plan either.
+    const existingFonts = [];
+    for (const font of allFonts) {
+      if (await ctx.db.system.get(font.storageId)) existingFonts.push(font);
+      else await deleteFont(ctx, font);
+    }
 
     const maxFileBytes = Math.min(5 * 1024 * 1024, Math.max(64 * 1024, plan.limits.maxFileSizeKb * 1024));
     if (actualSize <= 0 || actualSize > maxFileBytes) {

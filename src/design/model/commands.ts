@@ -1,3 +1,4 @@
+import { repeats, repeatSpots } from './repeat.ts';
 import {
   ancestorsOf, childrenOf, createNode, hasChildren, newId, placeLocalBox, topLevel, worldBounds, worldMatrix, worldRotation,
   type Edit, type Nodes,
@@ -7,6 +8,8 @@ import { canAcceptChildren, claimSlot, componentAbove, detach, instanceRoot, ins
 import { DEFAULT_LAYOUT, inFlow, keepTextSize, scaleAlong, stretch } from './layout.ts';
 import { orderBetween, ordersBetween } from './order.ts';
 import { moveRuns } from './richText.ts';
+import { clipBase } from './runs.ts';
+import { warpPaths } from './warp.ts';
 import { outlineOf, shapeFrom, transformPaths } from './vector.ts';
 import type { AutoLayout, DesignImage, DesignNode, Effect, Point, Rect, TextRun, VectorPath } from './types.ts';
 
@@ -138,11 +141,14 @@ export function scaleSelection(edit: Edit, ids: string[], factor: number, anchor
         padding: n.layout.padding.map((p) => s(p)) as AutoLayout['padding'],
       };
     }
+    if (n.print) patch.print = { ...n.print, ...(n.print.margin ? { margin: s(n.print.margin) } : {}), ...(n.print.safe ? { safe: s(n.print.safe) } : {}) };
     if (n.effects.length) {
       patch.effects = n.effects.map((e): Effect =>
-        e.type === 'drop-shadow' || e.type === 'inner-shadow'
-          ? { ...e, x: s(e.x), y: s(e.y), blur: s(e.blur) }
-          : { ...e, blur: s(e.blur) },
+        e.type === 'texture' ? { ...e, size: Math.max(1, s(e.size)) }
+          : e.type === 'outer-glow' || e.type === 'inner-glow' ? { ...e, blur: s(e.blur), spread: s(e.spread) }
+            : e.type === 'drop-shadow' || e.type === 'inner-shadow'
+              ? { ...e, x: s(e.x), y: s(e.y), blur: s(e.blur) }
+              : { ...e, blur: s(e.blur) },
       );
     }
     if (n.type === 'text' && n.textStyle) {
@@ -567,12 +573,24 @@ export function setPaths(edit: Edit, id: string, paths: VectorPath[], evenOdd = 
 export function toVector(edit: Edit, id: string): boolean {
   const n = edit.nodes[id];
   const outline = n.type === 'frame' ? null : outlineOf(n);
+  if (n.warp && bakeWarp(edit, id)) return true;
   if (!outline || isInsideInstance(edit.nodes, id)) return n.type === 'vector';
   if (n.type === 'vector') return true;
   // Keep the layer's box even where the outline doesn't reach it, like a triangle's.
   edit.patch(id, { type: 'vector', radius: [0, 0, 0, 0], sides: undefined, starRatio: undefined });
   setPaths(edit, id, outline.paths, outline.evenOdd);
   return true;
+}
+
+/** A straight line as a drawn one with two points. Arrowheads become part of it. */
+export function lineToVector(edit: Edit, id: string): void {
+  const n = edit.nodes[id];
+  if (n?.type !== 'line' || isInsideInstance(edit.nodes, id)) return;
+  const size = n.strokeWidth * 4;
+  const head = (tip: number, dir: 1 | -1): VectorPath => ({ closed: false, points: [{ x: tip - dir * size, y: -size * 0.8 }, { x: tip, y: 0 }, { x: tip - dir * size, y: size * 0.8 }] });
+  const paths: VectorPath[] = [{ closed: false, points: [{ x: 0, y: 0 }, { x: n.width, y: 0 }] }, ...(n.arrowStart ? [head(0, -1)] : []), ...(n.arrowEnd ? [head(n.width, 1)] : [])];
+  edit.patch(id, { type: 'vector', arrowStart: undefined, arrowEnd: undefined, strokeAlign: 'center', strokeCap: n.strokeCap ?? 'butt', strokeJoin: n.strokeJoin ?? 'miter' });
+  setPaths(edit, id, paths);
 }
 
 export type BooleanOp = 'union' | 'subtract' | 'intersect' | 'exclude';
@@ -603,6 +621,17 @@ function resolvedOutline(nodes: Nodes, id: string, combine: CombineShapes): { pa
   return { paths: transformPaths(o.paths, worldMatrix(nodes, id)), evenOdd: o.evenOdd };
 }
 
+const BOOLEAN_NAMES: Record<BooleanOp, string> = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
+const GIVEN_BOOLEAN = new RegExp(`^(${Object.values(BOOLEAN_NAMES).join('|')})( \\d+)?$`);
+
+/** Combines the same shapes another way. The name follows, unless somebody gave the group a name of its own. */
+export function setBooleanOp(edit: Edit, id: string, op: BooleanOp): void {
+  const n = edit.nodes[id];
+  if (!n?.booleanOp || n.booleanOp === op) return;
+  const given = GIVEN_BOOLEAN.exec(n.name);
+  edit.patch(id, { booleanOp: op, ...(given ? { name: BOOLEAN_NAMES[op] + (given[2] ?? '') } : {}) });
+}
+
 /** Creates a non-destructive boolean group keeping source shapes editable as children. */
 export function createBooleanGroup(edit: Edit, ids: string[], op: BooleanOp): string | null {
   const items = topLevel(edit.nodes, ids);
@@ -610,9 +639,8 @@ export function createBooleanGroup(edit: Edit, ids: string[], op: BooleanOp): st
   const back = edit.nodes[items[0]];
   const groupId = wrap(edit, items, 'group');
   if (!groupId) return null;
-  const names = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
   edit.patch(groupId, {
-    name: names[op],
+    name: BOOLEAN_NAMES[op],
     booleanOp: op,
     fills: back.fills.map((p) => ({ ...p, id: newId() })),
     strokes: back.strokes.map((p) => ({ ...p, id: newId() })),
@@ -656,25 +684,71 @@ export function combineShapes(edit: Edit, ids: string[], op: BooleanOp, combine:
   const { parentId } = back;
   const { radius: _r, sides: _s, starRatio: _q, vector: _v, id: _i, type: _t, source: _f, overrides: _o, ...look } = back;
   const order = front.parentId === parentId ? front.order : back.order;
-  const names = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
-  const made = edit.insert(createNode('vector', { ...look, parentId, order, name: names[op], x: 0, y: 0, width: 1, height: 1, rotation: 0, textStyle: undefined }));
+  const made = edit.insert(createNode('vector', { ...look, parentId, order, name: BOOLEAN_NAMES[op], x: 0, y: 0, width: 1, height: 1, rotation: 0, textStyle: undefined }));
   setPaths(edit, made.id, transformPaths(result.paths, invert(worldMatrix(edit.nodes, parentId))), result.evenOdd);
   items.forEach((id) => edit.remove(id));
   return made.id;
 }
 
-/** The backmost layer becomes a mask for the others, in a group of their own. A single layer is switched on or off. */
+const holdsContent = (n: DesignNode): boolean => n.type === 'text' || n.type === 'frame' || (n.type === 'group' && !n.booleanOp && !n.mask) || n.fills.some((p) => p.visible && p.type === 'image');
+
+/**
+ * The backmost layer becomes a mask for the others, in a group of their own. With pictures or text among
+ * them, all the plain shapes mask together instead. A single layer is switched on or off.
+ */
 export function maskWith(edit: Edit, ids: string[]): string[] {
   const items = topLevel(edit.nodes, ids).filter((id) => !isInsideInstance(edit.nodes, id));
   if (!items.length) return ids;
   if (items.length === 1) {
-    edit.patch(items[0], { mask: edit.nodes[items[0]].mask ? undefined : true });
+    const on = !edit.nodes[items[0]].mask;
+    edit.patch(items[0], { mask: on || undefined, ...(on ? { clipBelow: undefined } : { maskMode: undefined, maskInvert: undefined, maskOff: undefined }) });
     return items;
   }
+  const shapes = items.filter((id) => !holdsContent(edit.nodes[id]));
+  return maskGroup(edit, items, shapes.length > 1 && shapes.length < items.length ? shapes : [items[0]]);
+}
+
+/** Everything selected works together as one mask for the layers above it, without merging the shapes. */
+export function maskTogether(edit: Edit, ids: string[]): string[] {
+  const items = topLevel(edit.nodes, ids).filter((id) => !isInsideInstance(edit.nodes, id));
+  if (!items.length) return ids;
+  const shapes = items.filter((id) => !holdsContent(edit.nodes[id]));
+  if (shapes.length && shapes.length < items.length) return maskGroup(edit, items, shapes);
+  const mask = items.length > 1 ? wrap(edit, items, 'group')! : items[0];
+  edit.patch(mask, { mask: true, clipBelow: undefined, ...(items.length > 1 ? { name: 'Mask' } : {}) });
+  return [mask];
+}
+
+function maskGroup(edit: Edit, items: string[], shapes: string[]): string[] {
   const group = wrap(edit, items, 'group')!;
-  edit.patch(items[0], { mask: true });
+  const mask = shapes.length > 1 ? wrap(edit, shapes, 'group')! : shapes[0];
+  const kids = edit.children(group);
+  if (kids[0].id !== mask) edit.patch(mask, { order: orderBetween(null, kids[0].order) });
+  edit.patch(mask, { mask: true, clipBelow: undefined, ...(shapes.length > 1 ? { name: 'Mask' } : {}) });
   edit.patch(group, { name: 'Mask' });
   return [group];
+}
+
+/** Whether these layers have something below them to be clipped to. */
+export const canClipBelow = (nodes: Nodes, ids: string[]): boolean =>
+  topLevel(nodes, ids).some((id) => !nodes[id].mask && !isInsideInstance(nodes, id) && !!clipBase(childrenOf(nodes, nodes[id].parentId), id));
+
+/** Shows layers only where the layer below them is, or lets them free again. */
+export function toggleClipBelow(edit: Edit, ids: string[]): void {
+  const items = topLevel(edit.nodes, ids).filter((id) => canClipBelow(edit.nodes, [id]));
+  const on = items.some((id) => !edit.nodes[id].clipBelow);
+  for (const id of items) edit.patch(id, { clipBelow: on || undefined });
+}
+
+/** Bakes a bend into the points of a shape, so it can be edited as an ordinary drawing. */
+export function bakeWarp(edit: Edit, id: string): boolean {
+  const n = edit.nodes[id];
+  const outline = n.warp && n.type !== 'frame' ? outlineOf(n) : null;
+  if (!outline || isInsideInstance(edit.nodes, id)) return false;
+  const paths = warpPaths(n, outline.paths);
+  edit.patch(id, { type: 'vector', radius: [0, 0, 0, 0], sides: undefined, starRatio: undefined, arc: undefined, warp: undefined });
+  setPaths(edit, id, paths, outline.evenOdd);
+  return true;
 }
 
 /** Changes the words of a text layer and keeps its looks on the right ones. */
@@ -796,4 +870,20 @@ export function tidyUpSelection(edit: Edit, ids: string[]): void {
     if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) moveBy(edit, [id], { x: round(dx, 2), y: round(dy, 2) });
     cursor += (horizontal ? b.width : b.height) + gap;
   }
+}
+
+/** Turns the copies into real layers in a group. */
+export function flattenRepeat(edit: Edit, id: string): string | null {
+  const n = edit.nodes[id];
+  if (!n || !repeats(n) || isInsideInstance(edit.nodes, id)) return null;
+  const spots = repeatSpots(n);
+  edit.patch(id, { repeat: undefined });
+  // `duplicate` looks at the document as it was before this change, so what it copies still repeats.
+  const ids = [id];
+  for (const spot of spots.slice(1)) {
+    const [twin] = duplicate(edit, [id], { x: 0, y: 0 });
+    edit.patch(twin, { ...spot, repeat: undefined, order: edit.topOrder(n.parentId) });
+    ids.push(twin);
+  }
+  return wrap(edit, ids, 'group');
 }

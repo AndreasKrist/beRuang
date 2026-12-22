@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ellipsis, Frame, LayoutTemplate, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowRight, Ellipsis, Palette, Frame, LayoutTemplate, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { friendlyError } from '../utils/friendlyError';
@@ -19,11 +19,16 @@ import { STARTER_KIT_ITEMS, type StarterKitId } from './model/starterKit';
 import type { DesignTemplate } from './model/templates';
 import type { DesignStyles } from './model/types';
 import { drawPicture } from './engine/picture';
-import { useSay, KIT_NAMES } from './strings';
+import { useSay, kitSize, KIT_NAMES } from './strings';
 import type { SpaceReferences } from './ui/AssetsAndRefsPanel';
 import { EditableName, IconButton, Menu } from './ui/controls';
 import { DesignEditor, type DesignHost } from './ui/DesignEditor';
 import type { WorkspaceLinksApi } from './ui/LayerLinksOverlay';
+
+const BrandKit = lazy(() => import('./ui/BrandKit'));
+const Examples = lazy(() => import('./ui/Examples'));
+const NewDesignDialog = lazy(() => import('./ui/NewDesignDialog'));
+const TemplateGallery = lazy(() => import('./ui/TemplateGallery').then((m) => ({ default: m.TemplateGallery })));
 
 export interface DesignQuotaInfo {
   used: number;
@@ -64,6 +69,8 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
   const [renaming, setRenaming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Listed | null>(null);
   const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [branding, setBranding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [offlineList, setOfflineList] = useState(false);
@@ -225,41 +232,82 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
         : say('designQuotaTooltip', { used: String(quota.used), limit: String(quota.limit) })
     : null;
 
-  const create = () => {
+  /** Starts a design and opens it, unless the plan is full. */
+  const start = (make: () => Promise<{ id: string }>) => {
     if (atDesignLimit && quotaLimitMessage) {
       setNotice(quotaLimitMessage);
       return;
     }
     void act(async () => {
-      const created = await files.create(spaceId, say('untitled'), `${say('page')} 1`);
+      const created = await make();
+      setStarting(false);
       onDesignsChanged?.(1);
       onOpen(created.id);
     });
   };
+  const firstPage = `${say('page')} 1`;
+  const createFromTemplate = (tpl: DesignTemplate) => start(() => files.createFromTemplate(spaceId, tpl, firstPage));
+  const createFromStarter = (kitId: StarterKitId, name: string) => start(() => files.createFromStarterKit(spaceId, kitId, name, firstPage, lang));
+  const createFromGallery = (id: string) => start(async () => files.createFromTemplate(spaceId, await (await import('./gallery')).loadTemplate(id, lang), firstPage));
 
-  const createFromTemplate = (tpl: DesignTemplate) => {
-    if (atDesignLimit && quotaLimitMessage) {
-      setNotice(quotaLimitMessage);
-      return;
-    }
-    void act(async () => {
-      const created = await files.createFromTemplate(spaceId, tpl, `${say('page')} 1`);
-      onDesignsChanged?.(1);
-      onOpen(created.id);
-    });
-  };
-
-  const createFromStarter = (kitId: StarterKitId, name: string) => {
-    if (atDesignLimit && quotaLimitMessage) {
-      setNotice(quotaLimitMessage);
-      return;
-    }
-    void act(async () => {
-      const created = await files.createFromStarterKit(spaceId, kitId, name, `${say('page')} 1`);
-      onDesignsChanged?.(1);
-      onOpen(created.id);
-    });
-  };
+  const mine = templates.length === 0 ? <p className="designs__tpl-empty">{say('templateEmpty')}</p> : (
+    <ul className="designs__tpl-row">
+      {templates.map((tpl) => (
+        <li key={tpl.id} className="designs__tpl-card">
+          <button
+            type="button"
+            className="designs__tpl-btn"
+            disabled={busy || atDesignLimit}
+            title={atDesignLimit ? (quotaLimitMessage ?? undefined) : tpl.name}
+            onClick={() => createFromTemplate(tpl)}
+          >
+            <span className="designs__tpl-art">
+              {tpl.preview ? <img src={tpl.preview} alt="" draggable={false} /> : <LayoutTemplate size={20} strokeWidth={1.5} />}
+            </span>
+            <span className="designs__tpl-meta">
+              {renamingTpl === tpl.id ? (
+                <EditableName
+                  value={tpl.name}
+                  label={say('renameTemplate')}
+                  editing
+                  onEditing={(on) => { if (!on) setRenamingTpl(null); }}
+                  onSave={(name) => void act(async () => { await files.renameTemplate(tpl.id, name); await refreshTemplates(); })}
+                />
+              ) : (
+                <strong>{tpl.name}</strong>
+              )}
+              <small>{tpl.width} × {tpl.height}</small>
+            </span>
+          </button>
+          <div className="designs__tpl-actions">
+            <IconButton label={say('renameTemplate')} onClick={() => setRenamingTpl(tpl.id)}><Pencil size={12} /></IconButton>
+            <IconButton label={say('deleteTemplate')} onClick={() => void act(async () => { await files.deleteTemplate(tpl.id); await refreshTemplates(); })}><Trash2 size={12} /></IconButton>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+  const kit = (
+    <ul className="designs__tpl-row">
+      {STARTER_KIT_ITEMS.map((kit) => (
+        <li key={kit.id} className="designs__tpl-card designs__tpl-card--kit">
+          <button
+            type="button"
+            className="designs__tpl-btn"
+            disabled={busy || atDesignLimit}
+            title={atDesignLimit ? (quotaLimitMessage ?? undefined) : say(KIT_NAMES[kit.id])}
+            onClick={() => createFromStarter(kit.id, say(KIT_NAMES[kit.id]))}
+          >
+            <span className="designs__tpl-art designs__tpl-art--kit"><Sparkles size={16} /></span>
+            <span className="designs__tpl-meta">
+              <strong>{say(KIT_NAMES[kit.id])}</strong>
+              <small>{kitSize(kit.sizeLabel, say)}</small>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <div className="designs">
@@ -273,7 +321,10 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
               </span>
             )}
           </div>
-          <button type="button" className="btn btn--primary btn--sm" disabled={busy || atDesignLimit} title={atDesignLimit ? (quotaLimitMessage ?? undefined) : undefined} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
+          <div className="designs__head-left">
+          <button type="button" className="btn btn--secondary btn--sm" onClick={() => setBranding(true)}><Palette size={16} /><span>{say('brandKit')}</span></button>
+          <button type="button" className="btn btn--primary btn--sm" disabled={busy || atDesignLimit} title={atDesignLimit ? (quotaLimitMessage ?? undefined) : undefined} onClick={() => setStarting(true)}><Plus size={16} /><span>{say('newDesign')}</span></button>
+          </div>
         </div>
       )}
       {!openId && atDesignLimit && quotaLimitMessage && (
@@ -294,76 +345,23 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
           {quotaLabel && (
             <span className={`designs__quota${atDesignLimit ? ' is-full' : ''}`} title={quotaTooltip ?? undefined}>{quotaLabel}</span>
           )}
-          <button type="button" className="btn btn--primary" disabled={busy || atDesignLimit} title={atDesignLimit ? (quotaLimitMessage ?? undefined) : undefined} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
+          <button type="button" className="btn btn--primary" disabled={busy || atDesignLimit} title={atDesignLimit ? (quotaLimitMessage ?? undefined) : undefined} onClick={() => setStarting(true)}><Plus size={16} /><span>{say('newDesign')}</span></button>
+          <button type="button" className="de-link" onClick={() => setBranding(true)}>{say('brandKit')}</button>
         </div>
+      )}
+      {!openId && designs && !designs.length && !failed && (
+        <Suspense fallback={null}><Examples disabled={busy || atDesignLimit} onOpen={(ex) => start(async () => files.createFrom(spaceId, await (await import('./examples')).buildExample(ex, lang, firstPage)))} /></Suspense>
       )}
       {!openId && !designs && !failed && !loadTimedOut && <div className="loading-skeleton" aria-busy="true"><div className="skeleton-card" /><div className="skeleton-card" /></div>}
       {!openId && designs && !failed && (
         <section className="designs__templates" aria-label={say('startFromTemplate')}>
-          <div className="designs__templates-group">
-            <h3 className="designs__subhead">{say('myTemplates')}</h3>
-            {templates.length === 0 ? (
-              <p className="designs__tpl-empty">{say('templateEmpty')}</p>
-            ) : (
-              <ul className="designs__tpl-row">
-                {templates.map((tpl) => (
-                  <li key={tpl.id} className="designs__tpl-card">
-                    <button
-                      type="button"
-                      className="designs__tpl-btn"
-                      disabled={busy || atDesignLimit}
-                      title={atDesignLimit ? (quotaLimitMessage ?? undefined) : tpl.name}
-                      onClick={() => createFromTemplate(tpl)}
-                    >
-                      <span className="designs__tpl-art">
-                        {tpl.preview ? <img src={tpl.preview} alt="" draggable={false} /> : <LayoutTemplate size={20} strokeWidth={1.5} />}
-                      </span>
-                      <span className="designs__tpl-meta">
-                        {renamingTpl === tpl.id ? (
-                          <EditableName
-                            value={tpl.name}
-                            label={say('renameTemplate')}
-                            editing
-                            onEditing={(on) => { if (!on) setRenamingTpl(null); }}
-                            onSave={(name) => void act(async () => { await files.renameTemplate(tpl.id, name); await refreshTemplates(); })}
-                          />
-                        ) : (
-                          <strong>{tpl.name}</strong>
-                        )}
-                        <small>{tpl.width} × {tpl.height}</small>
-                      </span>
-                    </button>
-                    <div className="designs__tpl-actions">
-                      <IconButton label={say('renameTemplate')} onClick={() => setRenamingTpl(tpl.id)}><Pencil size={12} /></IconButton>
-                      <IconButton label={say('deleteTemplate')} onClick={() => void act(async () => { await files.deleteTemplate(tpl.id); await refreshTemplates(); })}><Trash2 size={12} /></IconButton>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
+          <div className="designs__templates-head">
+            <h3 className="designs__subhead">{say('startFromTemplate')}</h3>
+            <button type="button" className="de-link" onClick={() => setStarting(true)}>{say('allTemplates')} <ArrowRight size={13} /></button>
           </div>
-          <div className="designs__templates-group">
-            <h3 className="designs__subhead">{say('starterKit')}</h3>
-            <ul className="designs__tpl-row">
-              {STARTER_KIT_ITEMS.slice(0, 6).map((kit) => (
-                <li key={kit.id} className="designs__tpl-card designs__tpl-card--kit">
-                  <button
-                    type="button"
-                    className="designs__tpl-btn"
-                    disabled={busy || atDesignLimit}
-                    title={atDesignLimit ? (quotaLimitMessage ?? undefined) : say(KIT_NAMES[kit.id])}
-                    onClick={() => createFromStarter(kit.id, say(KIT_NAMES[kit.id]))}
-                  >
-                    <span className="designs__tpl-art designs__tpl-art--kit"><Sparkles size={16} /></span>
-                    <span className="designs__tpl-meta">
-                      <strong>{say(KIT_NAMES[kit.id])}</strong>
-                      <small>{kit.sizeLabel}</small>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
+          <Suspense fallback={<div className="designs__row-wait" />}>
+            <div className="designs__row"><TemplateGallery most={12} disabled={busy || atDesignLimit} onPick={(t) => createFromGallery(t.id)} /></div>
+          </Suspense>
         </section>
       )}
       <ul className="designs__grid">
@@ -388,6 +386,19 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
           </li>
         ))}
       </ul>
+      {branding && (
+        <Suspense fallback={null}><BrandKit files={files} spaceId={spaceId} spaceName={spaceName} templates={templates} onNotice={setNotice} onClose={() => setBranding(false)} onUse={(t) => { setBranding(false); createFromTemplate(t); }} /></Suspense>
+      )}
+      {starting && (
+        <Suspense fallback={null}>
+          <NewDesignDialog
+            disabled={busy || atDesignLimit} mine={mine} kit={kit} onClose={() => setStarting(false)}
+            onBlank={() => start(() => files.create(spaceId, say('untitled'), firstPage))}
+            onSize={(name, width, height, print) => start(async () => files.createFromTemplate(spaceId, (await import('./gallery')).blankTemplate(name, width, height, print), firstPage))}
+            onTemplate={(t) => createFromGallery(t.id)}
+          />
+        </Suspense>
+      )}
       {menu && (
         <Menu x={menu.x} y={menu.y} label={menu.design.name} onClose={() => setMenu(null)} items={[
           { label: say('rename'), run: () => setRenaming(menu.design.id) },

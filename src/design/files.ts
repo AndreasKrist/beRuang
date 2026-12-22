@@ -2,6 +2,7 @@ import { createStore } from 'zustand/vanilla';
 import { serverMessage } from '../utils/friendlyError';
 import { compressImageToWebP } from '../utils/imageCompress';
 import { isPlanLimitMessage } from '../utils/planLimits';
+import { builtinImage } from './builtins';
 import { localDesigns, localImages, type LocalDesign } from './localDb';
 import { pictureKey } from './link';
 import { createDocument, Edit, newId, packDocument, parseDocument } from './model/document';
@@ -218,14 +219,20 @@ export class DesignFiles {
   }
 
   async create(spaceId: string, name: string, pageName: string): Promise<DesignDocument> {
-    const doc = createDocument(name, undefined, pageName);
+    return await this.begin(spaceId, createDocument(name, undefined, pageName));
+  }
+
+  /** Starts a design from a document that was put together elsewhere. */
+  createFrom(spaceId: string, doc: DesignDocument): Promise<DesignDocument> { return this.begin(spaceId, doc); }
+
+  private async begin(spaceId: string, doc: DesignDocument, preview?: string): Promise<DesignDocument> {
     await this.keep(doc, spaceId, 0, true);
     // Sync immediately to Convex when online so new designs never appear stuck as "local only".
     if (this.cloud && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
       try {
         const res = await this.cloud.save({
           id: doc.id, spaceId, name: doc.name, doc: JSON.stringify(packDocument(doc)),
-          base: 0, saveId: newId(), imageStorageIds: [],
+          base: 0, saveId: newId(), imageStorageIds: [], ...(preview ? { preview } : {}),
         });
         if (res.ok) await this.keep(doc, spaceId, res.revision, false);
       } catch (err) {
@@ -281,6 +288,7 @@ export class DesignFiles {
     const images: DesignDocument['images'] = {};
     const ids = new Map<string, string>();
     for (const image of Object.values(doc.images)) {
+      if (image.asset) { images[image.id] = image; continue; }
       const blob = await this.image(image).catch(() => null);
       if (!blob) continue;
       const copy = newId();
@@ -327,6 +335,7 @@ export class DesignFiles {
   }
 
   async image(image: DesignImage): Promise<Blob | null> {
+    if (image.asset) return builtinImage(image);
     const local = await localImages.get(image.id).catch(() => undefined);
     if (local) return local;
     if (!image.storageId || !this.cloud) return null;
@@ -699,49 +708,15 @@ export class DesignFiles {
 
   /** Creates a new design pre-populated from a saved custom template. */
   async createFromTemplate(spaceId: string, template: DesignTemplate, pageName: string): Promise<DesignDocument> {
-    const doc = createDocumentFromTemplate(template, template.name, pageName);
-    const now = Date.now();
-    await localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: now, doc, preview: null, dirty: true, revision: 0 });
-    if (this.cloud) {
-      try {
-        const res = await this.cloud.save({
-          id: doc.id, spaceId, name: doc.name, doc: JSON.stringify(packDocument(doc)), base: 0, saveId: newId(), imageStorageIds: [],
-          ...(template.preview ? { preview: template.preview } : {}),
-        });
-        if (res.ok) await localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: now, doc, preview: null, dirty: false, revision: res.revision });
-      } catch (err) {
-        if (err instanceof Error && isPlanLimitMessage(err.message)) {
-          await localDesigns.remove(doc.id).catch(() => {});
-          throw err;
-        }
-      }
-    }
-    return doc;
+    return await this.begin(spaceId, createDocumentFromTemplate(template, template.name, pageName), template.preview);
   }
 
   /** Creates a new design pre-populated with a built-in Starter UI Kit component. */
-  async createFromStarterKit(spaceId: string, kitId: StarterKitId, name: string, pageName: string): Promise<DesignDocument> {
-    const base = createDocument(name, pageName);
-    const pageId = Object.keys(base.pages)[0];
+  async createFromStarterKit(spaceId: string, kitId: StarterKitId, name: string, pageName: string, lang?: string): Promise<DesignDocument> {
+    const base = createDocument(name, undefined, pageName);
     const edit = new Edit(base);
-    insertStarterKitItem(edit, kitId, pageId, 0, 0);
-    const doc = edit.finish();
-    const now = Date.now();
-    await localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: now, doc, preview: null, dirty: true, revision: 0 });
-    if (this.cloud) {
-      try {
-        const res = await this.cloud.save({
-          id: doc.id, spaceId, name: doc.name, doc: JSON.stringify(packDocument(doc)), base: 0, saveId: newId(), imageStorageIds: [],
-        });
-        if (res.ok) await localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: now, doc, preview: null, dirty: false, revision: res.revision });
-      } catch (err) {
-        if (err instanceof Error && isPlanLimitMessage(err.message)) {
-          await localDesigns.remove(doc.id).catch(() => {});
-          throw err;
-        }
-      }
-    }
-    return doc;
+    insertStarterKitItem(edit, kitId, Object.keys(base.pages)[0], 0, 0, lang);
+    return await this.begin(spaceId, edit.finish());
   }
 
   private localFontsKey(spaceId: string): string {
@@ -773,14 +748,16 @@ export class DesignFiles {
     const local = this.readLocalFonts(spaceId);
     if (this.cloud?.listSpaceFonts) {
       try {
-        const remote = await this.cloud.listSpaceFonts(spaceId);
+        const remote = (await this.cloud.listSpaceFonts(spaceId)).filter((f) => f.url);
         this.writeLocalFonts(spaceId, remote);
         return remote;
       } catch {
         return local;
       }
     }
-    return local;
+    // Kept on this device only: the list never offers a font whose file is gone.
+    const kept = await Promise.all(local.map(async (f) => !!f.url || !!(await localImages.get(`font:${f.id}`).catch(() => undefined))));
+    return local.filter((_, i) => kept[i]);
   }
 
   async uploadSpaceFont(spaceId: string, file: File, maxBytes = MAX_CUSTOM_FONT_BYTES): Promise<CustomFontRecord> {
@@ -967,7 +944,7 @@ export class DesignSaver {
     try {
       for (const id of usedImages(this.doc)) {
         const image = this.doc.images[id];
-        if (!image || image.storageId) continue;
+        if (!image || image.storageId || image.asset) continue;
         const blob = await localImages.get(id);
         if (!blob) continue;
         try {

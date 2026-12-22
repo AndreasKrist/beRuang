@@ -316,14 +316,17 @@ export function summarizeBackup(backup: WorkspaceBackup): BackupSummary {
   };
 }
 
+const NOT_A_BACKUP = 'That isn’t a beRuang backup. Choose the .json file you saved with Back up.';
+
 /** Reads a backup file (including older backups without `thoughts` or `designBackup`), or explains why it can't be used. */
 export function parseBackup(text: string): WorkspaceBackup {
   let data: Partial<WorkspaceBackup> | null = null;
   try { data = JSON.parse(text); } catch { /* reported below */ }
   if (!data || !Array.isArray(data.spaces) || !data.spaces.length) {
-    throw new Error('That isn’t a beRuang backup. Choose the .json file you saved with Back up.');
+    throw new Error(NOT_A_BACKUP);
   }
   const { state, skipped } = cleanLists(data);
+  if (!state.spaces.length) throw new Error(NOT_A_BACKUP);
   const merged = mergeLegacyToThoughts(state.notes, state.commonplace, state.thoughts, state.connections);
   const designBackup = sanitizeDesignBackup(data.designBackup, skipped);
   return {

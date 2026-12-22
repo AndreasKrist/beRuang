@@ -1,7 +1,8 @@
 import * as fontkit from 'fontkit';
 import type { TextStyle, VectorPath } from '../model/types';
 import { AXIS_LABELS, type FontAxisMeta, type FontTypographyInfo } from '../model/typography';
-import { fromPathText } from '../model/vector';
+import { boundsOfPaths, fromPathText } from '../model/vector';
+import { choiceCounts, choicesFor } from './alternates';
 import { FALLBACK_FONT, fetchFont, hasItalic, isBundledFont } from './fonts';
 
 /* Reads letter shapes and OpenType/variable-font metadata out of font files. */
@@ -17,6 +18,8 @@ type Font = {
   getVariation?: (axes: Record<string, number>) => Font;
   variationAxes?: Record<string, VariationAxisSpec>;
   availableFeatures?: string[];
+  GSUB?: Parameters<typeof choicesFor>[0];
+  glyphForCodePoint: (c: number) => { id: number };
 };
 const files = new Map<string, Promise<Font[]>>();
 const cut = new WeakMap<Font, Map<string, Font>>();
@@ -42,8 +45,10 @@ export function inspectFontTypography(family: string, italic: boolean, weight = 
       .then((fonts) => {
         const featureSet = new Set<string>();
         const axisMap = new Map<string, FontAxisMeta>();
+        const choices: Record<string, number> = {};
         for (const f of fonts) {
           for (const feat of f.availableFeatures ?? []) featureSet.add(feat);
+          try { Object.assign(choices, choiceCounts(f.GSUB)); } catch { /* A damaged table only costs the numbers. */ }
           for (const [tag, spec] of Object.entries(f.variationAxes ?? {})) {
             if (tag.length !== 4 || axisMap.has(tag)) continue;
             const min = typeof spec?.min === 'number' ? spec.min : 0;
@@ -67,7 +72,7 @@ export function inspectFontTypography(family: string, italic: boolean, weight = 
           .map((m) => Number(m[1]))
           .filter((n) => n >= 1 && n <= 20)
           .sort((a, b) => a - b);
-        return { features, stylisticSets, axes: [...axisMap.values()] };
+        return { features, stylisticSets, axes: [...axisMap.values()], choices };
       })
       .catch(() => ({ features: [], stylisticSets: [], axes: [] }));
     typoCache.set(key, pending);
@@ -91,6 +96,24 @@ export function readFontName(bytes: Uint8Array): string | null {
   } catch {
     return null;
   }
+}
+
+export interface GlyphShape { tag: string; value: number; path: string; box: [number, number, number, number] }
+
+/** Every shape the font has for one character, the normal one first. */
+export async function glyphShapes(style: TextStyle, character: number): Promise<GlyphShape[]> {
+  const fonts = await open(style.fontFamily, style.italic && hasItalic(style.fontFamily), style.fontWeight);
+  const font = fonts.find((f) => f.hasGlyphForCodePoint(character));
+  if (!font) return [];
+  const base = font.glyphForCodePoint(character).id;
+  const drawn = (glyph: number, tag: string, value: number): GlyphShape | null => {
+    const path = font.getGlyph(glyph).path.toSVG();
+    if (!path) return null;
+    const b = boundsOfPaths(fromPathText(path));
+    return { tag, value, path, box: [b.x, b.y, b.width, b.height] };
+  };
+  const all = [drawn(base, '', 0), ...choicesFor(font.GSUB, base).map((c) => drawn(c.glyph, c.tag, c.value))];
+  return all.filter((g): g is GlyphShape => !!g);
 }
 
 /** The glyph Skia chose for a character, from the same file it took it from. */

@@ -1,3 +1,5 @@
+import { printGuides } from '../model/units';
+import { hasPoint } from '../model/points';
 import { shownName } from '../strings';
 import type { Editor } from '../editorStore';
 import { instanceRoot } from '../model/components';
@@ -9,7 +11,9 @@ import type { PenView } from './pen';
 import { segmentsOf } from '../model/vector';
 import { placeSizeBadge } from './badgeLayout';
 import { connectorEndpoints, prototypeLinksOf } from '../model/prototype';
-import { cameraMatrix, gradientHandlesOf, RULER_SIZE, selectionBox, type Overlay } from './pointer';
+import { isBent, pagePoint } from '../model/warp';
+import { warpHandles } from './warpTool';
+import { boxCorners, cameraMatrix, gradientHandlesOf, RULER_SIZE, selectionBox, type Overlay } from './pointer';
 
 const ACCENT = '#2653F5';
 /** Components and everything in an instance. */
@@ -36,6 +40,14 @@ function badge(c: CanvasRenderingContext2D, text: string, x: number, y: number, 
   c.fillText(text, Math.round(x), Math.round(y) + 9.5);
 }
 
+/** Points along the box of a layer, close enough together to follow a bend. */
+const edgeOf = ({ width: w, height: h }: { width: number; height: number }): Point[] => {
+  const steps = 12;
+  const side = (a: Point, b: Point) => Array.from({ length: steps }, (_, i) => ({ x: a.x + ((b.x - a.x) * i) / steps, y: a.y + ((b.y - a.y) * i) / steps }));
+  const [p, q, r, s] = corners({ x: 0, y: 0, width: w, height: h });
+  return [...side(p, q), ...side(q, r), ...side(r, s), ...side(s, p)];
+};
+
 /** Selection, handles, guides and frame names. Drawn apart from the design so hovering never repaints it. */
 export function drawOverlay(
   c: CanvasRenderingContext2D,
@@ -55,6 +67,7 @@ export function drawOverlay(
   const tint = (id: string) => (nodes[id]?.component || instanceRoot(nodes, id) ? COMPONENT : ACCENT);
   const outline = (id: string): Point[] => {
     const n = nodes[id];
+    if (isBent(nodes, id)) return edgeOf(n).map((p) => applyTo(cam, pagePoint(nodes, id, p)));
     const m: Matrix = multiply(cam, worldMatrix(nodes, id));
     return corners({ x: 0, y: 0, width: n.width, height: n.height }).map((p) => applyTo(m, p));
   };
@@ -95,6 +108,21 @@ export function drawOverlay(
     c.restore();
   }
 
+  // Margins, safe areas and bleed. Lines to work with, never part of an export.
+  for (const n of Object.values(nodes)) {
+    if (!n.print || !n.visible || pageOf(nodes, n.id) !== pageId) continue;
+    const m = multiply(cam, worldMatrix(nodes, n.id));
+    for (const { kind, rect: r } of printGuides(n)) {
+      trace(c, [{ x: r.x, y: r.y }, { x: r.x + r.width, y: r.y }, { x: r.x + r.width, y: r.y + r.height }, { x: r.x, y: r.y + r.height }].map((p) => applyTo(m, p)));
+      c.save();
+      c.setLineDash(kind === 'bleed' ? [2, 3] : [5, 4]);
+      c.strokeStyle = { margin: '#0092B3', safe: '#0B8A5A', bleed: '#D9361E' }[kind];
+      c.lineWidth = 1;
+      c.stroke();
+      c.restore();
+    }
+  }
+
   c.lineJoin = 'miter';
   if (overlay.target && nodes[overlay.target]) {
     trace(c, outline(overlay.target));
@@ -119,12 +147,11 @@ export function drawOverlay(
       trace(c, outline(id));
       c.stroke();
     }
-    const m = multiply(cam, box.m);
-    const pts = corners({ x: 0, y: 0, width: box.width, height: box.height }).map((p) => applyTo(m, p));
+    const pts = boxCorners(box).map((p) => applyTo(cam, p));
     const color = box.node ? tint(box.node.id) : ACCENT;
     c.strokeStyle = color;
     if (!box.node) { trace(c, pts); c.stroke(); }
-    if (!devMode && !protoMode && !editingText && (tool === 'select' || tool === 'scale') && !overlay.marquee) {
+    if (!devMode && !protoMode && !editingText && (tool === 'select' || tool === 'scale') && !overlay.marquee && !editor.state.editingWarp) {
       const line = box.node?.type === 'line';
       const compact = viewport.width <= 860;
       const hs = compact ? 4.5 : 3.5;
@@ -191,6 +218,22 @@ export function drawOverlay(
     for (const p of frame) { c.fillRect(p.x - 4, p.y - 4, 8, 8); c.strokeRect(p.x - 4, p.y - 4, 8, 8); }
   }
 
+  const bend = warpHandles(editor);
+  if (bend) {
+    const { points, size } = bend;
+    const at = points.map((p) => applyTo(cam, p));
+    c.strokeStyle = ACCENT;
+    c.lineWidth = 1;
+    for (const wire of bend.lines) {
+      c.beginPath();
+      wire.map((p) => applyTo(cam, p)).forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
+      c.stroke();
+    }
+    c.fillStyle = '#FFFFFF';
+    c.lineWidth = 1.5;
+    for (const p of at) { c.beginPath(); c.arc(p.x, p.y, size === 2 ? 6 : 5, 0, Math.PI * 2); c.fill(); c.stroke(); }
+  }
+
   if (overlay.marquee) {
     const r = screen(overlay.marquee);
     c.fillStyle = 'rgba(38,83,245,0.1)';
@@ -201,8 +244,8 @@ export function drawOverlay(
 
   if (overlay.pencil && overlay.pencil.length > 1) {
     c.save();
-    c.strokeStyle = ACCENT;
-    c.lineWidth = 2;
+    c.strokeStyle = overlay.wide ? 'rgba(38, 83, 245, 0.35)' : ACCENT;
+    c.lineWidth = overlay.wide ? overlay.wide * camera.zoom : 2;
     c.lineCap = 'round';
     c.lineJoin = 'round';
     c.beginPath();
@@ -211,6 +254,7 @@ export function drawOverlay(
       if (i === 0) c.moveTo(s.x, s.y);
       else c.lineTo(s.x, s.y);
     });
+    if (overlay.loop) { c.closePath(); c.fillStyle = 'rgba(38,83,245,0.1)'; c.fill(); c.lineWidth = 1; }
     c.stroke();
     c.restore();
   }
@@ -457,9 +501,10 @@ function drawPen(c: CanvasRenderingContext2D, pen: PenView, cam: Matrix): void {
     c.globalAlpha = 1;
   }
   pen.paths.forEach((path, pi) => path.points.forEach((p, i) => {
-    const on = pen.selected?.path === pi && pen.selected.index === i;
+    const on = (pen.selected?.path === pi && pen.selected.index === i) || hasPoint(pen.points, { path: pi, index: i });
+    const alone = pen.points.length < 2;
     const a = at(p);
-    if (on) {
+    if (on && alone) {
       for (const h of [p.in, p.out]) {
         if (!h) continue;
         const b = at({ x: p.x + h.x, y: p.y + h.y });

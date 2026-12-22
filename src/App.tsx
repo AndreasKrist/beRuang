@@ -1172,18 +1172,18 @@ export const App: React.FC = () => {
     showToast(saved[2], () => openItem(saved[0], saved[1], spaceId), tr('settings.openImage'));
   };
 
-  const handleRequestRestore = (file: File) => {
-    setBackupFile(file);
+  /** Reads the file first: only a real backup gets as far as the question. */
+  const handleRequestRestore = async (file: File) => {
+    setBackupFile(null);
     setBackupPreview(null);
-    void file.text().then(async (text) => {
-      try {
-        const { parseBackup, summarizeBackup } = await import('./utils/workspaceText');
-        const summary = summarizeBackup(parseBackup(text));
-        setBackupPreview({ spaces: summary.spaces, items: summary.items, designs: summary.designs, skipped: summary.skipped?.length ?? 0 });
-      } catch {
-        setBackupPreview(null);
-      }
-    });
+    try {
+      const { parseBackup, summarizeBackup } = await import('./utils/workspaceText');
+      const summary = summarizeBackup(parseBackup(await file.text()));
+      setBackupPreview({ spaces: summary.spaces, items: summary.items, designs: summary.designs, skipped: summary.skipped?.length ?? 0 });
+      setBackupFile(file);
+    } catch (err) {
+      showToast(friendlyError(err, tr('settings.restoreFailed')));
+    }
   };
 
   const handleRestore = async (file: File) => {

@@ -1,6 +1,6 @@
 import { worldMatrix, type Nodes } from './document.ts';
-import { applyTo, invert, localMatrix, multiply } from './geometry.ts';
-import type { DesignNode, Point, Rect, TextPathConfig, VectorPath } from './types.ts';
+import { applyTo, invert, localMatrix, multiply, type Matrix } from './geometry.ts';
+import type { DesignNode, Point, Rect, TextPathConfig, VectorPath, VectorPoint } from './types.ts';
 import { outlineOf, segmentsOf, transformPaths } from './vector.ts';
 
 export interface PathPolyline {
@@ -37,9 +37,37 @@ export function reverseVectorPath(path: VectorPath): VectorPath {
   return { closed: path.closed, points: reversed };
 }
 
+/** Text that runs along a line instead of standing in its box. */
+export const isOnPath = (n: DesignNode): boolean => !!n.textPath && (!!n.textPath.targetId || !!n.textPath.curve);
+
+/** The arc of text that is bent by itself, placed so that the letters just fill the layer's box. */
+function curvePath(n: DesignNode): VectorPath | null {
+  const cfg = n.textPath!;
+  const { fontSize } = n.textStyle!;
+  const length = Math.max(1, cfg.length ?? (n.text ?? '').length * fontSize * 0.55);
+  const bend = Math.max(0.01, Math.min(1, Math.abs(cfg.curve!)));
+  const span = bend * Math.PI * 2 * 0.97;
+  const r = length / span;
+  // Up: over the top of a circle, to the right. Down: along the bottom, also to the right.
+  const way = cfg.curve! > 0 ? 1 : -1;
+  const from = -way * (Math.PI / 2) - (way * span) / 2;
+  const count = Math.max(1, Math.ceil(span / (Math.PI / 3)));
+  const step = (way * span) / count;
+  const k = (4 / 3) * Math.tan(step / 4) * r;
+  const points: VectorPoint[] = Array.from({ length: count + 1 }, (_, i) => {
+    const a = from + step * i;
+    const along = { x: -Math.sin(a) * k, y: Math.cos(a) * k };
+    return { x: Math.cos(a) * r, y: Math.sin(a) * r, ...(i > 0 ? { in: { x: -along.x, y: -along.y } } : {}), ...(i < count ? { out: along } : {}) };
+  });
+  const path = { closed: false, points };
+  const box = lettersBox(path, length, fontSize, cfg);
+  return box && transformPaths([path], [1, 0, 0, 1, -box.x, -box.y])[0];
+}
+
 /** Resolves the target layer's primary path in the text layer's own local coordinate space. */
 export function resolveTextPathInLocalSpace(nodes: Nodes, textNode: DesignNode): VectorPath | null {
   const cfg = textNode.textPath;
+  if (cfg?.curve && !cfg.targetId && textNode.textStyle) return curvePath(textNode);
   if (!cfg?.targetId || cfg.targetId === textNode.id) return null;
   const target = nodes[cfg.targetId];
   if (!isTextPathTarget(target)) return null;
@@ -163,15 +191,17 @@ export function layoutCharsOnPath(
  */
 export function textPathBox(nodes: Nodes, n: DesignNode, advance: number): Rect | null {
   const path = resolveTextPathInLocalSpace(nodes, n);
-  if (!path || !n.textPath || !n.textStyle) return null;
+  if (!path || !n.textPath || !n.textStyle || !splitGraphemes(n.text ?? '').length) return null;
+  return lettersBox(path, advance, n.textStyle.fontSize, n.textPath, n.textPath.curve ? undefined : localMatrix(n));
+}
+
+/** Around letters that stand on a line, after `toParent` when it is given. */
+function lettersBox(path: VectorPath, advance: number, fontSize: number, cfg: TextPathConfig, toParent?: Matrix): Rect | null {
   const poly = buildPathPolyline(path);
-  const count = splitGraphemes(n.text ?? '').length;
-  if (poly.totalLength <= 1e-3 || !count) return null;
-  const { fontSize } = n.textStyle;
+  if (poly.totalLength <= 1e-3) return null;
   const pieces = Math.max(1, Math.min(200, Math.ceil(advance / Math.max(4, fontSize / 4))));
-  const placed = layoutCharsOnPath(poly, Array(pieces).fill(advance / pieces) as number[], 0, n.textPath).filter((p) => p.visible);
+  const placed = layoutCharsOnPath(poly, Array(pieces).fill(advance / pieces) as number[], 0, cfg).filter((p) => p.visible);
   if (!placed.length) return null;
-  const toParent = localMatrix(n);
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
   const half = advance / pieces / 2;
   for (const p of placed) {
@@ -179,7 +209,8 @@ export function textPathBox(nodes: Nodes, n: DesignNode, advance: number): Rect 
     const sin = Math.sin(p.angle);
     // Letters stand on the line: most of them above it, a little below.
     for (const [along, up] of [[-half, fontSize * 0.95], [half, fontSize * 0.95], [-half, -fontSize * 0.25], [half, -fontSize * 0.25]]) {
-      const at = applyTo(toParent, { x: p.x + cos * along + sin * up, y: p.y + sin * along - cos * up });
+      const local = { x: p.x + cos * along + sin * up, y: p.y + sin * along - cos * up };
+      const at = toParent ? applyTo(toParent, local) : local;
       x1 = Math.min(x1, at.x); y1 = Math.min(y1, at.y); x2 = Math.max(x2, at.x); y2 = Math.max(y2, at.y);
     }
   }
