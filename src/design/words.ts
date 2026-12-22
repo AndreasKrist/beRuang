@@ -285,6 +285,10 @@ const en = {
   brushSize: 'Brush size',
   brushHint: 'Draw freehand to create a smooth, editable filled vector stroke.',
   shapeBuilderHint: 'Click or drag across overlapping shapes to merge them. Hold Alt to subtract.',
+  pdfBleed: 'Bleed',
+  pdfBleedNone: 'No bleed',
+  pdfCropMarks: 'Include crop marks',
+  pdfCmyk: 'DeviceCMYK colors (unprofiled)',
 };
 
 export type StringKey = keyof typeof en;
@@ -564,6 +568,10 @@ const id: Record<StringKey, string> = {
   brushSize: 'Ukuran kuas',
   brushHint: 'Gambar bebas untuk membuat goresan vektor isi yang halus dan bisa diedit.',
   shapeBuilderHint: 'Klik atau tarik melintasi bentuk yang tumpang tindih untuk menggabungkan. Tahan Alt untuk memotong.',
+  pdfBleed: 'Bleed cetak',
+  pdfBleedNone: 'Tanpa bleed',
+  pdfCropMarks: 'Sertakan tanda potong (crop marks)',
+  pdfCmyk: 'Warna DeviceCMYK (tanpa profil ICC)',
 };
 
 export const tables = { en, id };

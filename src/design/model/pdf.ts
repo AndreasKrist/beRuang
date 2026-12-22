@@ -7,7 +7,85 @@ import type { DesignDocument, DesignNode, GradientPaint, Paint, Rect, VectorPath
 import { isStraight, outlineOf, segmentsOf } from './vector.ts';
 
 /** One raster page: a JPEG that fills a page of this many points (1/72 inch). */
-export interface PdfPage { jpeg: Uint8Array; pixelWidth: number; pixelHeight: number; width: number; height: number }
+export interface PdfPage {
+  jpeg: Uint8Array;
+  pixelWidth: number;
+  pixelHeight: number;
+  /** Trim width & height in PDF points (1/72 inch). */
+  width: number;
+  height: number;
+}
+
+export interface PdfPrintOptions {
+  /** Outer bleed in millimeters (e.g. 0, 3, 5). */
+  bleedMm?: number;
+  /** Draw corner hairline crop marks outside TrimBox. */
+  cropMarks?: boolean;
+  /** 'cmyk' emits naive DeviceCMYK (k/K) operators for vector fills/strokes (unprofiled). */
+  colorSpace?: 'rgb' | 'cmyk';
+}
+
+export const MM_TO_PT = 72 / 25.4;
+
+export interface PrintPageBoxes {
+  mediaW: number;
+  mediaH: number;
+  bleedPt: number;
+  markMarginPt: number;
+  trimBox: [number, number, number, number];
+  bleedBox: [number, number, number, number];
+}
+
+/** Computes PDF MediaBox, BleedBox, and TrimBox in points for a page with optional bleed & crop marks. */
+export function computePrintBoxes(trimW: number, trimH: number, opts?: PdfPrintOptions): PrintPageBoxes {
+  const bleedPt = Math.max(0, opts?.bleedMm ?? 0) * MM_TO_PT;
+  const markMarginPt = opts?.cropMarks ? 18 : 0;
+  const bleedX0 = markMarginPt;
+  const bleedY0 = markMarginPt;
+  const bleedX1 = markMarginPt + trimW + bleedPt * 2;
+  const bleedY1 = markMarginPt + trimH + bleedPt * 2;
+  const trimX0 = markMarginPt + bleedPt;
+  const trimY0 = markMarginPt + bleedPt;
+  const trimX1 = trimX0 + trimW;
+  const trimY1 = trimY0 + trimH;
+  return {
+    mediaW: trimW + (bleedPt + markMarginPt) * 2,
+    mediaH: trimH + (bleedPt + markMarginPt) * 2,
+    bleedPt,
+    markMarginPt,
+    trimBox: [trimX0, trimY0, trimX1, trimY1],
+    bleedBox: [bleedX0, bleedY0, bleedX1, bleedY1],
+  };
+}
+
+/** Naive sRGB [0..1] to DeviceCMYK [0..1] (for unprofiled print previews; ICC separation is separate). */
+export function rgbToCmyk(r: number, g: number, b: number): [number, number, number, number] {
+  const k = 1 - Math.max(r, g, b);
+  if (k >= 1 - 1e-6) return [0, 0, 0, 1];
+  const inv = 1 - k;
+  return [(1 - r - k) / inv, (1 - g - k) / inv, (1 - b - k) / inv, k];
+}
+
+function cropMarkOps(boxes: PrintPageBoxes): string {
+  const [x0, y0, x1, y1] = boxes.trimBox;
+  const gap = Math.max(4, boxes.bleedPt + 2);
+  const len = 10;
+  const lines = [
+    // Bottom-left corner
+    `${num(x0 - gap - len)} ${num(y0)} m ${num(x0 - gap)} ${num(y0)} l`,
+    `${num(x0)} ${num(y0 - gap - len)} m ${num(x0)} ${num(y0 - gap)} l`,
+    // Bottom-right corner
+    `${num(x1 + gap)} ${num(y0)} m ${num(x1 + gap + len)} ${num(y0)} l`,
+    `${num(x1)} ${num(y0 - gap - len)} m ${num(x1)} ${num(y0 - gap)} l`,
+    // Top-left corner
+    `${num(x0 - gap - len)} ${num(y1)} m ${num(x0 - gap)} ${num(y1)} l`,
+    `${num(x0)} ${num(y1 + gap)} m ${num(x0)} ${num(y1 + gap + len)} l`,
+    // Top-right corner
+    `${num(x1 + gap)} ${num(y1)} m ${num(x1 + gap + len)} ${num(y1)} l`,
+    `${num(x1)} ${num(y1 + gap)} m ${num(x1)} ${num(y1 + gap + len)} l`,
+  ];
+  return ['q', '0.25 w', '0 0 0 1 K', ...lines, 'S', 'Q'].join('\n');
+}
 
 export interface VectorPdfFont {
   key: string;
@@ -134,7 +212,7 @@ function isTrueTypeBytes(bytes?: Uint8Array): bytes is Uint8Array {
  * linear gradient shadings, embedded JPEG image XObjects, and selectable text with embedded
  * TrueType fonts (/FontFile2) or matched standard PDF Type1 fonts.
  */
-export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp): Uint8Array<ArrayBuffer> {
+export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp, printOpts?: PdfPrintOptions): Uint8Array<ArrayBuffer> {
   const enc = new TextEncoder();
   const chunks: Uint8Array[] = [];
   const offsets: number[] = [];
@@ -250,8 +328,26 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp)
 
   for (const page of pages) {
     const { doc, id: rootId, bounds } = page;
-    const wPt = Math.max(1, bounds.width * 0.75);
-    const hPt = Math.max(1, bounds.height * 0.75);
+    const trimW = Math.max(1, bounds.width * 0.75);
+    const trimH = Math.max(1, bounds.height * 0.75);
+    const boxes = computePrintBoxes(trimW, trimH, printOpts);
+    const useCmyk = printOpts?.colorSpace === 'cmyk';
+    const fillColorOp = (hex: string): string => {
+      const [r, g, b] = hexToRgb01(hex);
+      if (useCmyk) {
+        const [c, m, y, k] = rgbToCmyk(r, g, b);
+        return `${num(c)} ${num(m)} ${num(y)} ${num(k)} k`;
+      }
+      return `${num(r)} ${num(g)} ${num(b)} rg`;
+    };
+    const strokeColorOp = (hex: string): string => {
+      const [r, g, b] = hexToRgb01(hex);
+      if (useCmyk) {
+        const [c, m, y, k] = rgbToCmyk(r, g, b);
+        return `${num(c)} ${num(m)} ${num(y)} ${num(k)} K`;
+      }
+      return `${num(r)} ${num(g)} ${num(b)} RG`;
+    };
     const ops: string[] = [];
     const shadings: { pdfName: string; objId: number }[] = [];
 
@@ -300,14 +396,12 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp)
           for (const p of visible(n.fills)) {
             const pAlpha = alpha * p.opacity;
             if (p.type === 'solid') {
-              const [r, g, b] = hexToRgb01(p.color);
-              ops.push('q', `/${getGs(pAlpha)} gs`, `${num(r)} ${num(g)} ${num(b)} rg`, dOps, shapeOutline.evenOdd ? 'f*' : 'f', 'Q');
+              ops.push('q', `/${getGs(pAlpha)} gs`, fillColorOp(p.color), dOps, shapeOutline.evenOdd ? 'f*' : 'f', 'Q');
             } else if (p.type === 'linear') {
               const sh = addLinearShading(p, n.width, n.height);
               ops.push('q', `/${getGs(pAlpha)} gs`, dOps, shapeOutline.evenOdd ? 'W* n' : 'W n', `/${sh} sh`, 'Q');
             } else if (p.type === 'radial' || p.type === 'angular' || p.type === 'diamond') {
-              const [r, g, b] = hexToRgb01(p.stops[0]?.color ?? '#888888');
-              ops.push('q', `/${getGs(pAlpha)} gs`, `${num(r)} ${num(g)} ${num(b)} rg`, dOps, shapeOutline.evenOdd ? 'f*' : 'f', 'Q');
+              ops.push('q', `/${getGs(pAlpha)} gs`, fillColorOp(p.stops[0]?.color ?? '#888888'), dOps, shapeOutline.evenOdd ? 'f*' : 'f', 'Q');
             } else if (p.type === 'image') {
               const img = getImage(p.imageId);
               if (img) {
@@ -333,7 +427,6 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp)
           ?? fills.find((f): f is GradientPaint => f.type === 'linear' || f.type === 'radial' || f.type === 'angular' || f.type === 'diamond');
         if (solidFill) {
           const hex = solidFill.type === 'solid' ? solidFill.color : (solidFill.stops[0]?.color ?? '#16161A');
-          const [r, g, b] = hexToRgb01(hex);
           const fName = getFontName(s.fontFamily, s.fontWeight, s.italic);
           const pAlpha = alpha * solidFill.opacity;
           const curve = n.textPath?.targetId ? resolveTextPathInLocalSpace(doc.nodes, n) : null;
@@ -343,7 +436,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp)
             const poly = buildPathPolyline(curve);
             const estW = chars.map((ch) => (ch.trim() ? s.fontSize * 0.56 : s.fontSize * 0.3));
             const placed = layoutCharsOnPath(poly, estW, s.letterSpacing, n.textPath);
-            ops.push('q', `/${getGs(pAlpha)} gs`, `${num(r)} ${num(g)} ${num(b)} rg`, 'BT', `/${fName} ${num(s.fontSize)} Tf`);
+            ops.push('q', `/${getGs(pAlpha)} gs`, fillColorOp(hex), 'BT', `/${fName} ${num(s.fontSize)} Tf`);
             for (let i = 0; i < chars.length; i++) {
               const pt = placed[i];
               if (!pt?.visible) continue;
@@ -363,7 +456,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp)
                   baseline: s.fontSize * (idx * s.lineHeight + 0.85),
                 })).filter((l) => l.text);
             if (fallbackLines.length) {
-              ops.push('q', `/${getGs(pAlpha)} gs`, `${num(r)} ${num(g)} ${num(b)} rg`, 'BT', `/${fName} ${num(s.fontSize)} Tf`);
+              ops.push('q', `/${getGs(pAlpha)} gs`, fillColorOp(hex), 'BT', `/${fName} ${num(s.fontSize)} Tf`);
               if (s.letterSpacing) ops.push(`${num(s.letterSpacing)} Tc`);
               for (const line of fallbackLines) {
                 ops.push(`1 0 0 -1 ${num(line.x)} ${num(line.baseline)} Tm ${pdfLiteral(line.text)} Tj`);
@@ -405,11 +498,10 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp)
             const iw = Math.max(0, n.width - (lSide + rSide) * inScale);
             const ih = Math.max(0, n.height - (t + bSide) * inScale);
             for (const sp of strokePaints) {
-              const [cr, cg, cb] = hexToRgb01(sp.color);
               ops.push(
                 'q',
                 `/${getGs(alpha * sp.opacity)} gs`,
-                `${num(cr)} ${num(cg)} ${num(cb)} rg`,
+                fillColorOp(sp.color),
                 `${num(ox)} ${num(oy)} ${num(ow)} ${num(oh)} re`,
                 `${num(ix)} ${num(iy)} ${num(iw)} ${num(ih)} re`,
                 'f*',
@@ -422,11 +514,10 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp)
               const cap = { butt: 0, round: 1, square: 2 }[n.strokeCap ?? (n.type === 'vector' ? 'round' : 'butt')];
               const join = { miter: 0, round: 1, bevel: 2 }[n.strokeJoin ?? (n.type === 'vector' ? 'round' : 'miter')];
               for (const sp of strokePaints) {
-                const [cr, cg, cb] = hexToRgb01(sp.color);
                 ops.push(
                   'q',
                   `/${getGs(alpha * sp.opacity)} gs`,
-                  `${num(cr)} ${num(cg)} ${num(cb)} RG`,
+                  strokeColorOp(sp.color),
                   `${num(n.strokeWidth)} w`,
                   `${cap} J`,
                   `${join} j`,
@@ -446,14 +537,18 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp)
 
     const root = doc.nodes[rootId];
     if (root) {
+      const [bx0, by0, bx1, by1] = boxes.bleedBox;
+      const [tx0, ty0] = boxes.trimBox;
       ops.push('q');
-      ops.push(`0.75 0 0 -0.75 0 ${num(hPt)} cm`);
+      ops.push(`${num(bx0)} ${num(by0)} ${num(bx1 - bx0)} ${num(by1 - by0)} re W n`);
+      ops.push(`0.75 0 0 -0.75 ${num(tx0)} ${num(ty0 + trimH)} cm`);
       ops.push(`1 0 0 1 ${num(-bounds.x)} ${num(-bounds.y)} cm`);
       const parentM = worldMatrix(doc.nodes, root.parentId);
       ops.push(pdfMatrix(parentM));
       drawNode({ ...root, visible: true }, 1);
       ops.push('Q');
     }
+    if (printOpts?.cropMarks) ops.push(cropMarkOps(boxes));
 
     const content = ops.join('\n');
     const contentId = alloc();
@@ -473,6 +568,9 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp)
       ? `/Shading << ${shadings.map((s) => `/${s.pdfName} ${s.objId} 0 R`).join(' ')} >>`
       : '';
     const resources = `<< ${[fontDict, gsDict, xobjDict, shDict].filter(Boolean).join(' ')} >>`;
+    const boxesStr = (printOpts?.bleedMm || printOpts?.cropMarks)
+      ? ` /BleedBox [${boxes.bleedBox.map(num).join(' ')}] /TrimBox [${boxes.trimBox.map(num).join(' ')}]`
+      : '';
 
     const contentBytes = enc.encode(content);
     deferredObjs.push({
@@ -482,7 +580,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp)
     deferredObjs.push({
       id: pageId,
       body: [
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(wPt)} ${num(hPt)}] /Resources ${resources} /Contents ${contentId} 0 R >>`,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(boxes.mediaW)} ${num(boxes.mediaH)}]${boxesStr} /Resources ${resources} /Contents ${contentId} 0 R >>`,
       ],
     });
   }
@@ -512,8 +610,8 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp)
   return out;
 }
 
-/** Writes a raster PDF with one JPEG picture per page (fallback option). */
-export function writePdf(pages: PdfPage[]): Uint8Array<ArrayBuffer> {
+/** Writes a raster PDF with one JPEG picture per page (fallback option, supporting print bleed & crop marks). */
+export function writePdf(pages: PdfPage[], printOpts?: PdfPrintOptions): Uint8Array<ArrayBuffer> {
   const text = new TextEncoder();
   const chunks: Uint8Array[] = [];
   const offsets: number[] = [];
@@ -536,8 +634,15 @@ export function writePdf(pages: PdfPage[]): Uint8Array<ArrayBuffer> {
   object(2, `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] >>`);
   pages.forEach((p, i) => {
     const id = 3 + i * 3;
-    const draw = `q ${n(p.width)} 0 0 ${n(p.height)} 0 0 cm /Im Do Q`;
-    object(id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources << /XObject << /Im ${id + 2} 0 R >> >> /Contents ${id + 1} 0 R >>`);
+    const boxes = computePrintBoxes(p.width, p.height, printOpts);
+    const [bx0, by0, bx1, by1] = boxes.bleedBox;
+    const drawParts = [`q ${n(bx1 - bx0)} 0 0 ${n(by1 - by0)} ${n(bx0)} ${n(by0)} cm /Im Do Q`];
+    if (printOpts?.cropMarks) drawParts.push(cropMarkOps(boxes));
+    const draw = drawParts.join('\n');
+    const boxesStr = (printOpts?.bleedMm || printOpts?.cropMarks)
+      ? ` /BleedBox [${boxes.bleedBox.map(n).join(' ')}] /TrimBox [${boxes.trimBox.map(n).join(' ')}]`
+      : '';
+    object(id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(boxes.mediaW)} ${n(boxes.mediaH)}]${boxesStr} /Resources << /XObject << /Im ${id + 2} 0 R >> >> /Contents ${id + 1} 0 R >>`);
     object(id + 1, `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`);
     object(id + 2, `<< /Type /XObject /Subtype /Image /Width ${p.pixelWidth} /Height ${p.pixelHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>\nstream\n`, p.jpeg, '\nendstream');
   });

@@ -155,7 +155,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 3.13 Pattern, texture, dan noise (fill Noise: intensitas, ukuran, mono/berwarna, opasitas; fill Pattern dari gambar atau frame: skala, jarak ubin, offset X/Y; bisa ditumpuk bersama fill lain di kanvas, prototipe, PNG/PDF, dan export CSS/React `backgroundImage`)
 - ✅ 3.14 Warna OkLCH dan Display P3 (tab OkLCH di color picker dengan input `oklch()`, slider L/C/H, salin `oklch()`, output Display P3 di kanvas Skia & CSS saat layar mendukung dengan fallback sRGB hex otomatis)
 - 🟡 3.15 Vector networks, brush, dan shape builder: _Kuas vektor (`B`, goresan bebas jadi vektor isi editable) dan Shape Builder (`Shift+M`, klik/tarik untuk gabung & Alt+klik/tarik untuk potong) sudah jalan; Vector Networks penuh bergaya Figma (3+ sisi bertemu di 1 simpul dengan pengisian wajah planar) masih 🟡_
-- ⬜ 3.16 PDF siap cetak: bleed dan CMYK (riset dulu)
+- 🟡 3.16 PDF siap cetak: bleed (`3 mm` / `5 mm`), `/BleedBox`, `/TrimBox`, tanda potong (`crop marks`), serta opsi DeviceCMYK dasar sudah jalan di PDF vektor & raster; _separasi warna CMYK berbasis profil ICC (ISO Coated / SWOP / PDF/X-4) masih 🟡_
 
 ---
 

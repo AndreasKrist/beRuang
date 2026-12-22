@@ -14,7 +14,7 @@ import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace, spli
 import { fontVariationsList, openTypeFeatureList } from '../model/typography';
 import { isInSrgbGamut, oklchToDisplayP3, supportsDisplayP3 } from '../model/colorSpace';
 import type { CombineShapes, OutlineStroke } from '../model/commands';
-import { writePdf, writeVectorPdf, type PdfPage, type VectorPdfFont, type VectorPdfImage } from '../model/pdf';
+import { writePdf, writeVectorPdf, type PdfPage, type PdfPrintOptions, type VectorPdfFont, type VectorPdfImage } from '../model/pdf';
 import { toBrief, toCode, toPage } from '../model/codeExport';
 import { toSvg, type SvgHelp, type TextLine } from '../model/svgExport';
 import { FALLBACK_FONT, fetchFontFaces, fetchScriptFallback, fontAlias, hasItalic, isBundledFont } from './fonts';
@@ -1247,21 +1247,29 @@ export class Engine {
     };
   }
 
-  /** Exports selected layers to PDF: true Vector PDF by default (selectable text & vector paths), with raster fallback. */
-  async exportPdf(doc: DesignDocument, ids: string[], opts?: { mode?: 'vector' | 'raster' }): Promise<Blob> {
+  /** Exports selected layers to PDF: true Vector PDF by default (with bleed, crop marks & optional DeviceCMYK), plus raster fallback. */
+  async exportPdf(doc: DesignDocument, ids: string[], opts?: { mode?: 'vector' | 'raster' } & PdfPrintOptions): Promise<Blob> {
     await this.ready(doc);
+    const printOpts: PdfPrintOptions = {
+      bleedMm: opts?.bleedMm ?? 0,
+      cropMarks: Boolean(opts?.cropMarks),
+      colorSpace: opts?.colorSpace ?? 'rgb',
+    };
     if (opts?.mode === 'raster') {
+      const bleedPx = ((printOpts.bleedMm ?? 0) * 96) / 25.4;
       const pages: PdfPage[] = [];
       for (const id of ids) {
         const b = this.exportBounds(doc, id);
-        const scale = Math.min(3, MAX_EXPORT_SIDE / Math.max(b.width, b.height));
-        const jpeg = await this.exportNode(doc, id, scale, 'jpg');
+        const capW = b.width + bleedPx * 2;
+        const capH = b.height + bleedPx * 2;
+        const scale = Math.min(3, MAX_EXPORT_SIDE / Math.max(capW, capH));
+        const jpeg = await this.exportNode(doc, id, scale, 'jpg', bleedPx);
         pages.push({
           jpeg: new Uint8Array(await jpeg.arrayBuffer()), width: b.width * 0.75, height: b.height * 0.75,
-          pixelWidth: Math.max(1, Math.round(b.width * scale)), pixelHeight: Math.max(1, Math.round(b.height * scale)),
+          pixelWidth: Math.max(1, Math.round(capW * scale)), pixelHeight: Math.max(1, Math.round(capH * scale)),
         });
       }
-      return new Blob([writePdf(pages)], { type: 'application/pdf' });
+      return new Blob([writePdf(pages, printOpts)], { type: 'application/pdf' });
     }
 
     // Vector PDF mode: collect individual JPEG image XObjects + any raw TrueType fonts
@@ -1318,14 +1326,17 @@ export class Engine {
         p.delete();
         return out;
       },
-    });
+    }, printOpts);
     return new Blob([bytes], { type: 'application/pdf' });
   }
 
-  async exportNode(doc: DesignDocument, id: string, scale: number, format: PictureFormat): Promise<Blob> {
+  async exportNode(doc: DesignDocument, id: string, scale: number, format: PictureFormat, extraBleedPx = 0): Promise<Blob> {
     await this.ready(doc);
     const { ck } = this;
-    const b = this.exportBounds(doc, id);
+    const rawB = this.exportBounds(doc, id);
+    const b = extraBleedPx > 0
+      ? { x: rawB.x - extraBleedPx, y: rawB.y - extraBleedPx, width: rawB.width + extraBleedPx * 2, height: rawB.height + extraBleedPx * 2 }
+      : rawB;
     const width = Math.max(1, Math.round(b.width * scale));
     const height = Math.max(1, Math.round(b.height * scale));
     if (Math.max(width, height) > MAX_EXPORT_SIDE) throw new Error('export-too-large');

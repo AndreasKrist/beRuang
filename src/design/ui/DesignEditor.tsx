@@ -983,6 +983,9 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
   const [scale, setScale] = useState('1');
   const [format, setFormat] = useState<ExportFormat>('png');
   const [pdfMode, setPdfMode] = useState<'vector' | 'raster'>('vector');
+  const [pdfBleed, setPdfBleed] = useState<'0' | '3' | '5'>('0');
+  const [pdfCropMarks, setPdfCropMarks] = useState(false);
+  const [pdfCmyk, setPdfCmyk] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const run = async (work: () => Promise<void>, failure: StringKey) => {
@@ -994,7 +997,15 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
   const download = () => run(async () => {
     const { doc } = editor.state;
     if (format === 'pdf') {
-      saveFile(await engine.exportPdf(doc, selection, { mode: pdfMode }), `${fileName(selection.length > 1 ? doc.name : layerName(doc.nodes[selection[0]]))}.pdf`);
+      saveFile(
+        await engine.exportPdf(doc, selection, {
+          mode: pdfMode,
+          bleedMm: Number(pdfBleed),
+          cropMarks: pdfCropMarks,
+          colorSpace: pdfMode === 'vector' && pdfCmyk ? 'cmyk' : 'rgb',
+        }),
+        `${fileName(selection.length > 1 ? doc.name : layerName(doc.nodes[selection[0]]))}.pdf`,
+      );
       return;
     }
     const used = new Map<string, number>();
@@ -1039,6 +1050,30 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
           )}
           <SelectField<ExportFormat> label={say('exportFormat')} value={format} onChange={setFormat} options={[{ value: 'png', label: 'PNG' }, { value: 'jpg', label: 'JPG' }, { value: 'webp', label: 'WebP' }, { value: 'svg', label: 'SVG' }, { value: 'pdf', label: 'PDF' }]} />
         </div>
+        {format === 'pdf' && (
+          <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>
+            <SelectField<'0' | '3' | '5'>
+              label={say('pdfBleed')}
+              value={pdfBleed}
+              onChange={setPdfBleed}
+              options={[
+                { value: '0', label: say('pdfBleedNone') },
+                { value: '3', label: '3 mm' },
+                { value: '5', label: '5 mm' },
+              ]}
+            />
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+              <input type="checkbox" checked={pdfCropMarks} onChange={(e) => setPdfCropMarks(e.target.checked)} />
+              <span>{say('pdfCropMarks')}</span>
+            </label>
+            {pdfMode === 'vector' && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                <input type="checkbox" checked={pdfCmyk} onChange={(e) => setPdfCmyk(e.target.checked)} />
+                <span>{say('pdfCmyk')}</span>
+              </label>
+            )}
+          </div>
+        )}
         {(format === 'svg' || format === 'pdf') && <p className="de-hint">{say(format === 'svg' ? 'svgHint' : 'pdfHint')}</p>}
         <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={busy} onClick={() => void download()}>
           <Download size={15} />

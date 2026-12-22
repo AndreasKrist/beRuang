@@ -21,7 +21,7 @@ import { addPointAfter, deleteVectorPoint, joinPaths, outlineOf, setPointMode, s
 import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace } from '../src/design/model/textPath.ts';
 import { fontFeatureSettingsCss, fontVariationSettingsCss, fontVariationsList, openTypeFeatureList } from '../src/design/model/typography.ts';
 import { deriveFontFamilyName, detectFontFormatFromBytes, validateFontUpload } from '../src/design/model/customFonts.ts';
-import { writePdf, writeVectorPdf } from '../src/design/model/pdf.ts';
+import { computePrintBoxes, rgbToCmyk, writePdf, writeVectorPdf } from '../src/design/model/pdf.ts';
 import { formatDisplayP3, formatOklch, hexToOklch, isInSrgbGamut, oklchToDisplayP3, oklchToHex, parseOklch } from '../src/design/model/colorSpace.ts';
 import { brushStrokeToVector } from '../src/design/model/brush.ts';
 import { shapeBuilderApply } from '../src/design/model/shapeBuilder.ts';
@@ -1976,4 +1976,45 @@ test('B11 brush converts freehand trail to closed editable vector and shape buil
   });
   assert.ok(subId);
   assert.equal(ops[1], 'subtract');
+});
+
+test('B12 print-ready PDF emits BleedBox, TrimBox, crop marks, and optional DeviceCMYK operators', () => {
+  const boxes = computePrintBoxes(300, 200, { bleedMm: 3, cropMarks: true });
+  assert.ok(boxes.bleedPt > 8.4 && boxes.bleedPt < 8.6);
+  assert.equal(boxes.markMarginPt, 18);
+  assert.ok(boxes.mediaW > 350);
+
+  const [c, m, y, k] = rgbToCmyk(0, 1, 1);
+  assert.deepEqual([c, m, y, k], [1, 0, 0, 0]);
+  assert.deepEqual(rgbToCmyk(0, 0, 0), [0, 0, 0, 1]);
+
+  let doc = createDocument('Print');
+  const pageId = Object.keys(doc.pages)[0];
+  let frameId = '';
+  doc = runEdit(doc, (e) => {
+    frameId = e.insert(createNode('frame', {
+      parentId: pageId, order: 'V', name: 'Flyer', x: 0, y: 0, width: 400, height: 300,
+      fills: [solid('#2653F5')],
+    })).id;
+  });
+
+  const pdfBytes = writeVectorPdf(
+    [{ doc, id: frameId, bounds: { x: 0, y: 0, width: 400, height: 300 } }],
+    { lines: () => [], image: () => null, imageBox: () => ({ x: 0, y: 0, width: 0, height: 0 }) },
+    { bleedMm: 3, cropMarks: true, colorSpace: 'cmyk' },
+  );
+  const txt = new TextDecoder('latin1').decode(pdfBytes);
+  assert.match(txt, /\/BleedBox \[/);
+  assert.match(txt, /\/TrimBox \[/);
+  assert.match(txt, /0\.25 w\n0 0 0 1 K/); // hairline crop marks
+  assert.match(txt, /\d+(\.\d+)? \d+(\.\d+)? \d+(\.\d+)? \d+(\.\d+)? k/); // DeviceCMYK fill
+
+  const rasterPrint = writePdf(
+    [{ jpeg: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), pixelWidth: 10, pixelHeight: 10, width: 300, height: 200 }],
+    { bleedMm: 5, cropMarks: true },
+  );
+  const rTxt = new TextDecoder('latin1').decode(rasterPrint);
+  assert.match(rTxt, /\/BleedBox \[/);
+  assert.match(rTxt, /\/TrimBox \[/);
+  assert.match(rTxt, /0\.25 w/);
 });
