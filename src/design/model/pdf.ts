@@ -1,3 +1,4 @@
+import { SMALL_CAP_SCALE, smallCapsRuns } from './typography.ts';
 import { applyTextCase } from './contrast.ts';
 import { childrenOf, hasChildren, worldMatrix } from './document.ts';
 import { localMatrix, type Matrix } from './geometry.ts';
@@ -459,7 +460,11 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
               ops.push('q', `/${getGs(pAlpha)} gs`, fillColorOp(hex), 'BT', `/${fName} ${num(s.fontSize)} Tf`);
               if (s.letterSpacing) ops.push(`${num(s.letterSpacing)} Tc`);
               for (const line of fallbackLines) {
-                ops.push(`1 0 0 -1 ${num(line.x)} ${num(line.baseline)} Tm ${pdfLiteral(line.text)} Tj`);
+                ops.push(`1 0 0 -1 ${num(line.x)} ${num(line.baseline)} Tm`);
+                if (!s.openType?.smallCaps) ops.push(`${pdfLiteral(line.text)} Tj`);
+                else for (const run of smallCapsRuns(line.text)) {
+                  ops.push(`/${fName} ${num(s.fontSize * (run.small ? SMALL_CAP_SCALE : 1))} Tf ${pdfLiteral(run.text)} Tj`);
+                }
               }
               ops.push('ET', 'Q');
             }

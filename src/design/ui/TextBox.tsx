@@ -199,6 +199,7 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
           fontFamily: familyCss(s), fontWeight: s.fontWeight, fontSize: s.fontSize, lineHeight: s.lineHeight, letterSpacing: s.letterSpacing,
           textAlign: s.align, textDecoration: s.decoration, whiteSpace: single ? 'pre' : 'pre-wrap', color: fill?.type === 'solid' ? fill.color : '#16161A',
           fontFeatureSettings: fontFeatureSettingsCss(s.openType) ?? undefined,
+          fontVariantCaps: s.openType?.smallCaps ? 'small-caps' : undefined,
           fontVariationSettings: fontVariationSettingsCss(s.fontAxes) ?? undefined,
         }}
         onInput={() => { if (!composing.current) read(); }}

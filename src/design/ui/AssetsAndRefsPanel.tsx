@@ -222,11 +222,6 @@ export function AssetsPanel({
 
       <Section
         title={say('myTemplates')}
-        action={onSaveTemplate && selectedFrameId && !readOnly ? (
-          <IconButton label={say('saveAsTemplate')} disabled={savingTpl} onClick={() => void handleSaveSelectedTemplate()}>
-            <BookmarkPlus size={14} />
-          </IconButton>
-        ) : undefined}
       >
         {onSaveTemplate && selectedFrameId && !readOnly && (
           <button type="button" className="btn btn--secondary btn--sm btn--full" style={{ marginBottom: 6 }} disabled={savingTpl} onClick={() => void handleSaveSelectedTemplate()}>

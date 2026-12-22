@@ -46,9 +46,31 @@ export function openTypeFeatureList(ot?: OpenTypeFeatures): { name: string; valu
   return out;
 }
 
+/** Made small caps are this much smaller than the capitals next to them. */
+export const SMALL_CAP_SCALE = 0.8;
+
+/**
+ * Splits text for fonts without small caps: lowercase letters become capitals, to be drawn smaller.
+ * Every piece keeps its length, so positions in the text still mean the same thing.
+ */
+export function smallCapsRuns(text: string): { start: number; text: string; small: boolean }[] {
+  const out: { start: number; text: string; small: boolean }[] = [];
+  let at = 0;
+  for (const ch of text) {
+    const upper = ch.toUpperCase();
+    const small = upper !== ch && upper.length === ch.length;
+    const last = out[out.length - 1];
+    if (last && last.small === small) last.text += small ? upper : ch;
+    else out.push({ start: at, text: small ? upper : ch, small });
+    at += ch.length;
+  }
+  return out;
+}
+
 /** Formats CSS `font-feature-settings` value, or null when no features are explicitly set. */
 export function fontFeatureSettingsCss(ot?: OpenTypeFeatures): string | null {
-  const list = openTypeFeatureList(ot);
+  // Small caps have their own property, which also makes them when the font has none.
+  const list = openTypeFeatureList(ot).filter((f) => f.name !== 'smcp');
   if (!list.length) return null;
   return list.map((f) => `"${f.name}" ${f.value}`).join(', ');
 }

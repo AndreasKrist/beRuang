@@ -1,3 +1,4 @@
+import { resolveTextPathInLocalSpace, textPathBox } from './textPath.ts';
 import { followComponents, instanceRoot, recordOverrides } from './components.ts';
 import { arrangeFrame } from './layout.ts';
 import { byOrder, orderBetween } from './order.ts';
@@ -73,7 +74,11 @@ function buildIndex(nodes: Nodes): Map<string, DesignNode[]> {
   return index;
 }
 
-/** Children from back to front. Only for finished documents: an Edit has its own `children`. */
+/**
+ * Children from back to front. The order is kept per document. An Edit changes its nodes in place, so it
+ * drops what was kept on every change: without that, a tool that looks at the layers while editing would
+ * leave the old list behind for the finished document, on the canvas and in the layer panel.
+ */
 export function childrenOf(nodes: Nodes, parentId: string): DesignNode[] {
   let index = indexes.get(nodes);
   if (!index) indexes.set(nodes, index = buildIndex(nodes));
@@ -85,6 +90,12 @@ export function ancestorsOf(nodes: Nodes, id: string): string[] {
   const out: string[] = [];
   for (let n = nodes[id]; n; n = nodes[n.parentId]) out.push(n.parentId);
   return out;
+}
+
+/** Frames that can fill these layers as a pattern: not the layers themselves, nor a frame they are in. */
+export function patternSources(nodes: Nodes, ids: string[]): DesignNode[] {
+  const off = new Set(ids.flatMap((id) => [id, ...ancestorsOf(nodes, id)]));
+  return Object.values(nodes).filter((n) => n.type === 'frame' && !off.has(n.id)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export const pageOf = (nodes: Nodes, id: string): string => ancestorsOf(nodes, id).at(-1) ?? '';
@@ -235,6 +246,7 @@ export class Edit {
     const keys = Object.keys(change) as (keyof DesignNode)[];
     if (keys.every((k) => Object.is(node[k], change[k]))) return;
     this.nodes[id] = { ...node, ...change };
+    indexes.delete(this.nodes);
     this.touched.add(id);
     if ('parentId' in change || 'order' in change) {
       this.index = null;
@@ -249,6 +261,7 @@ export class Edit {
 
   insert(node: DesignNode): DesignNode {
     this.nodes[node.id] = node;
+    indexes.delete(this.nodes);
     this.touched.add(node.id);
     this.index = null;
     return node;
@@ -259,6 +272,7 @@ export class Edit {
     if (!node) return;
     for (const child of this.children(id)) this.remove(child.id);
     delete this.nodes[id];
+    indexes.delete(this.nodes);
     this.touched.add(id);
     this.touched.add(node.parentId);
     this.index = null;
@@ -309,6 +323,7 @@ export class Edit {
 
   private settle(): void {
     this.fitText();
+    this.fitTextPaths();
     this.fitContainers();
   }
 
@@ -334,13 +349,30 @@ export class Edit {
     if (!this.measure) return;
     for (const id of [...this.touched]) {
       const n = this.nodes[id];
-      if (n?.type !== 'text' || n.textResize === 'fixed') continue;
+      if (n?.type !== 'text' || n.textResize === 'fixed' || resolveTextPathInLocalSpace(this.nodes, n)) continue;
       const size = this.measure(n);
       if (!size) continue;
       const width = n.textResize === 'auto-width' ? size.width : n.width;
       // Text grows away from the side it is aligned to.
       const pull = { left: 0, center: 0.5, right: 1 }[n.textStyle!.align];
       placeLocalBox(this, id, { x: (n.width - width) * pull, y: 0, width, height: size.height });
+    }
+  }
+
+  /** Text on a path is wherever its path is, also after only the path moved. */
+  private fitTextPaths(): void {
+    if (!this.touched.size) return;
+    for (const id in this.nodes) {
+      const n = this.nodes[id];
+      if (!n.textPath?.targetId || !n.textStyle) continue;
+      const text = (n.text ?? '').replace(/\r?\n/g, ' ');
+      // Its own name, so measuring doesn't replace the paragraph kept for the layer itself.
+      const size = this.measure?.({ ...n, id: `${id}:line`, text, textResize: 'auto-width' });
+      const box = textPathBox(this.nodes, n, size?.width ?? text.length * n.textStyle.fontSize * 0.55);
+      if (!box) continue;
+      const near = (a: number, b: number) => Math.abs(a - b) < 0.05;
+      if (near(box.x, n.x) && near(box.y, n.y) && near(box.width, n.width) && near(box.height, n.height) && !n.rotation) continue;
+      this.patch(id, { ...box, rotation: 0 });
     }
   }
 

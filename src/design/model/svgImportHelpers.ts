@@ -17,6 +17,61 @@ export function sanitizeSvgImageHref(raw: string | null | undefined): string | n
   return null;
 }
 
+/** Reads an embedded picture. Fetching a `data:` address is blocked by the security policy, and isn't needed. */
+export function dataImageToBlob(href: string): Blob | null {
+  const m = /^data:(image\/[a-z+]+);base64,(.+)$/i.exec(href);
+  if (!m) return null;
+  try {
+    const raw = atob(m[2]);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return new Blob([bytes], { type: m[1].toLowerCase().replace('image/jpg', 'image/jpeg') });
+  } catch {
+    return null;
+  }
+}
+
+/** The part of an XML element that reading text needs. */
+export interface SvgTextSource {
+  nodeType: number;
+  nodeName: string;
+  textContent: string | null;
+  childNodes: ArrayLike<SvgTextSource>;
+  getAttribute?: (name: string) => string | null;
+}
+
+/**
+ * All words of a `<text>`, in order: those directly inside it as well as those in (nested) `<tspan>`s.
+ * A piece that is moved to another line starts a new line. Also says where the first word is placed.
+ */
+export function readSvgText(text: SvgTextSource, preserve = false): { content: string; x: string | null; y: string | null } {
+  let content = '';
+  let x: string | null = null;
+  let y: string | null = null;
+  let lineY: string | null = null;
+  const read = (el: SvgTextSource): void => {
+    const own = (name: string) => el.getAttribute?.(name)?.trim().split(/[\s,]+/)[0] || null;
+    const [atX, atY, down] = [own('x'), own('y'), own('dy')];
+    const moved = (atY !== null && lineY !== null && atY !== lineY) || (down !== null && Math.abs(parseFloat(down)) > 0.5 && atX !== null);
+    if (moved && content.trim()) content = `${content.replace(/ +$/, '')}\n`;
+    if (atY !== null) lineY = atY;
+    if (!content.trim()) {
+      x = atX ?? x;
+      y = atY ?? y;
+    }
+    for (const child of Array.from(el.childNodes)) {
+      if (child.nodeType === 3 || child.nodeType === 4) {
+        const raw = (child.textContent ?? '').replace(/\r\n?/g, '\n');
+        // As in a web page: line breaks and rows of spaces in the file are one space.
+        const words = preserve ? raw.replace(/\n/g, ' ') : raw.replace(/\s+/g, ' ');
+        content += !preserve && /(^|[\s])$/.test(content) ? words.replace(/^ /, '') : words;
+      } else if (child.nodeType === 1 && /^(svg:)?(tspan|a|textpath)$/i.test(child.nodeName)) read(child);
+    }
+  };
+  read(text);
+  return { content: preserve ? content : content.trim(), x, y };
+}
+
 /** Extracts the primary font family from an SVG `font-family` attribute/style value. */
 export function parseSvgFontFamily(raw: string | undefined): string {
   if (!raw) return 'Inter';

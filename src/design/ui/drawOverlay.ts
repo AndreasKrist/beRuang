@@ -474,6 +474,16 @@ function drawPen(c: CanvasRenderingContext2D, pen: PenView, cam: Matrix): void {
       }
     }
     const size = pen.closing && i === 0 ? 6 : 4;
+    // Loose ends get a ring, so a line that was cut looks cut even while its ends still touch.
+    if (!pen.next && !path.closed && (i === 0 || i === path.points.length - 1)) {
+      c.save();
+      c.strokeStyle = GUIDE;
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.arc(a.x, a.y, i === 0 ? 10 : 7.5, 0, Math.PI * 2);
+      c.stroke();
+      c.restore();
+    }
     c.beginPath();
     if (p.in || p.out) c.arc(a.x, a.y, size, 0, Math.PI * 2); else c.rect(a.x - size + 0.5, a.y - size + 0.5, size * 2 - 1, size * 2 - 1);
     c.fillStyle = on ? ACCENT : '#FFFFFF';

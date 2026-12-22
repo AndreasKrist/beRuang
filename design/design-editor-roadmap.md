@@ -140,15 +140,15 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 
 **Selesai kalau:** designer bisa membuat logo, ikon, dan poster tanpa pindah aplikasi.
 
-- ✅ 3.01 Pen tool dan edit titik/kurva
+- ✅ 3.01 Pen tool dan edit titik/kurva (ujung garis yang lepas ditandai, jadi hasil potong & sambung kelihatan)
 - ✅ 3.02 Pencil / gambar bebas (Shift+P, otomatis dihaluskan jadi vector Bézier)
 - ✅ 3.03 Boolean: gabung, potong, iris, exclude
 - ✅ 3.04 Masking
 - 🧪 3.05 Blend mode: _12 mode tersedia, baru Multiply yang dicek_
 - ✅ 3.06 Outline stroke (`Ctrl+Shift+O` via Skia path stroking), flatten (`Ctrl+E`), ubah teks jadi path, dan **Tidy Up** otomatis
 - ✅ 3.07 Teks mengikuti path (teks bisa ditempel ke path vektor atau elips mana pun, dengan pengaturan offset awal, perataan awal/tengah/akhir, balik sisi, tetap editable, serta export SVG `<textPath>`)
-- ✅ 3.08 Tipografi lanjutan: OpenType (ligatur, angka tabular/klasik, small caps, stylistic sets saat tersedia di font) dan slider sumbu variable font (`wght`, `wdth`, `slnt`, `opsz`, serta sumbu kustom) yang tampil di kanvas, editor teks, dan export CSS
-- ✅ 3.09 Upload font sendiri (`.woff2`/`.ttf`/`.otf` per Ruang, validasi tipe + magic bytes + ukuran, simpan di Convex Storage dengan batas paket `maxCustomFonts`/`maxFileSizeKb`/`maxStorageMb`, ikut backup & restore, serta langsung muncul di pemilih font)
+- ✅ 3.08 Tipografi lanjutan: OpenType (ligatur, angka tabular/klasik, small caps yang dibuat otomatis kalau font tidak punya, stylistic sets saat tersedia di font) dan slider sumbu variable font (`wght`, `wdth`, `slnt`, `opsz`, serta sumbu kustom) yang tampil di kanvas, editor teks, dan export CSS
+- ✅ 3.09 Upload font sendiri (`.woff2`/`.ttf`/`.otf` per Ruang, validasi tipe + magic bytes + ukuran, simpan di Convex Storage dengan batas paket `maxCustomFonts`/`maxFileSizeKb`/`maxStorageMb`, ikut backup & restore, serta langsung muncul di pemilih font dengan nama asli dari file; penyimpanannya dibebaskan kalau tidak ada desain yang memakainya)
 - ✅ 3.10 Import dan export SVG (import menyimpan teks sebagai layer teks editable beserta font/gaya/multi-baris, serta gambar tersemat `data:image/*` maupun tertaut `https://` dengan round-trip export SVG)
 - ✅ 3.11 Export PDF dan WebP (PDF vektor asli dengan path Bézier, shading gradien, teks yang bisa diseleksi, embed TrueType `/FontFile2` + fallback Type1 standar untuk WOFF2, plus opsi PDF Raster sebagai fallback)
 - ✅ 3.12 Penyesuaian gambar: exposure, kontras, saturasi (Skia ColorMatrix + CSS filter)

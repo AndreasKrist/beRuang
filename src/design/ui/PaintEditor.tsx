@@ -4,7 +4,7 @@ import type { Editor } from '../editorStore';
 import {
   formatDisplayP3, formatOklch, hexToOklch, isInSrgbGamut, oklchToHex, parseOklch, supportsDisplayP3, type OklchColor,
 } from '../model/colorSpace';
-import { newId } from '../model/document';
+import { newId, patternSources } from '../model/document';
 import { round } from '../model/geometry';
 import type { GradientPaint, Paint } from '../model/types';
 import { useSay } from '../strings';
@@ -227,6 +227,8 @@ export function useUsedColors(editor: Editor): string[] {
 interface Props {
   editor: Editor;
   paint: Paint;
+  /** Layers this fill is on. A pattern can't be made from one of them or from what they're in. */
+  nodeIds?: string[];
   /** Strokes can't hold images. */
   allowImage: boolean;
   onChange: (paint: Paint) => void;
@@ -235,7 +237,7 @@ interface Props {
   onEditCropOnCanvas?: () => void;
 }
 
-export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage, onEditGradientOnCanvas, onEditCropOnCanvas }: Props) {
+export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange, onPickImage, onEditGradientOnCanvas, onEditCropOnCanvas }: Props) {
   const say = useSay();
   const used = useUsedColors(editor);
   const [active, setActive] = useState(0);
@@ -255,8 +257,8 @@ export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage, 
   const isGrad = (p: Paint): p is GradientPaint => p.type === 'linear' || p.type === 'radial' || p.type === 'angular' || p.type === 'diamond';
   const color = paint.type === 'solid' ? paint.color : isGrad(paint) ? paint.stops[0].color.slice(0, 7) : '#2653F5';
   const frames = useMemo(
-    () => Object.values(editor.state.doc.nodes).filter((n) => n.type === 'frame').sort((a, b) => a.name.localeCompare(b.name)),
-    [editor],
+    () => patternSources(editor.state.doc.nodes, nodeIds),
+    [editor, nodeIds.join()],
   );
 
   const switchTo = (type: Paint['type']) => {

@@ -46,12 +46,14 @@ interface Props {
   liveNodes: (designId: string) => string[];
   buildWorkspaceLinks?: (designId: string, designName: string) => WorkspaceLinksApi;
   onDesignsChanged?: (delta?: number) => void;
+  /** A design is gone for good, here or on another device: what linked to it can let go. */
+  onDeleted?: (designId: string) => void;
   toCanvas?: (designId: string, ...rest: Parameters<NonNullable<DesignHost['toCanvas']>>) => Promise<void>;
 }
 
 type Listed = DesignSummary & { onlyHere: boolean };
 
-export default function DesignView({ files, spaceId, spaceName, references, quota, openId, focusNode, onOpen, liveNodes, buildWorkspaceLinks, onDesignsChanged, toCanvas }: Props) {
+export default function DesignView({ files, spaceId, spaceName, references, quota, openId, focusNode, onOpen, liveNodes, buildWorkspaceLinks, onDesignsChanged, onDeleted, toCanvas }: Props) {
   const say = useSay();
   const [lang] = useLanguage();
   const [designs, setDesigns] = useState<Listed[] | null>(null);
@@ -395,7 +397,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
       )}
       {deleting && (
         <ConfirmDialog title={say('deleteTitle', { name: deleting.name })} action={say('deleteFile')} onClose={() => setDeleting(null)}
-          onConfirm={() => { const { id } = deleting; setDeleting(null); void act(async () => { await files.remove(id); onDesignsChanged?.(-1); }); }}>
+          onConfirm={() => { const { id } = deleting; setDeleting(null); void act(async () => { await files.remove(id); onDeleted?.(id); onDesignsChanged?.(-1); }); }}>
           {say('deleteText')}
         </ConfirmDialog>
       )}
@@ -408,6 +410,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
           references={references}
           focusNode={focusNode}
           onNotice={setNotice}
+          onGone={onDeleted}
           onClose={() => onOpen(null)}
           liveNodes={() => liveNodes(openId)}
           buildWorkspaceLinks={buildWorkspaceLinks}
@@ -430,7 +433,8 @@ function Notice({ text, onDone }: { text: string; onDone: () => void }) {
   return <div className="studio-toast de-notice" role="status" aria-live="polite"><span>{text}</span></div>;
 }
 
-function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNotice, liveNodes, buildWorkspaceLinks, toCanvas }: {
+function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNotice, onGone, liveNodes, buildWorkspaceLinks, toCanvas }: {
+  onGone?: (id: string) => void;
   files: DesignFiles; liveNodes: () => string[]; buildWorkspaceLinks?: (designId: string, designName: string) => WorkspaceLinksApi; id: string; spaceName?: string; references?: SpaceReferences; focusNode: string | null; onClose: () => void; onNotice: (text: string) => void; toCanvas?: DesignHost['toCanvas'];
 }) {
   const say = useSay();
@@ -444,6 +448,8 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
   const live = useRef(liveNodes);
   live.current = liveNodes;
   const drawCards = useRef<(() => Promise<void>) | null>(null);
+  const gone = useRef(onGone);
+  gone.current = onGone;
 
   useEffect(() => {
     let live = true;
@@ -456,7 +462,10 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
       void files.loadSpaceTokens(found.spaceId).then((snap) => { if (live) setSpaceTokens(snap); }).catch(() => {});
       void files.loadSpaceLibrary(found.spaceId).then((lib) => { if (live) setSpaceLibrary(lib); }).catch(() => {});
     }, (e) => {
-      if (live) setProblem(words.current(e instanceof Error && e.message === 'newer-version' ? 'newerVersion' : 'openFailed'));
+      if (!live) return;
+      const reason = e instanceof Error ? e.message : '';
+      if (reason === 'design-gone') gone.current?.(id);
+      setProblem(words.current(reason === 'newer-version' ? 'newerVersion' : reason === 'design-gone' ? 'designGone' : 'openFailed'));
     });
     const flush = () => saver?.flush();
     const onHide = () => { if (document.visibilityState === 'hidden') flush(); };

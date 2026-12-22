@@ -195,7 +195,8 @@ export function Popover({ anchor, label, onClose, children }: {
     place();
     const size = new ResizeObserver(place);
     size.observe(el);
-    return () => size.disconnect();
+    window.addEventListener('resize', place);
+    return () => { size.disconnect(); window.removeEventListener('resize', place); };
   }, [anchor]);
 
   useEffect(() => {

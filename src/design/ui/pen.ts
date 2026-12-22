@@ -161,6 +161,8 @@ export class PenTool {
         const h = p[part];
         if (h && this.near(page, toPage({ x: p.x + h.x, y: p.y + h.y }))) return { ...s, part };
       }
+      // After a cut two ends share one spot; the selected one is the one to drag.
+      if (this.near(page, toPage(p))) return { ...s, part: 'point' };
     }
     for (let path = 0; path < paths.length; path++) {
       const index = paths[path].points.findIndex((q) => this.near(page, toPage(q)));

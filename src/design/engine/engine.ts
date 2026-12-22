@@ -11,7 +11,7 @@ import { piecesOf, styleWith } from '../model/richText';
 import { applyTextCase } from '../model/contrast';
 import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
 import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
-import { fontVariationsList, openTypeFeatureList } from '../model/typography';
+import { fontVariationsList, openTypeFeatureList, SMALL_CAP_SCALE, smallCapsRuns } from '../model/typography';
 import { isInSrgbGamut, oklchToDisplayP3, supportsDisplayP3 } from '../model/colorSpace';
 import type { CombineShapes, OutlineStroke } from '../model/commands';
 import { writePdf, writeVectorPdf, type PdfPage, type PdfPrintOptions, type VectorPdfFont, type VectorPdfImage } from '../model/pdf';
@@ -67,6 +67,8 @@ export class Engine {
   private scriptAliases = new Map<ScriptKind, string[]>();
   private scriptPromises = new Set<Promise<void>>();
   private fontsReady = 0;
+  /** Which fonts bring their own small caps. */
+  private smallCaps = new Map<string, boolean>();
   private texts = new Map<string, CachedText>();
   private paths = new Map<string, CachedPath>();
   private images = new Map<string, SkImage | 'loading' | 'failed'>();
@@ -294,6 +296,28 @@ export class Engine {
     return [...primary, ...emoji, ...fallback, ...otherScripts];
   }
 
+  /** Whether the font has real small caps. Not known at first: then they are made, and drawn again if it does. */
+  private hasSmallCaps(style: TextStyle): boolean {
+    const italic = style.italic && hasItalic(style.fontFamily);
+    const key = fontAlias(style.fontFamily, italic, style.fontWeight);
+    const known = this.smallCaps.get(key);
+    if (known !== undefined) return known;
+    this.smallCaps.set(key, false);
+    this.trackScriptTask(async () => {
+      try {
+        const { inspectFontTypography } = await import('./glyphs');
+        const { features } = await inspectFontTypography(style.fontFamily, italic, style.fontWeight);
+        if (!features.includes('smcp')) return;
+        this.smallCaps.set(key, true);
+        this.fontsReady++;
+        this.onAssets('font');
+      } catch {
+        // Made small caps stay.
+      }
+    });
+    return false;
+  }
+
   private imageFor(id: string): SkImage | null {
     const known = this.images.get(id);
     if (known) return typeof known === 'string' ? null : known;
@@ -333,14 +357,14 @@ export class Engine {
     const fill = visiblePaints(n.fills);
     const solid = fill.length === 1 && fill[0].type === 'solid' ? fill[0] : null;
     const text = applyTextCase(n.text ?? '', n.textStyle?.textCase);
-    const styleOf = (look: TextRunLook) => {
+    const styleOf = (look: TextRunLook, made?: 'big' | 'small') => {
       const s = styleWith(base, look);
       const color = solid ? ck.Color4f(...rgb(look.color ?? solid.color), solid.opacity) : ck.BLACK;
-      const features = openTypeFeatureList(s.openType);
+      const features = openTypeFeatureList(s.openType).filter((f) => !made || f.name !== 'smcp');
       return {
         color,
         fontFamilies: this.familyFor(s, text),
-        fontSize: Math.max(1, s.fontSize),
+        fontSize: Math.max(1, s.fontSize * (made === 'small' ? SMALL_CAP_SCALE : 1)),
         heightMultiplier: s.lineHeight,
         halfLeading: true,
         letterSpacing: s.letterSpacing,
@@ -359,11 +383,23 @@ export class Engine {
     const none = new ck.Paint();
     none.setAlphaf(0);
     for (const p of piecesOf(n)) {
-      if (paint) builder.pushPaintStyle(new ck.TextStyle(styleOf(p.look)), paint, none);
-      else builder.pushStyle(new ck.TextStyle(styleOf(p.look)));
+      const push = (made?: 'big' | 'small') => {
+        if (paint) builder.pushPaintStyle(new ck.TextStyle(styleOf(p.look, made)), paint, none);
+        else builder.pushStyle(new ck.TextStyle(styleOf(p.look, made)));
+      };
       // A trailing empty line only gets its height when something is on it.
       const words = text.slice(p.start, p.end);
-      builder.addText(p.end === text.length && (!text || text.endsWith('\n')) ? `${words}\u200b` : words);
+      const tail = p.end === text.length && (!text || text.endsWith('\n')) ? '\u200b' : '';
+      if (words && base.openType?.smallCaps && !this.hasSmallCaps(styleWith(base, p.look))) {
+        smallCapsRuns(words).forEach((run, i, all) => {
+          push(run.small ? 'small' : 'big');
+          builder.addText(run.text + (i === all.length - 1 ? tail : ''));
+          builder.pop();
+        });
+        continue;
+      }
+      push();
+      builder.addText(words + tail);
       builder.pop();
     }
     none.delete();

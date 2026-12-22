@@ -34,6 +34,16 @@ export function deriveFontFamilyName(fileName: string): string {
   return cleaned || 'Custom Font';
 }
 
+/** The name shown for an uploaded font: the one inside the file, or else its file name. Never one that is already used. */
+export function pickFontName(own: string | null, fromFile: string, taken: string[]): string {
+  const clean = (own ?? '').replace(/[^\p{L}\p{N}\s.'&-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 56);
+  const base = /\p{L}/u.test(clean) ? clean : fromFile.slice(0, 56);
+  const used = new Set(taken.map((t) => t.toLowerCase()));
+  let name = base;
+  for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base} ${n}`;
+  return name;
+}
+
 /** Reads the first 4 bytes of a font file to confirm it is genuinely WOFF2, TrueType, or OpenType CFF. */
 export function detectFontFormatFromBytes(bytes: Uint8Array): CustomFontFormat | null {
   if (bytes.length < 4) return null;

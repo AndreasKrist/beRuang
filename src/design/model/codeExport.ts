@@ -225,6 +225,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     if (s.textCase && s.textCase !== 'none') {
       out.push(`text-transform: ${{ upper: 'uppercase', lower: 'lowercase', title: 'capitalize' }[s.textCase]}`);
     }
+    if (s.openType?.smallCaps) out.push('font-variant-caps: small-caps');
     const ffs = fontFeatureSettingsCss(s.openType);
     if (ffs) out.push(`font-feature-settings: ${ffs}`);
     const fvs = fontVariationSettingsCss(s.fontAxes);

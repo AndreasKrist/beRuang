@@ -98,6 +98,7 @@ export default function DesignTab({ space, open, onOpen, onOpenItem }: Props) {
       files={files} spaceId={space.id} spaceName={space.name} references={references} quota={quota} openId={open?.id ?? null} focusNode={open?.node ?? null}
       onOpen={(id) => onOpen(id ? { id, node: null } : null)} liveNodes={liveNodes}
       buildWorkspaceLinks={buildWorkspaceLinks}
+      onDeleted={(designId) => state.connections.forEach((c) => { if (c.fromId === designId || c.toId === designId) deleteConnection(c.id); })}
       onDesignsChanged={quota && !quota.isSharedSpace ? notifyDesignsChanged : undefined}
       toCanvas={async (designId, kind, nodeId, name, picture, width, height) => {
         const size = cardSize(width, height);

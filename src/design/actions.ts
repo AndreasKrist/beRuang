@@ -2,7 +2,7 @@ import type { Editor, Tool } from './editorStore';
 import {
   addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setPaths, setText, tidyUpSelection, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
-import { addPointAfter, deleteVectorPoint, joinPaths, localPaths, setPointMode, splitPathAt } from './model/vector';
+import { addPointAfter, deleteVectorPoint, joinEnds, localPaths, setPointMode, splitPathAt } from './model/vector';
 import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides, resetSlot, resolveInstanceInsertTarget, toggleSlot } from './model/components';
 import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix } from './model/document';
 import { imageOf } from './model/crop';
@@ -114,20 +114,30 @@ export class Actions {
     this.editor.edit((e) => setPaths(e, v.id, next));
   };
 
-  splitVectorPath = () => {
+  /** Cuts the line at the selected point. Says so when there is nothing to cut. */
+  splitVectorPath = (): 'split' | 'pick-point' | 'end-point' => {
     const v = this.activeVector();
-    if (!v) return;
+    if (!v || !this.s.selectedVectorPoint || !this.s.editingVector) {
+      // Show the points, so there is one to pick.
+      if (v) this.editor.set({ editingVector: v.id, selectedVectorPoint: null });
+      return 'pick-point';
+    }
+    const wasClosed = v.paths[v.sel.path].closed;
     const next = splitPathAt(v.paths, v.sel.path, v.sel.index);
+    if (next === v.paths) return 'end-point';
     this.editor.edit((e) => setPaths(e, v.id, next));
-    this.editor.set({ selectedVectorPoint: { path: v.sel.path, index: 0 } });
+    // One of the two new ends is ready to be dragged away from the other.
+    this.editor.set({ selectedVectorPoint: { path: wasClosed ? v.sel.path : v.sel.path + 1, index: 0 } });
+    return 'split';
   };
 
-  joinVectorPaths = () => {
+  joinVectorPaths = (): 'joined' | 'nothing' => {
     const v = this.activeVector();
-    if (!v) return;
-    const next = joinPaths(v.paths, v.sel.path);
-    this.editor.edit((e) => setPaths(e, v.id, next));
-    this.editor.set({ selectedVectorPoint: { path: 0, index: 0 } });
+    const joined = v && joinEnds(v.paths, this.s.selectedVectorPoint);
+    if (!v || !joined) return 'nothing';
+    this.editor.edit((e) => setPaths(e, v.id, joined.paths));
+    this.editor.set({ editingVector: v.id, selectedVectorPoint: joined.point });
+    return 'joined';
   };
   flip = (axis: FlipAxis) => this.withSelection((ids) => this.editor.edit((e) => flip(e, ids, axis)));
   quarterTurn = () => this.withSelection((ids) => this.editor.edit((e) => quarterTurn(e, ids)));

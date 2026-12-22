@@ -8,6 +8,9 @@ import { FALLBACK_FONT, fetchFont, hasItalic, isBundledFont } from './fonts';
 
 type VariationAxisSpec = { name?: string; min?: number; default?: number; max?: number };
 type Font = {
+  familyName?: string | null;
+  subfamilyName?: string | null;
+  getName?: (key: string, lang?: string) => string | null;
   unitsPerEm: number;
   hasGlyphForCodePoint: (c: number) => boolean;
   getGlyph: (id: number) => { path: { toSVG: () => string } };
@@ -70,6 +73,24 @@ export function inspectFontTypography(family: string, italic: boolean, weight = 
     typoCache.set(key, pending);
   }
   return pending;
+}
+
+/**
+ * The name a font file gives itself, like "Brand Display Bold". Regular and bold are separate files
+ * here, so the style is part of the name unless the file holds all weights. Null when it has no name.
+ */
+export function readFontName(bytes: Uint8Array): string | null {
+  try {
+    const font = fontkit.create(bytes as never) as unknown as Font;
+    const name = (key: string) => { try { return font.getName?.(key) ?? null; } catch { return null; } };
+    const family = (name('preferredFamily') || font.familyName || '').trim();
+    if (!family) return null;
+    const style = (name('preferredSubfamily') || font.subfamilyName || '').trim();
+    const variable = Object.keys(font.variationAxes ?? {}).length > 0;
+    return variable || !style || /^(regular|normal|book|roman)$/i.test(style) || family.toLowerCase().endsWith(style.toLowerCase()) ? family : `${family} ${style}`;
+  } catch {
+    return null;
+  }
 }
 
 /** The glyph Skia chose for a character, from the same file it took it from. */

@@ -1,6 +1,6 @@
 import { worldMatrix, type Nodes } from './document.ts';
-import { invert, multiply } from './geometry.ts';
-import type { DesignNode, Point, TextPathConfig, VectorPath } from './types.ts';
+import { applyTo, invert, localMatrix, multiply } from './geometry.ts';
+import type { DesignNode, Point, Rect, TextPathConfig, VectorPath } from './types.ts';
 import { outlineOf, segmentsOf, transformPaths } from './vector.ts';
 
 export interface PathPolyline {
@@ -155,4 +155,34 @@ export function layoutCharsOnPath(
     cursor += w + letterSpacing;
   }
   return placed;
+}
+
+/**
+ * Where text on a path really is, in its parent's space. The layer's own box says nothing about that,
+ * because the path decides. `advance` is how long the words are on one line.
+ */
+export function textPathBox(nodes: Nodes, n: DesignNode, advance: number): Rect | null {
+  const path = resolveTextPathInLocalSpace(nodes, n);
+  if (!path || !n.textPath || !n.textStyle) return null;
+  const poly = buildPathPolyline(path);
+  const count = splitGraphemes(n.text ?? '').length;
+  if (poly.totalLength <= 1e-3 || !count) return null;
+  const { fontSize } = n.textStyle;
+  const pieces = Math.max(1, Math.min(200, Math.ceil(advance / Math.max(4, fontSize / 4))));
+  const placed = layoutCharsOnPath(poly, Array(pieces).fill(advance / pieces) as number[], 0, n.textPath).filter((p) => p.visible);
+  if (!placed.length) return null;
+  const toParent = localMatrix(n);
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  const half = advance / pieces / 2;
+  for (const p of placed) {
+    const cos = Math.cos(p.angle);
+    const sin = Math.sin(p.angle);
+    // Letters stand on the line: most of them above it, a little below.
+    for (const [along, up] of [[-half, fontSize * 0.95], [half, fontSize * 0.95], [-half, -fontSize * 0.25], [half, -fontSize * 0.25]]) {
+      const at = applyTo(toParent, { x: p.x + cos * along + sin * up, y: p.y + sin * along - cos * up });
+      x1 = Math.min(x1, at.x); y1 = Math.min(y1, at.y); x2 = Math.max(x2, at.x); y2 = Math.max(y2, at.y);
+    }
+  }
+  const round = (v: number) => Math.round(v * 100) / 100;
+  return { x: round(x1), y: round(y1), width: Math.max(1, round(x2 - x1)), height: Math.max(1, round(y2 - y1)) };
 }

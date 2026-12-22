@@ -462,6 +462,56 @@ function reversePath(path: VectorPath): VectorPath {
   };
 }
 
+/** Loose ends of open lines. */
+function endsOf(paths: VectorPath[]): { path: number; index: number; at: Point }[] {
+  return paths.flatMap((p, path) => (p.closed || p.points.length < 2 ? [] : [0, p.points.length - 1].map((index) => ({ path, index, at: p.points[index] }))));
+}
+
+/**
+ * Joins two loose ends: the selected one with the nearest other end, or without one the two that are
+ * closest together. The two ends of one line close it. Null when nothing is loose.
+ */
+export function joinEnds(paths: VectorPath[], selected: { path: number; index: number } | null): { paths: VectorPath[]; point: { path: number; index: number } } | null {
+  const ends = endsOf(paths);
+  const own = selected && ends.find((e) => e.path === selected.path && e.index === selected.index);
+  let best: { a: (typeof ends)[0]; b: (typeof ends)[0]; far: number } | null = null;
+  for (const a of own ? [own] : ends) {
+    for (const b of ends) {
+      if (a === b) continue;
+      const far = Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y);
+      // Equally near: joining another line comes before closing this one.
+      if (!best || far < best.far || (far === best.far && best.a.path === best.b.path && a.path !== b.path)) best = { a, b, far };
+    }
+  }
+  if (!best) return null;
+  const { a, b, far } = best;
+  const touching = far < 1e-3;
+  if (a.path === b.path) {
+    const points = paths[a.path].points.map((p) => ({ ...p }));
+    // Ends that already touch become one point instead of two on top of each other.
+    if (touching && points.length > 2) {
+      const last = points.pop()!;
+      if (last.in) points[0].in = last.in;
+    }
+    return { paths: paths.map((p, i) => (i === a.path ? { closed: true, points } : p)), point: { path: a.path, index: 0 } };
+  }
+  // The line keeps the direction it was drawn in when one of the ends is a start.
+  const [from, to] = a.index === 0 ? [b, a] : [a, b];
+  const first = from.index === 0 ? reversePath(paths[from.path]) : paths[from.path];
+  const second = to.index === 0 ? paths[to.path] : reversePath(paths[to.path]);
+  const left = first.points.map((p) => ({ ...p }));
+  const right = second.points.map((p) => ({ ...p }));
+  const seam = left.length - 1;
+  if (touching) {
+    const next = right.shift()!;
+    if (next.out) left[seam].out = next.out;
+  }
+  const at = Math.min(a.path, b.path);
+  const out = paths.filter((_, i) => i !== a.path && i !== b.path);
+  out.splice(at, 0, { closed: false, points: [...left, ...right] });
+  return { paths: out, point: { path: at, index: seam } };
+}
+
 /**
  * Joins open subpaths:
  * - If 2+ open subpaths exist, connects the two closest endpoints (reversing if needed) into one continuous path.

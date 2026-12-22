@@ -711,6 +711,7 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
     if (s.textCase && s.textCase !== 'none') {
       lines.push(`text-transform: ${{ upper: 'uppercase', lower: 'lowercase', title: 'capitalize' }[s.textCase]};`);
     }
+    if (s.openType?.smallCaps) lines.push('font-variant-caps: small-caps;');
     const ffs = fontFeatureSettingsCss(s.openType);
     if (ffs) lines.push(`font-feature-settings: ${ffs};`);
     const fvs = fontVariationSettingsCss(s.fontAxes);

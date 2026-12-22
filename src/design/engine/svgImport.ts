@@ -1,6 +1,6 @@
 import { createNode, newId, type Edit } from '../model/document';
 import { applyTo, IDENTITY, multiply, type Matrix } from '../model/geometry';
-import { parseSvgFontFamily, parseSvgFontWeight, parseSvgImageFit, parseSvgTextAlign, sanitizeSvgImageHref } from '../model/svgImportHelpers';
+import { dataImageToBlob, parseSvgFontFamily, parseSvgFontWeight, parseSvgImageFit, parseSvgTextAlign, readSvgText, sanitizeSvgImageHref, type SvgTextSource } from '../model/svgImportHelpers';
 import type { DesignImage, DesignNode, ImageFit, Paint, VectorPath } from '../model/types';
 import { boundsOfPaths, fromPathText, outlineOf, shapeFrom, transformPaths } from '../model/vector';
 
@@ -177,30 +177,10 @@ export function readSvg(text: string): SvgDrawing | null {
     const rotation = Math.round(((Math.atan2(world[1], world[0]) * 180) / Math.PI) * 100) / 100;
 
     if (tag === 'text') {
-      const tspans = [...el.querySelectorAll('tspan')];
-      let content = '';
-      let baseX = at('x', view[2]);
-      let baseY = at('y', view[3]);
-      let hasBasePos = el.hasAttribute('x') || el.hasAttribute('y');
-      if (tspans.length) {
-        let lastY: string | null = null;
-        for (const ts of tspans) {
-          const tsX = ts.getAttribute('x');
-          const tsY = ts.getAttribute('y');
-          if (!hasBasePos && (tsX !== null || tsY !== null)) {
-            baseX = size(tsX, view[2]);
-            baseY = size(tsY, view[3]);
-            hasBasePos = true;
-          }
-          const piece = ts.textContent ?? '';
-          if (content && tsY !== null && lastY !== null && tsY !== lastY) content += '\n';
-          content += piece;
-          if (tsY !== null) lastY = tsY;
-        }
-      } else {
-        content = el.textContent ?? '';
-      }
-      content = content.replace(/\r\n?/g, '\n');
+      const preserve = el.getAttribute('xml:space') === 'preserve' || /pre/.test(own['white-space'] ?? '');
+      const { content, x, y } = readSvgText(el as unknown as SvgTextSource, preserve);
+      const baseX = size(x, view[2]);
+      const baseY = size(y, view[3]);
       if (!content.trim()) return null;
       const fontSize = Math.max(1, (parseFloat(style['font-size'] ?? '16') || 16) * scale);
       const fontFamily = parseSvgFontFamily(style['font-family']);
@@ -292,6 +272,28 @@ export function readSvg(text: string): SvgDrawing | null {
   return items.length ? { width, height, items } : null;
 }
 
+/**
+ * A picture the drawing links to. Loaded as an image, which the security policy allows from any https
+ * address; reading it as data is only allowed from our own servers. Null when its server says no.
+ */
+async function loadLinkedImage(href: string): Promise<Blob | null> {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  const loaded = new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve();
+    img.onerror = () => reject(new Error('image-unreachable'));
+    setTimeout(() => reject(new Error('image-timeout')), 15_000);
+  });
+  img.src = href;
+  await loaded;
+  if (!img.naturalWidth || !img.naturalHeight) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  canvas.getContext('2d')!.drawImage(img, 0, 0);
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+
 /** Collects and stores embedded (`data:image/...`) or linked (`https://...`) images inside an imported SVG. */
 export async function resolveSvgImages(
   drawing: SvgDrawing,
@@ -310,10 +312,8 @@ export async function resolveSvgImages(
   for (const href of hrefs) {
     if (resolved.size >= 24) break;
     try {
-      const res = await fetch(href);
-      if (!res.ok) continue;
-      const blob = await res.blob();
-      if (!blob.type.startsWith('image/')) continue;
+      const blob = href.startsWith('data:') ? dataImageToBlob(href) : await loadLinkedImage(href);
+      if (!blob?.type.startsWith('image/')) continue;
       const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : blob.type.includes('gif') ? 'gif' : 'jpg';
       const file = new File([blob], `svg-image-${++idx}.${ext}`, { type: blob.type });
       const stored = await addImage(file);

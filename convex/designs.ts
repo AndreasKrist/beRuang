@@ -405,6 +405,12 @@ async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: string)
     .collect();
   for (const row of shares) await ctx.db.delete(row._id);
   await ctx.db.delete(design._id);
+  // Links from tasks, notes and cards would lead nowhere.
+  const links = await Promise.all([
+    ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', ownerId).eq('fromId', clientId)).collect(),
+    ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', ownerId).eq('toId', clientId)).collect(),
+  ]);
+  for (const link of links.flat()) await ctx.db.delete(link._id);
   await releaseImages(ctx, ownerId, design.imageStorageIds, clientId);
   if (fonts.length) await planFontSweep(ctx, ownerId, design.spaceId, fonts);
 }

@@ -33,6 +33,7 @@ interface Props {
   onUploadFont?: (file: File) => Promise<string | null>;
   onDeleteFont?: (id: string) => Promise<void>;
   workspaceLinks?: WorkspaceLinksApi;
+  onNotice?: (message: string) => void;
   children?: React.ReactNode;
 }
 
@@ -42,7 +43,7 @@ const PRESETS: [StringKey, number, number][] = [
   ['presetSlide', 1920, 1080], ['presetA4', 794, 1123], ['presetA3', 1123, 1587],
 ];
 
-export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFont, onDeleteFont, workspaceLinks, children }: Props) {
+export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFont, onDeleteFont, workspaceLinks, onNotice, children }: Props) {
   const say = useSay();
   const { editor } = actions;
   const nodeMap = useStore(editor.store, (s) => s.doc.nodes);
@@ -90,7 +91,7 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
       <ComponentRow actions={actions} say={say} />
       <SlotSettings actions={actions} nodes={nodes} say={say} />
       <BooleanSettings actions={actions} nodes={nodes} say={say} />
-      <VectorPathSettings actions={actions} nodes={nodes} say={say} />
+      <VectorPathSettings actions={actions} nodes={nodes} say={say} onNotice={onNotice ?? (() => {})} />
       <OverrideChips actions={actions} nodes={nodes} say={say} />
       <VariantSettings actions={actions} />
       {actions.canCombine && (
@@ -272,7 +273,7 @@ function BooleanSettings({ actions, nodes, say }: Part) {
   );
 }
 
-function VectorPathSettings({ actions, nodes, say }: Part) {
+function VectorPathSettings({ actions, nodes, say, onNotice }: Part & { onNotice: (message: string) => void }) {
   const editingVector = useStore(actions.editor.store, (s) => s.editingVector);
   const selPoint = useStore(actions.editor.store, (s) => s.selectedVectorPoint);
   if (nodes.length !== 1) return null;
@@ -295,8 +296,8 @@ function VectorPathSettings({ actions, nodes, say }: Part) {
         <button type="button" className="btn btn--secondary btn--sm" disabled={!selPoint && !isEditing} onClick={actions.deleteVectorPoint}>{say('deletePoint')}</button>
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.setVectorPointMode('corner')}>{say('pointCorner')}</button>
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.setVectorPointMode('smooth')}>{say('pointSmooth')}</button>
-        <button type="button" className="btn btn--secondary btn--sm" onClick={actions.splitVectorPath}>{say('splitPath')}</button>
-        <button type="button" className="btn btn--secondary btn--sm" disabled={!hasOpen && pathCount < 2} onClick={actions.joinVectorPaths}>{say('joinPath')}</button>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={() => onNotice(say(({ split: 'splitDone', 'pick-point': 'splitPick', 'end-point': 'splitEnd' } as const)[actions.splitVectorPath()]))}>{say('splitPath')}</button>
+        <button type="button" className="btn btn--secondary btn--sm" disabled={!hasOpen && pathCount < 2} onClick={() => onNotice(say(actions.joinVectorPaths() === 'joined' ? 'joinDone' : 'joinNothing'))}>{say('joinPath')}</button>
       </div>
     </Section>
   );
@@ -1038,6 +1039,7 @@ function AdvancedTypographyControls({ actions, node, say }: { actions: Actions; 
               {say('otSmallCaps')}
             </label>
           </div>
+          {ot.smallCaps && info && !info.features.includes('smcp') && <p className="de-hint">{say('smallCapsMade')}</p>}
           {info && info.stylisticSets.length > 0 && (
             <SelectField
               label={say('otStylisticSet')}
@@ -1197,7 +1199,7 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
       {open && current && (
         <Popover anchor={open.anchor} label={title} onClose={() => setOpen(null)}>
           <PaintEditor
-            key={open.index} editor={actions.editor} paint={current} allowImage={field === 'fills'}
+            key={open.index} editor={actions.editor} paint={current} nodeIds={nodes.map((n) => n.id)} allowImage={field === 'fills'}
             onChange={(p) => set(list.map((q, j) => (j === open.index ? p : q)), `p${open.index}`)}
             onPickImage={() => onPickImage((imageId) => set(list.map((q, j) => (j === open.index
               ? (q.type === 'pattern'

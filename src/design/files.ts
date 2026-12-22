@@ -10,6 +10,7 @@ import { createDocumentFromTemplate, type DesignTemplate } from './model/templat
 import {
   FONT_MIME_BY_FORMAT,
   MAX_CUSTOM_FONT_BYTES,
+  pickFontName,
   validateFontUpload,
   type CustomFontFormat,
   type CustomFontRecord,
@@ -790,6 +791,10 @@ export class DesignFiles {
       if (check.reason === 'too-large') throw new Error('Font file is too large for your plan.');
       throw new Error('Only valid .woff2, .ttf, or .otf font files are supported.');
     }
+    // Downloaded fonts often have a code for a file name; the file itself knows its real name.
+    const own = await import('./engine/glyphs').then((m) => m.readFontName(bytes)).catch(() => null);
+    const taken = (await this.listSpaceFonts(spaceId).catch(() => [])).map((f) => f.family);
+    const family = pickFontName(own, check.family, taken);
     const id = newId();
     const blob = new Blob([buf], { type: FONT_MIME_BY_FORMAT[check.format] });
     await localImages.put(`font:${id}`, blob).catch(() => {});
@@ -797,7 +802,7 @@ export class DesignFiles {
     let saved: CustomFontRecord = {
       id,
       spaceId,
-      family: check.family,
+      family,
       format: check.format,
       sizeBytes: bytes.byteLength,
       createdAt: Date.now(),
@@ -806,7 +811,7 @@ export class DesignFiles {
       saved = await this.cloud.uploadSpaceFont({
         spaceId,
         id,
-        family: check.family,
+        family,
         format: check.format,
         blob,
       });

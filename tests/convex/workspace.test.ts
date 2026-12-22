@@ -176,3 +176,15 @@ describe('uploaded fonts', () => {
     expect(collectFontFamilies('{"fontFamily":"My Brand","x":"{\\"fontFamily\\":\\"Inner\\"}"}')).toEqual(['My Brand', 'Inner']);
   });
 });
+
+test('deleting a design takes the links from tasks and notes along', async () => {
+  const t = start();
+  const ana = await makeUser(t, 'ana');
+  const { sessionToken, spaceId } = ana;
+  for (const id of ['d1', 'd2']) {
+    await t.mutation(api.designs.save, { sessionToken, id, spaceId, name: id, parts: ['{}'], base: 0, saveId: id, imageStorageIds: [] });
+    await t.mutation(api.workspace.createConnection, { sessionToken, id: `l-${id}`, spaceId, fromId: id, fromType: 'design', toId: 'task', toType: 'todo', label: 'n:x|Layer', createdAt: 1 });
+  }
+  await t.mutation(api.designs.remove, { sessionToken, id: 'd1' });
+  expect((await read(t, ana)).connections.map((c) => c.id)).toEqual(['l-d2']);
+});

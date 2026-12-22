@@ -84,7 +84,7 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
     const s = n.textStyle!;
     const font = ` font-family="${esc(s.fontFamily)}, sans-serif" font-size="${num(s.fontSize)}" font-weight="${s.fontWeight}"`
       + (s.italic ? ' font-style="italic"' : '') + (s.letterSpacing ? ` letter-spacing="${num(s.letterSpacing)}"` : '')
-      + (s.decoration !== 'none' ? ` text-decoration="${s.decoration}"` : '');
+      + (s.decoration !== 'none' ? ` text-decoration="${s.decoration}"` : '') + (s.openType?.smallCaps ? ' font-variant="small-caps"' : '');
     if (n.textPath?.targetId) {
       const pathOnCurve = resolveTextPathInLocalSpace(nodes, n);
       if (pathOnCurve) {

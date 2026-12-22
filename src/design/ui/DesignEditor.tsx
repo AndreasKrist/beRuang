@@ -860,6 +860,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               onUploadFont={host.customFonts ? handleUploadCustomFont : undefined}
               onDeleteFont={host.customFonts ? handleDeleteCustomFont : undefined}
               workspaceLinks={host.workspaceLinks}
+              onNotice={host.onNotice}
             >
               {engine && <ExportSection actions={actions} engine={engine} host={host} />}
             </PropertiesPanel>
@@ -1081,7 +1082,7 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
             )}
           </div>
         )}
-        {(format === 'svg' || format === 'pdf') && <p className="de-hint">{say(format === 'svg' ? 'svgHint' : 'pdfHint')}</p>}
+        {(format === 'svg' || format === 'pdf') && <p className="de-hint">{say(format === 'svg' ? 'svgHint' : pdfMode === 'vector' ? 'pdfHintVector' : 'pdfHintRaster')}</p>}
         <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={busy} onClick={() => void download()}>
           <Download size={15} />
           <span>{selection.length > 1 && format !== 'pdf' ? say('downloadMany', { count: selection.length }) : say('download', { name: nodes[selection[0]] ? layerName(nodes[selection[0]]) : '' })}</span>
