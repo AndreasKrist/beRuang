@@ -13,7 +13,7 @@ import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformP
 import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
 import { fontVariationsList, openTypeFeatureList } from '../model/typography';
 import type { CombineShapes, OutlineStroke } from '../model/commands';
-import { writePdf, type PdfPage } from '../model/pdf';
+import { writePdf, writeVectorPdf, type PdfPage, type VectorPdfFont, type VectorPdfImage } from '../model/pdf';
 import { toBrief, toCode, toPage } from '../model/codeExport';
 import { toSvg, type SvgHelp, type TextLine } from '../model/svgExport';
 import { FALLBACK_FONT, fetchFontFaces, fetchScriptFallback, fontAlias, hasItalic, isBundledFont } from './fonts';
@@ -1239,20 +1239,79 @@ export class Engine {
     };
   }
 
-  /** One page per layer, as a picture at twice its size. A design pixel is 1/96 inch, as on the web. */
-  async exportPdf(doc: DesignDocument, ids: string[]): Promise<Blob> {
+  /** Exports selected layers to PDF: true Vector PDF by default (selectable text & vector paths), with raster fallback. */
+  async exportPdf(doc: DesignDocument, ids: string[], opts?: { mode?: 'vector' | 'raster' }): Promise<Blob> {
     await this.ready(doc);
-    const pages: PdfPage[] = [];
-    for (const id of ids) {
-      const b = this.exportBounds(doc, id);
-      const scale = Math.min(3, MAX_EXPORT_SIDE / Math.max(b.width, b.height));
-      const jpeg = await this.exportNode(doc, id, scale, 'jpg');
-      pages.push({
-        jpeg: new Uint8Array(await jpeg.arrayBuffer()), width: b.width * 0.75, height: b.height * 0.75,
-        pixelWidth: Math.max(1, Math.round(b.width * scale)), pixelHeight: Math.max(1, Math.round(b.height * scale)),
+    if (opts?.mode === 'raster') {
+      const pages: PdfPage[] = [];
+      for (const id of ids) {
+        const b = this.exportBounds(doc, id);
+        const scale = Math.min(3, MAX_EXPORT_SIDE / Math.max(b.width, b.height));
+        const jpeg = await this.exportNode(doc, id, scale, 'jpg');
+        pages.push({
+          jpeg: new Uint8Array(await jpeg.arrayBuffer()), width: b.width * 0.75, height: b.height * 0.75,
+          pixelWidth: Math.max(1, Math.round(b.width * scale)), pixelHeight: Math.max(1, Math.round(b.height * scale)),
+        });
+      }
+      return new Blob([writePdf(pages)], { type: 'application/pdf' });
+    }
+
+    // Vector PDF mode: collect individual JPEG image XObjects + any raw TrueType fonts
+    const imageMap = new Map<string, VectorPdfImage>();
+    for (const image of Object.values(doc.images)) {
+      if (!Object.values(doc.nodes).some((n) => n.fills.some((p) => p.type === 'image' && p.imageId === image.id))) continue;
+      const blob = await this.loadImage(image.id).catch(() => null);
+      if (!blob) continue;
+      try {
+        const jpg = blob.type === 'image/jpeg' ? blob : await reencode(blob, 'jpg');
+        imageMap.set(image.id, {
+          jpeg: new Uint8Array(await jpg.arrayBuffer()),
+          pixelWidth: Math.max(1, image.width),
+          pixelHeight: Math.max(1, image.height),
+        });
+      } catch {
+        // Skip unencodable image cleanly
+      }
+    }
+
+    const fontMap = new Map<string, VectorPdfFont>();
+    for (const n of Object.values(doc.nodes)) {
+      if (n.type !== 'text' || !n.textStyle) continue;
+      const s = n.textStyle;
+      const key = `${s.fontFamily}|${s.fontWeight}|${s.italic ? 1 : 0}`;
+      if (fontMap.has(key)) continue;
+      const faces = await fetchFontFaces(s.fontFamily, s.italic && hasItalic(s.fontFamily), s.fontWeight).catch(() => []);
+      const firstBytes = faces[0] ? new Uint8Array(faces[0].bytes) : undefined;
+      const isTtf = Boolean(
+        firstBytes && firstBytes.length >= 12 && (
+          (firstBytes[0] === 0x00 && firstBytes[1] === 0x01 && firstBytes[2] === 0x00 && firstBytes[3] === 0x00) ||
+          (firstBytes[0] === 0x74 && firstBytes[1] === 0x72 && firstBytes[2] === 0x75 && firstBytes[3] === 0x65)
+        ),
+      );
+      fontMap.set(key, {
+        key,
+        family: s.fontFamily,
+        weight: s.fontWeight,
+        italic: s.italic,
+        ...(isTtf && firstBytes ? { ttfBytes: firstBytes } : {}),
       });
     }
-    return new Blob([writePdf(pages)], { type: 'application/pdf' });
+
+    const pages = ids.map((id) => ({ doc, id, bounds: this.exportBounds(doc, id) }));
+    const bytes = writeVectorPdf(pages, {
+      lines: this.linesOf,
+      imageBox,
+      image: (imageId) => imageMap.get(imageId) ?? null,
+      font: (family, weight, italic) => fontMap.get(`${family}|${weight}|${italic ? 1 : 0}`) ?? null,
+      booleanOutline: (d, node) => {
+        const p = this.booleanPath(d, node);
+        if (!p) return null;
+        const out = { paths: fromPathText(p.toSVGString()), evenOdd: p.getFillType() === this.ck.FillType.EvenOdd };
+        p.delete();
+        return out;
+      },
+    });
+    return new Blob([bytes], { type: 'application/pdf' });
   }
 
   async exportNode(doc: DesignDocument, id: string, scale: number, format: PictureFormat): Promise<Blob> {

@@ -21,6 +21,7 @@ import { addPointAfter, deleteVectorPoint, joinPaths, outlineOf, setPointMode, s
 import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace } from '../src/design/model/textPath.ts';
 import { fontFeatureSettingsCss, fontVariationSettingsCss, fontVariationsList, openTypeFeatureList } from '../src/design/model/typography.ts';
 import { deriveFontFamilyName, detectFontFormatFromBytes, validateFontUpload } from '../src/design/model/customFonts.ts';
+import { writePdf, writeVectorPdf } from '../src/design/model/pdf.ts';
 import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
 import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
@@ -1849,4 +1850,52 @@ test('B8 custom font upload validates extension, magic bytes, file size, and der
   assert.deepEqual(validateFontUpload('evil.svg', 1000, badHdr), { ok: false, reason: 'invalid-type' });
   assert.deepEqual(validateFontUpload('fake.woff2', 1000, badHdr), { ok: false, reason: 'invalid-header' });
   assert.deepEqual(validateFontUpload('huge.ttf', 10 * 1024 * 1024, ttfHdr, 2 * 1024 * 1024), { ok: false, reason: 'too-large' });
+});
+
+test('B9 vector PDF emits real Bézier paths, selectable text, embedded TrueType /FontFile2, and keeps raster fallback', () => {
+  let doc = createDocument('VectorPDF');
+  const pageId = Object.keys(doc.pages)[0];
+  let frameId = '';
+
+  doc = runEdit(doc, (e) => {
+    const frame = e.insert(createNode('frame', {
+      parentId: pageId, order: 'V', name: 'Poster', x: 0, y: 0, width: 400, height: 300,
+      fills: [solid('#FFFFFF')],
+    }));
+    frameId = frame.id;
+    e.insert(createNode('rectangle', {
+      parentId: frameId, order: 'V', name: 'Accent', x: 20, y: 20, width: 120, height: 60,
+      fills: [solid('#2653F5')], strokes: [solid('#16161A')], strokeWidth: 2,
+    }));
+    e.insert(createNode('text', {
+      parentId: frameId, order: 'W', name: 'Heading', x: 20, y: 120, width: 300, height: 40,
+      text: 'Hello Vector PDF',
+      fills: [solid('#16161A')],
+    }));
+  });
+
+  const fakeTtf = new Uint8Array([0x00, 0x01, 0x00, 0x00, 0, 1, 0, 0, 0, 0, 0, 0, 0x41, 0x42]);
+  const pdfBytes = writeVectorPdf(
+    [{ doc, id: frameId, bounds: { x: 0, y: 0, width: 400, height: 300 } }],
+    {
+      lines: (n) => [{ text: n.text ?? '', start: 0, x: 0, baseline: 20 }],
+      image: () => null,
+      imageBox: () => ({ x: 0, y: 0, width: 0, height: 0 }),
+      font: (family, weight, italic) => ({ key: `${family}|${weight}|${italic ? 1 : 0}`, family, weight, italic, ttfBytes: fakeTtf }),
+    },
+  );
+  const text = new TextDecoder('latin1').decode(pdfBytes);
+  assert.ok(text.startsWith('%PDF-1.4'));
+  assert.ok(text.includes('%%EOF'));
+  assert.match(text, /\/Subtype \/TrueType/);
+  assert.match(text, /\/FontFile2 \d+ 0 R/);
+  assert.match(text, /BT\n\/F1 /);
+  assert.ok(text.includes('(Hello Vector PDF) Tj'));
+  assert.ok(!text.includes('/Subtype /Image')); // No full-page raster!
+
+  // Raster fallback still produces valid PDF
+  const raster = writePdf([{ jpeg: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), pixelWidth: 10, pixelHeight: 10, width: 75, height: 75 }]);
+  const rasterText = new TextDecoder('latin1').decode(raster);
+  assert.ok(rasterText.startsWith('%PDF-1.4'));
+  assert.ok(rasterText.includes('/Subtype /Image'));
 });

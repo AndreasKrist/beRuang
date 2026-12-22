@@ -980,6 +980,7 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
   const nodes = useStore(editor.store, (s) => s.doc.nodes);
   const [scale, setScale] = useState('1');
   const [format, setFormat] = useState<ExportFormat>('png');
+  const [pdfMode, setPdfMode] = useState<'vector' | 'raster'>('vector');
   const [busy, setBusy] = useState(false);
 
   const run = async (work: () => Promise<void>, failure: StringKey) => {
@@ -991,7 +992,7 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
   const download = () => run(async () => {
     const { doc } = editor.state;
     if (format === 'pdf') {
-      saveFile(await engine.exportPdf(doc, selection), `${fileName(selection.length > 1 ? doc.name : layerName(doc.nodes[selection[0]]))}.pdf`);
+      saveFile(await engine.exportPdf(doc, selection, { mode: pdfMode }), `${fileName(selection.length > 1 ? doc.name : layerName(doc.nodes[selection[0]]))}.pdf`);
       return;
     }
     const used = new Map<string, number>();
@@ -1023,6 +1024,17 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
       <Section title={say('export')}>
         <div className="de-grid">
           {format !== 'svg' && format !== 'pdf' && <SelectField label={say('exportScale')} value={scale} onChange={setScale} options={['0.5', '1', '2', '3', '4'].map((v) => ({ value: v, label: `${v}x` }))} />}
+          {format === 'pdf' && (
+            <SelectField<'vector' | 'raster'>
+              label={say('pdfMode')}
+              value={pdfMode}
+              onChange={setPdfMode}
+              options={[
+                { value: 'vector', label: say('pdfVector') },
+                { value: 'raster', label: say('pdfRaster') },
+              ]}
+            />
+          )}
           <SelectField<ExportFormat> label={say('exportFormat')} value={format} onChange={setFormat} options={[{ value: 'png', label: 'PNG' }, { value: 'jpg', label: 'JPG' }, { value: 'webp', label: 'WebP' }, { value: 'svg', label: 'SVG' }, { value: 'pdf', label: 'PDF' }]} />
         </div>
         {(format === 'svg' || format === 'pdf') && <p className="de-hint">{say(format === 'svg' ? 'svgHint' : 'pdfHint')}</p>}

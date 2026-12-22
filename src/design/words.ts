@@ -272,6 +272,9 @@ const en = {
   deleteFont: 'Remove uploaded font',
   fontUploaded: 'Font “{name}” uploaded to this space',
   fontUploadFailed: 'Could not upload font. Check file type, size, and plan limits.',
+  pdfMode: 'PDF mode',
+  pdfVector: 'Vector (text)',
+  pdfRaster: 'Raster (image)',
 };
 
 export type StringKey = keyof typeof en;
@@ -538,6 +541,9 @@ const id: Record<StringKey, string> = {
   deleteFont: 'Hapus font unggahan',
   fontUploaded: 'Font “{name}” berhasil diunggah ke Ruang ini',
   fontUploadFailed: 'Gagal mengunggah font. Periksa tipe file, ukuran, dan batas paketmu.',
+  pdfMode: 'Mode PDF',
+  pdfVector: 'Vektor (teks)',
+  pdfRaster: 'Raster (gambar)',
 };
 
 export const tables = { en, id };

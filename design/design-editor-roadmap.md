@@ -150,7 +150,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 3.08 Tipografi lanjutan: OpenType (ligatur, angka tabular/klasik, small caps, stylistic sets saat tersedia di font) dan slider sumbu variable font (`wght`, `wdth`, `slnt`, `opsz`, serta sumbu kustom) yang tampil di kanvas, editor teks, dan export CSS
 - ✅ 3.09 Upload font sendiri (`.woff2`/`.ttf`/`.otf` per Ruang, validasi tipe + magic bytes + ukuran, simpan di Convex Storage dengan batas paket `maxCustomFonts`/`maxFileSizeKb`/`maxStorageMb`, ikut backup & restore, serta langsung muncul di pemilih font)
 - ✅ 3.10 Import dan export SVG (import menyimpan teks sebagai layer teks editable beserta font/gaya/multi-baris, serta gambar tersemat `data:image/*` maupun tertaut `https://` dengan round-trip export SVG)
-- 🟡 3.11 Export PDF dan WebP: _WebP sudah; PDF masih berisi gambar, belum vector_
+- ✅ 3.11 Export PDF dan WebP (PDF vektor asli dengan path Bézier, shading gradien, teks yang bisa diseleksi, embed TrueType `/FontFile2` + fallback Type1 standar untuk WOFF2, plus opsi PDF Raster sebagai fallback)
 - ✅ 3.12 Penyesuaian gambar: exposure, kontras, saturasi (Skia ColorMatrix + CSS filter)
 - ✅ 3.13 Pattern, texture, dan noise (fill Noise: intensitas, ukuran, mono/berwarna, opasitas; fill Pattern dari gambar atau frame: skala, jarak ubin, offset X/Y; bisa ditumpuk bersama fill lain di kanvas, prototipe, PNG/PDF, dan export CSS/React `backgroundImage`)
 - ⬜ 3.14 Warna OkLCH dan Display P3
