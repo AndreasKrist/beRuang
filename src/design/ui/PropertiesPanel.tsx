@@ -2,12 +2,13 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignCenterHorizontal, AlignLeft, AlignRight, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignHorizontalSpaceBetween, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, Columns3, Eye, EyeOff, FlipHorizontal2, FlipVertical2, FoldVertical,
-  Italic, LayoutGrid, Minus, MoveHorizontal, MoveVertical, Plus, Proportions, RotateCw, RotateCwSquare, Scan, Spline, Square, Strikethrough, Triangle, Type, Underline, WrapText,
+  Italic, LayoutGrid, Minus, MoveHorizontal, MoveVertical, Plus, Proportions, RotateCw, RotateCwSquare, Scan, Spline, Square, SquareDashed, Strikethrough, Triangle, Type, Underline, WrapText,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
 import { FONTS, findFont, hasItalic } from '../engine/fonts';
 import { isInFlow, setSize } from '../model/commands';
+import { canMarkSlot, isInstanceSlot, slotsInInstance } from '../model/components';
 import { newId } from '../model/document';
 import { normalizeAngle } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
@@ -57,6 +58,7 @@ export function PropertiesPanel({ actions, onPickImage, children }: Props) {
     <div className="de-props">
       <h2 className="de-props__title">{title}</h2>
       <ComponentRow actions={actions} say={say} />
+      <SlotSettings actions={actions} nodes={nodes} say={say} />
       <OverrideChips actions={actions} nodes={nodes} say={say} />
       <VariantSettings actions={actions} />
       {actions.canCombine && (
@@ -103,7 +105,7 @@ export function PropertiesPanel({ actions, onPickImage, children }: Props) {
 }
 
 const nodeKind = (n: DesignNode): StringKey =>
-  (n.variantSet ? 'variantSet' : n.component ? 'component' : n.instanceOf ? 'instance' : n.type === 'polygon' && (n.starRatio ?? 1) < 1 ? 'star' : n.type === 'line' && (n.arrowEnd || n.arrowStart) ? 'arrow' : n.type);
+  (n.variantSet ? 'variantSet' : n.component ? 'component' : n.instanceOf ? 'instance' : n.slot && n.type === 'frame' ? 'slot' : n.type === 'polygon' && (n.starRatio ?? 1) < 1 ? 'star' : n.type === 'line' && (n.arrowEnd || n.arrowStart) ? 'arrow' : n.type);
 
 function ComponentRow({ actions, say }: { actions: Actions; say: Say }) {
   const { main, changed, instances, isMain, canCombine } = actions.components;
@@ -117,6 +119,76 @@ function ComponentRow({ actions, say }: { actions: Actions; say: Say }) {
       {instances && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.detachInstances}>{say('detach')}</button>}
     </div>
   );
+}
+
+function SlotSettings({ actions, nodes, say }: Part) {
+  const allNodes = useStore(actions.editor.store, (s) => s.doc.nodes);
+  if (nodes.length !== 1) return null;
+  const [n] = nodes;
+
+  if (canMarkSlot(allNodes, n.id)) {
+    return (
+      <Section title={say('slot')}>
+        <div className="de-slot-box">
+          <p className="de-hint">{say('slotMainHint')}</p>
+          <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.toggleSlot(n.id)}>
+            <SquareDashed size={13} />
+            <span>{say(n.slot ? 'unmarkSlot' : 'markAsSlot')}</span>
+          </button>
+        </div>
+      </Section>
+    );
+  }
+
+  if (isInstanceSlot(allNodes, n.id)) {
+    return (
+      <Section title={say('slot')}>
+        <div className="de-slot-box">
+          <div className="de-slot-row">
+            <span className={`de-slot-pill${n.slotOverridden ? ' is-custom' : ''}`}>
+              <SquareDashed size={11} aria-hidden="true" />
+              <span>{say(n.slotOverridden ? 'slotCustomized' : 'slotDefault')}</span>
+            </span>
+            {n.slotOverridden && (
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.resetSlot(n.id)}>
+                <RotateCw size={12} />
+                <span>{say('resetSlot')}</span>
+              </button>
+            )}
+          </div>
+          <p className="de-hint">{say('slotHint')}</p>
+        </div>
+      </Section>
+    );
+  }
+
+  if (n.instanceOf) {
+    const slots = slotsInInstance(allNodes, n.id);
+    if (!slots.length) return null;
+    return (
+      <Section title={say('slots')}>
+        <div className="de-slot-box">
+          {slots.map((s) => (
+            <div key={s.id} className="de-slot-row">
+              <button type="button" className="de-slot-link" onClick={() => actions.editor.select([s.id])}>
+                <SquareDashed size={12} aria-hidden="true" />
+                <span>{s.name}</span>
+                <small>{say(s.slotOverridden ? 'slotCustomized' : 'slotDefault')}</small>
+              </button>
+              {s.slotOverridden && (
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.resetSlot(s.id)}>
+                  <RotateCw size={11} />
+                  <span>{say('resetSlot')}</span>
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </Section>
+    );
+  }
+
+  return null;
 }
 
 /** Shows per-property override badges on a selected instance layer, each resettable in 1 click. */

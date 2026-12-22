@@ -61,7 +61,15 @@ export function swapInstance(edit: Edit, instanceId: string, mainId: string): vo
   if (!old || old === mainId || !edit.nodes[mainId]?.component || instanceRoot(edit.nodes, instanceId) !== instanceId) return;
   const now = places(edit, mainId);
   const moved = new Map([...places(edit, old)].map(([path, id]) => [id, now.get(path)]));
-  for (const n of edit.descendants(instanceId)) if (n.source) edit.patch(n.id, { source: moved.get(n.source) ?? `gone:${n.source}` });
+  const remap = (parentId: string) => {
+    for (const n of edit.children(parentId)) {
+      if (n.source) edit.patch(n.id, { source: moved.get(n.source) ?? `gone:${n.source}` });
+      // Never touch custom layers or nested instances inside an overridden slot.
+      if (n.slot && n.slotOverridden) continue;
+      if (edit.children(n.id).length) remap(n.id);
+    }
+  };
+  remap(instanceId);
   // The look of the old version shouldn't stick; a size set by hand should.
   const name = instance.name === edit.nodes[old].name ? edit.nodes[mainId].name : instance.name;
   edit.patch(instanceId, { instanceOf: mainId, name });

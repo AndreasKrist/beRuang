@@ -3,7 +3,7 @@ import {
   type Edit, type Nodes,
 } from './document.ts';
 import { applyTo, applyVector, invert, multiply, normalizeAngle, round, unionRects } from './geometry.ts';
-import { componentAbove, detach, instanceRoot, isInsideInstance, linkCopies, makeComponent } from './components.ts';
+import { canAcceptChildren, claimSlot, componentAbove, detach, instanceRoot, instanceSlotAbove, isInsideInstance, isInstanceSlot, linkCopies, makeComponent } from './components.ts';
 import { DEFAULT_LAYOUT, inFlow, keepTextSize, scaleAlong, stretch } from './layout.ts';
 import { orderBetween, ordersBetween } from './order.ts';
 import { moveRuns } from './richText.ts';
@@ -24,10 +24,25 @@ export function moveBy(edit: Edit, ids: string[], delta: Point): void {
 /** Moves layers into another frame, group or page without them jumping on screen. `before` is the sibling to land under. */
 export function reparent(edit: Edit, ids: string[], parentId: string, before: string | null = null): void {
   const moving = topLevel(edit.nodes, ids)
-    // What's in an instance is decided by its component.
+    // What's in an instance is decided by its component, unless inside a replaceable slot.
     .filter((id) => id !== parentId && !ancestorsOf(edit.nodes, parentId).includes(id) && !isInsideInstance(edit.nodes, id));
-  if (!moving.length || instanceRoot(edit.nodes, parentId)) return;
+  if (!moving.length || !canAcceptChildren(edit.nodes, parentId)) return;
   const set = new Set(moving);
+  // Leaving a fresh slot marks it customized so main-component sync doesn't resurrect moved children.
+  for (const id of moving) {
+    const oldSlot = instanceSlotAbove(edit.nodes, id);
+    if (oldSlot && oldSlot !== parentId && !edit.nodes[oldSlot]?.slotOverridden) {
+      claimSlot(edit, oldSlot, false);
+    }
+  }
+  // Dropping into a fresh instance slot replaces its default placeholder content.
+  if (isInstanceSlot(edit.nodes, parentId) && !edit.nodes[parentId].slotOverridden) {
+    const replacing = moving.some((id) => edit.nodes[id].parentId !== parentId);
+    claimSlot(edit, parentId, replacing, set);
+  } else {
+    const destSlot = instanceSlotAbove(edit.nodes, parentId);
+    if (destSlot && !edit.nodes[destSlot]?.slotOverridden) claimSlot(edit, destSlot, false);
+  }
   const siblings = edit.children(parentId).filter((n) => !set.has(n.id));
   const found = before === null ? -1 : siblings.findIndex((n) => n.id === before);
   const at = found < 0 ? siblings.length : found;
@@ -264,11 +279,15 @@ export function rotateBy(edit: Edit, ids: string[], degrees: number, pivot: Poin
   }
 }
 
-/** Layers inside an instance can't be removed, only hidden. */
+/** Layers inside an instance can't be removed (only hidden), except content inside a slot. */
 export function removeAll(edit: Edit, ids: string[]): void {
   for (const id of topLevel(edit.nodes, ids)) {
     if (isInsideInstance(edit.nodes, id)) edit.patch(id, { visible: false });
-    else edit.remove(id);
+    else {
+      const slotId = instanceSlotAbove(edit.nodes, id);
+      if (slotId && !edit.nodes[slotId]?.slotOverridden) claimSlot(edit, slotId, false);
+      edit.remove(id);
+    }
   }
 }
 
@@ -396,9 +415,17 @@ export function copyNodes(nodes: Nodes, images: Record<string, DesignImage>, ids
 export function pasteNodes(edit: Edit, clip: Clip, parentId: string, offset: Point, above?: string): string[] {
   const ids = new Map(clip.nodes.map((n) => [n.id, newId()]));
   const roots = new Set(clip.roots);
-  // Nothing can be added to an instance, so land next to it instead.
-  const instance = instanceRoot(edit.nodes, parentId);
-  if (instance) parentId = edit.nodes[instance].parentId;
+  // Nothing can be added to a non-slot instance layer, so land next to the instance instead.
+  if (!canAcceptChildren(edit.nodes, parentId)) {
+    const instance = instanceRoot(edit.nodes, parentId);
+    if (instance) parentId = edit.nodes[instance].parentId;
+  }
+  if (isInstanceSlot(edit.nodes, parentId) && !edit.nodes[parentId].slotOverridden) {
+    claimSlot(edit, parentId, true);
+  } else {
+    const destSlot = instanceSlotAbove(edit.nodes, parentId);
+    if (destSlot && !edit.nodes[destSlot]?.slotOverridden) claimSlot(edit, destSlot, false);
+  }
   for (const image of clip.images) {
     if (!edit.images[image.id]) edit.images = { ...edit.images, [image.id]: image };
   }

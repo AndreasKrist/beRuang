@@ -1163,6 +1163,7 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
   const propsList: { name: string; type: string; def: string }[] = [];
   const textPropByNode = new Map<string, string>();
   const boolPropByNode = new Map<string, string>();
+  const slotPropByNode = new Map<string, string>();
 
   // Bind explicit Component Props first, then auto-expose short text layers as optional props
   const main = root.instanceOf ? doc.nodes[root.instanceOf] : root.component ? root : null;
@@ -1176,6 +1177,22 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
       boolPropByNode.set(def.targetNodeId, propName);
       propsList.push({ name: propName, type: 'boolean', def: 'true' });
     }
+  }
+  // When exporting a main component with slots, expose each slot as a typed React.ReactNode prop.
+  if (root.component) {
+    const collectSlots = (parentId: string) => {
+      for (const k of childrenOf(doc.nodes, parentId)) {
+        if (k.slot && k.type === 'frame') {
+          const fallback = /^slot$/i.test(k.name.trim()) ? 'children' : 'slot';
+          const propName = camelProp(/^slot$/i.test(k.name.trim()) ? 'children' : k.name, takenProps, fallback);
+          slotPropByNode.set(k.id, propName);
+          propsList.push({ name: propName, type: 'React.ReactNode', def: '' });
+          continue;
+        }
+        if (k.type === 'frame' || k.type === 'group') collectSlots(k.id);
+      }
+    };
+    collectSlots(root.id);
   }
 
   const gradientStyleEntries = (n: DesignNode): string[] => {
@@ -1283,12 +1300,22 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
       jsx = `${pad}<${tag}${classProp}${styleProp}>${content}</${tag}>`;
     } else {
       const childInBtn = insideButton || tag === 'button';
+      const slotProp = slotPropByNode.get(n.id);
       const kids = visibleKids
         .map((k) => renderNode(k.id, depth + 1, childInBtn))
         .filter(Boolean);
-      jsx = kids.length
-        ? `${pad}<${tag}${extraAttr}${classProp}${styleProp}>\n${kids.join('\n')}\n${pad}</${tag}>`
-        : `${pad}<${tag}${extraAttr}${classProp}${styleProp} />`;
+      if (slotProp) {
+        if (kids.length) {
+          const fallbackJsx = kids.length === 1 ? kids[0].trim() : `<>\n${kids.join('\n')}\n${pad}  </>`;
+          jsx = `${pad}<${tag}${extraAttr}${classProp}${styleProp}>\n${pad}  {${slotProp} ?? (\n${pad}    ${fallbackJsx}\n${pad}  )}\n${pad}</${tag}>`;
+        } else {
+          jsx = `${pad}<${tag}${extraAttr}${classProp}${styleProp}>{${slotProp}}</${tag}>`;
+        }
+      } else {
+        jsx = kids.length
+          ? `${pad}<${tag}${extraAttr}${classProp}${styleProp}>\n${kids.join('\n')}\n${pad}</${tag}>`
+          : `${pad}<${tag}${extraAttr}${classProp}${styleProp} />`;
+      }
     }
 
     if (boolKey) {
@@ -1303,7 +1330,7 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
     '  className?: string;',
   ];
   const destructure = [
-    ...propsList.map((p) => `${p.name} = ${p.def}`),
+    ...propsList.map((p) => (p.def ? `${p.name} = ${p.def}` : p.name)),
     'className',
   ].join(', ');
 

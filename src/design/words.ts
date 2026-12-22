@@ -195,6 +195,15 @@ const en = {
   visibilityToken: 'Visibility token',
   boolOn: 'True',
   boolOff: 'False',
+  slot: 'Slot',
+  slots: 'Slots',
+  markAsSlot: 'Mark as slot',
+  unmarkSlot: 'Remove slot',
+  resetSlot: 'Reset slot',
+  slotHint: 'Drop any layers or component instances inside this slot to replace its content.',
+  slotMainHint: 'Instances can freely replace this frame’s children while keeping the rest linked.',
+  slotCustomized: 'Customized',
+  slotDefault: 'Default content',
 };
 
 export type StringKey = keyof typeof en;
@@ -384,6 +393,15 @@ const id: Record<StringKey, string> = {
   visibilityToken: 'Token tampilan',
   boolOn: 'Aktif',
   boolOff: 'Mati',
+  slot: 'Slot',
+  slots: 'Slot',
+  markAsSlot: 'Jadikan slot',
+  unmarkSlot: 'Lepas slot',
+  resetSlot: 'Reset slot',
+  slotHint: 'Tarik layer atau instance komponen apa saja ke dalam slot ini untuk mengganti isinya.',
+  slotMainHint: 'Instance dapat mengganti isi frame ini secara bebas sementara bagian lainnya tetap terhubung.',
+  slotCustomized: 'Diubah',
+  slotDefault: 'Isi bawaan',
 };
 
 export const tables = { en, id };

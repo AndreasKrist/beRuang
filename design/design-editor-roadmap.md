@@ -125,7 +125,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 2.05 Komponen, instance, dan **panel Assets**
 - ✅ 2.06 Override di instance, reset per properti (chip override), reset semua, dan detach
 - ✅ 2.07 Variants dan component properties (varian + **properti teks & boolean tampil/sembunyi**)
-- ⬜ 2.08 Slots (isi komponen yang bisa diganti)
+- ✅ 2.08 Slots (frame slot di komponen, isi bebas diganti di instance termasuk nested instance, bertahan saat komponen asal diedit / reload / riwayat versi / export React, ikon & badge di panel Layer/Properti, serta tombol Reset slot)
 - ✅ 2.09 Styles warna, teks, dan efek (shadow tokens)
 - ✅ 2.10 Variables / design tokens (warna dengan mode, spacing, radius, shadow, boolean untuk visibilitas layer, serta alias semantik → primitif dengan pencegahan siklus, sinkron Convex, Inspect, Copy for AI, dan export CSS/Tailwind/JSON)
 - ✅ 2.11 Mode variables, misalnya light/dark

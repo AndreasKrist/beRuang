@@ -216,6 +216,10 @@ export interface DesignNode {
   source?: string;
   /** Inside an instance: settings that were changed by hand. */
   overrides?: (keyof DesignNode)[];
+  /** Frame inside a component (or its instance copy) whose children can be replaced freely. */
+  slot?: boolean;
+  /** On a slot frame inside an instance: true once slot content was customized by hand. */
+  slotOverridden?: boolean;
   /** Polygons only. `starRatio` below 1 makes a star. */
   sides?: number;
   starRatio?: number;

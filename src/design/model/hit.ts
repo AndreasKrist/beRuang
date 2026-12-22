@@ -72,22 +72,25 @@ export function pickFrom(nodes: Nodes, path: string[], selection: string[], deep
   return path[first];
 }
 
-/** The innermost frame under a point, where a new or dropped layer should go. */
+/** The innermost frame (including component slots) under a point, where a new or dropped layer should go. */
 export function frameAt(nodes: Nodes, pageId: string, point: Point, skip?: Set<string>): string {
-  const visit = (parentId: string, p: Point): string => {
+  const visit = (parentId: string, p: Point, inInstance: boolean): string | null => {
     const kids = childrenOf(nodes, parentId);
     for (let i = kids.length - 1; i >= 0; i--) {
       const n = kids[i];
-      if (!hasChildren(n) || n.instanceOf || !n.visible || n.locked || skip?.has(n.id)) continue;
+      if (!hasChildren(n) || !n.visible || n.locked || skip?.has(n.id)) continue;
       const local = applyTo(invert(localMatrix(n)), p);
       const inside = local.x >= 0 && local.y >= 0 && local.x <= n.width && local.y <= n.height;
       if (!inside) continue;
-      const deeper = visit(n.id, local);
-      if (deeper !== n.id || n.type === 'frame') return deeper;
+      const isSlot = Boolean(n.slot);
+      const nextInInstance = n.instanceOf ? true : isSlot ? false : inInstance;
+      const deeper = visit(n.id, local, nextInInstance);
+      if (deeper) return deeper;
+      if (!n.instanceOf && n.type === 'frame' && (!inInstance || isSlot)) return n.id;
     }
-    return parentId;
+    return null;
   };
-  return visit(pageId, point);
+  return visit(pageId, point, false) ?? pageId;
 }
 
 /** The frame or page a layer lives in, looking through groups. */

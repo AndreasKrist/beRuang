@@ -2,7 +2,7 @@ import type { Editor, Tool } from './editorStore';
 import {
   addLayout, align, canCombine, canOutlineStroke, combineShapes, createComponents, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setText, tidyUpSelection, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
-import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides } from './model/components';
+import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, isInstanceSlot, resetNodeOverride, resetOverrides, resetSlot, toggleSlot } from './model/components';
 import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix } from './model/document';
 import { imageOf } from './model/crop';
 import { flip, quarterTurn, type FlipAxis } from './model/flip';
@@ -198,6 +198,16 @@ export class Actions {
   resetProperty = (keys: (keyof DesignNode)[]) => this.withSelection((ids) => this.editor.edit((e) => {
     for (const id of ids) resetNodeOverride(e, id, keys);
   }));
+  toggleSlot = (id?: string) => {
+    const target = id ?? this.s.selection[0];
+    if (!target) return;
+    this.editor.edit((e) => { toggleSlot(e, target); });
+  };
+  resetSlot = (id?: string) => {
+    const target = id ?? this.s.selection[0];
+    if (!target) return;
+    this.editor.edit((e) => { resetSlot(e, target); });
+  };
 
   /** What the component commands can do with the selection. */
   get components(): { canMake: boolean; canCombine: boolean; isMain: boolean; instances: boolean; changed: boolean; main: string | null } {
@@ -205,7 +215,7 @@ export class Actions {
     const some = selection.length > 0;
     const top = selection.length === 1 ? instanceRoot(nodes, selection[0]) : null;
     const main = top ? nodes[top].instanceOf! : null;
-    const changed = (id: string): boolean => !!nodes[id].overrides?.length || childrenOf(nodes, id).some((k) => changed(k.id));
+    const changed = (id: string): boolean => !!nodes[id].overrides?.length || !!nodes[id].slotOverridden || childrenOf(nodes, id).some((k) => changed(k.id));
     return {
       canMake: some && selection.every((id) => !instanceRoot(nodes, id) && !componentAbove(nodes, id)),
       canCombine: selection.length > 1 && selection.every((id) => nodes[id].component && !nodes[nodes[id].parentId]?.variantSet),
@@ -221,15 +231,22 @@ export class Actions {
     if (main) this.editor.reveal(main);
   };
 
-  /** Puts an instance in the middle of the view, inside whatever frame is there. */
+  /** Puts an instance inside a selected slot, or in the middle of the view inside whatever frame is there. */
   insertInstance = (mainId: string) => {
-    const { doc, pageId } = this.s;
+    const { doc, pageId, selection } = this.s;
     const main = doc.nodes[mainId];
     if (!main) return;
+    const selSlot = selection.length === 1 && isInstanceSlot(doc.nodes, selection[0]) ? selection[0] : null;
     const c = this.center();
-    const parentId = frameAt(doc.nodes, pageId, c);
-    const at = applyTo(invert(worldMatrix(doc.nodes, parentId)), c);
-    this.editor.edit((e) => [addInstance(e, mainId, parentId, Math.round(at.x - main.width / 2), Math.round(at.y - main.height / 2))]);
+    const parentId = selSlot ?? frameAt(doc.nodes, pageId, c);
+    const parentNode = doc.nodes[parentId];
+    const at = selSlot && parentNode
+      ? { x: Math.round((parentNode.width - main.width) / 2), y: Math.round((parentNode.height - main.height) / 2) }
+      : (() => {
+        const p = applyTo(invert(worldMatrix(doc.nodes, parentId)), c);
+        return { x: Math.round(p.x - main.width / 2), y: Math.round(p.y - main.height / 2) };
+      })();
+    this.editor.edit((e) => [addInstance(e, mainId, parentId, Math.max(0, at.x), Math.max(0, at.y))]);
   };
 
   autoLayout = () => this.withSelection((ids) => this.editor.edit((e) => addLayout(e, ids)));
@@ -322,6 +339,7 @@ export class Actions {
     const { doc, selection, pageId } = this.s;
     if (selection.length !== 1) return selection.length ? doc.nodes[selection[0]].parentId : pageId;
     const n = doc.nodes[selection[0]];
+    if (n.slot && n.type === 'frame' && !roots.includes(n.id)) return n.id;
     const instance = instanceRoot(doc.nodes, n.id);
     if (instance) return doc.nodes[instance].parentId;
     return n.type === 'frame' && !roots.includes(n.id) ? n.id : n.parentId;

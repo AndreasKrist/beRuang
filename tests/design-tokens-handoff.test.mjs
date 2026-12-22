@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDocument, createNode, Edit, packDocument, parseDocument, solid } from '../src/design/model/document.ts';
-import { addLayout, addPageGuide, movePageGuide, outlineStroke, removePageGuide, replaceColorAcrossDoc, replaceFontAcrossDoc, scaleSelection, tidyUpSelection } from '../src/design/model/commands.ts';
+import { addLayout, addPageGuide, movePageGuide, outlineStroke, removeAll, removePageGuide, reparent, replaceColorAcrossDoc, replaceFontAcrossDoc, scaleSelection, tidyUpSelection } from '../src/design/model/commands.ts';
+import { frameAt } from '../src/design/model/hit.ts';
 import { extractDesignShareToken, resolvePathname, shouldSyncWorkspaceUrl } from '../src/utils/routes.ts';
 import {
   canAttemptChunkReload,
@@ -21,7 +22,7 @@ import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, re
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
 import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
 import { toSvg } from '../src/design/model/svgExport.ts';
-import { addComponentProp, addInstance, makeComponent, removeComponentProp, resetNodeOverride, setInstanceProp } from '../src/design/model/components.ts';
+import { addComponentProp, addInstance, makeComponent, removeComponentProp, resetNodeOverride, resetSlot, setInstanceProp, slotsInInstance, toggleSlot } from '../src/design/model/components.ts';
 import { applyTextCase, compositeHex, contrastRatio, worstContrastRatio } from '../src/design/model/contrast.ts';
 import {
   addBooleanToken, addColor, addMode, addNumberToken, addShadowToken, addTextStyle, importPaletteColors,
@@ -1176,4 +1177,133 @@ test('Token aliases resolve across canvas, Inspect, CSS/Tailwind/JSON exports, C
   const afterDelete = resolveColor(doc.styles, doc.styles.colors[btnPrimary], baseMode);
   assert.equal(afterDelete.value, '#1D4ED8');
   assert.equal(afterDelete.directAliasId, undefined);
+});
+
+test('Component slots allow free content replacement & nested instances, survive main edits/reload/React export, and reset cleanly', () => {
+  let doc = createDocument('Slots');
+  const pageId = Object.keys(doc.pages)[0];
+  let cardMainId = '';
+  let headerId = '';
+  let bodySlotMainId = '';
+  let placeholderTextId = '';
+  let btnMainId = '';
+  let btnLabelMainId = '';
+  let cardInstId = '';
+  let looseRectId = '';
+
+  doc = runEdit(doc, (e) => {
+    // Build a Card main component with a Header + a Slot frame "Body"
+    cardMainId = e.insert(createNode('frame', {
+      parentId: pageId, order: 'A', name: 'Card', x: 0, y: 0, width: 320, height: 220,
+      fills: [solid('#FFFFFF')], radius: [12, 12, 12, 12],
+    })).id;
+    headerId = e.insert(createNode('text', {
+      parentId: cardMainId, order: 'A', name: 'Header', x: 16, y: 16, text: 'Card Title',
+      fills: [solid('#16161A')],
+    })).id;
+    bodySlotMainId = e.insert(createNode('frame', {
+      parentId: cardMainId, order: 'B', name: 'Body', x: 16, y: 56, width: 288, height: 140,
+      fills: [solid('#FAF7F0')],
+    })).id;
+    placeholderTextId = e.insert(createNode('text', {
+      parentId: bodySlotMainId, order: 'A', name: 'Placeholder', x: 8, y: 8, text: 'Default slot text',
+      fills: [solid('#666666')],
+    })).id;
+    makeComponent(e, cardMainId);
+    assert.equal(toggleSlot(e, bodySlotMainId), true);
+
+    // Build a second component (Button) to drop inside the instance's slot
+    btnMainId = e.insert(createNode('frame', {
+      parentId: pageId, order: 'B', name: 'Pill Button', x: 0, y: 260, width: 120, height: 40,
+      fills: [solid('#2653F5')],
+    })).id;
+    btnLabelMainId = e.insert(createNode('text', {
+      parentId: btnMainId, order: 'A', name: 'Btn Label', x: 12, y: 10, text: 'Click me',
+      fills: [solid('#FFFFFF')],
+    })).id;
+    makeComponent(e, btnMainId);
+
+    // Create an instance of Card and a loose rectangle on the page
+    cardInstId = addInstance(e, cardMainId, pageId, 400, 0);
+    looseRectId = e.insert(createNode('rectangle', {
+      parentId: pageId, order: 'D', name: 'Custom Banner', x: 420, y: 300, width: 180, height: 48,
+      fills: [solid('#14B87A')],
+    })).id;
+  });
+
+  // Instance starts with default slot content
+  const getInstSlot = (d) => slotsInInstance(d.nodes, cardInstId)[0];
+  let instSlot = getInstSlot(doc);
+  assert.ok(instSlot);
+  assert.equal(instSlot.slot, true);
+  assert.equal(instSlot.slotOverridden, undefined);
+  const initialKids = Object.values(doc.nodes).filter((n) => n.parentId === instSlot.id);
+  assert.equal(initialKids.length, 1);
+  assert.equal(initialKids[0].text, 'Default slot text');
+
+  // frameAt hits the slot frame inside the instance (not the outer page!)
+  assert.equal(frameAt(doc.nodes, pageId, { x: 400 + 40, y: 80 }), instSlot.id);
+
+  // Drop loose rectangle AND a Button instance into the slot
+  let nestedBtnInstId = '';
+  doc = runEdit(doc, (e) => {
+    reparent(e, [looseRectId], instSlot.id);
+    nestedBtnInstId = addInstance(e, btnMainId, instSlot.id, 10, 60);
+  });
+
+  instSlot = getInstSlot(doc);
+  assert.equal(instSlot.slotOverridden, true);
+  const slotKids = Object.values(doc.nodes).filter((n) => n.parentId === instSlot.id);
+  assert.equal(slotKids.length, 2);
+  assert.ok(slotKids.some((k) => k.id === looseRectId));
+  assert.ok(slotKids.some((k) => k.id === nestedBtnInstId));
+
+  // Edit Card main component (background, header text, slot background, AND default placeholder)
+  // AND edit Pill Button main component -> Card header/bg/slot-bg update, nested Button updates, custom slot content SURVIVES!
+  doc = runEdit(doc, (e) => {
+    e.patch(cardMainId, { fills: [solid('#FFF8EB')] });
+    e.patch(headerId, { text: 'Updated Title' });
+    e.patch(bodySlotMainId, { fills: [solid('#EEF2FF')] });
+    e.patch(placeholderTextId, { text: 'New default placeholder' });
+    e.patch(btnLabelMainId, { text: 'Confirm' });
+  });
+
+  assert.equal(doc.nodes[cardInstId].fills[0].color, '#FFF8EB');
+  const instHeader = Object.values(doc.nodes).find((n) => n.parentId === cardInstId && n.source === headerId);
+  assert.equal(instHeader?.text, 'Updated Title');
+  instSlot = getInstSlot(doc);
+  assert.equal(instSlot.fills[0].color, '#EEF2FF');
+  assert.equal(doc.nodes[looseRectId]?.parentId, instSlot.id);
+  assert.equal(doc.nodes[nestedBtnInstId]?.parentId, instSlot.id);
+  const nestedBtnLabel = Object.values(doc.nodes).find((n) => n.parentId === nestedBtnInstId && n.source === btnLabelMainId);
+  assert.equal(nestedBtnLabel?.text, 'Confirm');
+
+  // Survives full save/reload & version-history round-trip
+  doc = parseDocument(JSON.parse(JSON.stringify(packDocument(doc))));
+  instSlot = getInstSlot(doc);
+  assert.equal(instSlot.slotOverridden, true);
+  assert.equal(doc.nodes[looseRectId]?.parentId, instSlot.id);
+  assert.equal(doc.nodes[nestedBtnInstId]?.parentId, instSlot.id);
+
+  // React export: main component exposes typed React.ReactNode slot prop with default fallback;
+  // instance renders its custom slot content!
+  const mainTsx = toReactComponent(doc, cardMainId);
+  assert.match(mainTsx, /body\?: React\.ReactNode;/);
+  assert.match(mainTsx, /\{body \?\? \(/);
+  const instTsx = toReactComponent(doc, cardInstId);
+  assert.match(instTsx, /Confirm/);
+  assert.match(instTsx, /bg-\[#14b87a\]/);
+
+  // Can freely delete custom layer inside slot (really deletes, does not just hide)
+  doc = runEdit(doc, (e) => removeAll(e, [looseRectId]));
+  assert.equal(doc.nodes[looseRectId], undefined);
+  assert.ok(doc.nodes[nestedBtnInstId]);
+
+  // Reset slot brings back the latest default content from CardMain!
+  doc = runEdit(doc, (e) => { resetSlot(e, instSlot.id); });
+  instSlot = getInstSlot(doc);
+  assert.equal(instSlot.slotOverridden, undefined);
+  const resetKids = Object.values(doc.nodes).filter((n) => n.parentId === instSlot.id);
+  assert.equal(resetKids.length, 1);
+  assert.equal(resetKids[0].text, 'New default placeholder');
 });
