@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ArrowLeft, ChevronDown, Circle, Code2, Combine, Download, Frame, Hand, History, Image as ImageIcon, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, Paintbrush, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Share2, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, Waypoints, X,
-} from 'lucide-react';
+import { ArrowLeft, ChevronDown, Circle, Code2, Combine, Download, Eraser, Frame, Hand, History, Image as ImageIcon, Lasso, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, Paintbrush, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Share2, SlidersHorizontal, Square, Star, Triangle, Type, Undo2, Waypoints, X, Spline } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
 import { Editor, type Tool } from '../editorStore';
@@ -16,6 +14,7 @@ import { extractFrameTemplate, type DesignTemplate } from '../model/templates';
 import { friendlyError } from '../../utils/friendlyError';
 import type { DesignDocument, DesignImage, DesignStyles, Point } from '../model/types';
 import { useLanguage } from '../../i18n/translations';
+import { newRepeat } from '../model/repeat';
 import { FRAME_SIZES } from '../model/sizes';
 import { pictureNames } from '../model/fallback';
 import { shownName, useSay, type Say, type StringKey } from '../strings';
@@ -117,6 +116,9 @@ const TOOLBAR: { tool: Tool; icon: typeof Square; key: string; primary?: boolean
   { tool: 'pen', icon: PenTool, key: 'P' },
   { tool: 'pencil', icon: Pencil, key: 'Shift+P' },
   { tool: 'brush', icon: Paintbrush, key: 'B' },
+  { tool: 'eraser', icon: Eraser, key: 'E' },
+  { tool: 'lasso', icon: Lasso, key: 'Q' },
+  { tool: 'width-tool', icon: Spline, key: 'Shift+W' },
   { tool: 'shape-builder', icon: Combine, key: 'Shift+M' },
   { tool: 'text', icon: Type, key: 'T', primary: true },
   { tool: 'comment', icon: MessageSquare, key: 'C' },
@@ -212,6 +214,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const syncedSpaceRev = useStore(editor.store, (s) => s.doc.spaceTokensRevision ?? 0);
   const hasSpaceTokenUpdate = Boolean(host.spaceTokens && host.spaceTokens.revision > syncedSpaceRev);
   const canRetry = (status === 'failed' || status === 'offline') && !!host.onRetry;
+  // Side panels can leave the canvas too narrow for every tool, also on a wide screen.
+  const narrow = useStore(editor.store, (s) => s.viewport.width > 0 && s.viewport.width < 860);
   const secondaryActive = SECONDARY_TOOLS.some((t) => t.tool === tool);
 
   useEffect(() => {
@@ -404,7 +408,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'rulers', label: say('rulers'), group: say('canvas'), keys: 'Shift+R', run: () => editor.set({ showRulers: !editor.state.showRulers }) },
       { id: 'clear-guides', label: say('clearGuides'), group: say('canvas'), disabled: !hasGuides || devMode, run: actions.clearGuides },
       { id: 'tab-tokens', label: say('tokens'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('tokens'); } },
-      ...([['templates', 'templates'], ['elements', 'partElements'], ['icons', 'partIcons'], ['textures', 'partTextures']] as const).map(([part, key]) => ({ id: `library-${part}`, label: say(key), group: say('tabAssets'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); setAssetsPart(part); if (window.innerWidth < 900) setMobileSheet('layers'); } })),
+      ...([['templates', 'templates'], ['text', 'fontPairs'], ['elements', 'partElements'], ['icons', 'partIcons'], ['textures', 'partTextures']] as const).map(([part, key]) => ({ id: `library-${part}`, label: say(key), group: say('tabAssets'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); setAssetsPart(part); if (window.innerWidth < 900) setMobileSheet('layers'); } })),
       { id: 'tab-assets', label: say('tabAssets'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); } },
       { id: 'tab-refs', label: say('refsTitle'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('refs'); } },
       { id: 'find', label: say('find'), group: say('layersPanel'), keys: 'Ctrl+F', run: find },
@@ -446,6 +450,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'paste-style', label: say('pasteStyle'), group: say('layer'), keys: 'Ctrl+Alt+V', disabled: none || !actions.hasCopiedStyle || devMode, run: pasteStyle },
       { id: 'copy-png', label: say('copyAsPng'), group: say('export'), disabled: none || !engine, run: () => void copyAsPng() },
       { id: 'copy-svg', label: say('copyAsSvg'), group: say('export'), disabled: none || !engine, run: () => void copyAsSvg() },
+      { id: 'repeat', label: say('repeatAdd'), group: say('layer'), disabled: !actions.has || devMode, run: () => actions.setRepeat((r, n) => r ?? newRepeat('linear', n)) },
+      { id: 'repeat-circle', label: `${say('repeat')}: ${say('repeatRadial')}`, group: say('layer'), disabled: !actions.has || devMode, run: () => actions.setRepeat((r, n) => (r?.kind === 'radial' ? r : newRepeat('radial', n))) },
+      { id: 'repeat-flatten', label: `${say('repeat')}: ${say('repeatFlatten')}`, group: say('layer'), disabled: !editor.state.selection.some((id) => editor.state.doc.nodes[id]?.repeat) || devMode, run: actions.flattenRepeat },
       { id: 'replace-image', label: say(actions.hasPhoto ? 'replaceImage' : 'choosePhoto'), group: say('image'), disabled: !actions.holdsPhoto || devMode, run: replaceImage },
       { id: 'placeholder', label: say(actions.isPlaceholder ? 'placeholderOff' : 'placeholderOn'), group: say('image'), disabled: !actions.holdsPhoto || devMode, run: actions.togglePlaceholder },
       ...FRAME_SIZES.map((s) => ({ id: `size-${s.id}`, label: `${say('frame')}: ${lang === 'id' ? s.idn : s.en} (${s.width} × ${s.height})`, group: say('framePresets'), find: s.find, disabled: devMode, run: () => actions.addFrame(lang === 'id' ? s.idn : s.en, s.width, s.height) })),
@@ -762,7 +769,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             </button>
           </div>
         ) : (
-          <div className="de-toolbar" role="toolbar" aria-label={say('tools')}>
+          <div className={`de-toolbar${narrow ? ' de-toolbar--short' : ''}`} role="toolbar" aria-label={say('tools')}>
             {hidden && <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>}
             {TOOLBAR.map(({ tool: t, icon: Icon, key, primary }) => (
               <IconButton
@@ -770,7 +777,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
                 label={say(t)}
                 hint={key || undefined}
                 on={tool === t}
-                className={primary ? undefined : 'de-tool-desktop-only'}
+                className={primary ? undefined : 'de-tool-desktop-only de-tool-extra'}
                 onClick={() => { actions.setTool(t); focusCanvas(); }}
               >
                 <Icon size={18} />
@@ -778,7 +785,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             ))}
             <IconButton
               label={say('moreTools')}
-              className={`de-tool-mobile-only${secondaryActive ? ' de-has-selection' : ''}`}
+              className={`de-tool-mobile-only de-tool-rest${secondaryActive ? ' de-has-selection' : ''}`}
               aria-haspopup="menu"
               aria-expanded={Boolean(moreToolsMenu)}
               onClick={(e) => {

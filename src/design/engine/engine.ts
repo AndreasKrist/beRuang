@@ -10,9 +10,12 @@ import { imageBox, imageOf } from '../model/crop';
 import { piecesOf, styleWith } from '../model/richText';
 import { applyTextCase } from '../model/contrast';
 import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
-import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
+import { hasParagraphs, markNode, paraNode, parasOf, plainStyle } from '../model/paragraphs';
+import { buildPathPolyline, isOnPath, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
 import { fontVariationsList, openTypeFeatureList, SMALL_CAP_SCALE, smallCapsRuns } from '../model/typography';
 import { isAdvanced } from '../model/adjust';
+import { expandRepeats, repeatNodes, repeats } from '../model/repeat';
+import { hasWidths, widthOutline } from '../model/widths';
 import { isWaiting } from '../model/photos';
 import { bendsAsPath, overflowOf, pageIsPicture, pictureJobs, visualBox, type ExportTarget, type PictureJob } from '../model/fallback';
 import { isPlainList, runsOf } from '../model/runs';
@@ -47,7 +50,10 @@ export { overflowOf } from '../model/fallback';
 
 /** A layer that is drawn flat first and then bent. Kept until something in it changes. */
 interface BentPicture { signature: unknown[]; image: SkImage; box: Rect; scale: number }
-interface CachedText { node: DesignNode; fontsReady: number; paragraph: Paragraph }
+interface TextBlock { p: Paragraph; node: DesignNode; x: number; y: number; /** Where it begins in the layer's text. */ start: number; mark?: true }
+interface TextLayout { blocks: TextBlock[]; width: number; height: number }
+interface CachedText { node: DesignNode; fontsReady: number; layout: TextLayout }
+const freeText = (l: TextLayout): void => l.blocks.forEach((b) => b.p.delete())
 interface CachedPath { key: string; path: Path; shape?: VectorShape }
 
 /** Draws design documents with Skia. Holds no document state, only caches keyed by layer. */
@@ -65,6 +71,7 @@ export class Engine {
   /** Which fonts bring their own small caps. */
   private smallCaps = new Map<string, boolean>();
   private texts = new Map<string, CachedText>();
+  private short = new WeakMap<DesignNode, { fontsReady: number; node: DesignNode }>();
   private paths = new Map<string, CachedPath>();
   private images = new Map<string, SkImage | 'loading' | 'failed'>();
   private noiseCache = new Map<string, SkImage>();
@@ -95,7 +102,7 @@ export class Engine {
 
   dispose(): void {
     this.onAssets = () => {};
-    for (const t of this.texts.values()) t.paragraph.delete();
+    for (const t of this.texts.values()) freeText(t.layout);
     for (const p of this.paths.values()) p.path.delete();
     for (const i of this.images.values()) if (typeof i !== 'string') i.delete();
     for (const i of this.noiseCache.values()) i.delete();
@@ -424,26 +431,90 @@ export class Engine {
     paragraph.layout(Math.ceil(paragraph.getMaxIntrinsicWidth()) + 1);
   }
 
-  private textFor(n: DesignNode): Paragraph {
+  /** How a text layer is laid out: one block for all of it, or one for each paragraph. */
+  private textFor(n: DesignNode): TextLayout {
     const old = this.texts.get(n.id);
     if (old && old.fontsReady === this.fontsReady && (old.node === n || (
       old.node.text === n.text && old.node.runs === n.runs && old.node.textStyle === n.textStyle && old.node.fills === n.fills &&
       old.node.textResize === n.textResize && (n.textResize === 'auto-width' || old.node.width === n.width)
-    ))) return old.paragraph;
-    old?.paragraph.delete();
-    const paragraph = this.buildParagraph(n);
-    this.layout(paragraph, n);
-    this.texts.set(n.id, { node: n, fontsReady: this.fontsReady, paragraph });
-    return paragraph;
+    ))) return old.layout;
+    if (old) freeText(old.layout);
+    const layout = this.layOut(n);
+    this.texts.set(n.id, { node: n, fontsReady: this.fontsReady, layout });
+    return layout;
+  }
+
+  private layOut(full: DesignNode, paint?: SkPaint): TextLayout {
+    const n = full.textStyle!.maxLines ? this.shortened(full) : full;
+    if (!hasParagraphs(n)) {
+      const p = this.buildParagraph(n, paint);
+      this.layout(p, n);
+      return { blocks: [{ p, node: n, x: 0, y: 0, start: 0 }], width: p.getMaxIntrinsicWidth(), height: p.getHeight() };
+    }
+    const auto = n.textResize === 'auto-width';
+    const rtl = isRtlText(n.text ?? '');
+    const paras = parasOf(n).map((para) => {
+      const node = paraNode(n, para);
+      const p = this.buildParagraph(node, paint);
+      p.layout(auto ? 100_000 : Math.max(1, n.width - para.indent) + 0.01);
+      return { para, node, p };
+    });
+    const width = Math.max(1, ...paras.map(({ para, p }) => para.indent + Math.ceil(p.getMaxIntrinsicWidth())));
+    const room = auto ? width : n.width;
+    if (auto) for (const { para, p } of paras) p.layout(width - para.indent + 1);
+    const blocks: TextBlock[] = [];
+    let y = 0;
+    paras.forEach(({ para, node, p }, i) => {
+      if (para.mark) {
+        const sign = markNode(n, para);
+        const m = this.buildParagraph(sign, paint);
+        m.layout(100_000);
+        const w = m.getMaxIntrinsicWidth();
+        m.layout(Math.ceil(w) + 1);
+        const gap = para.indent - w - styleWith(n.textStyle!, para.look).fontSize * 0.4;
+        blocks.push({ p: m, node: sign, x: rtl ? room - gap - w : gap, y, start: para.start, mark: true });
+      }
+      blocks.push({ p, node, x: rtl ? 0 : para.indent, y, start: para.start });
+      y += p.getHeight() + (i < paras.length - 1 ? n.textStyle!.paragraphSpacing ?? 0 : 0);
+    });
+    return { blocks, width, height: y };
+  }
+
+  /** The text up to where it still fits in its number of lines, with "…" at the end. */
+  private shortened(n: DesignNode): DesignNode {
+    const old = this.short.get(n);
+    if (old?.fontsReady === this.fontsReady) return old.node;
+    const { maxLines, ...textStyle } = n.textStyle!;
+    const fits = (node: DesignNode): boolean => {
+      const l = this.layOut(node);
+      const lines = l.blocks.reduce((sum, b) => sum + (b.mark ? 0 : b.p.getLineMetrics().length), 0);
+      freeText(l);
+      return lines <= maxLines!;
+    };
+    const cut = (at: number): DesignNode => ({ ...n, textStyle, text: `${n.text!.slice(0, at).trimEnd()}…` });
+    let node: DesignNode = { ...n, textStyle };
+    if (!fits(node)) {
+      let [low, high] = [0, n.text!.length];
+      while (low < high) { const mid = (low + high + 1) >> 1; if (fits(cut(mid))) low = mid; else high = mid - 1; }
+      // Never through the middle of an emoji.
+      if (/[\ud800-\udbff]/.test(n.text![low - 1] ?? '')) low--;
+      node = cut(low);
+    }
+    this.short.set(n, { fontsReady: this.fontsReady, node });
+    return node;
+  }
+
+  private drawBlocks(c: Canvas, l: TextLayout, top: number): void {
+    for (const b of l.blocks) c.drawParagraph(b.p, b.x, top + b.y);
   }
 
   measureText = (n: DesignNode): { width: number; height: number } => {
-    const p = this.textFor(n);
-    return { width: Math.max(1, Math.ceil(p.getMaxIntrinsicWidth())), height: Math.max(1, Math.round(p.getHeight() * 100) / 100) };
+    const l = this.textFor(n);
+    return { width: Math.max(1, Math.ceil(l.width)), height: Math.max(1, Math.round(l.height * 100) / 100) };
   };
 
-  private textTop(n: DesignNode, p: Paragraph): number {
-    const free = n.height - p.getHeight();
+  private textTop(n: DesignNode, height: number): number {
+    const free = n.height - height;
     return { top: 0, middle: free / 2, bottom: free }[n.textStyle!.verticalAlign];
   }
 
@@ -456,6 +527,18 @@ export class Engine {
     old?.path.delete();
     const path = this.makePath(n);
     this.paths.set(n.id, { key, path, shape: n.vector });
+    return path;
+  }
+
+  /** The filled shape of a stroke that gets thicker and thinner. */
+  private widthPath(n: DesignNode): Path {
+    const key = `${n.width},${n.height},${n.strokeWidth},${n.strokeCap ?? ''}`;
+    const id = `${n.id}:width`;
+    const old = this.paths.get(id);
+    if (old?.key === key && old.shape === n.vector) return old.path;
+    old?.path.delete();
+    const path = this.tracePaths(widthOutline(n), false);
+    this.paths.set(id, { key, path, shape: n.vector });
     return path;
   }
 
@@ -519,6 +602,10 @@ export class Engine {
     if (n.strokeWidth <= 0 || !n.strokes.some((s) => s.visible && s.opacity > 0)) return null;
     if (!['rectangle', 'ellipse', 'polygon', 'line', 'vector'].includes(n.type)) return null;
     const { ck } = this;
+    if (hasWidths(n)) {
+      const shape = { paths: widthOutline(n), evenOdd: false };
+      return this.combine([shape, shape], 'union');
+    }
     const base = this.makePath(n);
     const cap = { butt: ck.StrokeCap.Butt, round: ck.StrokeCap.Round, square: ck.StrokeCap.Square }[n.strokeCap ?? 'butt'];
     const join = { miter: ck.StrokeJoin.Miter, round: ck.StrokeJoin.Round, bevel: ck.StrokeJoin.Bevel }[n.strokeJoin ?? 'miter'];
@@ -912,6 +999,11 @@ export class Engine {
       inner.delete();
       return;
     }
+    if (hasWidths(n)) {
+      const outline = this.widthPath(n);
+      for (const p of strokes) this.withPaint(p, n, (paint) => c.drawPath(outline, paint));
+      return;
+    }
     // An open line has no inside, so its stroke can only sit on it.
     const open = n.type === 'line' || !!n.vector?.paths.some((p) => !p.closed);
     const center = n.strokeAlign === 'center' || open;
@@ -947,7 +1039,7 @@ export class Engine {
   }
 
   private drawText(c: Canvas, doc: DesignDocument, n: DesignNode): void {
-    if (n.textPath?.targetId) {
+    if (isOnPath(n)) {
       const path = resolveTextPathInLocalSpace(doc.nodes, n);
       if (path) {
         this.drawTextOnPath(c, n, path);
@@ -955,10 +1047,10 @@ export class Engine {
       }
     }
     const { ck } = this;
-    const paragraph = this.textFor(n);
-    const top = this.textTop(n, paragraph);
+    const laid = this.textFor(n);
+    const top = this.textTop(n, laid.height);
     const fills = visiblePaints(n.fills);
-    if (fills.length === 1 && fills[0].type === 'solid') c.drawParagraph(paragraph, 0, top);
+    if (fills.length === 1 && fills[0].type === 'solid') this.drawBlocks(c, laid, top);
     else {
       const mixes = fills.some((p) => p.blendMode && p.blendMode !== 'normal');
       if (mixes) c.saveLayer();
@@ -968,7 +1060,7 @@ export class Engine {
         if (p.blendMode) mix.setBlendMode(blendOf(ck, p.blendMode));
         c.saveLayer(mix);
         mix.delete();
-        c.drawParagraph(paragraph, 0, top);
+        this.drawBlocks(c, laid, top);
         const mask = new ck.Paint();
         mask.setBlendMode(ck.BlendMode.SrcIn);
         c.saveLayer(mask);
@@ -994,10 +1086,9 @@ export class Engine {
         paint.setStyle(ck.PaintStyle.Stroke);
         paint.setStrokeWidth(n.strokeWidth);
         paint.setStrokeJoin(ck.StrokeJoin.Round);
-        const outline = this.buildParagraph(n, paint);
-        this.layout(outline, n);
-        c.drawParagraph(outline, 0, top);
-        outline.delete();
+        const outline = this.layOut(n, paint);
+        this.drawBlocks(c, outline, top);
+        freeText(outline);
       });
     }
   }
@@ -1147,6 +1238,10 @@ export class Engine {
 
   private drawNode(c: Canvas, doc: DesignDocument, n: DesignNode, parent: Matrix, view: Rect | null, skip: string | null): void {
     if (!n.visible || n.opacity <= 0 || n.id === skip) return;
+    if (repeats(n)) {
+      for (const k of repeatNodes(n)) this.drawNode(c, doc, k, parent, view, skip);
+      return;
+    }
     const { ck } = this;
     const local = localMatrix(n);
     const world = multiply(parent, local);
@@ -1384,8 +1479,8 @@ export class Engine {
 
   /** Frees cached text and shapes of layers that are gone. */
   sweep(doc: DesignDocument): void {
-    for (const [id, t] of this.texts) if (!doc.nodes[id]) { t.paragraph.delete(); this.texts.delete(id); }
-    for (const [id, p] of this.paths) if (!doc.nodes[id]) { p.path.delete(); this.paths.delete(id); }
+    for (const [id, t] of this.texts) if (!doc.nodes[id]) { freeText(t.layout); this.texts.delete(id); }
+    for (const [id, p] of this.paths) if (!doc.nodes[id.split(':')[0]]) { p.path.delete(); this.paths.delete(id); }
     for (const [id, b] of this.bent) if (!doc.nodes[id]?.warp) { b.image.delete(); this.bent.delete(id); }
   }
 
@@ -1449,56 +1544,61 @@ export class Engine {
 
   /** Where each line of a text layer sits, for formats that can't wrap text themselves. */
   private linesOf = (n: DesignNode): TextLine[] => {
-    const paragraph = this.textFor(n);
-    const top = this.textTop(n, paragraph);
-    const text = applyTextCase(n.text ?? '', n.textStyle?.textCase);
-    const metrics = paragraph.getLineMetrics();
-    // Skia paints on these rounded baselines, which can be most of a pixel away from the ones in the metrics.
-    const shaped = paragraph.getShapedLines();
-    return metrics.map((l, i) => ({
-      text: text.slice(l.startIndex, l.endExcludingWhitespaces), start: l.startIndex, x: l.left,
-      baseline: top + (shaped.length === metrics.length ? shaped[i].baseline : l.baseline),
-    })).filter((l) => l.text);
+    const laid = this.textFor(n);
+    const top = this.textTop(n, laid.height);
+    return laid.blocks.flatMap(({ p, node, x, y, start, mark }) => {
+      const text = applyTextCase(node.text ?? '', n.textStyle?.textCase);
+      const metrics = p.getLineMetrics();
+      // Skia paints on these rounded baselines, which can be most of a pixel away from the ones in the metrics.
+      const shaped = p.getShapedLines();
+      return metrics.map((l, i) => ({
+        text: text.slice(l.startIndex, l.endExcludingWhitespaces), start: start + l.startIndex, x: x + l.left,
+        baseline: top + y + (shaped.length === metrics.length ? shaped[i].baseline : l.baseline), ...(mark ? { mark } : {}),
+      }));
+    }).filter((l) => l.text);
   };
 
   /** The outlines of a text layer in its own space, one entry per color. Null when a font can't be read. */
   async outlineText(n: DesignNode, doc?: DesignDocument): Promise<{ color?: string; paths: VectorPath[] }[] | null> {
-    const curve = doc && n.textPath?.targetId ? resolveTextPathInLocalSpace(doc.nodes, n) : null;
+    const curve = doc && isOnPath(n) ? resolveTextPathInLocalSpace(doc.nodes, n) : null;
     if (curve) return this.outlineCurve(n, curve);
     const pieces = piecesOf(n);
     for (let i = 0; i < 100 && pieces.some((p) => { const s = styleWith(n.textStyle!, p.look); this.familyFor(s); return this.fonts.get(aliasOf(s)) === 'loading'; }); i++) {
       await new Promise((r) => setTimeout(r, 50));
     }
     const { openGlyphs } = await import('./glyphs');
-    const text = applyTextCase(n.text ?? '', n.textStyle?.textCase);
-    const paragraph = this.textFor(n);
-    const top = this.textTop(n, paragraph);
-    // Skia counts bytes here, strings count UTF-16 units.
-    const unitAt: number[] = [];
-    const encoder = new TextEncoder();
-    for (let i = 0; i < text.length;) {
-      const ch = String.fromCodePoint(text.codePointAt(i)!);
-      for (let k = encoder.encode(ch).length; k > 0; k--) unitAt.push(i);
-      i += ch.length;
-    }
-    // Use these positions as they are: Skia really paints on the rounded baseline, not the one in the line metrics.
-    const lines = paragraph.getShapedLines().flatMap((l) => l.runs.map((r) => ({
-      size: r.size, glyphs: Array.from(r.glyphs), positions: Array.from(r.positions), offsets: Array.from(r.offsets),
-    })));
+    const laid = this.textFor(n);
+    const top = this.textTop(n, laid.height);
     const byColor = new Map<string, { color?: string; paths: VectorPath[] }>();
-    for (const run of lines) {
-      for (let i = 0; i < run.glyphs.length; i++) {
-        const unit = unitAt[run.offsets[i]];
-        if (unit === undefined) continue;
-        const look = pieces.find((p) => unit >= p.start && unit < p.end)?.look ?? {};
-        const style = styleWith(n.textStyle!, look);
-        const outline = await openGlyphs(style, text.codePointAt(unit)!, run.glyphs[i]);
-        if (!outline) return null;
-        const key = look.color ?? '';
-        const entry = byColor.get(key) ?? { color: look.color, paths: [] };
-        byColor.set(key, entry);
-        const k = run.size / outline.unitsPerEm;
-        entry.paths.push(...transformPaths(outline.paths, [k, 0, 0, -k, run.positions[i * 2], run.positions[i * 2 + 1] + top]));
+    for (const { p: paragraph, node, x, y } of laid.blocks) {
+      const text = applyTextCase(node.text ?? '', n.textStyle?.textCase);
+      const own = piecesOf(node);
+      // Skia counts bytes here, strings count UTF-16 units.
+      const unitAt: number[] = [];
+      const encoder = new TextEncoder();
+      for (let i = 0; i < text.length;) {
+        const ch = String.fromCodePoint(text.codePointAt(i)!);
+        for (let k = encoder.encode(ch).length; k > 0; k--) unitAt.push(i);
+        i += ch.length;
+      }
+      // Use these positions as they are: Skia really paints on the rounded baseline, not the one in the line metrics.
+      const lines = paragraph.getShapedLines().flatMap((l) => l.runs.map((r) => ({
+        size: r.size, glyphs: Array.from(r.glyphs), positions: Array.from(r.positions), offsets: Array.from(r.offsets),
+      })));
+      for (const run of lines) {
+        for (let i = 0; i < run.glyphs.length; i++) {
+          const unit = unitAt[run.offsets[i]];
+          if (unit === undefined) continue;
+          const look = own.find((q) => unit >= q.start && unit < q.end)?.look ?? {};
+          const style = styleWith(node.textStyle!, look);
+          const outline = await openGlyphs(style, text.codePointAt(unit)!, run.glyphs[i]);
+          if (!outline) return null;
+          const key = look.color ?? '';
+          const entry = byColor.get(key) ?? { color: look.color, paths: [] };
+          byColor.set(key, entry);
+          const k = run.size / outline.unitsPerEm;
+          entry.paths.push(...transformPaths(outline.paths, [k, 0, 0, -k, x + run.positions[i * 2], run.positions[i * 2 + 1] + top + y]));
+        }
       }
     }
     return [...byColor.values()].filter((e) => e.paths.length);
@@ -1510,10 +1610,10 @@ export class Engine {
     const poly = buildPathPolyline(path);
     if (!chars.length || poly.totalLength <= 1e-3) return null;
     const letters = chars.map((text, i) => {
-      const node: DesignNode = { ...n, id: `${n.id}:curve${i}`, text, runs: undefined, textResize: 'auto-width', textPath: undefined };
-      const p = this.textFor(node);
+      const node: DesignNode = { ...n, id: `${n.id}:curve${i}`, text, runs: undefined, textResize: 'auto-width', textPath: undefined, textStyle: plainStyle(n.textStyle!) };
+      const { p } = this.textFor(node).blocks[0];
       const raw = p.getMaxIntrinsicWidth();
-      return { node, base: p.getAlphabeticBaseline() + this.textTop({ ...node, height: p.getHeight() }, p), width: text.trim() ? Math.max(0.5, raw) : Math.max(raw, n.textStyle!.fontSize * 0.28) };
+      return { node, base: p.getAlphabeticBaseline() + this.textTop({ ...node, height: p.getHeight() }, p.getHeight()), width: text.trim() ? Math.max(0.5, raw) : Math.max(raw, n.textStyle!.fontSize * 0.28) };
     });
     const placed = layoutCharsOnPath(poly, letters.map((l) => l.width), n.textStyle!.letterSpacing, n.textPath!);
     const paths: VectorPath[] = [];
@@ -1522,21 +1622,23 @@ export class Engine {
       if (!at?.visible || !l.node.text!.trim()) continue;
       const cos = Math.cos(at.angle);
       const sin = Math.sin(at.angle);
-      const shapes = await this.outlineText({ ...l.node, height: this.textFor(l.node).getHeight() });
+      const shapes = await this.outlineText({ ...l.node, height: this.textFor(l.node).height });
       if (!shapes) return null;
       const m = multiply([cos, sin, -sin, cos, at.x, at.y], [1, 0, 0, 1, -l.width / 2, -l.base]);
       for (const s of shapes) paths.push(...transformPaths(s.paths, m));
     }
-    for (const l of letters) { this.texts.get(l.node.id)?.paragraph.delete(); this.texts.delete(l.node.id); }
+    for (const l of letters) { const t = this.texts.get(l.node.id); if (t) freeText(t.layout); this.texts.delete(l.node.id); }
     return paths.length ? [{ paths }] : null;
   }
 
   async exportCode(doc: DesignDocument, id: string, kind: 'page' | 'brief'): Promise<string> {
+    doc = expandRepeats(doc);
     const code = toCode(doc, id, await this.svgHelp(doc, id, ['svg', 'code']));
     return kind === 'page' ? toPage(doc, id, code) : toBrief(doc, id, code);
   }
 
   async exportSvg(doc: DesignDocument, id: string, shapes = false): Promise<Blob> {
+    doc = expandRepeats(doc);
     const help = await this.svgHelp(doc, id, ['svg']);
     if (shapes) {
       const letters = new Map<string, { color?: string; paths: VectorPath[] }[]>();
@@ -1567,6 +1669,7 @@ export class Engine {
 
   /** Exports selected layers to PDF: true Vector PDF by default (with bleed, crop marks & optional DeviceCMYK), plus raster fallback. */
   async exportPdf(doc: DesignDocument, ids: string[], opts?: { mode?: 'vector' | 'raster' } & PdfPrintOptions): Promise<Blob> {
+    doc = expandRepeats(doc);
     await this.ready(doc);
     const printOpts: PdfPrintOptions = {
       bleedMm: opts?.bleedMm ?? 0,

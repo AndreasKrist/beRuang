@@ -9,6 +9,7 @@ import { piecesOf, styleWith } from './richText.ts';
 import { fontFeatureSettingsCss, fontVariationSettingsCss } from './typography.ts';
 import { effectsToBoxShadow, tokenMapsOf } from './tokenExport.ts';
 import type { DesignDocument, DesignNode, Paint, TextRunLook } from './types.ts';
+import { hasParagraphs, parasOf } from './paragraphs.ts';
 import { bendsAsPath, jobKey, needsPicture } from './fallback.ts';
 import { turnCss } from './geometry.ts';
 import { isPlainList } from './runs.ts';
@@ -283,16 +284,34 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       return `${pad}<div class="${name}">\n${[art, ...kids].join('\n')}\n${pad}</div>`;
     }
     if (n.type === 'text') {
-      rule(words(n));
-      const inside = piecesOf(n).map((p) => {
-        const words = esc((n.text ?? '').slice(p.start, p.end));
+      const clamp = n.textStyle!.maxLines ? ['display: -webkit-box', '-webkit-box-orient: vertical', `-webkit-line-clamp: ${n.textStyle!.maxLines}`, 'overflow: hidden'] : [];
+      rule([...words(n), ...clamp]);
+      const between = (from: number, to: number) => piecesOf(n).map((p) => {
+        const [a, b] = [Math.max(from, p.start), Math.min(to, p.end)];
+        const words = a < b ? esc((n.text ?? '').slice(a, b)) : '';
+        if (!words) return '';
         const look = runCss(n, p.look);
         if (!look.length) return words;
         const part = className({ ...n, name: `${name}-part` });
         rules.push(`.${part} {\n${look.map((l) => `  ${l};`).join('\n')}\n}`);
         return `<span class="${part}">${words}</span>`;
       }).join('');
-      return `${pad}<p class="${name}">${inside}</p>`;
+      if (!hasParagraphs(n)) return `${pad}<p class="${name}">${between(0, n.text?.length ?? 0)}</p>`;
+      // Lists and spaced paragraphs. Written on one line: the layer keeps its own line breaks and spaces.
+      const paras = parasOf(n);
+      const gap = n.textStyle!.paragraphSpacing ?? 0;
+      let html = '';
+      paras.forEach((p, i) => {
+        const [before, after] = [paras[i - 1], paras[i + 1]];
+        const margin = gap && after ? `0 0 ${px(gap)}` : '0';
+        const body = between(p.start, p.end) || '&nbsp;';
+        if (!p.list) { html += `<p style="margin: ${margin}">${body}</p>`; return; }
+        const tag = p.list === 'bullet' ? 'ul' : 'ol';
+        if (before?.list !== p.list) html += `<${tag} style="margin: 0; padding: 0 0 0 ${px(p.indent)}; list-style: ${p.list === 'bullet' ? 'disc' : 'decimal'}">`;
+        html += `<li style="margin: ${margin}">${body}</li>`;
+        if (after?.list !== p.list) html += `</${tag}>`;
+      });
+      return `${pad}<div class="${name}">${html}</div>`;
     }
     if (needsDrawing(n)) {
       rule([]);

@@ -89,8 +89,12 @@ export interface Interaction {
 
 export type TextCase = 'none' | 'upper' | 'lower' | 'title';
 export interface TextPathConfig {
-  /** Target vector or ellipse layer id whose outline this text follows. */
+  /** Target vector or ellipse layer id whose outline this text follows. Empty with `curve`. */
   targetId: string;
+  /** Bends the line by itself: 1 is a full circle, -1 one from the inside. */
+  curve?: number;
+  /** With `curve`: how long the words are on one line, as last measured. */
+  length?: number;
   /** Starting offset fraction (0..1) along the path. */
   offset: number;
   align: 'start' | 'center' | 'end';
@@ -123,6 +127,12 @@ export interface TextStyle {
   openType?: OpenTypeFeatures;
   /** Variable font axis values keyed by 4-letter OpenType tag (wght, wdth, slnt, opsz, custom). */
   fontAxes?: Record<string, number>;
+  /** Every paragraph is a list item, unless its letters say otherwise. */
+  list?: 'bullet' | 'number' | 'none';
+  /** Extra room between paragraphs, in px. */
+  paragraphSpacing?: number;
+  /** Cuts the text off with "…" after this many lines. */
+  maxLines?: number;
 }
 
 export interface ComponentPropDef {
@@ -153,7 +163,7 @@ export interface AutoLayout {
 export type TextLook = Pick<TextStyle, 'fontFamily' | 'fontWeight' | 'fontSize' | 'lineHeight' | 'letterSpacing' | 'italic'>;
 
 /** What can differ between stretches of one text layer. `color` replaces the layer's fill there. */
-export type TextRunLook = Partial<Pick<TextStyle, 'fontFamily' | 'fontWeight' | 'fontSize' | 'italic' | 'letterSpacing' | 'decoration' | 'openType'>> & { color?: string };
+export type TextRunLook = Partial<Pick<TextStyle, 'fontFamily' | 'fontWeight' | 'fontSize' | 'italic' | 'letterSpacing' | 'decoration' | 'openType' | 'list'>> & { color?: string };
 /** From `start` up to, not including, `end`, counted like JavaScript strings. */
 export interface TextRun { start: number; end: number; look: TextRunLook }
 
@@ -210,6 +220,18 @@ export interface NodeTokenRefs {
   padding?: [string?, string?, string?, string?];
   shadow?: string;
   visible?: string;
+}
+
+/** Draws a layer several times. See `repeat.ts`. */
+export interface Repeat {
+  kind: 'linear' | 'radial';
+  count: number;
+  /** From one copy to the next, or from the layer to the middle of the circle. */
+  spacing: number;
+  /** Degrees: which way the row goes (0 is right, 90 is down), or how much of the circle is used. */
+  angle: number;
+  /** Copies around a circle stay upright instead of turning along. */
+  upright?: boolean;
 }
 
 /** Columns to line things up with. Only a guide, never exported. */
@@ -297,6 +319,8 @@ export interface DesignNode {
   arrowEnd?: boolean;
   /** Vectors only. */
   vector?: VectorShape;
+  /** Drawn more than once, in a row or around a circle. */
+  repeat?: Repeat;
   /** A place for a picture: shows a hint until it has one. */
   placeholder?: boolean;
   /** Only lets the layers above it, in the same frame or group, show where this one is. */
@@ -336,7 +360,11 @@ export interface DesignNode {
 export interface Warp { cols: number; rows: number; points: Point[] }
 
 /** A point of a drawn shape. The curve handles are offsets from the point. */
-export interface VectorPoint { x: number; y: number; in?: Point; out?: Point }
+export interface VectorPoint {
+  x: number; y: number; in?: Point; out?: Point;
+  /** How thick the stroke is here, as a multiple of the layer's stroke width. Missing means 1. */
+  w?: number;
+}
 export interface VectorPath { closed: boolean; points: VectorPoint[] }
 export interface VectorShape {
   /** Size the points were drawn at; the layer's own size stretches them. */

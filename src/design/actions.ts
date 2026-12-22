@@ -1,9 +1,10 @@
 import type { Editor, Tool } from './editorStore';
 import { shownName } from './strings';
 import {
+  flattenRepeat,
   addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setPaths, setText, tidyUpSelection, toVector, arrange, canClipBelow, distribute, duplicate, isInFlow, maskTogether, toggleClipBelow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
-import { addPointAfter, deleteVectorPoint, joinEnds, localPaths, setPointMode, splitPathAt } from './model/vector';
+import { addPointAfter, deleteVectorPoint, joinEnds, localPaths, splitPathAt } from './model/vector';
 import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides, resetSlot, resolveInstanceInsertTarget, toggleSlot } from './model/components';
 import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix, type Edit } from './model/document';
 import { imageOf } from './model/crop';
@@ -14,7 +15,8 @@ import { addVariant, combineVariants } from './model/variants';
 import { applyTo, intersects, invert, unionRects } from './model/geometry';
 import { placeSvg, readSvg, type SvgDrawing } from './engine/svgImport';
 import { frameAt } from './model/hit';
-import type { DesignImage, DesignNode, Point } from './model/types';
+import { alignPoints, deletePoints, movePoints, setPointModes, widenPoints, type PointRef } from './model/points';
+import type { DesignImage, DesignNode, Point, Repeat, VectorPath } from './model/types';
 
 const CLIP_PREFIX = 'beruang-design:';
 
@@ -33,7 +35,7 @@ export class Actions {
   get has(): boolean { return this.s.selection.length > 0; }
   private withSelection(run: (ids: string[]) => void): void { if (this.has) run(this.s.selection); }
 
-  setTool = (tool: Tool) => this.editor.set({ tool, editingText: null, editingVector: null, editingCrop: null });
+  setTool = (tool: Tool) => this.editor.set({ tool, editingText: null, editingCrop: null, ...(['select', 'lasso', 'width-tool'].includes(tool) ? {} : { editingVector: null }) });
 
   combineShapes = (op: BooleanOp) => this.withSelection((ids) => {
     this.editor.edit((e) => {
@@ -72,6 +74,17 @@ export class Actions {
     return { id: n.id, paths, sel };
   }
 
+  /** The points selected in the shape being edited. */
+  private get points(): PointRef[] { return this.s.editingVector ? this.s.vectorPoints : []; }
+  private editPoints(change: (paths: VectorPath[], list: PointRef[]) => VectorPath[], key?: string): boolean {
+    const v = this.activeVector();
+    const list = this.points;
+    if (!v || !list.length) return false;
+    this.editor.edit((e) => setPaths(e, v.id, change(v.paths, list)), key);
+    return true;
+  }
+  setPointWidth = (w: number) => { this.editPoints((paths, list) => widenPoints(paths, list, w), 'point-width'); };
+
   toggleEditVector = () => {
     const { doc, editingVector, selection } = this.s;
     if (editingVector) {
@@ -90,6 +103,11 @@ export class Actions {
     }
   };
 
+  /** Repeats what is selected, changes how, or stops with null. */
+  setRepeat = (change: ((r: Repeat | undefined, n: DesignNode) => Repeat) | null, key?: string) =>
+    this.patch((n) => ({ repeat: change ? change(n.repeat, n) : undefined }), key);
+  flattenRepeat = () => this.withSelection((ids) => this.editor.edit((e) => ids.map((id) => flattenRepeat(e, id) ?? id)));
+
   addVectorPoint = () => {
     const v = this.activeVector();
     if (!v) return;
@@ -102,7 +120,7 @@ export class Actions {
   deleteVectorPoint = () => {
     const v = this.activeVector();
     if (!v) return;
-    const next = deleteVectorPoint(v.paths, v.sel.path, v.sel.index);
+    const next = this.points.length > 1 ? deletePoints(v.paths, this.points) : deleteVectorPoint(v.paths, v.sel.path, v.sel.index);
     this.editor.edit((e) => {
       if (next.length) setPaths(e, v.id, next);
       else e.remove(v.id);
@@ -113,7 +131,7 @@ export class Actions {
   setVectorPointMode = (mode: 'corner' | 'smooth') => {
     const v = this.activeVector();
     if (!v) return;
-    const next = v.paths.map((p, i) => (i === v.sel.path ? setPointMode(p, v.sel.index, mode) : p));
+    const next = setPointModes(v.paths, this.points.length ? this.points : [v.sel], mode);
     this.editor.edit((e) => setPaths(e, v.id, next));
   };
 
@@ -293,7 +311,8 @@ export class Actions {
   frame = () => this.withSelection((ids) => this.editor.edit((e) => [wrap(e, ids, 'frame')!]));
   ungroup = () => this.withSelection((ids) => this.editor.edit((e) => unwrap(e, ids)));
   arrange = (how: Arrange) => this.withSelection((ids) => this.editor.edit((e) => arrange(e, ids, how)));
-  align = (to: AlignTo) => this.withSelection((ids) => this.editor.edit((e) => align(e, ids, to)));
+  align = (to: AlignTo) => (this.points.length > 1 ? this.editPoints((paths, list) => alignPoints(paths, list, to)) : this.alignLayers(to));
+  private alignLayers = (to: AlignTo) => this.withSelection((ids) => this.editor.edit((e) => align(e, ids, to)));
   distribute = (axis: 'x' | 'y') => this.withSelection((ids) => this.editor.edit((e) => distribute(e, ids, axis)));
   makeComponents = () => this.withSelection((ids) => this.editor.edit((e) => createComponents(e, ids)));
   addVariant = (property: string) => this.withSelection((ids) => this.editor.edit((e) => {
@@ -386,6 +405,7 @@ export class Actions {
 
   /** Arrow keys: moves a layer, or moves it up and down the line inside auto layout. */
   nudge = (delta: Point) => this.withSelection((ids) => {
+    if (this.editPoints((paths, list) => movePoints(paths, list, delta), 'nudge')) return;
     const { nodes } = this.s.doc;
     if (ids.every((id) => isInFlow(nodes, id))) this.arrange(delta.x + delta.y < 0 ? 'backward' : 'forward');
     else this.editor.edit((e) => moveBy(e, ids, delta), 'nudge');

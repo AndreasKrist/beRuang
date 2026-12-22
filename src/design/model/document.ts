@@ -1,4 +1,5 @@
-import { resolveTextPathInLocalSpace, textPathBox } from './textPath.ts';
+import { plainStyle } from './paragraphs.ts';
+import { isOnPath, resolveTextPathInLocalSpace, textPathBox } from './textPath.ts';
 import { followComponents, instanceRoot, recordOverrides } from './components.ts';
 import { arrangeFrame } from './layout.ts';
 import { isWarp } from './warp.ts';
@@ -366,16 +367,26 @@ export class Edit {
     if (!this.touched.size) return;
     for (const id in this.nodes) {
       const n = this.nodes[id];
-      if (!n.textPath?.targetId || !n.textStyle) continue;
+      if (!isOnPath(n) || !n.textStyle || (n.textPath!.curve && !this.touched.has(id))) continue;
       const text = (n.text ?? '').replace(/\r?\n/g, ' ');
       // Its own name, so measuring doesn't replace the paragraph kept for the layer itself.
-      const size = this.measure?.({ ...n, id: `${id}:line`, text, textResize: 'auto-width' });
+      const size = this.measure?.({ ...n, id: `${id}:line`, text, textResize: 'auto-width', textStyle: plainStyle(n.textStyle) });
+      if (n.textPath!.curve && !n.textPath!.targetId) { this.fitCurve(id, size?.width ?? text.length * n.textStyle.fontSize * 0.55); continue; }
       const box = textPathBox(this.nodes, n, size?.width ?? text.length * n.textStyle.fontSize * 0.55);
       if (!box) continue;
       const near = (a: number, b: number) => Math.abs(a - b) < 0.05;
       if (near(box.x, n.x) && near(box.y, n.y) && near(box.width, n.width) && near(box.height, n.height) && !n.rotation) continue;
       this.patch(id, { ...box, rotation: 0 });
     }
+  }
+
+  /** Bent text keeps its middle where it is while it gets longer or rounder. */
+  private fitCurve(id: string, length: number): void {
+    if (Math.abs((this.nodes[id].textPath!.length ?? 0) - length) > 0.05) this.patch(id, { textPath: { ...this.nodes[id].textPath!, length } });
+    const n = this.nodes[id];
+    const box = textPathBox(this.nodes, n, length);
+    if (!box || (Math.abs(box.width - n.width) < 0.05 && Math.abs(box.height - n.height) < 0.05)) return;
+    placeLocalBox(this, id, { x: (n.width - box.width) / 2, y: (n.height - box.height) / 2, width: box.width, height: box.height });
   }
 
   /** Groups and auto layouts above anything that changed, innermost first. */

@@ -6,13 +6,14 @@ import { loadTemplate, type GalleryEntry } from '../gallery';
 import { BUILTIN_IMAGES } from '../model/builtinImages';
 import { ELEMENT_GROUPS, findElements, type ElementGroup, type ElementShape } from '../model/elements';
 import { ICON_SETS, readIcons, searchIcons, type IconEntry, type IconSet } from '../model/icons';
-import { placeElement, placeIcon, placeTexture } from '../libraryActions';
+import { FONT_PAIRS, type FontPair } from '../model/fontPairs';
+import { placeElement, placeFontPair, placeIcon, placeTexture } from '../libraryActions';
 import { insertTemplate } from '../model/templates';
 import { useSay, type StringKey } from '../strings';
 import { focusCanvas, Section } from './controls';
 import { TemplateGallery } from './TemplateGallery';
 
-export type LibraryPart = 'templates' | 'elements' | 'icons' | 'textures';
+export type LibraryPart = 'templates' | 'text' | 'elements' | 'icons' | 'textures';
 
 const GROUP_NAMES: Record<ElementGroup, StringKey> = { arrows: 'egArrows', blobs: 'egBlobs', badges: 'egBadges', dividers: 'egDividers', bubbles: 'egBubbles', frames: 'egFrames', stickers: 'egStickers' };
 const TEXTURE_NAMES: Record<string, StringKey> = {
@@ -38,6 +39,7 @@ export function Library({ part, query, actions, onNotice, readOnly }: { part: Li
   if (part === 'elements') return <Elements query={query} readOnly={readOnly} onPick={(e, name) => { placeElement(actions, e, name); focusCanvas(); }} />;
   if (part === 'icons') return <Icons query={query} readOnly={readOnly} onPick={(icon, set) => { placeIcon(actions, icon, set); focusCanvas(); }} />;
   if (part === 'textures') return <Textures query={query} actions={actions} readOnly={readOnly} />;
+  if (part === 'text') return <Pairs query={query} readOnly={readOnly} onPick={(pair) => { placeFontPair(actions, pair, say('pairHeading'), say('pairBody')); focusCanvas(); }} />;
   const insert = async (entry: GalleryEntry) => {
     try {
       const template = await loadTemplate(entry.id, lang);
@@ -46,6 +48,33 @@ export function Library({ part, query, actions, onNotice, readOnly }: { part: Li
     } catch { onNotice?.(say('libraryLoadFailed')); }
   };
   return <div className="de-library"><TemplateGallery query={query} disabled={readOnly} onPick={(entry) => void insert(entry)} /></div>;
+}
+
+const pairPictures = import.meta.glob<string>('../assets/pairs/*.webp', { query: '?url', import: 'default', eager: true });
+function Pairs({ query, readOnly, onPick }: { query: string; readOnly?: boolean; onPick: (pair: FontPair) => void }) {
+  const say = useSay();
+  const [lang] = useLanguage();
+  const words = query.toLowerCase().trim();
+  const found = FONT_PAIRS.filter((p) => !words || `${p.en} ${p.idn} ${p.heading.family} ${p.body.family}`.toLowerCase().includes(words));
+  return (
+    <div className="de-library">
+      <p className="de-hint">{say('pairsHint')}</p>
+      {!found.length && <p className="de-hint">{say('nothingFound')}</p>}
+      <ul className="de-pairs">
+        {found.map((p) => {
+          const name = lang === 'id' ? p.idn : p.en;
+          return (
+            <li key={p.id}>
+              <button type="button" disabled={readOnly} onClick={() => onPick(p)}>
+                <img src={pairPictures[`../assets/pairs/${p.id}.webp`]} alt="" loading="lazy" draggable={false} />
+                <strong>{name}</strong><small>{p.heading.family === p.body.family ? p.heading.family : `${p.heading.family} + ${p.body.family}`}</small>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }
 
 function Drawing({ element }: { element: ElementShape }) {

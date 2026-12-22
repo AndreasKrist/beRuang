@@ -1,6 +1,8 @@
 import { isAdvanced } from './adjust.ts';
 import { childrenOf, hasChildren, type Nodes } from './document.ts';
-import { localMatrix, transformRect, unionRects } from './geometry.ts';
+import { invert, localMatrix, multiply, transformRect, unionRects } from './geometry.ts';
+import { repeatNodes, repeats } from './repeat.ts';
+import { widest } from './widths.ts';
 import { runsOf, type Run } from './runs.ts';
 import { hasSpecialGlyphs } from './typography.ts';
 import type { DesignDocument, DesignNode, Paint, Rect } from './types.ts';
@@ -21,7 +23,7 @@ export const isShape = (n: DesignNode): boolean => n.type !== 'text' && n.type !
 
 /** How far a layer's shadows, blur and outer strokes reach past its box. */
 export function overflowOf(n: DesignNode): number {
-  const sw = n.strokeSides ? Math.max(n.strokeWidth, ...n.strokeSides) : n.strokeWidth;
+  const sw = n.strokeSides ? Math.max(n.strokeWidth, ...n.strokeSides) : n.strokeWidth * widest(n);
   let reach = shown(n.strokes).length
     ? sw * (n.type === 'line' ? (n.arrowStart || n.arrowEnd ? 5 : 1) : n.strokeAlign === 'outside' ? 1 : 0.5)
     : 0;
@@ -43,7 +45,10 @@ export function visualBox(nodes: Nodes, n: DesignNode, bare = false): Rect {
   const inner = warpedBox(n, unionRects(parts)!);
   // Letters with long swashes reach well outside the lines they stand on.
   const o = overflowOf(n) + (n.type === 'text' ? n.textStyle!.fontSize * (hasSpecialGlyphs(n) ? 0.8 : 0) : 0);
-  return { x: inner.x - o, y: inner.y - o, width: inner.width + o * 2, height: inner.height + o * 2 };
+  const box = { x: inner.x - o, y: inner.y - o, width: inner.width + o * 2, height: inner.height + o * 2 };
+  if (!repeats(n)) return box;
+  const back = invert(localMatrix(n));
+  return unionRects(repeatNodes(n).map((k) => transformRect(multiply(back, localMatrix(k)), box)))!;
 }
 
 /** A bent shape in plain colors is just another shape. */

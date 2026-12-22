@@ -1,3 +1,4 @@
+import { hasPoint } from '../model/points';
 import { shownName } from '../strings';
 import type { Editor } from '../editorStore';
 import { instanceRoot } from '../model/components';
@@ -227,8 +228,8 @@ export function drawOverlay(
 
   if (overlay.pencil && overlay.pencil.length > 1) {
     c.save();
-    c.strokeStyle = ACCENT;
-    c.lineWidth = 2;
+    c.strokeStyle = overlay.wide ? 'rgba(38, 83, 245, 0.35)' : ACCENT;
+    c.lineWidth = overlay.wide ? overlay.wide * camera.zoom : 2;
     c.lineCap = 'round';
     c.lineJoin = 'round';
     c.beginPath();
@@ -237,6 +238,7 @@ export function drawOverlay(
       if (i === 0) c.moveTo(s.x, s.y);
       else c.lineTo(s.x, s.y);
     });
+    if (overlay.loop) { c.closePath(); c.fillStyle = 'rgba(38,83,245,0.1)'; c.fill(); c.lineWidth = 1; }
     c.stroke();
     c.restore();
   }
@@ -483,9 +485,10 @@ function drawPen(c: CanvasRenderingContext2D, pen: PenView, cam: Matrix): void {
     c.globalAlpha = 1;
   }
   pen.paths.forEach((path, pi) => path.points.forEach((p, i) => {
-    const on = pen.selected?.path === pi && pen.selected.index === i;
+    const on = (pen.selected?.path === pi && pen.selected.index === i) || hasPoint(pen.points, { path: pi, index: i });
+    const alone = pen.points.length < 2;
     const a = at(p);
-    if (on) {
+    if (on && alone) {
       for (const h of [p.in, p.out]) {
         if (!h) continue;
         const b = at({ x: p.x + h.x, y: p.y + h.y });

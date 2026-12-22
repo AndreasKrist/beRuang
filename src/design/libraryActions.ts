@@ -2,6 +2,7 @@ import type { Actions } from './actions';
 import { builtinEntry, type BuiltinImage } from './model/builtinImages';
 import { createNode, newId, solid } from './model/document';
 import { drawPath, insertElement, type ElementShape } from './model/elements';
+import { applyFontPair, insertFontPair, type FontPair } from './model/fontPairs';
 import { ICON_SETS, type IconEntry, type IconSet } from './model/icons';
 import { imagePaint } from './model/photos';
 import type { Paint } from './model/types';
@@ -56,4 +57,16 @@ export function placeTexture(actions: Actions, texture: BuiltinImage, name: stri
       ...(parent?.layout ? { absolute: true } : {}), ...(parent && texture.kind === 'texture' ? { blendMode: 'multiply' } : {}),
     })).id];
   });
+}
+
+/** Dresses the selected texts, or adds a heading and a line of text when nothing with text is selected. */
+export function placeFontPair(actions: Actions, pair: FontPair, heading: string, body: string): void {
+  const { editor } = actions;
+  const { selection } = editor.state;
+  let done = 0;
+  editor.edit((e) => { done = applyFontPair(e, selection, pair); return selection; });
+  if (done) return;
+  const { parentId, x, y, room } = actions.spot();
+  const size = Math.max(16, Math.min(120, Math.round(room * 0.1)));
+  editor.edit((e) => [insertFontPair(e, pair, parentId, Math.round(x - size * 4), Math.round(y - size), size, heading, body)]);
 }

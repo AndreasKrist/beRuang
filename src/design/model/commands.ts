@@ -1,3 +1,4 @@
+import { repeats, repeatSpots } from './repeat.ts';
 import {
   ancestorsOf, childrenOf, createNode, hasChildren, newId, placeLocalBox, topLevel, worldBounds, worldMatrix, worldRotation,
   type Edit, type Nodes,
@@ -578,6 +579,17 @@ export function toVector(edit: Edit, id: string): boolean {
   return true;
 }
 
+/** A straight line as a drawn one with two points. Arrowheads become part of it. */
+export function lineToVector(edit: Edit, id: string): void {
+  const n = edit.nodes[id];
+  if (n?.type !== 'line' || isInsideInstance(edit.nodes, id)) return;
+  const size = n.strokeWidth * 4;
+  const head = (tip: number, dir: 1 | -1): VectorPath => ({ closed: false, points: [{ x: tip - dir * size, y: -size * 0.8 }, { x: tip, y: 0 }, { x: tip - dir * size, y: size * 0.8 }] });
+  const paths: VectorPath[] = [{ closed: false, points: [{ x: 0, y: 0 }, { x: n.width, y: 0 }] }, ...(n.arrowStart ? [head(0, -1)] : []), ...(n.arrowEnd ? [head(n.width, 1)] : [])];
+  edit.patch(id, { type: 'vector', arrowStart: undefined, arrowEnd: undefined, strokeAlign: 'center', strokeCap: n.strokeCap ?? 'butt', strokeJoin: n.strokeJoin ?? 'miter' });
+  setPaths(edit, id, paths);
+}
+
 export type BooleanOp = 'union' | 'subtract' | 'intersect' | 'exclude';
 /** Combines outlines given as page-space paths, back to front. */
 export type CombineShapes = (shapes: { paths: VectorPath[]; evenOdd: boolean }[], op: BooleanOp) => { paths: VectorPath[]; evenOdd: boolean } | null;
@@ -846,4 +858,20 @@ export function tidyUpSelection(edit: Edit, ids: string[]): void {
     if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) moveBy(edit, [id], { x: round(dx, 2), y: round(dy, 2) });
     cursor += (horizontal ? b.width : b.height) + gap;
   }
+}
+
+/** Turns the copies into real layers in a group. */
+export function flattenRepeat(edit: Edit, id: string): string | null {
+  const n = edit.nodes[id];
+  if (!n || !repeats(n) || isInsideInstance(edit.nodes, id)) return null;
+  const spots = repeatSpots(n);
+  edit.patch(id, { repeat: undefined });
+  // `duplicate` looks at the document as it was before this change, so what it copies still repeats.
+  const ids = [id];
+  for (const spot of spots.slice(1)) {
+    const [twin] = duplicate(edit, [id], { x: 0, y: 0 });
+    edit.patch(twin, { ...spot, repeat: undefined, order: edit.topOrder(n.parentId) });
+    ids.push(twin);
+  }
+  return wrap(edit, ids, 'group');
 }

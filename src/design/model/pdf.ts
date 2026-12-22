@@ -1,3 +1,4 @@
+import { hasWidths, widthOutline } from './widths.ts';
 import { SMALL_CAP_SCALE, smallCapsRuns } from './typography.ts';
 import { applyTextCase } from './contrast.ts';
 import { childrenOf, hasChildren, worldMatrix } from './document.ts';
@@ -6,7 +7,7 @@ import { localMatrix, type Matrix } from './geometry.ts';
 import { runsOf } from './runs.ts';
 import { warpPaths } from './warp.ts';
 import type { TextLine } from './svgExport.ts';
-import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from './textPath.ts';
+import { buildPathPolyline, isOnPath, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from './textPath.ts';
 import type { BlendMode, DesignDocument, DesignNode, GradientPaint, Paint, Rect, VectorPath, VectorShape } from './types.ts';
 import { isStraight, outlineOf, segmentsOf, transformPaths } from './vector.ts';
 
@@ -531,7 +532,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
           const fName = getFontName(s.fontFamily, s.fontWeight, s.italic);
           const pAlpha = alpha * solidFill.opacity;
           const shapes = help.letters?.(rootId, n.id);
-          const curve = n.textPath?.targetId ? resolveTextPathInLocalSpace(doc.nodes, n) : null;
+          const curve = isOnPath(n) ? resolveTextPathInLocalSpace(doc.nodes, n) : null;
           if (shapes) {
             for (const part of shapes) ops.push('q', `/${getGs(pAlpha, layerBlend)} gs`, fillColorOp(part.color ?? hex), pathOps(part.paths), 'f', 'Q');
             hiddenWords(n);
@@ -616,6 +617,8 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
                 'Q',
               );
             }
+          } else if (hasWidths(n)) {
+            for (const sp of strokePaints) ops.push('q', `/${gsFor(sp)} gs`, fillColorOp(sp.color), pathOps(widthOutline(n)), 'f', 'Q');
           } else {
             const dOps = pathOps(shapeOutline.paths);
             if (dOps) {

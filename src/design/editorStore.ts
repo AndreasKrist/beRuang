@@ -6,7 +6,7 @@ import { Edit, pageOf, sortedPages, worldBounds, type TextMeasure } from './mode
 import { unionRects } from './model/geometry';
 import type { DesignDocument, DesignNode, Rect, VectorPath } from './model/types';
 
-export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil' | 'brush' | 'shape-builder' | 'comment';
+export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil' | 'brush' | 'eraser' | 'lasso' | 'width-tool' | 'shape-builder' | 'comment';
 
 interface Snapshot { doc: DesignDocument; selection: string[]; pageId: string }
 
@@ -24,6 +24,8 @@ export interface EditorState {
   editingVector: string | null;
   /** Currently selected anchor point while editing a vector path. */
   selectedVectorPoint: { path: number; index: number } | null;
+  /** Every selected point, the one above included. Setting only that one selects just it. */
+  vectorPoints: { path: number; index: number }[];
   /** Layer whose picture is being cropped. */
   editingCrop: string | null;
   /** Layer whose bend is being edited, and how many handles it shows each way. */
@@ -70,7 +72,7 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, selectedVectorPoint: null, editingCrop: null, editingWarp: null, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, brushWidth: 14, canUndo: false, canRedo: false, userChangeVersion: 0,
+      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, brushWidth: 14, canUndo: false, canRedo: false, userChangeVersion: 0,
     }));
   }
 
@@ -105,7 +107,10 @@ export class Editor {
   }
 
   get state(): EditorState { return this.store.getState(); }
-  set(patch: Partial<EditorState>): void { this.store.setState(patch); }
+  set(patch: Partial<EditorState>): void {
+    const one = patch.selectedVectorPoint;
+    this.store.setState(one !== undefined && !patch.vectorPoints ? { ...patch, vectorPoints: one ? [one] : [] } : patch);
+  }
 
   private snapshot(): Snapshot {
     const { doc, selection, pageId } = this.state;

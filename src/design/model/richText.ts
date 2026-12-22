@@ -7,7 +7,7 @@ import { mergeOpenType } from './typography.ts';
  * never touch when equal, so the same look always gives the same data.
  */
 
-const KEYS = ['fontFamily', 'fontWeight', 'fontSize', 'italic', 'letterSpacing', 'decoration', 'openType', 'color'] as const satisfies readonly (keyof TextRunLook)[];
+const KEYS = ['fontFamily', 'fontWeight', 'fontSize', 'italic', 'letterSpacing', 'decoration', 'openType', 'list', 'color'] as const satisfies readonly (keyof TextRunLook)[];
 
 /** A style key belongs to runs unless it can only apply to a whole layer, like alignment. */
 export const isRunKey = (key: string): key is keyof TextRunLook => (KEYS as readonly string[]).includes(key);

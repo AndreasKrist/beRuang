@@ -7,6 +7,7 @@ import { fontFeatureSettingsCss, fontVariationSettingsCss } from '../model/typog
 import { setText } from '../model/commands';
 import { worldMatrix } from '../model/document';
 import { multiply } from '../model/geometry';
+import { hasParagraphs, parasOf, setList } from '../model/paragraphs';
 import { looksIn, piecesOf, styleRange, styleWith } from '../model/richText';
 import type { DesignNode, TextRunLook, TextStyle } from '../model/types';
 import { cameraMatrix } from './pointer';
@@ -40,7 +41,10 @@ function spotAt(root: HTMLElement, offset: number): [Node, number] {
   let left = offset;
   let last: Node | null = null;
   for (let t = walker.nextNode(); t; t = walker.nextNode()) {
-    const length = t.textContent!.length;
+    const words = t.textContent!;
+    const { length } = words;
+    // Right after a line break is the start of the next paragraph, when that has a box of its own.
+    if (left === length && left > 0 && words.endsWith('\n') && t.parentElement?.closest('[data-para]') !== root && t.parentElement?.closest('[data-para]')?.nextSibling) { left = 0; last = t; continue; }
     if (left <= length) return [t, left];
     left -= length;
     last = t;
@@ -67,6 +71,9 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
   const composing = useRef(false);
   /** Where the cursor belongs after the box is written again. */
   const caret = useRef<{ start: number; end: number } | null>(null);
+
+  /** What the box shows, while it has the focus. */
+  const written = useRef<Pick<DesignNode, 'text' | 'runs'> & { style?: TextStyle } | null>(null);
 
   const restore = useCallback(() => {
     const el = ref.current;
@@ -98,11 +105,26 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
     if (!el || !node?.textStyle || composing.current) return;
     // Never take the focus back from here: the key that closed a field would be typed into the text.
     const focused = el.contains(document.activeElement) || caret.current !== null;
+    // Only the cursor moved: writing the same words again could lose the next key's place.
+    const old = written.current;
+    if (focused && caret.current === null && old && old.text === text && old.runs === runs && old.style === style) return;
+    written.current = focused ? { text, runs, style } : null;
     const value = node.text ?? '';
     const parts: Node[] = [];
+    // Lists and spaced paragraphs get a box each; otherwise all of the text is one flow.
+    const boxes = hasParagraphs(node) ? parasOf(node).map((para, i, all) => {
+      const box = document.createElement('div');
+      box.dataset.para = String(para.start);
+      box.style.paddingLeft = `${para.indent}px`;
+      if (i < all.length - 1) box.style.marginBottom = `${node.textStyle!.paragraphSpacing ?? 0}px`;
+      if (para.mark) { box.dataset.mark = para.mark; box.style.setProperty('--mark', `${para.indent - styleWith(node.textStyle!, para.look).fontSize * 0.4}px`); }
+      return { box, start: para.start, end: i < all.length - 1 ? para.end + 1 : para.end };
+    }) : null;
     for (const p of piecesOf(node)) {
       // The browser hides a selection it doesn't own, so mark it while a panel is being used.
-      const cuts = !focused && range ? [p.start, range.start, range.end, p.end].filter((c) => c >= p.start && c <= p.end) : [p.start, p.end];
+      const marks = [p.start, p.end, ...(!focused && range ? [range.start, range.end] : []), ...(boxes?.map((b) => b.start) ?? [])];
+      const cuts = [...new Set(marks.filter((c) => c >= p.start && c <= p.end))].sort((a, b) => a - b);
+      if (cuts.length === 1) cuts.push(cuts[0]);
       for (let i = 1; i < cuts.length; i++) {
         if (cuts[i - 1] >= cuts[i] && value) continue;
         const span = document.createElement('span');
@@ -118,13 +140,31 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
           span.style.fontVariantCaps = p.look.openType.smallCaps ? 'small-caps' : 'normal';
         }
         if (!focused && range && cuts[i - 1] >= range.start && cuts[i] <= range.end) span.className = 'is-picked';
-        span.append(value.slice(cuts[i - 1], cuts[i]));
-        parts.push(span);
+        const words = value.slice(cuts[i - 1], cuts[i]);
+        const home = boxes?.filter((b) => cuts[i - 1] >= b.start).at(-1);
+        if (!home) { span.append(words); parts.push(span); continue; }
+        // The box already ends the line. Its break stays in the text but takes no part in the layout.
+        const broken = words.endsWith('\n');
+        span.append(broken ? words.slice(0, -1) : words);
+        if (span.textContent) home.box.append(span);
+        if (broken) {
+          if (!home.box.hasChildNodes()) home.box.append(document.createTextNode(''), document.createElement('br'));
+          const end = document.createElement('span');
+          end.hidden = true;
+          end.append('\n');
+          home.box.append(end);
+        }
       }
     }
     // A last empty line has no height of its own.
-    if (!value || value.endsWith('\n')) parts.push(document.createElement('br'));
-    el.replaceChildren(...parts);
+    if (boxes) {
+      const last = boxes[boxes.length - 1];
+      if (last.start === value.length) last.box.append(document.createTextNode(''), document.createElement('br'));
+      el.replaceChildren(...boxes.map((b) => b.box));
+    } else {
+      if (!value || value.endsWith('\n')) parts.push(document.createElement('br'));
+      el.replaceChildren(...parts);
+    }
     if (focused) {
       el.focus({ preventScroll: true });
       restore();
@@ -132,16 +172,18 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
     }
   }, [text, runs, style, range, restore]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Takes over where the cursor is. The browser tells about that a moment late, so keys ask first. */
+  const onSelect = useCallback(() => {
+    const el = ref.current;
+    const s = document.getSelection();
+    if (!el || !s?.anchorNode || !s.focusNode || composing.current || !el.contains(s.anchorNode) || !el.contains(s.focusNode)) return;
+    const [a, b] = [offsetOf(el, s.anchorNode, s.anchorOffset), offsetOf(el, s.focusNode, s.focusOffset)];
+    const next = { start: Math.min(a, b), end: Math.max(a, b) };
+    const old = editor.state.textRange;
+    if (!old || old.start !== next.start || old.end !== next.end) editor.set({ textRange: next });
+  }, [editor]);
+
   useEffect(() => {
-    const onSelect = () => {
-      const el = ref.current;
-      const s = document.getSelection();
-      if (!el || !s?.anchorNode || !s.focusNode || composing.current || !el.contains(s.anchorNode) || !el.contains(s.focusNode)) return;
-      const [a, b] = [offsetOf(el, s.anchorNode, s.anchorOffset), offsetOf(el, s.focusNode, s.focusOffset)];
-      const next = { start: Math.min(a, b), end: Math.max(a, b) };
-      const old = editor.state.textRange;
-      if (!old || old.start !== next.start || old.end !== next.end) editor.set({ textRange: next });
-    };
     // Done with a field in the panel: carry on typing where the selection was.
     const onLeave = (e: FocusEvent) => {
       if (e.relatedTarget || !(e.target as HTMLElement).closest?.(PANELS)) return;
@@ -159,7 +201,7 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
       document.removeEventListener('selectionchange', onSelect);
       document.removeEventListener('focusout', onLeave);
     };
-  }, [editor, restore]);
+  }, [editor, restore, onSelect]);
 
   if (!node?.textStyle) return null;
 
@@ -178,7 +220,37 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
     const el = ref.current!;
     const s = document.getSelection();
     const value = el.textContent ?? '';
-    write(value, s?.focusNode && el.contains(s.focusNode) ? offsetOf(el, s.focusNode, s.focusOffset) : value.length);
+    const at = s?.focusNode && el.contains(s.focusNode) ? offsetOf(el, s.focusNode, s.focusOffset) : value.length;
+    // "- " or "1. " and a letter at the start of a line begin a list.
+    const begin = value.lastIndexOf('\n', at - 1) + 1;
+    const typed = /^(?:([-*•])|1[.)])[ \u00a0]\S$/u.exec(value.slice(begin, at));
+    if (typed && value.length === (node.text?.length ?? 0) + 1 && !parasOf({ ...node, text: value }).find((p) => p.start === begin)?.list) {
+      caret.current = { start: begin + 1, end: begin + 1 };
+      editor.edit((e) => {
+        setText(e, id, value.slice(0, begin) + value.slice(at - 1), begin + 1);
+        e.patch(id, setList(e.nodes[id], begin, begin + 1, typed[1] ? 'bullet' : 'number'));
+      });
+      editor.set({ textRange: { start: begin + 1, end: begin + 1 } });
+      return;
+    }
+    write(value, at);
+  };
+  /** Keys that work on whole paragraphs. True when the browser has nothing left to do. */
+  const paragraphKey = (key: string): boolean => {
+    const r = editor.state.textRange;
+    if (!r || !hasParagraphs(node)) return false;
+    const text = node.text ?? '';
+    if (r.start !== r.end) { if (key === 'enter') return false; type(''); return true; }
+    const para = parasOf(node).find((p) => r.start >= p.start && r.start <= p.end)!;
+    const leaves = para.list && ((key === 'enter' && para.start === para.end) || (key === 'backspace' && r.start === para.start));
+    if (leaves) {
+      caret.current = r;
+      editor.edit((e) => e.patch(id, setList(e.nodes[id], para.start, para.end, null)));
+      return true;
+    }
+    if (key === 'backspace' && r.start === para.start && r.start > 0) { write(text.slice(0, r.start - 1) + text.slice(r.start), r.start - 1); return true; }
+    if (key === 'delete' && r.start === para.end && r.start < text.length) { write(text.slice(0, r.start) + text.slice(r.start + 1), r.start); return true; }
+    return false;
   };
 
   const s = node.textStyle;
@@ -212,6 +284,7 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
         onPaste={(e) => {
           e.preventDefault();
           e.stopPropagation();
+          onSelect();
           type(e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n').slice(0, 50_000));
         }}
         onDrop={(e) => e.preventDefault()}
@@ -223,10 +296,12 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.nativeEvent.isComposing) return;
+          onSelect();
           const ctrl = e.ctrlKey || e.metaKey;
           const key = e.key.toLowerCase();
           const on = (run: () => void) => { e.preventDefault(); run(); };
           if (key === 'escape' || (key === 'enter' && ctrl)) on(() => (e.currentTarget.closest('.de-canvas') as HTMLElement | null)?.focus());
+          else if (['enter', 'backspace', 'delete'].includes(key) && !ctrl && !e.altKey && paragraphKey(key)) e.preventDefault();
           else if (key === 'enter') on(() => type('\n'));
           else if (key === 'tab') e.preventDefault();
           else if (ctrl && key === 'z') on(() => { caret.current = editor.state.textRange; if (e.shiftKey) editor.redo(); else editor.undo(); });

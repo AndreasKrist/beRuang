@@ -8,14 +8,16 @@ import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
 import { findFont, hasItalic } from '../engine/fonts';
 import { isWaiting } from '../model/photos';
+import { RepeatSettings } from './RepeatSettings';
 import { SizePicker } from './SizePicker';
+import { ParagraphControls, TextEffectControls } from './TextExtras';
 import { FontPicker } from './FontPicker';
 import { MaskSettings, TransformSettings } from './MaskAndTransform';
 import { TypeFeatures } from './TypeFeatures';
 import type { CustomFontRecord } from '../model/customFonts';
 import type { WorkspaceLinksApi } from './LayerLinksOverlay';
 import { isInFlow, setSize } from '../model/commands';
-import { canMarkSlot, isInstanceSlot, slotsInInstance } from '../model/components';
+import { canMarkSlot, isInstanceSlot, slotsInInstance, isInsideInstance } from '../model/components';
 import { newId, pageOf } from '../model/document';
 import { isTextPathTarget } from '../model/textPath';
 import { normalizeAngle } from '../model/geometry';
@@ -49,7 +51,9 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
   const brushWidth = useStore(editor.store, (s) => s.brushWidth);
   const nodes = useMemo(() => selection.map((id) => nodeMap[id]).filter(Boolean), [nodeMap, selection]);
 
-  if (tool === 'frame' || tool === 'brush' || tool === 'shape-builder' || !nodes.length) {
+  // These tools show their own settings instead of those of a layer.
+  const drawing = tool === 'brush' || tool === 'eraser' || tool === 'shape-builder';
+  if (tool === 'frame' || drawing || !nodes.length) {
     return (
       <div className="de-props">
         {tool === 'brush' && (
@@ -61,14 +65,24 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
             <p className="de-hint">{say('brushHint')}</p>
           </Section>
         )}
+        {tool === 'eraser' && (
+          <Section title={say('eraser')}>
+            <label className="de-range">
+              <span>{say('eraserSize')} ({brushWidth}px)</span>
+              <input type="range" min={2} max={64} step={1} value={brushWidth} onChange={(e) => editor.set({ brushWidth: Number(e.target.value) })} />
+            </label>
+            <p className="de-hint">{say('eraserHint')}</p>
+          </Section>
+        )}
+        {(tool === 'lasso' || tool === 'width-tool') && <Section title={say(tool)}><p className="de-hint">{say(tool === 'lasso' ? 'lassoHint' : 'widthHint')}</p></Section>}
         {tool === 'shape-builder' && (
           <Section title={say('shape-builder')}>
             <p className="de-hint">{say('shapeBuilderHint')}</p>
           </Section>
         )}
-        {!nodes.length && tool !== 'brush' && tool !== 'shape-builder' && <PageSettings actions={actions} />}
-        {tool !== 'frame' && tool !== 'brush' && tool !== 'shape-builder' && <FileStyles actions={actions} />}
-        {(tool === 'frame' || (!nodes.length && tool !== 'brush' && tool !== 'shape-builder')) && (
+        {!nodes.length && !drawing && <PageSettings actions={actions} />}
+        {tool !== 'frame' && !drawing && <FileStyles actions={actions} />}
+        {(tool === 'frame' || (!nodes.length && !drawing)) && (
           <Section title={say('framePresets')}>
             <SizePicker folded onPick={(name, w, h) => { actions.addFrame(name, w, h); focusCanvas(); }} />
           </Section>
@@ -119,6 +133,7 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
       )}
       <MaskSettings actions={actions} nodes={nodes} say={say} />
       {all((n) => n.type !== 'line') && <TransformSettings actions={actions} nodes={nodes} say={say} />}
+      {all((n) => !isInsideInstance(nodeMap, n.id)) && <RepeatSettings actions={actions} nodes={nodes} say={say} />}
       {all(isWaiting) && (
         <Section title={say('image')}>
           <p className="de-hint">{say('placeholderHint')}</p>
@@ -126,6 +141,7 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
         </Section>
       )}
       <Appearance actions={actions} nodes={nodes} say={say} />
+      {all((n) => n.type === 'text') && <Section title={say('textEffects')}><TextEffectControls actions={actions} nodes={nodes} say={say} /></Section>}
       {all((n) => (n.type !== 'group' || Boolean(n.booleanOp)) && n.type !== 'line') && (
         <Paints actions={actions} nodes={nodes} field="fills" title={say('fill')} add={say('addFill')} say={say} onPickImage={onPickImage} />
       )}
@@ -277,6 +293,8 @@ function BooleanSettings({ actions, nodes, say }: Part) {
 function VectorPathSettings({ actions, nodes, say, onNotice }: Part & { onNotice: (message: string) => void }) {
   const editingVector = useStore(actions.editor.store, (s) => s.editingVector);
   const selPoint = useStore(actions.editor.store, (s) => s.selectedVectorPoint);
+  const points = useStore(actions.editor.store, (s) => s.vectorPoints);
+  const tool = useStore(actions.editor.store, (s) => s.tool);
   if (nodes.length !== 1) return null;
   const [n] = nodes;
   const isEditing = editingVector === n.id;
@@ -300,6 +318,17 @@ function VectorPathSettings({ actions, nodes, say, onNotice }: Part & { onNotice
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => onNotice(say(({ split: 'splitDone', 'pick-point': 'splitPick', 'end-point': 'splitEnd' } as const)[actions.splitVectorPath()]))}>{say('splitPath')}</button>
         <button type="button" className="btn btn--secondary btn--sm" disabled={!hasOpen && pathCount < 2} onClick={() => onNotice(say(actions.joinVectorPaths() === 'joined' ? 'joinDone' : 'joinNothing'))}>{say('joinPath')}</button>
       </div>
+      {tool === 'width-tool' && <p className="de-hint">{say('widthHint')}</p>}
+      {isEditing && points.length > 1 && <p className="de-hint" role="status">{say('pointsPicked', { count: points.length })}</p>}
+      {isEditing && points.length > 0 && n.strokeWidth > 0 && n.strokes.length > 0 && (
+        <div className="de-grid">
+          <NumberField
+            label={say('pointWidth')} icon={<Spline size={13} />} min={0} mixedLabel={say('mixed')}
+            value={shared(points, (p) => Math.round((n.vector?.paths[p.path]?.points[p.index]?.w ?? 1) * n.strokeWidth * 10) / 10)}
+            onChange={(v) => actions.setPointWidth(Math.round((v / n.strokeWidth) * 100) / 100)}
+          />
+        </div>
+      )}
     </Section>
   );
 }
@@ -425,7 +454,8 @@ function PageSettings({ actions }: { actions: Actions }) {
 }
 
 function AlignRow({ actions, count, inFrame, say }: { actions: Actions; count: number; inFrame: boolean; say: Say }) {
-  const off = count < 2 && !inFrame;
+  const points = useStore(actions.editor.store, (s) => (s.editingVector ? s.vectorPoints.length : 0));
+  const off = count < 2 && !inFrame && points < 2;
   return (
     <div className="de-align" role="group" aria-label={say('position')}>
       <IconButton label={say('alignLeft')} hint="Alt+A" disabled={off} onClick={() => actions.align('left')}><AlignStartVertical size={16} /></IconButton>
@@ -976,6 +1006,7 @@ function TextSettings({
           onChange={(next) => set({ textCase: next === 'none' ? undefined : next })}
         />
       )}
+      <ParagraphControls actions={actions} nodes={nodes} say={say} range={nodes.length === 1 && editing === nodes[0].id ? range : null} />
       {!picked && nodes.length === 1 && <TextPathControls actions={actions} node={nodes[0]} say={say} />}
       {nodes.length === 1 && <TypeFeatures actions={actions} node={nodes[0]} picked={picked} say={say} />}
     </Section>

@@ -4,14 +4,15 @@ import { localMatrix, multiply, type Matrix } from './geometry.ts';
 import { piecesOf } from './richText.ts';
 import type { DesignDocument, DesignNode, GradientPaint, OpenTypeFeatures, Paint, Rect, TextRunLook, VectorPath } from './types.ts';
 import { outlineOf, toPathText } from './vector.ts';
-import { resolveTextPathInLocalSpace } from './textPath.ts';
+import { isOnPath, resolveTextPathInLocalSpace } from './textPath.ts';
 import { bendsAsPath, jobKey, needsPicture } from './fallback.ts';
 import { isPlainList, runsOf } from './runs.ts';
 import { fontFeatureSettingsCss, fontVariationSettingsCss } from './typography.ts';
 import { warpPaths } from './warp.ts';
+import { hasWidths, widthOutline } from './widths.ts';
 
 /** What only the drawing engine knows about a text layer: where each line ended up. */
-export interface TextLine { text: string; /** Where it begins in the layer's text. */ start: number; x: number; baseline: number }
+export interface TextLine { text: string; /** Where it begins in the layer's text. */ start: number; x: number; baseline: number; /** A bullet or number, which isn't in the layer's text. */ mark?: boolean }
 
 export interface SvgHelp {
   lines: (n: DesignNode) => TextLine[];
@@ -103,7 +104,7 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
     const font = ` font-family="${esc(s.fontFamily)}, sans-serif" font-size="${num(s.fontSize)}" font-weight="${s.fontWeight}"`
       + (s.italic ? ' font-style="italic"' : '') + (s.letterSpacing ? ` letter-spacing="${num(s.letterSpacing)}"` : '')
       + (s.decoration !== 'none' ? ` text-decoration="${s.decoration}"` : '') + (s.openType?.smallCaps ? ' font-variant="small-caps"' : '') + typeCss(s.openType, s.fontAxes);
-    if (n.textPath?.targetId) {
+    if (isOnPath(n) && n.textPath) {
       const pathOnCurve = resolveTextPathInLocalSpace(nodes, n);
       if (pathOnCurve) {
         const pathDef = define((name) => `<path id="${name}" d="${toPathText([pathOnCurve])}"/>`);
@@ -120,13 +121,13 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
       + (look.fontWeight ? ` font-weight="${look.fontWeight}"` : '') + (look.italic !== undefined ? ` font-style="${look.italic ? 'italic' : 'normal'}"` : '')
       + (look.letterSpacing !== undefined ? ` letter-spacing="${num(look.letterSpacing)}"` : '') + (look.decoration ? ` text-decoration="${look.decoration}"` : '')
       + (look.color && colored ? ` fill="${look.color}"` : '') + (look.openType ? typeCss(look.openType) : '');
-    const spans = help.lines(n).map((l) => pieces.map((p) => {
+    const spans = help.lines(n).map((l) => (l.mark ? `<tspan x="${num(l.x)}" y="${num(l.baseline)}"${own(pieces.find((p) => l.start >= p.start && l.start < p.end)?.look ?? {})}>${esc(l.text)}</tspan>` : pieces.map((p) => {
       const from = Math.max(p.start, l.start);
       const to = Math.min(p.end, l.start + l.text.length);
       if (from >= to) return '';
       // Only the first piece of a line is placed; the rest follow it.
       return `<tspan${from === l.start ? ` x="${num(l.x)}" y="${num(l.baseline)}"` : ''}${own(p.look)}>${esc(applyTextCase(l.text.slice(from - l.start, to - l.start), s.textCase))}</tspan>`;
-    }).join('')).join('');
+    }).join(''))).join('');
     return `<text xml:space="preserve"${font}${paint}>${spans}</text>`;
   };
 
@@ -148,6 +149,10 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
       const ih = Math.max(0, n.height - (t + b) * inScale);
       const d = `M${num(ox)} ${num(oy)}h${num(ow)}v${num(oh)}h${num(-ow)}Z M${num(ix)} ${num(iy)}h${num(iw)}v${num(ih)}h${num(-iw)}Z`;
       return visible(n.strokes).filter((p) => p.type !== 'image' && p.type !== 'noise' && p.type !== 'pattern').map((p) => `<path d="${d}" fill-rule="evenodd"${ink(p, n, 'fill')}/>`).join('');
+    }
+    if (hasWidths(n)) {
+      const d = toPathText(widthOutline(n));
+      return visible(n.strokes).filter((p) => p.type !== 'image' && p.type !== 'noise' && p.type !== 'pattern').map((p) => `<path d="${d}"${ink(p, n, 'fill')}/>`).join('');
     }
     const open = n.type === 'line' || !!n.vector?.paths.some((p) => !p.closed);
     const center = n.strokeAlign === 'center' || open || n.type === 'text';
