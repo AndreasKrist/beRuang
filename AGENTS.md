@@ -29,7 +29,7 @@ work.
   - `https://admin.getberuang.com`: Admin Console
   - `https://beruang-d4h.pages.dev/` and `http://localhost:5173`: everything on one origin, for previews and local dev
 - **Sign-in across subdomains:** a shared `.getberuang.com` cookie with a `localStorage` fallback (`src/utils/sessionStorage.ts`).
-- **www:** `functions/_middleware.js` (a Pages Function, deployed with the site) sends `www.getberuang.com` to `getberuang.com` with a 301. `public/_routes.json` keeps it away from static assets.
+- **www and missing build files:** `functions/_middleware.js` (a Pages Function, deployed with the site) sends `www.getberuang.com` to `getberuang.com` with a 301, and answers 404 without caching for a missing `/assets/*` file. Keep `/assets/*` out of the `exclude` list in `public/_routes.json`: without that check, a request during a deploy can leave the app's page in Cloudflare's cache in place of a script, for a year.
 - **Signing out** visits `/signout` (`signout.html`, `src/signout.ts`) on every subdomain, because each one can only clear its own storage. The rules are in `src/utils/deviceData.ts`.
 - **Text in two languages:** app text in `src/i18n/translations.ts`, editor text in `src/design/words.ts`. `{count|item|items}` picks the word for a number. The server answers in English; its Indonesian texts are in `src/i18n/serverMessages.ts`, and a test fails when one is missing.
 - **Account emails** (`convex/authEmail.ts`) need `RESEND_API_KEY` in Convex; `RESEND_FROM` and `APP_URL` are optional. Without the key the app shows these features as unavailable.

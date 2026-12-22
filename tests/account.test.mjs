@@ -9,11 +9,27 @@ import { cookieText } from '../src/utils/sharedCookie.ts';
 test('www moves to the main address for good, everything else is left alone', async () => {
   const pass = new Response('page');
   const ask = (url) => onRequest({ request: new Request(url), next: () => pass });
-  const moved = ask('https://www.getberuang.com/privacy?x=1');
+  const moved = await ask('https://www.getberuang.com/privacy?x=1');
   assert.equal(moved.status, 301);
   assert.equal(moved.headers.get('location'), 'https://getberuang.com/privacy?x=1');
-  for (const url of ['https://getberuang.com/', 'https://app.getberuang.com/', 'https://beruang-d4h.pages.dev/']) assert.equal(ask(url), pass);
+  for (const url of ['https://getberuang.com/', 'https://app.getberuang.com/', 'https://beruang-d4h.pages.dev/']) assert.equal(await ask(url), pass);
   assert.equal(fs.readFileSync(new URL('../public/_redirects', import.meta.url), 'utf8').trim(), '/* /index.html 200');
+});
+
+test('a build file that is missing is a 404 that is never stored', async () => {
+  const ask = (path, type) => onRequest({
+    request: new Request(`https://design.getberuang.com${path}`),
+    next: async () => new Response('x', { headers: { 'Content-Type': type, 'Cache-Control': 'public, max-age=31536000, immutable' } }),
+  });
+  const missing = await ask('/assets/main-old.js', 'text/html; charset=utf-8');
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get('cache-control'), 'no-store');
+  const there = await ask('/assets/main-new.js', 'application/javascript');
+  assert.equal(there.status, 200);
+  assert.match(there.headers.get('cache-control'), /immutable/);
+  assert.equal((await ask('/some/page', 'text/html')).status, 200);
+  const routes = JSON.parse(fs.readFileSync(new URL('../public/_routes.json', import.meta.url), 'utf8'));
+  assert.ok(!routes.exclude.some((path) => path.startsWith('/assets')), 'the check has to run for build files');
 });
 
 test('language and session cookies reach every subdomain, and only there', () => {
