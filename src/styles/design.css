@@ -554,3 +554,23 @@
   .de-public__body[data-inspect] { grid-template-columns: minmax(0, 1fr); }
   .de-public__inspect { position: fixed; inset: auto 0 0 0; height: 48dvh; z-index: 65; border-left: 0; border-top: 1.5px solid var(--color-line); }
 }
+
+/* Searchable Google Fonts picker */
+.de-font-trigger { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; height: 30px; padding: 0 8px; border: 1px solid var(--color-line); border-radius: 6px; background: var(--color-panel); color: var(--color-ink); font: inherit; font-size: 0.78rem; text-align: left; cursor: pointer; }
+.de-font-trigger:hover { border-color: var(--color-line-strong); }
+.de-font-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.de-font-trigger span.is-mixed { color: var(--color-ink-muted); }
+.de-font-trigger svg { flex: none; color: var(--color-ink-muted); }
+.de-font-picker { display: grid; gap: 6px; width: 256px; max-width: 100%; }
+.de-font-picker__search { display: flex; align-items: center; gap: 6px; padding: 0 8px; height: 30px; border: 1px solid var(--color-line); border-radius: 6px; background: var(--color-panel); }
+.de-font-picker__search svg { flex: none; color: var(--color-ink-muted); }
+.de-font-picker__search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--color-ink); font: inherit; font-size: 0.78rem; outline: none; }
+.de-font-picker__head { display: flex; align-items: center; justify-content: space-between; font-size: 0.68rem; font-weight: 600; color: var(--color-ink-muted); padding: 0 2px; }
+.de-font-picker__list { display: grid; gap: 1px; max-height: 260px; overflow-y: auto; margin: 0 -2px; padding: 0 2px; }
+.de-font-item { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--color-ink); font: inherit; font-size: 0.78rem; text-align: left; cursor: pointer; }
+.de-font-item.is-active, .de-font-item:hover { background: var(--color-panel); }
+.de-font-item.is-selected { background: var(--color-accent-soft); color: var(--color-accent-ink); font-weight: 600; }
+.de-font-item__check { width: 14px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.de-font-item__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.de-font-item__kind { flex: none; font-size: 0.64rem; color: var(--color-ink-muted); padding: 1px 5px; border-radius: 999px; background: var(--color-surface); }
+.de-font-picker__empty { margin: 8px 4px; font-size: 0.75rem; color: var(--color-ink-muted); text-align: center; }

@@ -5,6 +5,7 @@ import {
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
 import { FONTS } from '../engine/fonts';
+import { FontPicker } from './FontPicker';
 import { addPage, removePage, reparent } from '../model/commands';
 import { instanceRoot } from '../model/components';
 import { ancestorsOf, childrenOf, hasChildren, pageOf, sortedPages } from '../model/document';
@@ -420,9 +421,7 @@ function Find({ actions, onClose }: { actions: Actions; onClose: () => void }) {
             <select className="de-hex" aria-label={say('findFonts')} value={fromFont || (usedFonts[0]?.[0] ?? '')} onChange={(e) => setFromFont(e.target.value)}>
               {usedFonts.map(([fam, count]) => <option key={fam} value={fam}>{fam} ({count})</option>)}
             </select>
-            <select className="de-hex" aria-label={say('replaceWith')} value={toFont} onChange={(e) => setToFont(e.target.value)}>
-              {FONTS.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}
-            </select>
+            <FontPicker label={say('replaceWith')} value={toFont} onChange={setToFont} />
             <button
               type="button"
               className="btn btn--secondary btn--sm"

@@ -6,7 +6,8 @@ import {
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
-import { FONTS, findFont, hasItalic } from '../engine/fonts';
+import { findFont, hasItalic } from '../engine/fonts';
+import { FontPicker } from './FontPicker';
 import { isInFlow, setSize } from '../model/commands';
 import { canMarkSlot, isInstanceSlot, slotsInInstance } from '../model/components';
 import { newId } from '../model/document';
@@ -669,7 +670,11 @@ function TextSettings({ actions, nodes, say }: Part) {
   const looks = picked && looksIn(nodes[0], picked.start, picked.end);
   const fitWeight = (style: TextStyle) => {
     const f = findFont(style.fontFamily);
-    return f ? Math.min(f.max, Math.max(f.min, style.fontWeight)) : style.fontWeight;
+    if (!f) return style.fontWeight;
+    if (f.weights?.length && !f.variable) {
+      return f.weights.reduce((best, w) => (Math.abs(w - style.fontWeight) < Math.abs(best - style.fontWeight) ? w : best), f.weights[0]);
+    }
+    return Math.min(f.max, Math.max(f.min, style.fontWeight));
   };
   const set = (change: Partial<TextStyle>, key?: string) => {
     if (picked && Object.keys(change).every(isRunKey)) {
@@ -693,7 +698,10 @@ function TextSettings({ actions, nodes, say }: Part) {
   const runColor = looks && base.length === 1 && base[0].type === 'solid' ? shared(looks, (l) => l.color ?? (base[0] as SolidPaint).color) : null;
   const family = read('fontFamily');
   const font = family === MIXED ? undefined : findFont(family);
-  const weights = [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000].filter((w) => !font || (w >= font.min && w <= font.max));
+  const weights = font?.weights?.length && !font.variable
+    ? font.weights
+    : [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000].filter((w) => !font || (w >= font.min && w <= font.max));
+  const weightLabel = (w: number): string => (w >= 100 && w <= 1000 && w % 100 === 0 ? say(`w${w}` as StringKey) : String(w));
   const weight = read('fontWeight');
   const align = read('align');
   const vertical = read('verticalAlign');
@@ -732,10 +740,10 @@ function TextSettings({ actions, nodes, say }: Part) {
           )}
         </>
       ) : <TextStylePicker actions={actions} nodes={nodes} />}
-      <SelectField label={say('font')} value={family} mixedLabel={mixed} options={FONTS.map((f) => ({ value: f.name, label: f.name }))} onChange={(fontFamily) => set({ fontFamily })} />
+      <FontPicker label={say('font')} value={family} mixedLabel={mixed} onChange={(fontFamily) => set({ fontFamily })} />
       <div className="de-grid">
         <SelectField label={say('weight')} value={weight === MIXED ? MIXED : String(weight)} mixedLabel={mixed}
-          options={weights.map((w) => ({ value: String(w), label: say(`w${w}` as StringKey) }))} onChange={(w) => set({ fontWeight: Number(w) })} />
+          options={weights.map((w) => ({ value: String(w), label: weightLabel(w) }))} onChange={(w) => set({ fontWeight: Number(w) })} />
         <NumberField label={say('fontSize')} icon={<Type size={12} />} min={1} max={2000} value={read('fontSize')} mixedLabel={mixed} onChange={(fontSize) => set({ fontSize }, 'fontSize')} />
         <NumberField label={say('lineHeight')} icon={<FoldVertical size={13} />} min={0.5} max={5} step={0.05} value={read('lineHeight')} mixedLabel={mixed} onChange={(lineHeight) => set({ lineHeight }, 'lineHeight')} />
         <NumberField label={say('letterSpacing')} icon={<Baseline size={13} />} min={-100} max={200} step={0.1} value={read('letterSpacing')} mixedLabel={mixed} onChange={(letterSpacing) => set({ letterSpacing }, 'letterSpacing')} />

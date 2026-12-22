@@ -14,7 +14,8 @@ import type { CombineShapes, OutlineStroke } from '../model/commands';
 import { writePdf, type PdfPage } from '../model/pdf';
 import { toBrief, toCode, toPage } from '../model/codeExport';
 import { toSvg, type SvgHelp, type TextLine } from '../model/svgExport';
-import { FALLBACK_FONT, fetchFont, findFont, fontAlias, hasItalic } from './fonts';
+import { FALLBACK_FONT, fetchFontFaces, fetchScriptFallback, fontAlias, hasItalic, isBundledFont } from './fonts';
+import { detectScripts, extractScriptChars, isRtlText, SCRIPT_FALLBACK_FONTS, type ScriptKind } from '../model/fontCatalog';
 
 export interface Camera { x: number; y: number; zoom: number }
 export type ExportFormat = 'png' | 'jpg' | 'webp' | 'svg' | 'pdf';
@@ -30,7 +31,7 @@ function loadCanvasKit(): Promise<CanvasKit> {
   return loading;
 }
 
-const aliasOf = (s: TextStyle): string => fontAlias(s.fontFamily, s.italic && hasItalic(s.fontFamily));
+const aliasOf = (s: TextStyle): string => fontAlias(s.fontFamily, s.italic && hasItalic(s.fontFamily), s.fontWeight);
 const visiblePaints = (paints: Paint[]): Paint[] => paints.filter((p) => p.visible && p.opacity > 0);
 const toMat3 = (m: Matrix): number[] => [m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1];
 
@@ -55,6 +56,12 @@ export class Engine {
   readonly ck: CanvasKit;
   private provider: TypefaceFontProvider;
   private fonts = new Map<string, 'loading' | 'ready' | 'failed'>();
+  private fontAliases = new Map<string, string[]>();
+  private fontPromises = new Map<string, Promise<void>>();
+  private scriptStates = new Map<ScriptKind, 'loading' | 'ready' | 'failed'>();
+  private scriptLoadedChars = new Map<ScriptKind, Set<string>>();
+  private scriptAliases = new Map<ScriptKind, string[]>();
+  private scriptPromises = new Set<Promise<void>>();
   private fontsReady = 0;
   private texts = new Map<string, CachedText>();
   private paths = new Map<string, CachedPath>();
@@ -88,60 +95,189 @@ export class Engine {
 
   // ---------------------------------------------------------------- assets
 
-  async ensureFont(family: string, italic: boolean): Promise<void> {
-    const alias = fontAlias(family, italic);
-    if (this.fonts.has(alias)) return;
-    this.fonts.set(alias, 'loading');
+  private registerBrowserFace(cssFamily: string, bytes: ArrayBuffer, weight: string, style: string, unicodeRange?: string): void {
+    if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) return;
     try {
-      const files = await fetchFont(family, italic);
-      const font = findFont(family);
-      files.forEach((bytes, i) => {
-        // The second file holds extra Latin letters and only fills gaps.
-        this.provider.registerFont(bytes, i ? `${alias} Ext` : alias);
-        const face = new FontFace(alias, bytes, {
-          weight: `${font?.min ?? 400} ${font?.max ?? 400}`,
-          ...(i ? { unicodeRange: 'U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20C0' } : {}),
-        });
-        document.fonts.add(face);
-        void face.load().catch(() => {});
+      const face = new FontFace(cssFamily, bytes, {
+        weight,
+        style,
+        ...(unicodeRange ? { unicodeRange } : {}),
       });
-      this.fonts.set(alias, files.length ? 'ready' : 'failed');
+      document.fonts.add(face);
+      void face.load().catch(() => {});
     } catch {
-      this.fonts.set(alias, 'failed');
+      // Ignore unsupported font descriptors in the browser CSS font table; Skia still renders it.
     }
-    this.fontsReady++;
-    this.onAssets('font');
   }
 
-  /** Waits until every font and image in a design is there, e.g. before exporting it. */
+  async ensureFont(family: string, italic: boolean, weight = 400): Promise<void> {
+    const alias = fontAlias(family, italic, weight);
+    if (this.fonts.has(alias)) return this.fontPromises.get(alias) ?? Promise.resolve();
+    this.fonts.set(alias, 'loading');
+    const task = (async () => {
+      try {
+        const faces = await fetchFontFaces(family, italic, weight);
+        const registered: string[] = [];
+        const bundled = isBundledFont(family);
+        faces.forEach((face, i) => {
+          const regName = i === 0 ? alias : `${alias} #${i}`;
+          try {
+            this.provider.registerFont(face.bytes, regName);
+            registered.push(regName);
+          } catch {
+            // Skip malformed or unreadable font bytes; other faces or fallback font still render.
+          }
+          const cssWeight = bundled || face.weight.includes(' ') ? face.weight : '100 900';
+          this.registerBrowserFace(alias, face.bytes, cssWeight, face.style, face.unicodeRange);
+        });
+        if (registered.length) this.fontAliases.set(alias, registered);
+        this.fonts.set(alias, registered.length ? 'ready' : 'failed');
+      } catch {
+        this.fonts.set(alias, 'failed');
+      } finally {
+        this.fontPromises.delete(alias);
+      }
+      this.fontsReady++;
+      this.onAssets('font');
+    })();
+    this.fontPromises.set(alias, task);
+    return task;
+  }
+
+  private trackScriptTask(run: () => Promise<void>): void {
+    const p = run().finally(() => {
+      this.scriptPromises.delete(p);
+    });
+    this.scriptPromises.add(p);
+  }
+
+  private ensureScriptsForText(text: string): ScriptKind[] {
+    const scripts = detectScripts(text);
+    for (const script of scripts) {
+      const spec = SCRIPT_FALLBACK_FONTS[script];
+      if (!spec.subsetText) {
+        if (this.scriptStates.has(script)) continue;
+        this.scriptStates.set(script, 'loading');
+        this.trackScriptTask(async () => {
+          try {
+            const faces = await fetchScriptFallback(script);
+            const list = this.scriptAliases.get(script) ?? [];
+            for (const face of faces) {
+              const regName = `Design Fallback ${script} #${list.length}`;
+              try {
+                this.provider.registerFont(face.bytes, regName);
+                list.push(regName);
+              } catch {
+                // Ignore corrupt face
+              }
+              this.registerBrowserFace(`Design Fallback ${script}`, face.bytes, face.weight, face.style, face.unicodeRange);
+            }
+            if (list.length) this.scriptAliases.set(script, list);
+            this.scriptStates.set(script, list.length ? 'ready' : 'failed');
+          } catch {
+            this.scriptStates.set(script, 'failed');
+          }
+          this.fontsReady++;
+          this.onAssets('font');
+        });
+      } else {
+        const needed = extractScriptChars(text, script);
+        if (!needed) continue;
+        let seen = this.scriptLoadedChars.get(script);
+        if (!seen) {
+          seen = new Set<string>();
+          this.scriptLoadedChars.set(script, seen);
+        }
+        let missing = '';
+        for (const ch of needed) {
+          if (!seen.has(ch)) {
+            seen.add(ch);
+            missing += ch;
+          }
+        }
+        if (!missing) continue;
+        this.trackScriptTask(async () => {
+          try {
+            const faces = await fetchScriptFallback(script, missing);
+            const list = this.scriptAliases.get(script) ?? [];
+            for (const face of faces) {
+              const regName = `Design Fallback ${script} #${list.length}`;
+              try {
+                this.provider.registerFont(face.bytes, regName);
+                list.push(regName);
+              } catch {
+                // Ignore corrupt face
+              }
+              this.registerBrowserFace(`Design Fallback ${script}`, face.bytes, '100 900', face.style, face.unicodeRange);
+            }
+            if (list.length) this.scriptAliases.set(script, list);
+          } catch {
+            // Non-fatal: fallback gracefully without blocking rendering
+          }
+          this.fontsReady++;
+          this.onAssets('font');
+        });
+      }
+    }
+    return scripts;
+  }
+
+  /** Waits until every font, script fallback, and image in a design is loaded (bounded timeout so offline never hangs). */
   async ready(doc: DesignDocument): Promise<void> {
-    const pending = () => {
-      let waiting = false;
+    const startPending = () => {
       for (const n of Object.values(doc.nodes)) {
         if (n.textStyle) {
+          const text = applyTextCase(n.text ?? '', n.textStyle.textCase);
+          this.ensureScriptsForText(text);
           for (const p of piecesOf(n)) {
             const style = styleWith(n.textStyle, p.look);
-            this.familyFor(style);
-            waiting ||= this.fonts.get(aliasOf(style)) === 'loading';
+            this.familyFor(style, text.slice(p.start, p.end));
           }
         }
         for (const p of n.fills) {
           if (p.type !== 'image') continue;
           this.imageFor(p.imageId);
-          waiting ||= this.images.get(p.imageId) === 'loading';
         }
       }
-      return waiting;
     };
-    for (let i = 0; i < 200 && pending(); i++) await new Promise((r) => setTimeout(r, 50));
+    const hasPendingImages = () => Object.values(doc.nodes).some((n) =>
+      n.fills.some((p) => p.type === 'image' && this.images.get(p.imageId) === 'loading'),
+    );
+
+    startPending();
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const waits: Promise<unknown>[] = [...this.fontPromises.values(), ...this.scriptPromises];
+      if (waits.length) {
+        const remaining = Math.max(50, deadline - Date.now());
+        await Promise.race([
+          Promise.allSettled(waits),
+          new Promise((r) => setTimeout(r, remaining)),
+        ]);
+      } else if (hasPendingImages()) {
+        await new Promise((r) => setTimeout(r, 50));
+      } else {
+        break;
+      }
+    }
   }
 
-  private familyFor(style: TextStyle): string[] {
-    const alias = aliasOf(style);
+  private familyFor(style: TextStyle, text = ''): string[] {
+    const italic = style.italic && hasItalic(style.fontFamily);
+    const alias = fontAlias(style.fontFamily, italic, style.fontWeight);
     const state = this.fonts.get(alias);
-    if (!state) void this.ensureFont(style.fontFamily, style.italic && hasItalic(style.fontFamily));
-    const fallback = fontAlias(FALLBACK_FONT, false);
-    return [...(state === 'ready' ? [alias, `${alias} Ext`] : []), fallback, `${fallback} Ext`];
+    if (!state) void this.ensureFont(style.fontFamily, italic, style.fontWeight);
+    const scripts = text ? this.ensureScriptsForText(text) : [];
+    const primary = state === 'ready' ? (this.fontAliases.get(alias) ?? []) : [];
+    const emoji = scripts.includes('emoji') ? (this.scriptAliases.get('emoji') ?? []) : [];
+    const fallback = this.fontAliases.get(fontAlias(FALLBACK_FONT, false)) ?? [];
+    const otherScripts: string[] = [];
+    for (const sc of scripts) {
+      if (sc === 'emoji') continue;
+      const list = this.scriptAliases.get(sc);
+      if (list?.length) otherScripts.push(...list);
+    }
+    return [...primary, ...emoji, ...fallback, ...otherScripts];
   }
 
   private imageFor(id: string): SkImage | null {
@@ -182,12 +318,13 @@ export class Engine {
     const base = n.textStyle!;
     const fill = visiblePaints(n.fills);
     const solid = fill.length === 1 && fill[0].type === 'solid' ? fill[0] : null;
+    const text = applyTextCase(n.text ?? '', n.textStyle?.textCase);
     const styleOf = (look: TextRunLook) => {
       const s = styleWith(base, look);
       const color = solid ? ck.Color4f(...rgb(look.color ?? solid.color), solid.opacity) : ck.BLACK;
       return {
         color,
-        fontFamilies: this.familyFor(s),
+        fontFamilies: this.familyFor(s, text),
         fontSize: Math.max(1, s.fontSize),
         heightMultiplier: s.lineHeight,
         halfLeading: true,
@@ -201,10 +338,10 @@ export class Engine {
     const builder = ck.ParagraphBuilder.MakeFromFontProvider(new ck.ParagraphStyle({
       textStyle: styleOf({}),
       textAlign: { left: ck.TextAlign.Left, center: ck.TextAlign.Center, right: ck.TextAlign.Right }[base.align],
+      textDirection: isRtlText(text) ? ck.TextDirection.RTL : ck.TextDirection.LTR,
     }), this.provider);
     const none = new ck.Paint();
     none.setAlphaf(0);
-    const text = applyTextCase(n.text ?? '', n.textStyle?.textCase);
     for (const p of piecesOf(n)) {
       if (paint) builder.pushPaintStyle(new ck.TextStyle(styleOf(p.look)), paint, none);
       else builder.pushStyle(new ck.TextStyle(styleOf(p.look)));
@@ -753,6 +890,7 @@ export class Engine {
 
   /** One page per layer, as a picture at twice its size. A design pixel is 1/96 inch, as on the web. */
   async exportPdf(doc: DesignDocument, ids: string[]): Promise<Blob> {
+    await this.ready(doc);
     const pages: PdfPage[] = [];
     for (const id of ids) {
       const b = this.exportBounds(doc, id);

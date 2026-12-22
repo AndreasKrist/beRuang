@@ -26,9 +26,21 @@ export function PrototypePlayer({ doc, pageId, engine, initialFrameId, device, o
   );
 
   const [state, setState] = useState<PlayerState>(() => ({ stack: startId ? [startId] : [], overlayId: null, transition: 'instant' }));
+  const [assetsReady, setAssetsReady] = useState(false);
   const [renders, setRenders] = useState<Record<string, string>>({});
   const [flashHotspots, setFlashHotspots] = useState(false);
   const urlsRef = useRef<string[]>([]);
+
+  // Wait for every Google Font, emoji/non-Latin fallback, and image in the document before snapshotting screens.
+  useEffect(() => {
+    let cancelled = false;
+    setAssetsReady(false);
+    setRenders({});
+    void engine.ready(doc).catch(() => {}).finally(() => {
+      if (!cancelled) setAssetsReady(true);
+    });
+    return () => { cancelled = true; };
+  }, [doc, engine]);
 
   const currentId = state.stack[state.stack.length - 1] ?? startId;
   const currentFrame = currentId ? doc.nodes[currentId] : null;
@@ -46,13 +58,14 @@ export function PrototypePlayer({ doc, pageId, engine, initialFrameId, device, o
   }, [doc, engine]);
 
   useEffect(() => {
+    if (!assetsReady) return;
     if (currentId && !renders[currentId]) void ensureRender(currentId);
     if (state.overlayId && !renders[state.overlayId]) void ensureRender(state.overlayId);
     // Pre-render neighbors so transitions feel instant
     for (const s of screens.slice(0, 8)) {
       if (!renders[s.id]) void ensureRender(s.id);
     }
-  }, [currentId, state.overlayId, screens, renders, ensureRender]);
+  }, [assetsReady, currentId, state.overlayId, screens, renders, ensureRender]);
 
   useEffect(() => () => {
     for (const u of urlsRef.current) URL.revokeObjectURL(u);

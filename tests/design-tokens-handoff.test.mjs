@@ -34,6 +34,16 @@ import {
 } from '../src/design/model/tokenExport.ts';
 import { toCode } from '../src/design/model/codeExport.ts';
 import { simplifyPoints, smoothFreehandPath } from '../src/design/model/pencil.ts';
+import {
+  buildGoogleFontsCssUrl,
+  detectScripts,
+  extractScriptChars,
+  isRtlText,
+  parseFontsourceCatalog,
+  parseGoogleFontsCss,
+  SCRIPT_FALLBACK_FONTS,
+  searchFontCatalog,
+} from '../src/design/model/fontCatalog.ts';
 
 const noopSvgHelp = {
   lines: () => [],
@@ -1306,4 +1316,95 @@ test('Component slots allow free content replacement & nested instances, survive
   const resetKids = Object.values(doc.nodes).filter((n) => n.parentId === instSlot.id);
   assert.equal(resetKids.length, 1);
   assert.equal(resetKids[0].text, 'New default placeholder');
+});
+
+test('1.05 Fonts: Google Fonts catalog search, CSS2 parser, emoji/non-Latin script detection, and CSP allowlist', () => {
+  // Script & emoji detection across Latin, Emoji, Arabic, CJK (JP/KR/SC), Devanagari, and Thai
+  assert.deepEqual(detectScripts('Hello World 123'), []);
+  assert.deepEqual(detectScripts('Design 🐻🎨✨'), ['emoji']);
+  assert.deepEqual(detectScripts('مرحبا بالعالم'), ['arabic']);
+  assert.deepEqual(detectScripts('नमस्ते दुनिया'), ['devanagari']);
+  assert.deepEqual(detectScripts('สวัสดีชาวโลก'), ['thai']);
+  assert.deepEqual(detectScripts('你好世界'), ['cjk-sc']);
+  assert.deepEqual(detectScripts('こんにちは世界'), ['cjk-jp', 'cjk-sc']);
+  assert.deepEqual(detectScripts('안녕하세요'), ['cjk-kr']);
+
+  const mixed = 'Hello 🐻 مرحبا 你好 नमस्ते สวัสดี';
+  const detected = detectScripts(mixed);
+  for (const sc of ['emoji', 'arabic', 'devanagari', 'thai', 'cjk-sc']) {
+    assert.ok(detected.includes(sc), `Expected script ${sc} to be detected`);
+    assert.ok(SCRIPT_FALLBACK_FONTS[sc]?.family, `Expected fallback font for ${sc}`);
+  }
+
+  // Character extraction for compact &text= subsetting
+  assert.equal(extractScriptChars('Hi 🐻🔥🐻!', 'emoji'), [...'🔥🐻'].sort().join(''));
+  assert.equal(extractScriptChars('Hello 世界世界!', 'cjk-sc'), [...'世界'].sort().join(''));
+
+  // RTL direction detection
+  assert.equal(isRtlText('مرحبا بالعالم'), true);
+  assert.equal(isRtlText('Hello مرحبا'), false);
+  assert.equal(isRtlText('123 مرحبا'), true);
+
+  // Google Fonts CSS2 URL builder & @font-face parser
+  assert.equal(
+    buildGoogleFontsCssUrl('Plus Jakarta Sans', { minWeight: 200, maxWeight: 800, variable: true }),
+    'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@200..800&display=swap',
+  );
+  assert.equal(
+    buildGoogleFontsCssUrl('Poppins', { weight: 600, italic: true }),
+    'https://fonts.googleapis.com/css2?family=Poppins:ital,wght@1,600&display=swap',
+  );
+  assert.match(
+    buildGoogleFontsCssUrl('Noto Color Emoji', { text: '🐻' }),
+    /^https:\/\/fonts\.googleapis\.com\/css2\?family=Noto\+Color\+Emoji&display=swap&text=/,
+  );
+
+  const sampleCss = `
+/* arabic */
+@font-face {
+  font-family: 'Cairo';
+  font-style: normal;
+  font-weight: 400;
+  src: url(https://fonts.gstatic.com/s/cairo/v28/arabic.woff2) format('woff2');
+  unicode-range: U+0600-06FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Cairo';
+  font-style: normal;
+  font-weight: 700;
+  src: url(https://fonts.gstatic.com/s/cairo/v28/latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF;
+}`;
+  const parsedRules = parseGoogleFontsCss(sampleCss);
+  assert.equal(parsedRules.length, 2);
+  assert.equal(parsedRules[0].subset, 'arabic');
+  assert.equal(parsedRules[0].url, 'https://fonts.gstatic.com/s/cairo/v28/arabic.woff2');
+  assert.equal(parsedRules[0].unicodeRange, 'U+0600-06FF');
+  assert.equal(parsedRules[1].weight, '700');
+
+  // Fontsource catalog parsing filters to type === 'google' and ranks search results cleanly
+  const parsedCatalog = parseFontsourceCatalog([
+    { id: 'roboto', family: 'Roboto', weights: [300, 400, 700], styles: ['normal', 'italic'], category: 'sans-serif', variable: true, type: 'google', subsets: ['latin', 'cyrillic'] },
+    { id: 'roboto-mono', family: 'Roboto Mono', weights: [400, 700], styles: ['normal'], category: 'monospace', variable: true, type: 'google', subsets: ['latin'] },
+    { id: 'cairo', family: 'Cairo', weights: [400, 700], styles: ['normal'], category: 'sans-serif', variable: true, type: 'google', subsets: ['arabic', 'latin'] },
+    { id: 'local-only', family: 'NotGoogle', weights: [400], styles: ['normal'], category: 'sans-serif', variable: false, type: 'other' },
+  ]);
+  assert.equal(parsedCatalog.length, 3);
+  assert.equal(parsedCatalog.find((f) => f.name === 'NotGoogle'), undefined);
+
+  const defaults = [
+    { name: 'Inter', slug: 'inter', min: 100, max: 900, kind: 'sans', bundled: true },
+    { name: 'Lora', slug: 'lora', min: 400, max: 700, kind: 'serif', bundled: true },
+  ];
+  assert.deepEqual(searchFontCatalog(defaults, parsedCatalog, ''), defaults);
+  assert.deepEqual(searchFontCatalog(defaults, parsedCatalog, 'roboto').map((f) => f.name), ['Roboto', 'Roboto Mono']);
+  assert.deepEqual(searchFontCatalog(defaults, parsedCatalog, 'arabic').map((f) => f.name), ['Cairo']);
+  assert.deepEqual(searchFontCatalog(defaults, parsedCatalog, 'monospace').map((f) => f.name), ['Roboto Mono']);
+
+  // CSP headers permit Fontsource catalog + Google Fonts CSS2 + gstatic woff2 binaries
+  const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+  assert.match(headers, /https:\/\/api\.fontsource\.org/);
+  assert.match(headers, /https:\/\/fonts\.googleapis\.com/);
+  assert.match(headers, /https:\/\/fonts\.gstatic\.com/);
 });

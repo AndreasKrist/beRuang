@@ -59,7 +59,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 1.02 Versi skema, ID tetap, dan urutan layer (fractional indexing)
 - ✅ 1.03 Render canvas dengan CanvasKit, tajam di semua level zoom
 - ✅ 1.04 Sistem perintah + undo/redo
-- 🟡 1.05 Pemuatan font (pilihan awal dari Google Fonts): _15 font open-source, huruf Latin saja; belum ada emoji dan aksara lain_
+- ✅ 1.05 Pemuatan font: 15 font bawaan sebagai default + pencarian seluruh katalog Google Fonts (di-cache sekali, file font diunduh hanya saat dipakai), tunggu font siap saat export PNG/PDF & pemutar prototipe, render emoji & aksara non-Latin (Arab/RTL, CJK, Devanagari, Thai) dengan fallback otomatis, serta tetap merender jika font gagal dimuat
 
 ### Canvas & interaksi
 - ✅ 1.06 Canvas tanpa batas: pan, zoom, zoom to fit

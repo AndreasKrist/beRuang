@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import type { Editor } from '../editorStore';
 import { fontAlias, hasItalic } from '../engine/fonts';
+import { isRtlText } from '../model/fontCatalog';
 import { setText } from '../model/commands';
 import { worldMatrix } from '../model/document';
 import { multiply } from '../model/geometry';
@@ -9,8 +10,18 @@ import { looksIn, piecesOf, styleRange, styleWith } from '../model/richText';
 import type { DesignNode, TextRunLook, TextStyle } from '../model/types';
 import { cameraMatrix } from './pointer';
 
+const SCRIPT_FALLBACK_CSS = [
+  '"Design Fallback emoji"',
+  '"Design Fallback arabic"',
+  '"Design Fallback cjk-sc"',
+  '"Design Fallback cjk-jp"',
+  '"Design Fallback cjk-kr"',
+  '"Design Fallback devanagari"',
+  '"Design Fallback thai"',
+].join(', ');
+
 const familyCss = (s: TextStyle): string =>
-  `"${fontAlias(s.fontFamily, s.italic && hasItalic(s.fontFamily))}", "${fontAlias('Inter', false)}", sans-serif`;
+  `"${fontAlias(s.fontFamily, s.italic && hasItalic(s.fontFamily), s.fontWeight)}", "${fontAlias('Inter', false)}", ${SCRIPT_FALLBACK_CSS}, sans-serif`;
 
 /** Controls that may be used while text stays selected. */
 const PANELS = '.de-side--right, .de-popover';
@@ -95,7 +106,7 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
         if (cuts[i - 1] >= cuts[i] && value) continue;
         const span = document.createElement('span');
         const s = styleWith(node.textStyle, p.look);
-        if (p.look.fontFamily || p.look.italic !== undefined) span.style.fontFamily = familyCss(s);
+        if (p.look.fontFamily || p.look.italic !== undefined || p.look.fontWeight !== undefined) span.style.fontFamily = familyCss(s);
         if (p.look.fontWeight) span.style.fontWeight = String(s.fontWeight);
         if (p.look.fontSize) span.style.fontSize = `${s.fontSize}px`;
         if (p.look.letterSpacing !== undefined) span.style.letterSpacing = `${s.letterSpacing}px`;
@@ -182,6 +193,7 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
     >
       <div
         ref={ref} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" aria-label={node.name} spellCheck={false}
+        dir={isRtlText(node.text ?? '') ? 'rtl' : undefined}
         style={{
           fontFamily: familyCss(s), fontWeight: s.fontWeight, fontSize: s.fontSize, lineHeight: s.lineHeight, letterSpacing: s.letterSpacing,
           textAlign: s.align, textDecoration: s.decoration, whiteSpace: single ? 'pre' : 'pre-wrap', color: fill?.type === 'solid' ? fill.color : '#16161A',

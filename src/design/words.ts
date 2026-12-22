@@ -204,6 +204,12 @@ const en = {
   slotMainHint: 'Instances can freely replace this frame’s children while keeping the rest linked.',
   slotCustomized: 'Customized',
   slotDefault: 'Default content',
+  searchFonts: 'Search Google Fonts…',
+  defaultFonts: 'Default fonts',
+  googleFonts: 'Google Fonts',
+  loadingFonts: 'Loading catalog…',
+  googleFontsCount: '{count} fonts',
+  noFontsFound: 'No matching fonts',
 };
 
 export type StringKey = keyof typeof en;
@@ -402,6 +408,12 @@ const id: Record<StringKey, string> = {
   slotMainHint: 'Instance dapat mengganti isi frame ini secara bebas sementara bagian lainnya tetap terhubung.',
   slotCustomized: 'Diubah',
   slotDefault: 'Isi bawaan',
+  searchFonts: 'Cari Google Fonts…',
+  defaultFonts: 'Font bawaan',
+  googleFonts: 'Google Fonts',
+  loadingFonts: 'Memuat katalog…',
+  googleFontsCount: '{count} font',
+  noFontsFound: 'Font tidak ditemukan',
 };
 
 export const tables = { en, id };
