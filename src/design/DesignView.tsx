@@ -4,7 +4,12 @@ import { Ellipsis, Frame, Plus } from 'lucide-react';
 import { useStore } from 'zustand';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { friendlyError } from '../utils/friendlyError';
-import { shouldRunDesignListTimeout } from '../utils/lazyRetry';
+import {
+  consumePageDesignAutoRetry,
+  decideDesignLoadRetry,
+  getPageDesignAutoRetries,
+  shouldRunDesignListTimeout,
+} from '../utils/lazyRetry';
 import { useLanguage } from '../i18n/translations';
 import '../styles/design.css';
 import { DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
@@ -61,19 +66,56 @@ export default function DesignView({ files, spaceId, spaceName, references, open
     setFailed(false);
     setLoadTimedOut(false);
     setLoadAttempt((n) => n + 1);
-    try {
-      const { designs: next, offline } = await files.list(spaceId);
+
+    const runOnce = async (): Promise<boolean> => {
+      try {
+        const { designs: next, offline, error } = await files.list(spaceId);
+        if (!mountedRef.current || reqId !== requestIdRef.current) return true;
+        if (offline && !next.length) {
+          const action = decideDesignLoadRetry({
+            kind: 'data',
+            autoRetriesUsed: getPageDesignAutoRetries(),
+            canReload: false,
+          });
+          if (action === 'retry') {
+            consumePageDesignAutoRetry();
+            console.warn('[beRuang Design] first list load failed; retrying once automatically:', error || 'offline');
+            return false;
+          }
+          console.warn('[beRuang Design] list load failed; showing retry UI:', error || 'offline');
+        }
+        setDesigns(next);
+        setOfflineList(offline);
+        setFailed(offline && !next.length);
+        setLoadTimedOut(false);
+        return true;
+      } catch (err) {
+        if (!mountedRef.current || reqId !== requestIdRef.current) return true;
+        const msg = err instanceof Error ? err.message : String(err);
+        const action = decideDesignLoadRetry({
+          kind: 'data',
+          autoRetriesUsed: getPageDesignAutoRetries(),
+          canReload: false,
+        });
+        if (action === 'retry') {
+          consumePageDesignAutoRetry();
+          console.warn('[beRuang Design] first list load threw; retrying once automatically:', msg);
+          return false;
+        }
+        console.warn('[beRuang Design] list load threw after retry; showing retry UI:', msg);
+        setDesigns([]);
+        setOfflineList(true);
+        setFailed(true);
+        setLoadTimedOut(false);
+        return true;
+      }
+    };
+
+    const done = await runOnce();
+    if (!done && mountedRef.current && reqId === requestIdRef.current) {
+      await new Promise((r) => window.setTimeout(r, 400));
       if (!mountedRef.current || reqId !== requestIdRef.current) return;
-      setDesigns(next);
-      setOfflineList(offline);
-      setFailed(offline && !next.length);
-      setLoadTimedOut(false);
-    } catch {
-      if (!mountedRef.current || reqId !== requestIdRef.current) return;
-      setDesigns([]);
-      setOfflineList(true);
-      setFailed(true);
-      setLoadTimedOut(false);
+      await runOnce();
     }
   }, [files, spaceId]);
 
@@ -82,7 +124,10 @@ export default function DesignView({ files, spaceId, spaceName, references, open
       setLoadTimedOut(false);
       return;
     }
-    const timer = window.setTimeout(() => setLoadTimedOut(true), 10_000);
+    const timer = window.setTimeout(() => {
+      console.warn('[beRuang Design] list load exceeded 14.5s slow-load safety timer; showing retry UI.');
+      setLoadTimedOut(true);
+    }, 14_500);
     return () => window.clearTimeout(timer);
   }, [openId, designs, failed, loadAttempt, files, spaceId]);
 

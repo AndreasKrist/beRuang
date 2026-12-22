@@ -39,8 +39,11 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 if (typeof window !== 'undefined' && import.meta.env.PROD) {
   window.addEventListener('vite:preloadError', (event) => {
     if (shouldAttemptChunkReload()) {
+      console.warn('[beRuang Design] vite:preloadError detected after deploy; reloading once.');
       event.preventDefault();
       window.location.reload();
+    } else {
+      console.warn('[beRuang Design] vite:preloadError detected within reload cooldown; skipping reload.');
     }
   });
 }

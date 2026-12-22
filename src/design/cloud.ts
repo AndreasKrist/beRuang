@@ -16,7 +16,7 @@ export function connectCloud(sessionToken: string): DesignCloud {
     unwrap(await mutateConvexOverHttp<T>(`designs:${path}`, cleanConvexArgs({ sessionToken, ...args }), timeout));
 
   return {
-    list: (spaceId) => ask<DesignSummary[]>('list', { spaceId }),
+    list: (spaceId) => ask<DesignSummary[]>('list', { spaceId }, 6_500),
     load: async (id) => {
       const found = await ask<{ spaceId: string; revision: number; parts: string[] } | null>('load', { id }, SLOW);
       return found && { spaceId: found.spaceId, revision: found.revision, doc: JSON.parse(found.parts.join('')) as unknown };

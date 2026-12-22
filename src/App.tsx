@@ -64,7 +64,15 @@ import {
 } from './utils/planLimits';
 import { readUrl } from './utils/safeUrl';
 import { extractDesignShareToken, extractInviteToken, resolvePathname, shouldSyncWorkspaceUrl } from './utils/routes';
-import { importWithRetry } from './utils/lazyRetry';
+import {
+  canAttemptChunkReload,
+  consumePageDesignAutoRetry,
+  decideDesignLoadRetry,
+  getPageDesignAutoRetries,
+  importWithRetry,
+  isChunkLoadError,
+  markChunkReloadAttempt,
+} from './utils/lazyRetry';
 import { smoothly } from './utils/smoothly';
 import type { Spotlight } from './utils/useSpotlight';
 import { useStoredFlag } from './utils/useStoredFlag';
@@ -73,7 +81,7 @@ import { useStoredFlag } from './utils/useStoredFlag';
 const loadDesignTab = () => lazy(() => importWithRetry(() => import('./design/DesignTab')));
 const PublicDesignSharePage = lazy(() => importWithRetry(() => import('./design/PublicDesignSharePage')));
 
-/** Bounded Suspense fallback for the lazy Design tab chunk so a stalled chunk never traps the user on 2 skeleton cards. */
+/** Bounded Suspense fallback for the lazy Design tab chunk so a stalled chunk silently reloads once or shows Retry. */
 const DesignTabFallback: React.FC<{ onRetry: () => void; message: string; retryLabel: string }> = ({
   onRetry,
   message,
@@ -81,7 +89,23 @@ const DesignTabFallback: React.FC<{ onRetry: () => void; message: string; retryL
 }) => {
   const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {
-    const timer = window.setTimeout(() => setTimedOut(true), 10_000);
+    const timer = window.setTimeout(() => {
+      const action = decideDesignLoadRetry({
+        kind: 'chunk',
+        autoRetriesUsed: getPageDesignAutoRetries(),
+        canReload: canAttemptChunkReload(),
+        isChunkError: true,
+      });
+      if (action === 'reload') {
+        markChunkReloadAttempt();
+        consumePageDesignAutoRetry();
+        console.warn('[beRuang Design] lazy DesignTab chunk stalled >7s; reloading once to fetch fresh build.');
+        window.location.reload();
+        return;
+      }
+      console.warn('[beRuang Design] lazy DesignTab chunk timed out; showing retry UI.');
+      setTimedOut(true);
+    }, 7_000);
     return () => window.clearTimeout(timer);
   }, []);
   if (timedOut) {
@@ -105,13 +129,50 @@ const DesignTabFallback: React.FC<{ onRetry: () => void; message: string; retryL
 };
 
 class DesignTabErrorBoundary extends React.Component<
-  { children: React.ReactNode; onRetry: () => void; message: string; retryLabel: string },
-  { hasError: boolean }
+  { children: React.ReactNode; onAutoRetry: () => void; onRetry: () => void; message: string; retryLabel: string },
+  { hasError: boolean; recovering: boolean }
 > {
-  state = { hasError: false };
-  static getDerivedStateFromError() { return { hasError: true }; }
-  componentDidCatch() { /* Handled inline with Retry UI */ }
+  state = { hasError: false, recovering: false };
+  static getDerivedStateFromError(error: Error) {
+    const action = decideDesignLoadRetry({
+      kind: 'chunk',
+      autoRetriesUsed: getPageDesignAutoRetries(),
+      canReload: canAttemptChunkReload(),
+      isChunkError: isChunkLoadError(error),
+    });
+    return { hasError: true, recovering: action !== 'error' };
+  }
+  componentDidCatch(error: Error) {
+    const chunkErr = isChunkLoadError(error);
+    const action = decideDesignLoadRetry({
+      kind: 'chunk',
+      autoRetriesUsed: getPageDesignAutoRetries(),
+      canReload: canAttemptChunkReload(),
+      isChunkError: chunkErr,
+    });
+    console.warn('[beRuang Design] DesignTab chunk/mount failed:', error.message, '-> action:', action);
+    if (action === 'reload') {
+      markChunkReloadAttempt();
+      consumePageDesignAutoRetry();
+      this.setState({ recovering: true });
+      window.location.reload();
+    } else if (action === 'retry') {
+      consumePageDesignAutoRetry();
+      this.setState({ hasError: false, recovering: false });
+      this.props.onAutoRetry();
+    } else {
+      this.setState({ recovering: false });
+    }
+  }
   render() {
+    if (this.state.recovering) {
+      return (
+        <div className="loading-skeleton" aria-busy="true">
+          <div className="skeleton-card" />
+          <div className="skeleton-card" />
+        </div>
+      );
+    }
     if (this.state.hasError) {
       return (
         <div className="designs">
@@ -1651,10 +1712,8 @@ export const App: React.FC = () => {
                   key={designTabAttempt}
                   message={tr('design.loadFailed')}
                   retryLabel={tr('load.tryAgain')}
-                  onRetry={() => {
-                    if (designTabAttempt >= 1) window.location.reload();
-                    else setDesignTabAttempt((n) => n + 1);
-                  }}
+                  onAutoRetry={() => setDesignTabAttempt((n) => n + 1)}
+                  onRetry={() => window.location.reload()}
                 >
                   <Suspense
                     fallback={

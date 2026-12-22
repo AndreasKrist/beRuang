@@ -3,7 +3,18 @@ import assert from 'node:assert/strict';
 import { createDocument, createNode, Edit, packDocument, parseDocument, solid } from '../src/design/model/document.ts';
 import { addLayout, addPageGuide, movePageGuide, outlineStroke, removePageGuide, replaceColorAcrossDoc, replaceFontAcrossDoc, scaleSelection, tidyUpSelection } from '../src/design/model/commands.ts';
 import { extractDesignShareToken, resolvePathname, shouldSyncWorkspaceUrl } from '../src/utils/routes.ts';
-import { importWithRetry, shouldAttemptChunkReload, shouldRunDesignListTimeout } from '../src/utils/lazyRetry.ts';
+import {
+  canAttemptChunkReload,
+  consumePageDesignAutoRetry,
+  decideDesignLoadRetry,
+  getPageDesignAutoRetries,
+  importWithRetry,
+  isChunkLoadError,
+  markChunkReloadAttempt,
+  resetPageDesignAutoRetries,
+  shouldAttemptChunkReload,
+  shouldRunDesignListTimeout,
+} from '../src/utils/lazyRetry.ts';
 import { readFileSync } from 'node:fs';
 import { outlineOf } from '../src/design/model/vector.ts';
 import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
@@ -907,6 +918,75 @@ test('Design tab loading resilience: chunk retry, reload loop guard, deep-link t
   const mainSrc = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8');
   assert.match(mainSrc, /updateViaCache:\s*'none'/);
   assert.match(mainSrc, /vite:preloadError/);
+});
+
+test('Design tab automatic retry decision: first failure retries once silently, second failure shows error, never loops', () => {
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => { mem.set(k, v); },
+  };
+
+  // Read-only cooldown check does not consume cooldown until marked
+  assert.equal(canAttemptChunkReload(storage, 100_000, 30_000), true);
+  assert.equal(canAttemptChunkReload(storage, 100_000, 30_000), true);
+
+  // Data failure path: first failure -> silent auto-retry, second failure -> error (no loop)
+  resetPageDesignAutoRetries();
+  assert.equal(getPageDesignAutoRetries(), 0);
+  const dataAction1 = decideDesignLoadRetry({
+    kind: 'data',
+    autoRetriesUsed: getPageDesignAutoRetries(),
+    canReload: false,
+  });
+  assert.equal(dataAction1, 'retry');
+  consumePageDesignAutoRetry();
+  const dataAction2 = decideDesignLoadRetry({
+    kind: 'data',
+    autoRetriesUsed: getPageDesignAutoRetries(),
+    canReload: false,
+  });
+  assert.equal(dataAction2, 'error');
+  // Even a third failure stays 'error' (at most one automatic retry per page load)
+  assert.equal(decideDesignLoadRetry({ kind: 'data', autoRetriesUsed: getPageDesignAutoRetries(), canReload: true }), 'error');
+
+  // Chunk failure path: first failure -> cooldown-guarded reload; after reload (within cooldown) -> error (no reload loop)
+  resetPageDesignAutoRetries();
+  assert.equal(isChunkLoadError(new TypeError('Failed to fetch dynamically imported module: https://beruang-d4h.pages.dev/assets/DesignTab-old.js')), true);
+  assert.equal(isChunkLoadError(new Error('Importing a module script failed.')), true);
+  assert.equal(isChunkLoadError(new Error('ChunkLoadError: Loading chunk 42 failed')), true);
+  assert.equal(isChunkLoadError(new Error('Regular runtime bug')), false);
+
+  const chunkAction1 = decideDesignLoadRetry({
+    kind: 'chunk',
+    autoRetriesUsed: 0,
+    canReload: canAttemptChunkReload(storage, 200_000, 30_000),
+    isChunkError: true,
+  });
+  assert.equal(chunkAction1, 'reload');
+  markChunkReloadAttempt(storage, 200_000);
+
+  // After reload, new page load has autoRetriesUsed = 0, but cooldown blocks a second reload -> error
+  const chunkActionAfterReload = decideDesignLoadRetry({
+    kind: 'chunk',
+    autoRetriesUsed: 0,
+    canReload: canAttemptChunkReload(storage, 205_000, 30_000),
+    isChunkError: true,
+  });
+  assert.equal(chunkActionAfterReload, 'error');
+
+  // Non-chunk error inside DesignTabErrorBoundary retries once, then errors
+  assert.equal(decideDesignLoadRetry({ kind: 'chunk', autoRetriesUsed: 0, canReload: true, isChunkError: false }), 'retry');
+  assert.equal(decideDesignLoadRetry({ kind: 'chunk', autoRetriesUsed: 1, canReload: true, isChunkError: false }), 'error');
+
+  // Verify DesignView & App wire console logging and decideDesignLoadRetry
+  const viewSrc = readFileSync(new URL('../src/design/DesignView.tsx', import.meta.url), 'utf8');
+  assert.match(viewSrc, /decideDesignLoadRetry/);
+  assert.match(viewSrc, /\[beRuang Design\]/);
+  const appSrc = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(appSrc, /decideDesignLoadRetry/);
+  assert.match(appSrc, /\[beRuang Design\]/);
+  resetPageDesignAutoRetries();
 });
 
 test('React export preserves x/y absolute positioning for non-auto-layout frames and exports lines with real length, angle, and stroke width', () => {

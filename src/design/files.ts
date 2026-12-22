@@ -94,7 +94,7 @@ const CLOUD_DELAY = 650;
 const CLOUD_MAX_WAIT = 4_000;
 const RETRY_DELAY = 10_000;
 const LIST_LOCAL_TIMEOUT = 4_000;
-const LIST_CLOUD_TIMEOUT = 12_000;
+const LIST_CLOUD_TIMEOUT = 6_500;
 
 /** Races a promise against a bounded timeout so first-open fetches never stall forever. */
 export function withTimeout<T>(work: Promise<T>, ms: number, message = 'timeout'): Promise<T> {
@@ -128,17 +128,24 @@ export class DesignFiles {
   }
 
   /** Everything in a space, newest first. `offline` means only this device's copies could be read. */
-  async list(spaceId: string): Promise<{ designs: (DesignSummary & { onlyHere: boolean })[]; offline: boolean }> {
+  async list(spaceId: string): Promise<{ designs: (DesignSummary & { onlyHere: boolean })[]; offline: boolean; error?: string }> {
     const localPromise = withTimeout(localDesigns.byOwner(this.owner), LIST_LOCAL_TIMEOUT, 'local-list-timeout')
       .then((rows) => rows.filter((d) => d.spaceId === spaceId))
-      .catch(() => [] as LocalDesign[]);
+      .catch((err) => {
+        console.warn('[beRuang Design] local IndexedDB list failed:', err instanceof Error ? err.message : String(err));
+        return [] as LocalDesign[];
+      });
     const remotePromise = this.cloud
       ? withTimeout(this.cloud.list(spaceId), LIST_CLOUD_TIMEOUT, 'cloud-list-timeout')
-        .then((rows) => ({ rows, offline: false }))
-        .catch(() => ({ rows: [] as DesignSummary[], offline: true }))
-      : Promise.resolve({ rows: [] as DesignSummary[], offline: false });
+        .then((rows) => ({ rows, offline: false, error: undefined as string | undefined }))
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn('[beRuang Design] cloud list query failed:', msg);
+          return { rows: [] as DesignSummary[], offline: true, error: msg };
+        })
+      : Promise.resolve({ rows: [] as DesignSummary[], offline: false, error: undefined as string | undefined });
 
-    const [local, { rows: remote, offline }] = await Promise.all([localPromise, remotePromise]);
+    const [local, { rows: remote, offline, error }] = await Promise.all([localPromise, remotePromise]);
     const known = new Map(remote.map((r) => [r.id, r]));
     const out = new Map<string, DesignSummary & { onlyHere: boolean }>();
     for (const r of remote) out.set(r.id, { ...r, onlyHere: false });
@@ -155,7 +162,7 @@ export class DesignFiles {
         preview: d.preview ? await withTimeout(toDataUrl(d.preview), 2_000, 'preview-timeout').catch(() => null) : r?.preview ?? null, onlyHere: !!this.cloud && !r,
       });
     }
-    return { designs: [...out.values()].sort((a, b) => b.updatedAt - a.updatedAt), offline };
+    return { designs: [...out.values()].sort((a, b) => b.updatedAt - a.updatedAt), offline, ...(error ? { error } : {}) };
   }
 
   async create(spaceId: string, name: string, pageName: string): Promise<DesignDocument> {
