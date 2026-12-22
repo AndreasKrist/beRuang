@@ -37,8 +37,9 @@ const toMat3 = (m: Matrix): number[] => [m[0], m[2], m[4], m[1], m[3], m[5], 0, 
 
 /** How far a layer's shadows, blur and outer strokes reach past its box. */
 export function overflowOf(n: DesignNode): number {
+  const sw = n.strokeSides ? Math.max(n.strokeWidth, ...n.strokeSides) : n.strokeWidth;
   let reach = visiblePaints(n.strokes).length
-    ? n.strokeWidth * (n.type === 'line' ? (n.arrowStart || n.arrowEnd ? 5 : 1) : n.strokeAlign === 'outside' ? 1 : 0.5)
+    ? sw * (n.type === 'line' ? (n.arrowStart || n.arrowEnd ? 5 : 1) : n.strokeAlign === 'outside' ? 1 : 0.5)
     : 0;
   for (const e of n.effects) {
     if (!e.visible) continue;
@@ -66,6 +67,7 @@ export class Engine {
   private texts = new Map<string, CachedText>();
   private paths = new Map<string, CachedPath>();
   private images = new Map<string, SkImage | 'loading' | 'failed'>();
+  private diamondEffect: ReturnType<CanvasKit['RuntimeEffect']['Make']> | undefined;
   private loadImage: (id: string) => Promise<Blob | null>;
   /** Called when a font or image arrives and the design should be measured and drawn again. */
   onAssets: (kind: 'font' | 'image') => void = () => {};
@@ -90,6 +92,8 @@ export class Engine {
     this.texts.clear();
     this.paths.clear();
     this.images.clear();
+    this.diamondEffect?.delete();
+    this.diamondEffect = undefined;
     this.provider.delete();
   }
 
@@ -479,6 +483,39 @@ export class Engine {
     if (p.type === 'radial') {
       return ck.Shader.MakeRadialGradient([0.5, 0.5], 0.5, colors, offsets, ck.TileMode.Clamp, [w || 1, 0, 0, 0, h || 1, 0, 0, 0, 1]);
     }
+    if (p.type === 'angular') {
+      const rad = ((p.angle - 90) * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const mat = [cos, -sin, w / 2, sin, cos, h / 2, 0, 0, 1];
+      return ck.Shader.MakeSweepGradient(0, 0, colors, offsets, ck.TileMode.Clamp, mat);
+    }
+    if (p.type === 'diamond') {
+      if (this.diamondEffect === undefined && ck.RuntimeEffect?.Make) {
+        this.diamondEffect = ck.RuntimeEffect.Make(`
+          uniform shader grad;
+          uniform float2 size;
+          uniform float2 sc;
+          half4 main(float2 p) {
+            float2 u = (p / max(size, float2(1.0))) * 2.0 - 1.0;
+            float2 r = float2(u.x * sc.y - u.y * sc.x, u.x * sc.x + u.y * sc.y);
+            float d = abs(r.x) + abs(r.y);
+            return grad.eval(float2(clamp(d, 0.0, 1.0), 0.0));
+          }
+        `);
+      }
+      if (this.diamondEffect) {
+        const rad = (-p.angle * Math.PI) / 180;
+        const grad1d = ck.Shader.MakeLinearGradient([0, 0], [1, 0], colors, offsets, ck.TileMode.Clamp);
+        const shader = this.diamondEffect.makeShaderWithChildren(
+          [Math.max(1, w), Math.max(1, h), Math.sin(rad), Math.cos(rad)],
+          [grad1d],
+        );
+        grad1d.delete();
+        return shader;
+      }
+      return ck.Shader.MakeRadialGradient([0.5, 0.5], 0.5, colors, offsets, ck.TileMode.Clamp, [w || 1, 0, 0, 0, h || 1, 0, 0, 0, 1]);
+    }
     // Same geometry as CSS linear-gradient(), so exported code will match.
     const a = (p.angle * Math.PI) / 180;
     const half = (Math.abs(w * Math.sin(a)) + Math.abs(h * Math.cos(a))) / 2;
@@ -561,7 +598,45 @@ export class Engine {
   private drawStrokes(c: Canvas, n: DesignNode, path: Path): void {
     const { ck } = this;
     const strokes = visiblePaints(n.strokes).filter((p) => p.type !== 'image');
-    if (!strokes.length || n.strokeWidth <= 0) return;
+    const sides = (n.type === 'rectangle' || n.type === 'frame') ? n.strokeSides : undefined;
+    const hasPerSide = Boolean(sides && sides.some((w) => w > 0));
+    if (!strokes.length || (!hasPerSide && n.strokeWidth <= 0)) return;
+    if (hasPerSide && sides) {
+      const [t, r, b, l] = sides.map((v) => Math.max(0, v));
+      const outScale = n.strokeAlign === 'inside' ? 0 : n.strokeAlign === 'center' ? 0.5 : 1;
+      const inScale = 1 - outScale;
+      const makeBoxPath = (x1: number, y1: number, x2: number, y2: number, radii: number[]) => {
+        const pb = new ck.PathBuilder();
+        if (x2 > x1 && y2 > y1) {
+          if (radii.some((rv) => rv > 0)) {
+            pb.addRRect(new Float32Array([x1, y1, x2, y2, ...radii.flatMap((rv) => [rv, rv])]));
+          } else {
+            pb.addRect(ck.LTRBRect(x1, y1, x2, y2));
+          }
+        }
+        return pb.detachAndDelete();
+      };
+      const outRadii = n.radius.map((rv, i) => {
+        const adj = i === 0 ? Math.max(t, l) : i === 1 ? Math.max(t, r) : i === 2 ? Math.max(b, r) : Math.max(b, l);
+        return rv > 0 ? rv + adj * outScale : 0;
+      });
+      const inRadii = n.radius.map((rv, i) => {
+        const adj = i === 0 ? Math.max(t, l) : i === 1 ? Math.max(t, r) : i === 2 ? Math.max(b, r) : Math.max(b, l);
+        return Math.max(0, rv - adj * inScale);
+      });
+      const outer = makeBoxPath(-l * outScale, -t * outScale, n.width + r * outScale, n.height + b * outScale, outRadii);
+      const inner = makeBoxPath(l * inScale, t * inScale, n.width - r * inScale, n.height - b * inScale, inRadii);
+      c.save();
+      c.clipPath(outer, ck.ClipOp.Intersect, true);
+      c.clipPath(inner, ck.ClipOp.Difference, true);
+      for (const p of strokes) {
+        this.withPaint(p, n, (paint) => c.drawPath(outer, paint));
+      }
+      c.restore();
+      outer.delete();
+      inner.delete();
+      return;
+    }
     // An open line has no inside, so its stroke can only sit on it.
     const open = n.type === 'line' || !!n.vector?.paths.some((p) => !p.closed);
     const center = n.strokeAlign === 'center' || open;

@@ -803,7 +803,7 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
   const shownFor = useRef(ids);
   if (shownFor.current !== ids) { shownFor.current = ids; if (open) setOpen(null); }
   const current = open && same ? list[open.index] : undefined;
-  const names = { solid: say('solid'), linear: say('linear'), radial: say('radial'), image: say('image') };
+  const names = { solid: say('solid'), linear: say('linear'), radial: say('radial'), angular: say('angular'), diamond: say('diamond'), image: say('image') };
   return (
     <Section title={title} action={(
       <IconButton label={add} onClick={() => set([...(same ? list : []), newSolid(list.length && same ? '#16161A' : field === 'fills' ? '#D5CEBE' : '#16161A')])}><Plus size={15} /></IconButton>
@@ -840,6 +840,9 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
             onEditGradientOnCanvas={field === 'fills' && nodes.length === 1 && current.type === 'linear'
               ? () => { actions.editor.set({ editingGradient: { nodeId: nodes[0].id, fillIndex: open.index } }); setOpen(null); }
               : undefined}
+            onEditCropOnCanvas={field === 'fills' && nodes.length === 1 && current.type === 'image'
+              ? () => { actions.editor.set({ editingCrop: nodes[0].id, editingText: null, editingVector: null }); setOpen(null); }
+              : undefined}
           />
           {current.type === 'solid' && <ColorStylePicker actions={actions} paint={current} onChange={(p) => set(list.map((q, j) => (j === open.index ? p : q)), 'name-color')} />}
         </Popover>
@@ -852,42 +855,89 @@ function StrokeSettings({ actions, nodes, say }: Part) {
   const mixed = say('mixed');
   const line = nodes.every((n) => n.type === 'line');
   const boxed = nodes.every((n) => n.type !== 'line' && n.type !== 'text');
+  const perSideEligible = nodes.every((n) => n.type === 'rectangle' || n.type === 'frame');
+  const [eachSide, setEachSide] = useState(() => nodes.some((n) => Boolean(n.strokeSides)));
+  const sidesOpen = perSideEligible && (eachSide || nodes.some((n) => Boolean(n.strokeSides)));
+  const setSide = (idx: number, val: number) => actions.patch((n) => {
+    const cur: [number, number, number, number] = n.strokeSides
+      ? [...n.strokeSides] as [number, number, number, number]
+      : [n.strokeWidth, n.strokeWidth, n.strokeWidth, n.strokeWidth];
+    cur[idx] = Math.max(0, val);
+    return { strokeSides: cur, strokeWidth: Math.max(...cur) };
+  }, `strokeSide${idx}`);
   return (
-    <div className="de-grid">
-      <NumberField label={say('strokeWidth')} icon={<Minus size={13} />} min={0} max={500} value={shared(nodes, (n) => n.strokeWidth)} mixedLabel={mixed} onChange={(strokeWidth) => actions.patch({ strokeWidth }, 'strokeWidth')} />
-      {boxed && (
-        <SelectField<StrokeAlign> label={say('strokeAlign')} value={shared(nodes, (n) => n.strokeAlign)} mixedLabel={mixed}
-          options={[{ value: 'inside', label: say('inside') }, { value: 'center', label: say('center') }, { value: 'outside', label: say('outside') }]}
-          onChange={(strokeAlign) => actions.patch({ strokeAlign })} />
-      )}
-      {(boxed || line) && <NumberField label={say('dash')} icon="- -" min={0} max={500} value={shared(nodes, (n) => n.strokeDash)} mixedLabel={mixed} onChange={(strokeDash) => actions.patch({ strokeDash }, 'dash')} />}
-      {(boxed || line) && (
-        <>
-          <SelectField<StrokeCap>
-            label={say('strokeCap')}
-            value={shared(nodes, (n) => n.strokeCap ?? (n.type === 'vector' ? 'round' : 'butt'))}
+    <>
+      <div className="de-grid">
+        <div className="de-with-button">
+          <NumberField
+            label={say('strokeWidth')}
+            icon={<Minus size={13} />}
+            min={0}
+            max={500}
+            value={nodes.some((n) => n.strokeSides && !n.strokeSides.every((w) => w === n.strokeSides![0])) ? MIXED : shared(nodes, (n) => n.strokeWidth)}
             mixedLabel={mixed}
-            options={[{ value: 'butt', label: say('capButt') }, { value: 'round', label: say('capRound') }, { value: 'square', label: say('capSquare') }]}
-            onChange={(strokeCap) => actions.patch({ strokeCap })}
+            onChange={(strokeWidth) => actions.patch({ strokeWidth, strokeSides: undefined }, 'strokeWidth')}
           />
-          <SelectField<StrokeJoin>
-            label={say('strokeJoin')}
-            value={shared(nodes, (n) => n.strokeJoin ?? (n.type === 'vector' ? 'round' : 'miter'))}
-            mixedLabel={mixed}
-            options={[{ value: 'miter', label: say('joinMiter') }, { value: 'round', label: say('joinRound') }, { value: 'bevel', label: say('joinBevel') }]}
-            onChange={(strokeJoin) => actions.patch({ strokeJoin })}
-          />
-        </>
-      )}
-      {line && (
-        <div className="de-buttons">
-          <div role="group" aria-label={say('arrow')}>
-            <IconButton label={say('arrowStart')} on={nodes.every((n) => n.arrowStart)} onClick={() => actions.patch({ arrowStart: !nodes.every((n) => n.arrowStart) })}><ArrowLeft size={15} /></IconButton>
-            <IconButton label={say('arrowEnd')} on={nodes.every((n) => n.arrowEnd)} onClick={() => actions.patch({ arrowEnd: !nodes.every((n) => n.arrowEnd) })}><ArrowRight size={15} /></IconButton>
+          {perSideEligible && (
+            <IconButton
+              label={say('strokeEachSide')}
+              on={sidesOpen}
+              onClick={() => {
+                if (sidesOpen) {
+                  setEachSide(false);
+                  actions.patch((n) => ({ strokeSides: undefined, strokeWidth: n.strokeSides ? Math.max(...n.strokeSides) : n.strokeWidth }));
+                } else {
+                  setEachSide(true);
+                  actions.patch((n) => ({ strokeSides: n.strokeSides ?? [n.strokeWidth, n.strokeWidth, n.strokeWidth, n.strokeWidth] }));
+                }
+              }}
+            >
+              <Scan size={14} />
+            </IconButton>
+          )}
+        </div>
+        {boxed && (
+          <SelectField<StrokeAlign> label={say('strokeAlign')} value={shared(nodes, (n) => n.strokeAlign)} mixedLabel={mixed}
+            options={[{ value: 'inside', label: say('inside') }, { value: 'center', label: say('center') }, { value: 'outside', label: say('outside') }]}
+            onChange={(strokeAlign) => actions.patch({ strokeAlign })} />
+        )}
+        {(boxed || line) && <NumberField label={say('dash')} icon="- -" min={0} max={500} value={shared(nodes, (n) => n.strokeDash)} mixedLabel={mixed} onChange={(strokeDash) => actions.patch({ strokeDash }, 'dash')} />}
+        {(boxed || line) && (
+          <>
+            <SelectField<StrokeCap>
+              label={say('strokeCap')}
+              value={shared(nodes, (n) => n.strokeCap ?? (n.type === 'vector' ? 'round' : 'butt'))}
+              mixedLabel={mixed}
+              options={[{ value: 'butt', label: say('capButt') }, { value: 'round', label: say('capRound') }, { value: 'square', label: say('capSquare') }]}
+              onChange={(strokeCap) => actions.patch({ strokeCap })}
+            />
+            <SelectField<StrokeJoin>
+              label={say('strokeJoin')}
+              value={shared(nodes, (n) => n.strokeJoin ?? (n.type === 'vector' ? 'round' : 'miter'))}
+              mixedLabel={mixed}
+              options={[{ value: 'miter', label: say('joinMiter') }, { value: 'round', label: say('joinRound') }, { value: 'bevel', label: say('joinBevel') }]}
+              onChange={(strokeJoin) => actions.patch({ strokeJoin })}
+            />
+          </>
+        )}
+        {line && (
+          <div className="de-buttons">
+            <div role="group" aria-label={say('arrow')}>
+              <IconButton label={say('arrowStart')} on={nodes.every((n) => n.arrowStart)} onClick={() => actions.patch({ arrowStart: !nodes.every((n) => n.arrowStart) })}><ArrowLeft size={15} /></IconButton>
+              <IconButton label={say('arrowEnd')} on={nodes.every((n) => n.arrowEnd)} onClick={() => actions.patch({ arrowEnd: !nodes.every((n) => n.arrowEnd) })}><ArrowRight size={15} /></IconButton>
+            </div>
           </div>
+        )}
+      </div>
+      {sidesOpen && (
+        <div className="de-grid">
+          <NumberField label={say('strokeTop')} icon={<ArrowUpToLine size={12} />} min={0} max={500} value={shared(nodes, (n) => (n.strokeSides ? n.strokeSides[0] : n.strokeWidth))} mixedLabel={mixed} onChange={(v) => setSide(0, v)} />
+          <NumberField label={say('strokeRight')} icon={<ArrowRightToLine size={12} />} min={0} max={500} value={shared(nodes, (n) => (n.strokeSides ? n.strokeSides[1] : n.strokeWidth))} mixedLabel={mixed} onChange={(v) => setSide(1, v)} />
+          <NumberField label={say('strokeBottom')} icon={<ArrowDownToLine size={12} />} min={0} max={500} value={shared(nodes, (n) => (n.strokeSides ? n.strokeSides[2] : n.strokeWidth))} mixedLabel={mixed} onChange={(v) => setSide(2, v)} />
+          <NumberField label={say('strokeLeft')} icon={<ArrowLeftToLine size={12} />} min={0} max={500} value={shared(nodes, (n) => (n.strokeSides ? n.strokeSides[3] : n.strokeWidth))} mixedLabel={mixed} onChange={(v) => setSide(3, v)} />
         </div>
       )}
-    </div>
+    </>
   );
 }
 

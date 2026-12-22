@@ -220,6 +220,15 @@ const en = {
   deleteTemplate: 'Delete template',
   startFromTemplate: 'Start from a template',
   insertTemplate: 'Insert {name}',
+  angular: 'Angular',
+  diamond: 'Diamond',
+  strokeEachSide: 'Stroke per side',
+  strokeTop: 'Top stroke',
+  strokeRight: 'Right stroke',
+  strokeBottom: 'Bottom stroke',
+  strokeLeft: 'Left stroke',
+  cropImage: 'Crop & position',
+  resetCrop: 'Reset crop',
 };
 
 export type StringKey = keyof typeof en;
@@ -434,6 +443,15 @@ const id: Record<StringKey, string> = {
   deleteTemplate: 'Hapus template',
   startFromTemplate: 'Mulai dari template',
   insertTemplate: 'Masukkan {name}',
+  angular: 'Sudut',
+  diamond: 'Berlian',
+  strokeEachSide: 'Garis per sisi',
+  strokeTop: 'Garis atas',
+  strokeRight: 'Garis kanan',
+  strokeBottom: 'Garis bawah',
+  strokeLeft: 'Garis kiri',
+  cropImage: 'Potong & posisi',
+  resetCrop: 'Reset potongan',
 };
 
 export const tables = { en, id };

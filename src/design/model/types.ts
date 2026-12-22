@@ -19,7 +19,7 @@ interface PaintBase { id: string; visible: boolean; opacity: number }
 /** Colors are #RRGGBB; transparency is always the separate `opacity`. Stops may be #RRGGBBAA. */
 /** `style` links to a named color; `color` always holds the value to draw. */
 export interface SolidPaint extends PaintBase { type: 'solid'; color: string; style?: string }
-export interface GradientPaint extends PaintBase { type: 'linear' | 'radial'; angle: number; stops: GradientStop[] }
+export interface GradientPaint extends PaintBase { type: 'linear' | 'radial' | 'angular' | 'diamond'; angle: number; stops: GradientStop[] }
 export interface ImageAdjustments { exposure: number; contrast: number; saturation: number }
 /** `zoom`, `panX` and `panY` crop a filled image: pan runs from -1 to 1, 0 is centered. */
 export interface ImagePaint extends PaintBase {
@@ -178,6 +178,8 @@ export interface DesignNode {
   fills: Paint[];
   strokes: Paint[];
   strokeWidth: number;
+  /** Optional per-side stroke widths [top, right, bottom, left] for frames & rectangles. */
+  strokeSides?: [number, number, number, number];
   strokeAlign: StrokeAlign;
   strokeDash: number;
   strokeCap?: StrokeCap;

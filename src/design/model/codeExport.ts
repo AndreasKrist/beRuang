@@ -82,7 +82,10 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       return `url("${fileOf(p.imageId)}") ${p.fit === 'fill' ? `${spot(p.panX, p.flipX)} ${spot(p.panY, p.flipY)}` : 'center'} / ${size} no-repeat`;
     }
     const stops = [...p.stops].sort((a, b) => a.offset - b.offset).map((s) => `${withAlpha(s.color, p.opacity)} ${Math.round(s.offset * 1000) / 10}%`).join(', ');
-    return p.type === 'linear' ? `linear-gradient(${p.angle}deg, ${stops})` : `radial-gradient(closest-side, ${stops})`;
+    if (p.type === 'linear') return `linear-gradient(${p.angle}deg, ${stops})`;
+    if (p.type === 'angular') return `conic-gradient(from ${p.angle}deg, ${stops})`;
+    if (p.type === 'diamond') return `radial-gradient(closest-side, ${stops})`;
+    return `radial-gradient(closest-side, ${stops})`;
   };
 
   const placing = (n: DesignNode, root: boolean): string[] => {
@@ -144,11 +147,16 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       usedNumbers.add(n.tokenRefs.radius);
       out.push(`border-radius: var(${rTok.css})`);
     } else if (n.radius.some((r) => r > 0)) out.push(`border-radius: ${n.radius.every((r) => r === n.radius[0]) ? px(n.radius[0]) : n.radius.map(px).join(' ')}`);
-    if (strokes.length && n.strokeWidth > 0) {
-      // Outlines never move the content, just like strokes in the design.
+    if (strokes.length && (n.strokeWidth > 0 || n.strokeSides?.some((w) => w > 0))) {
       const last = strokes[strokes.length - 1] as Extract<Paint, { type: 'solid' }>;
-      out.push(`outline: ${px(n.strokeWidth)} ${n.strokeDash > 0 ? 'dashed' : 'solid'} ${color(last)}`);
-      if (n.strokeAlign !== 'outside') out.push(`outline-offset: ${px(n.strokeAlign === 'inside' ? -n.strokeWidth : -n.strokeWidth / 2)}`);
+      const style = n.strokeDash > 0 ? 'dashed' : 'solid';
+      if (n.strokeSides && (n.type === 'rectangle' || n.type === 'frame')) {
+        out.push(`border-style: ${style}`, `border-color: ${color(last)}`, `border-width: ${n.strokeSides.map(px).join(' ')}`);
+      } else {
+        // Outlines never move the content, just like strokes in the design.
+        out.push(`outline: ${px(n.strokeWidth)} ${style} ${color(last)}`);
+        if (n.strokeAlign !== 'outside') out.push(`outline-offset: ${px(n.strokeAlign === 'inside' ? -n.strokeWidth : -n.strokeWidth / 2)}`);
+      }
     }
     if (n.tokenRefs?.shadow && tokenMaps.shadows.has(n.tokenRefs.shadow)) {
       const shTok = tokenMaps.shadows.get(n.tokenRefs.shadow)!;

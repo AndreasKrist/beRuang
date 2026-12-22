@@ -58,6 +58,7 @@ export class Actions {
       fills: n.fills.map((p) => ({ ...p, id: newId() })),
       strokes: n.strokes.map((p) => ({ ...p, id: newId() })),
       strokeWidth: n.strokeWidth,
+      ...(n.strokeSides ? { strokeSides: [...n.strokeSides] as DesignNode['strokeSides'] } : {}),
       strokeAlign: n.strokeAlign,
       strokeDash: n.strokeDash,
       radius: [...n.radius] as DesignNode['radius'],
@@ -86,6 +87,7 @@ export class Actions {
           ...(n.type !== 'group' && style.strokes ? {
             strokes: style.strokes.map((p) => ({ ...p, id: newId() })),
             strokeWidth: style.strokeWidth,
+            strokeSides: (n.type === 'rectangle' || n.type === 'frame') && style.strokeSides ? [...style.strokeSides] as DesignNode['strokeSides'] : undefined,
             strokeAlign: style.strokeAlign,
             strokeDash: style.strokeDash,
           } : {}),
@@ -110,6 +112,18 @@ export class Actions {
     this.editor.edit((e) => { count = replaceFontAcrossDoc(e, fromFont, toFont); });
     return count;
   };
+  get canCrop(): boolean {
+    const { doc, selection } = this.s;
+    return selection.length === 1 && Boolean(imageOf(doc.nodes[selection[0]]));
+  }
+  startCrop = () => {
+    const { doc, selection } = this.s;
+    if (selection.length !== 1) return;
+    const node = doc.nodes[selection[0]];
+    if (!imageOf(node)) return;
+    this.editor.set({ editingCrop: node.id, editingText: null, editingVector: null });
+  };
+
   get isText(): boolean { return this.has && this.s.selection.every((id) => this.s.doc.nodes[id].type === 'text'); }
 
   /** Turns text into shapes. Resolves to false when a font couldn't be read. */

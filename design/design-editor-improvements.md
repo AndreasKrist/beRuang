@@ -32,14 +32,14 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 | 1.13 | Snapping ke tepi, tengah, dan jarak sama | Atur kekuatan, matikan/nyalakan, ubah jarak langsung dengan menarik celahnya | 👍 |
 | 1.18 | Kotak, elips, poligon, bintang, garis, panah | **Busur/pie/donat** dari elips, radius di poligon dan bintang, smooth corner, jenis kepala panah | 👍 |
 | 1.43 | Gaya berbeda per kata. Warna kata belum bisa memakai warna bernama, tinggi baris masih satu per layer | Warna bernama per kata, link, daftar bernomor/bullet, huruf besar/kecil, jarak paragraf, potong dengan "…" | 🔥 |
-| 1.20 | Crop langsung di canvas untuk gambar tanpa isi lain di dalamnya | Crop gambar latar sebuah frame, mode tile, putar gambar di dalam frame | 🔥 |
+| 1.20 | Crop langsung di canvas (termasuk gambar latar frame yang punya isi) | Mode tile, putar gambar di dalam frame | 👍 |
 | 1.15 | Salin dan tempel layer | Salin sebagai PNG/SVG, tempel gaya saja (Ctrl+Alt+C/V), tempel menggantikan layer | 👍 |
 
 ### Tampilan layer
 | No | Sekarang | Bisa dikembangkan jadi | Dampak |
 |---|---|---|---|
-| 1.21 | Solid, linear, radial, gambar | **Atur gradient langsung di canvas**, angular, diamond, mesh, pattern, video | 🔥 |
-| 1.22 | Satu ketebalan, dash sama rata | **Stroke per sisi**, ujung dan sudut garis, pola dash bebas, ketebalan berubah sepanjang garis | 👍 |
+| 1.21 | Solid, linear, radial, angular, diamond, gambar + atur gradient di canvas | Mesh gradient (🟡 belum dikerjakan), pattern, video | 👍 |
+| 1.22 | Ketebalan seragam + stroke per sisi (atas/kanan/bawah/kiri), dash, ujung & sudut garis | Pola dash bebas, ketebalan berubah sepanjang garis | 👍 |
 | 1.24 | Shadow, inner shadow, layer blur | **Background blur (glass)**, spread shadow, blur bertahap, noise, texture | 🔥 |
 | 1.25 | Hex, opacity, eyedropper | Input RGB/HSL/OKLCH, palet terakhir, cek kontras saat memilih warna | 👍 |
 | 3.04 | Mask dari bentuk (alpha) | Mask dari terang-gelap (luminance), edit isi mask lebih cepat | 💭 |

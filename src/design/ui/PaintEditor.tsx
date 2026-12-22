@@ -53,7 +53,9 @@ const swatch = (p: Paint): string => {
   if (p.type === 'solid') return p.color;
   if (p.type === 'image') return 'repeating-conic-gradient(#B8B3A8 0 25%, #F2ECE0 0 50%) 0 0 / 8px 8px';
   const stops = [...p.stops].sort((a, b) => a.offset - b.offset).map((s) => `${s.color} ${round(s.offset * 100)}%`).join(', ');
-  return p.type === 'linear' ? `linear-gradient(${p.angle}deg, ${stops})` : `radial-gradient(closest-side, ${stops})`;
+  if (p.type === 'linear') return `linear-gradient(${p.angle}deg, ${stops})`;
+  if (p.type === 'angular') return `conic-gradient(from ${p.angle}deg, ${stops})`;
+  return `radial-gradient(closest-side, ${stops})`;
 };
 export const paintBackground = swatch;
 
@@ -141,24 +143,30 @@ interface Props {
   onChange: (paint: Paint) => void;
   onPickImage: () => void;
   onEditGradientOnCanvas?: () => void;
+  onEditCropOnCanvas?: () => void;
 }
 
-export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage, onEditGradientOnCanvas }: Props) {
+export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage, onEditGradientOnCanvas, onEditCropOnCanvas }: Props) {
   const say = useSay();
   const used = useUsedColors(editor);
   const [active, setActive] = useState(0);
   const types = [
-    { value: 'solid', label: say('solid') }, { value: 'linear', label: say('linear') }, { value: 'radial', label: say('radial') },
+    { value: 'solid', label: say('solid') },
+    { value: 'linear', label: say('linear') },
+    { value: 'radial', label: say('radial') },
+    { value: 'angular', label: say('angular') },
+    { value: 'diamond', label: say('diamond') },
     ...(allowImage ? [{ value: 'image', label: say('image') }] : []),
   ] as { value: Paint['type']; label: string }[];
   const base = { id: paint.id, visible: paint.visible, opacity: paint.opacity };
+  const isGrad = (p: Paint): p is GradientPaint => p.type === 'linear' || p.type === 'radial' || p.type === 'angular' || p.type === 'diamond';
   const color = paint.type === 'solid' ? paint.color : paint.type === 'image' ? '#2653F5' : paint.stops[0].color.slice(0, 7);
 
   const switchTo = (type: Paint['type']) => {
     if (type === paint.type) return;
     if (type === 'image') { onPickImage(); return; }
     if (type === 'solid') onChange({ ...base, type, color });
-    else if (paint.type === 'linear' || paint.type === 'radial') onChange({ ...paint, type });
+    else if (isGrad(paint)) onChange({ ...paint, type });
     else onChange({ ...base, type, angle: 180, stops: [{ offset: 0, color }, { offset: 1, color: `${color}00` }] });
   };
 
@@ -170,7 +178,7 @@ export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage, 
       {paint.type === 'solid' && (
         <ColorArea color={paint.color} opacity={paint.opacity} used={used} onChange={(c, opacity) => onChange({ ...paint, color: c, opacity, style: c === paint.color ? paint.style : undefined })} />
       )}
-      {(paint.type === 'linear' || paint.type === 'radial') && (
+      {isGrad(paint) && (
         <>
           <GradientEditor paint={paint} active={Math.min(active, paint.stops.length - 1)} onActive={setActive} used={used} onChange={onChange} />
           {paint.type === 'linear' && onEditGradientOnCanvas && (
@@ -182,7 +190,21 @@ export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage, 
       )}
       {paint.type === 'image' && (
         <div className="de-image-fill">
-          <button type="button" className="btn btn--secondary btn--sm" onClick={onPickImage}>{say('replaceImage')}</button>
+          <div className="de-with-button">
+            <button type="button" className="btn btn--secondary btn--sm" onClick={onPickImage}>{say('replaceImage')}</button>
+            {onEditCropOnCanvas && (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                onClick={() => {
+                  if (paint.fit !== 'fill') onChange({ ...paint, fit: 'fill' });
+                  onEditCropOnCanvas();
+                }}
+              >
+                {say('cropImage')}
+              </button>
+            )}
+          </div>
           <SelectField label={say('fit')} value={paint.fit} onChange={(fit) => onChange({ ...paint, fit })} options={[
             { value: 'fill', label: say('fitFill') }, { value: 'fit', label: say('fitFit') }, { value: 'stretch', label: say('fitStretch') },
           ]} />
@@ -193,6 +215,11 @@ export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage, 
               <input type="range" min={min} max={max} step={0.01} value={paint[key]} onChange={(e) => onChange({ ...paint, [key]: Number(e.target.value) })} />
             </label>
           ))}
+          {paint.fit === 'fill' && (paint.zoom !== 1 || paint.panX !== 0 || paint.panY !== 0) && (
+            <button type="button" className="de-link" onClick={() => onChange({ ...paint, zoom: 1, panX: 0, panY: 0 })}>
+              {say('resetCrop')}
+            </button>
+          )}
           <NumberField label={say('opacity')} icon="%" value={Math.round(paint.opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange({ ...paint, opacity: v / 100 })} />
           {([['imgExposure', 'exposure'], ['imgContrast', 'contrast'], ['imgSaturation', 'saturation']] as const).map(([labelKey, key]) => {
             const adj = paint.adjust ?? { exposure: 0, contrast: 0, saturation: 0 };
@@ -255,7 +282,7 @@ function GradientEditor({ paint, active, onActive, used, onChange }: {
         ))}
       </div>
       <div className="de-color__row">
-        {paint.type === 'linear' && (
+        {(paint.type === 'linear' || paint.type === 'angular' || paint.type === 'diamond') && (
           <NumberField label={say('angle')} icon={<RotateCw size={12} />} unit="°" value={paint.angle} mixedLabel="" onChange={(angle) => onChange({ ...paint, angle: ((angle % 360) + 360) % 360 })} />
         )}
         <IconButton label={say('addStop')} disabled={paint.stops.length >= 8} onClick={() => {

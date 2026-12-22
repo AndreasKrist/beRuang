@@ -413,6 +413,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { label: say('mask'), keys: 'Ctrl+Alt+M', disabled: none, run: actions.mask },
       actions.isText ? { label: say('outlineText'), keys: 'Ctrl+E', run: outlineText } : { label: say('flatten'), keys: 'Ctrl+E', disabled: none, run: actions.flatten },
       ...(actions.canOutlineStroke ? [{ label: say('outlineStroke'), keys: 'Ctrl+Shift+O', run: actions.outlineStroke }] : []),
+      ...(actions.canCrop ? [{ label: say('cropImage'), run: actions.startCrop }] : []),
       ...(editor.state.selection.length >= 2 ? [{ label: say('tidyUp'), run: actions.tidyUp }] : []),
       { label: say('flipX'), keys: 'Shift+H', disabled: none, run: () => actions.flip('x') },
       { label: say('flipY'), keys: 'Shift+V', disabled: none, run: () => actions.flip('y') },

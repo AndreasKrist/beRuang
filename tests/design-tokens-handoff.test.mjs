@@ -1520,3 +1520,51 @@ test('B1 (4.08) Custom templates: extract frame, insert keeping component instan
   assert.equal(Object.values(freshDoc.nodes).some((n) => Boolean(n.instanceOf)), false);
   assert.ok(Object.values(freshDoc.nodes).some((n) => n.text === 'Welcome'));
 });
+
+test('B2: Per-side strokes, angular & diamond gradients export cleanly to CSS, Tailwind, and SVG', () => {
+  let doc = createDocument('B2 Visuals');
+  const pageId = Object.keys(doc.pages)[0];
+  let cardId = '';
+  let conicId = '';
+  let diamondId = '';
+
+  doc = runEdit(doc, (e) => {
+    cardId = e.insert(createNode('frame', {
+      parentId: pageId, order: 'A', name: 'Callout', width: 320, height: 120,
+      fills: [solid('#FAF7F0')],
+      strokes: [solid('#2653F5')],
+      strokeWidth: 4,
+      strokeSides: [1, 0, 1, 4],
+    })).id;
+    conicId = e.insert(createNode('rectangle', {
+      parentId: pageId, order: 'B', name: 'Wheel', width: 200, height: 200,
+      fills: [{ id: 'g1', type: 'angular', visible: true, opacity: 1, angle: 45, stops: [{ offset: 0, color: '#2653F5' }, { offset: 1, color: '#FF5626' }] }],
+    })).id;
+    diamondId = e.insert(createNode('rectangle', {
+      parentId: pageId, order: 'C', name: 'Gem', width: 200, height: 200,
+      fills: [{ id: 'g2', type: 'diamond', visible: true, opacity: 1, angle: 0, stops: [{ offset: 0, color: '#FFFFFF' }, { offset: 1, color: '#14B87A' }] }],
+    })).id;
+  });
+
+  // Per-side stroke CSS, Tailwind, and SVG
+  const css = toNodeCss(doc, cardId);
+  assert.match(css, /border-width: 1px 0 1px 4px;/);
+  const tw = toTailwindClasses(doc, cardId);
+  assert.match(tw, /\bborder-t\b/);
+  assert.match(tw, /\bborder-b\b/);
+  assert.match(tw, /\bborder-l-\[4px\]/);
+  assert.ok(!tw.includes('border-r'));
+  const cardCode = toCode(doc, cardId, noopSvgHelp);
+  assert.match(cardCode.css, /border-width: 1px 0 1px 4px;/);
+  const cardSvg = toSvg(doc, cardId, { x: 0, y: 0, width: 320, height: 120 }, noopSvgHelp);
+  assert.match(cardSvg, /fill-rule="evenodd"/);
+
+  // Angular gradient emits conic-gradient in CSS & codeExport; diamond gradient survives round-trip
+  assert.match(toNodeCss(doc, conicId), /conic-gradient\(from 45deg/);
+  assert.match(toCode(doc, conicId, noopSvgHelp).css, /conic-gradient\(from 45deg/);
+  assert.match(toNodeCss(doc, diamondId), /radial-gradient/);
+  const reloaded = parseDocument(JSON.parse(JSON.stringify(packDocument(doc))));
+  assert.deepEqual(reloaded.nodes[cardId].strokeSides, [1, 0, 1, 4]);
+  assert.equal(reloaded.nodes[conicId].fills[0].type, 'angular');
+  assert.equal(reloaded.nodes[diamondId].fills[0].type, 'diamond');
+});

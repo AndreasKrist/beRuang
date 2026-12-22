@@ -39,14 +39,14 @@ function withAlpha(hex: string, opacity: number): string {
   return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
-function gradientToCss(p: Extract<Paint, { type: 'linear' | 'radial' }>): string {
+function gradientToCss(p: Extract<Paint, { type: 'linear' | 'radial' | 'angular' | 'diamond' }>): string {
   const stops = [...p.stops]
     .sort((a, b) => a.offset - b.offset)
     .map((s) => `${withAlpha(s.color, p.opacity)} ${Math.round(s.offset * 1000) / 10}%`)
     .join(', ');
-  return p.type === 'linear'
-    ? `linear-gradient(${Math.round(p.angle * 100) / 100}deg, ${stops})`
-    : `radial-gradient(closest-side, ${stops})`;
+  if (p.type === 'linear') return `linear-gradient(${Math.round(p.angle * 100) / 100}deg, ${stops})`;
+  if (p.type === 'angular') return `conic-gradient(from ${Math.round(p.angle * 100) / 100}deg, ${stops})`;
+  return `radial-gradient(closest-side, ${stops})`;
 }
 
 export function effectsToBoxShadow(effects: Effect[]): string {
@@ -560,7 +560,7 @@ export function inspectNode(doc: DesignDocument, id: string): NodeInspection | n
         break;
       }
       const ancFills = visiblePaints(anc.fills).reverse();
-      const topIdx = ancFills.findIndex((p) => p.type === 'solid' || p.type === 'linear' || p.type === 'radial');
+      const topIdx = ancFills.findIndex((p) => p.type === 'solid' || p.type === 'linear' || p.type === 'radial' || p.type === 'angular' || p.type === 'diamond');
       if (topIdx < 0) continue;
       const topFill = ancFills[topIdx];
       const lowerSolid = ancFills.slice(topIdx + 1).find((p): p is Extract<Paint, { type: 'solid' }> => p.type === 'solid');
@@ -573,7 +573,7 @@ export function inspectNode(doc: DesignDocument, id: string): NodeInspection | n
         if (res) contrast = { fg: colors[0].hex, bg: effBg.toLowerCase(), result: res };
         break;
       }
-      if ((topFill.type === 'linear' || topFill.type === 'radial') && topFill.stops.length > 0) {
+      if ((topFill.type === 'linear' || topFill.type === 'radial' || topFill.type === 'angular' || topFill.type === 'diamond') && topFill.stops.length > 0) {
         const stopHexes = topFill.stops.map(
           (stop) => compositeHex(stop.color, underHex, topFill.opacity * anc.opacity) ?? stop.color,
         );
@@ -696,7 +696,7 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
   } else {
     const fills = visiblePaints(n.fills).reverse();
     if (fills[0]?.type === 'solid') lines.push(`background: ${paintColor(fills[0])};`);
-    else if (fills[0]?.type === 'linear' || fills[0]?.type === 'radial') {
+    else if (fills[0]?.type === 'linear' || fills[0]?.type === 'radial' || fills[0]?.type === 'angular' || fills[0]?.type === 'diamond') {
       lines.push(`background: ${gradientToCss(fills[0])};`);
     }
   }
@@ -710,7 +710,7 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
   }
 
   const strokes = visiblePaints(n.strokes).filter((p): p is Extract<Paint, { type: 'solid' }> => p.type === 'solid');
-  if (strokes.length && n.strokeWidth > 0) {
+  if (strokes.length && (n.strokeWidth > 0 || n.strokeSides?.some((w) => w > 0))) {
     const last = strokes[strokes.length - 1];
     if (n.type === 'line') {
       if (n.strokeDash > 0) {
@@ -720,6 +720,10 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
         lines.push(`background: ${paintColor(last)};`);
         if (n.strokeCap === 'round') lines.push('border-radius: 9999px;');
       }
+    } else if (n.strokeSides && (n.type === 'rectangle' || n.type === 'frame')) {
+      lines.push(`border-style: ${n.strokeDash > 0 ? 'dashed' : 'solid'};`);
+      lines.push(`border-color: ${paintColor(last)};`);
+      lines.push(`border-width: ${n.strokeSides.map(px).join(' ')};`);
     } else {
       lines.push(`border: ${px(n.strokeWidth)} ${n.strokeDash > 0 ? 'dashed' : 'solid'} ${paintColor(last)};`);
     }
@@ -870,7 +874,7 @@ export function toTailwindClasses(doc: DesignDocument, id: string): string {
   }
 
   const strokes = visiblePaints(n.strokes).filter((p): p is Extract<Paint, { type: 'solid' }> => p.type === 'solid');
-  if (strokes.length && n.strokeWidth > 0) {
+  if (strokes.length && (n.strokeWidth > 0 || n.strokeSides?.some((w) => w > 0))) {
     const last = strokes[strokes.length - 1];
     if (n.type === 'line') {
       if (n.strokeDash > 0) {
@@ -879,6 +883,14 @@ export function toTailwindClasses(doc: DesignDocument, id: string): string {
         cls.push(colorTokenClass('bg', last));
         if (n.strokeCap === 'round') cls.push('rounded-full');
       }
+    } else if (n.strokeSides && (n.type === 'rectangle' || n.type === 'frame')) {
+      const [t, r, b, l] = n.strokeSides;
+      if (t > 0) cls.push(t === 1 ? 'border-t' : `border-t-[${px(t)}]`);
+      if (r > 0) cls.push(r === 1 ? 'border-r' : `border-r-[${px(r)}]`);
+      if (b > 0) cls.push(b === 1 ? 'border-b' : `border-b-[${px(b)}]`);
+      if (l > 0) cls.push(l === 1 ? 'border-l' : `border-l-[${px(l)}]`);
+      if (n.strokeDash > 0) cls.push('border-dashed');
+      cls.push(colorTokenClass('border', last));
     } else {
       cls.push(n.strokeWidth === 1 ? 'border' : `border-[${px(n.strokeWidth)}]`);
       if (n.strokeDash > 0) cls.push('border-dashed');

@@ -43,7 +43,7 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
       return `<stop offset="${num(s.offset)}" stop-color="${s.color.slice(0, 7)}"${alpha < 1 ? ` stop-opacity="${num(alpha)}"` : ''}/>`;
     }).join('');
     const { width: w, height: h } = n;
-    if (p.type === 'radial') {
+    if (p.type === 'radial' || p.type === 'diamond') {
       return define((name) => `<radialGradient id="${name}" gradientUnits="userSpaceOnUse" cx="0.5" cy="0.5" r="0.5" gradientTransform="scale(${num(w)} ${num(h)})">${stops}</radialGradient>`);
     }
     const a = (p.angle * Math.PI) / 180;
@@ -100,7 +100,24 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
   };
 
   const strokes = (n: DesignNode): string => {
-    if (n.strokeWidth <= 0) return '';
+    const sides = (n.type === 'rectangle' || n.type === 'frame') ? n.strokeSides : undefined;
+    const hasPerSide = Boolean(sides && sides.some((w) => w > 0));
+    if (!hasPerSide && n.strokeWidth <= 0) return '';
+    if (hasPerSide && sides) {
+      const [t, r, b, l] = sides.map((v) => Math.max(0, v));
+      const outScale = n.strokeAlign === 'inside' ? 0 : n.strokeAlign === 'center' ? 0.5 : 1;
+      const inScale = 1 - outScale;
+      const ox = -l * outScale;
+      const oy = -t * outScale;
+      const ow = n.width + (l + r) * outScale;
+      const oh = n.height + (t + b) * outScale;
+      const ix = l * inScale;
+      const iy = t * inScale;
+      const iw = Math.max(0, n.width - (l + r) * inScale);
+      const ih = Math.max(0, n.height - (t + b) * inScale);
+      const d = `M${num(ox)} ${num(oy)}h${num(ow)}v${num(oh)}h${num(-ow)}Z M${num(ix)} ${num(iy)}h${num(iw)}v${num(ih)}h${num(-iw)}Z`;
+      return visible(n.strokes).filter((p) => p.type !== 'image').map((p) => `<path d="${d}" fill-rule="evenodd"${ink(p, n, 'fill')}/>`).join('');
+    }
     const open = n.type === 'line' || !!n.vector?.paths.some((p) => !p.closed);
     const center = n.strokeAlign === 'center' || open || n.type === 'text';
     return visible(n.strokes).filter((p) => p.type !== 'image').map((p) => {
