@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useMemo, useState } from 'react';
 import { BookmarkPlus, CloudUpload, Component, FileText, Image as ImageIcon, LayoutTemplate, Layers, Palette, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useStore } from 'zustand';
+import { useLanguage } from '../../i18n/translations';
 import type { Actions } from '../actions';
 import { childrenOf } from '../model/document';
 import { extractSpaceLibrary, insertLibraryComponent, type LibraryComponentEntry, type SpaceComponentLibrary } from '../model/library';
@@ -9,11 +10,11 @@ import { insertTemplate, type DesignTemplate } from '../model/templates';
 import { importPaletteColors } from '../model/styles';
 import { useSay, KIT_NAMES, shownName } from '../strings';
 import { EditableName, focusCanvas, IconButton, Section } from './controls';
-import type { LibraryPart } from './Library';
+import type { BrandInUse, LibraryPart } from './Library';
 
 const Library = lazy(() => import('./Library').then((m) => ({ default: m.Library })));
 export type AssetsPart = 'components' | LibraryPart;
-const PARTS = [['components', 'partComponents'], ['templates', 'templates'], ['text', 'text'], ['elements', 'partElements'], ['icons', 'partIcons'], ['textures', 'partTextures'], ['mockups', 'partMockups'], ['data', 'partData']] as const;
+const PARTS = [['components', 'partComponents'], ['brand', 'partBrand'], ['templates', 'templates'], ['text', 'text'], ['elements', 'partElements'], ['icons', 'partIcons'], ['emoji', 'partEmoji'], ['textures', 'partTextures'], ['mockups', 'partMockups'], ['data', 'partData']] as const;
 
 export interface SpaceRefImage {
   id: string;
@@ -46,7 +47,9 @@ export function AssetsPanel({
   readOnly,
   part,
   onPart,
+  brand,
 }: {
+  brand?: BrandInUse;
   part: AssetsPart;
   onPart: (part: AssetsPart) => void;
   actions: Actions;
@@ -60,6 +63,7 @@ export function AssetsPanel({
   readOnly?: boolean;
 }) {
   const say = useSay();
+  const [lang] = useLanguage();
   const doc = useStore(actions.editor.store, (s) => s.doc);
   const pageId = useStore(actions.editor.store, (s) => s.pageId);
   const selection = useStore(actions.editor.store, (s) => s.selection);
@@ -120,7 +124,7 @@ export function AssetsPanel({
 
   const handlePublish = async () => {
     if (!onPublishLibrary || publishing || readOnly) return;
-    const lib = extractSpaceLibrary(doc, (spaceLibrary?.version ?? 0) + 1);
+    const lib = { ...extractSpaceLibrary(doc, (spaceLibrary?.version ?? 0) + 1), ...(spaceLibrary?.brand ? { brand: spaceLibrary.brand } : {}) };
     if (!lib.items.length) return;
     setPublishing(true);
     try {
@@ -147,7 +151,7 @@ export function AssetsPanel({
     if (readOnly) return;
     const c = viewCenter();
     actions.editor.edit((e) => {
-      const made = insertStarterKitItem(e, kitId, pageId, c.x - 140, c.y - 60);
+      const made = insertStarterKitItem(e, kitId, pageId, c.x - 140, c.y - 60, lang);
       return made ? [made] : undefined;
     });
     focusCanvas();
@@ -175,7 +179,7 @@ export function AssetsPanel({
         )}
       </div>
 
-      {part !== 'components' && <Suspense fallback={<p className="de-hint de-library">{say('loading')}</p>}><Library part={part} query={query} actions={actions} onNotice={onNotice} readOnly={readOnly} /></Suspense>}
+      {part !== 'components' && <Suspense fallback={<p className="de-hint de-library">{say('loading')}</p>}><Library part={part} query={query} actions={actions} brand={brand} onNotice={onNotice} readOnly={readOnly} /></Suspense>}
       {part === 'components' && <Section title={say('fileComponents')}>
         {items.length === 0 ? (
           <p className="de-hint">{say('noAssetsHint')}</p>

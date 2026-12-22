@@ -17,26 +17,32 @@ export interface PaletteCommand {
 interface Props {
   commands: PaletteCommand[];
   onClose: () => void;
+  /** Everything there is, by category, to look through instead of to type. */
+  browse?: boolean;
 }
 
-export function CommandPalette({ commands, onClose }: Props) {
+export function CommandPalette({ commands, onClose, browse }: Props) {
   const say = useSay();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
+  const [group, setGroup] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const groups = useMemo(() => [...new Set(commands.map((c) => c.group))], [commands]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = commands.filter((c) => !c.disabled);
+    // What can't be used right now is shown in the overview, so people learn that it exists.
+    const all = browse ? commands.filter((c) => !group || c.group === group) : commands.filter((c) => !c.disabled);
+    const list = browse ? groups.flatMap((g) => all.filter((c) => c.group === g)) : all;
     if (!q) return list;
     return list.filter((c) => `${c.label} ${c.group} ${c.keys ?? ''} ${c.find ?? ''}`.toLowerCase().includes(q));
-  }, [commands, query]);
+  }, [commands, query, browse, group, groups]);
 
   useEffect(() => { setIndex(0); }, [query]);
   useEffect(() => { inputRef.current?.focus(); }, []);
 
   const execute = (cmd: PaletteCommand | undefined) => {
-    if (!cmd) return;
+    if (!cmd || cmd.disabled) return;
     onClose();
     cmd.run();
     focusCanvas();
@@ -62,26 +68,34 @@ export function CommandPalette({ commands, onClose }: Props) {
 
   return (
     <div className="de-cmd-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) { onClose(); focusCanvas(); } }}>
-      <div className="de-cmd" role="dialog" aria-modal="true" aria-label={say('quickActions')} onKeyDown={onKeyDown}>
+      <div className={`de-cmd${browse ? ' de-cmd--browse' : ''}`} role="dialog" aria-modal="true" aria-label={say(browse ? 'allTools' : 'quickActions')} onKeyDown={onKeyDown}>
         <div className="de-cmd__input">
           <Search size={15} aria-hidden="true" />
           <input
             ref={inputRef}
             type="search"
             value={query}
-            placeholder={say('quickActionsHint')}
+            placeholder={say(browse ? 'allToolsHint' : 'quickActionsHint')}
             aria-label={say('quickActions')}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
+        {browse && (
+          <div className="de-pills" role="group" aria-label={say('categories')}>
+            <button type="button" aria-pressed={!group} onClick={() => setGroup(null)}>{say('allCategories')}</button>
+            {groups.map((g) => <button key={g} type="button" aria-pressed={group === g} onClick={() => setGroup(group === g ? null : g)}>{g}</button>)}
+          </div>
+        )}
         <ul className="de-cmd__list" role="listbox">
           {filtered.length === 0 ? (
             <li className="de-cmd__empty">{say('noCommands')}</li>
           ) : (
-            filtered.slice(0, 40).map((cmd, i) => (
-              <li key={cmd.id} role="option" aria-selected={i === index}>
+            filtered.slice(0, browse ? 400 : 40).map((cmd, i, all) => (
+              <li key={cmd.id} role="option" aria-selected={i === index} aria-disabled={cmd.disabled || undefined}>
+                {browse && cmd.group !== all[i - 1]?.group && <div className="de-cmd__group">{cmd.group}</div>}
                 <button
                   type="button"
+                  disabled={cmd.disabled}
                   className={i === index ? 'is-active' : undefined}
                   onMouseEnter={() => setIndex(i)}
                   onClick={() => execute(cmd)}

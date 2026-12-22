@@ -10,7 +10,7 @@ import { ColorArea, useUsedColors } from './PaintEditor';
 import type { Part } from './PropertiesPanel';
 
 /** A new effect of a kind, keeping what it has in common with the one it replaces. */
-function make(type: Effect['type'], old?: Effect): Effect {
+export function newEffect(type: Effect['type'], old?: Effect): Effect {
   const base = { id: old?.id ?? newId(), visible: old?.visible ?? true };
   const color = old && isShade(old) ? { color: old.color, opacity: old.opacity } : null;
   const blur = old && 'blur' in old ? old.blur : 12;
@@ -49,7 +49,7 @@ export function EffectsPanel({ actions, nodes, say }: Part) {
   const picked = open && same ? list[open.index] : null;
   return (
     <Section title={say('effects')} action={(
-      <IconButton label={say('addEffect')} onClick={() => set([...(same ? list : []), make('drop-shadow')])}><Plus size={15} /></IconButton>
+      <IconButton label={say('addEffect')} onClick={() => set([...(same ? list : []), newEffect('drop-shadow')])}><Plus size={15} /></IconButton>
     )}>
       {(shadows.length > 0 || (nodes.length === 1 && list.length > 0 && shadowTok === '-')) && (
         <div className="de-with-button">
@@ -83,7 +83,7 @@ export function EffectsPanel({ actions, nodes, say }: Part) {
       {same && list.map((e, i) => (
         <div className="de-effect" key={e.id} data-off={!e.visible || undefined}>
           <div className="de-paint-row">
-            <SelectField<Effect['type']> label={say('effectType')} value={e.type} options={options} onChange={(type) => { if (type !== e.type) change(i, make(type, e)); }} />
+            <SelectField<Effect['type']> label={say('effectType')} value={e.type} options={options} onChange={(type) => { if (type !== e.type) change(i, newEffect(type, e)); }} />
             <IconButton label={say(e.visible ? 'hide' : 'show')} onClick={() => change(i, { ...e, visible: !e.visible })}>{e.visible ? <Eye size={14} /> : <EyeOff size={14} />}</IconButton>
             <IconButton label={say('remove')} onClick={() => { setOpen(null); set(list.filter((_, j) => j !== i)); }}><Minus size={14} /></IconButton>
           </div>

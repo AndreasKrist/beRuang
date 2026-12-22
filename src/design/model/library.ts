@@ -24,6 +24,8 @@ export interface SpaceComponentLibrary {
   sourceDesignName: string;
   updatedAt: number;
   items: LibraryComponentEntry[];
+  /** Logos and templates of the space's brand. Publishing components leaves them alone. */
+  brand?: import('./brand.ts').Brand;
 }
 
 const collectSubtree = (doc: DesignDocument, rootId: string): DesignNode[] => {

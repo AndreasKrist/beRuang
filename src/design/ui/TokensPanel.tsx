@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Check, CloudUpload, Copy, Download, Link2, Minus, Plus, RefreshCw } from 'lucide-react';
+import React, { lazy, Suspense, useMemo, useState } from 'react';
+import { Check, CloudUpload, Copy, Download, Link2, Minus, Palette, Plus, RefreshCw } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
 import type { SpaceTokensSnapshot } from '../files';
@@ -16,6 +16,8 @@ import type { DesignStyles } from '../model/types';
 import { useSay, shownName } from '../strings';
 import { EditableName, IconButton, Menu, NumberField, Popover, Section } from './controls';
 import { ColorArea, useUsedColors } from './PaintEditor';
+
+const ColorIdeas = lazy(() => import('./ColorIdeas'));
 
 interface Props {
   actions: Actions;
@@ -47,6 +49,7 @@ export function TokensPanel({ actions, spaceTokens, onSaveSpaceTokens, onNotice,
   const [exportOpen, setExportOpen] = useState(false);
   const [savingSpace, setSavingSpace] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [ideas, setIdeas] = useState(false);
 
   const q = query.trim().toLowerCase();
   const modes = sorted(styles.modes);
@@ -170,7 +173,9 @@ export function TokensPanel({ actions, spaceTokens, onSaveSpaceTokens, onNotice,
             <Download size={13} />
             <span>{say('exportTokens')}</span>
           </button>
+          {!readOnly && <button type="button" className="btn btn--secondary btn--sm" aria-expanded={ideas} onClick={() => setIdeas((o) => !o)}><Palette size={13} /><span>{say('palIdeas')}</span></button>}
         </div>
+        {ideas && !readOnly && <Suspense fallback={null}><ColorIdeas actions={actions} onNotice={onNotice} /></Suspense>}
         {exportOpen && (
           <div className="de-token-export">
             <div className="de-tabs" role="tablist">

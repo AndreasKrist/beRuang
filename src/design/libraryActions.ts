@@ -2,14 +2,18 @@ import type { Actions } from './actions';
 import { builtinEntry, type BuiltinImage } from './model/builtinImages';
 import { isInsideInstance } from './model/components';
 import { ancestorsOf, childrenOf, createNode, newId, solid } from './model/document';
-import { drawPath, insertElement, type ElementShape } from './model/elements';
+import { drawPath } from './model/drawPath';
+import { insertElement, type ElementShape } from './model/elements';
 import { applyFontPair, insertFontPair, type FontPair } from './model/fontPairs';
 import { ICON_SETS, type IconEntry, type IconSet } from './model/icons';
 import { unionRects } from './model/geometry';
 import { insertMockup, type MockupKind, type MockupView } from './model/mockups';
 import { insertPhotoGrid, type PhotoGrid } from './model/photoGrids';
 import { hasPhoto, imagePaint } from './model/photos';
-import type { Paint } from './model/types';
+import { readSvg } from './engine/svgImport';
+import type { BrandLogo } from './model/brand';
+import { dataImageToBlob } from './model/svgImportHelpers';
+import type { DesignImage, Paint, TextLook } from './model/types';
 
 /* What the library panel puts into a design. Kept out of `actions.ts` so the editor opens without it. */
 
@@ -104,4 +108,22 @@ export function placeMockup(actions: Actions, kind: MockupKind, view: MockupView
   const room = Math.min(nodes[frame].width, nodes[frame].height) * 0.2;
   actions.placeFrame(nodes[frame].width, nodes[frame].height, (e, page, x, y) => insertMockup(e, frame, kind, view, page, x + room, y, name));
   return true;
+}
+
+/** An SVG logo lands as shapes, any other as a picture. */
+export async function placeLogo(actions: Actions, logo: BrandLogo, addImage: (file: File) => Promise<DesignImage | null>): Promise<boolean> {
+  if (logo.kind === 'svg') {
+    const drawing = readSvg(logo.data);
+    if (drawing) actions.addDrawing(drawing, logo.name);
+    return !!drawing;
+  }
+  const blob = dataImageToBlob(logo.data);
+  const image = blob && await addImage(new File([blob], `${logo.name}.webp`, { type: blob.type })).catch(() => null);
+  if (image) actions.addImages([image]);
+  return !!image;
+}
+
+/** The fonts of the brand, used like any pair. */
+export function placeFonts(actions: Actions, heading: TextLook, body: TextLook, title: string, line: string): void {
+  placeFontPair(actions, { id: 'brand', en: '', idn: '', heading: { family: heading.fontFamily, weight: heading.fontWeight, italic: heading.italic }, body: { family: body.fontFamily, weight: body.fontWeight } }, title, line);
 }

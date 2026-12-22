@@ -1,5 +1,5 @@
 import { createNode, newId, solid, type Edit } from './document.ts';
-import { drawPath } from './elements.ts';
+import { drawPath } from './drawPath.ts';
 import type { DesignNode, Paint, Point, Warp } from './types.ts';
 
 /*

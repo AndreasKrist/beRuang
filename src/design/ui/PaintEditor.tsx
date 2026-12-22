@@ -6,6 +6,7 @@ import {
 } from '../model/colorSpace';
 import { newId, patternSources } from '../model/document';
 import { FILTERS, NO_ADJUST, tidyAdjust } from '../model/adjust';
+import { GRADIENTS, gradientStops } from '../model/colorPresets';
 import { round } from '../model/geometry';
 import type { GradientPaint, ImageAdjustments, Paint } from '../model/types';
 import { useSay, shownName, type StringKey } from '../strings';
@@ -441,6 +442,11 @@ function GradientEditor({ paint, active, onActive, used, onChange }: {
   };
   return (
     <>
+      <ul className="de-maps" aria-label={say('gradientPresets')}>
+        {GRADIENTS.map((p, i) => (
+          <li key={i}><button type="button" aria-label={`${say('gradientPresets')} ${i + 1}`} style={{ background: paintBackground({ ...paint, type: p.type, angle: p.angle, stops: gradientStops(p.colors) }) }} onClick={() => { onActive(0); onChange({ ...paint, type: p.type, angle: p.angle, stops: gradientStops(p.colors) }); }} /></li>
+        ))}
+      </ul>
       <div className="de-stops" ref={bar} style={{ '--g': paintBackground({ ...paint, type: 'linear', angle: 90 }) } as React.CSSProperties}>
         {paint.stops.map((s, i) => (
           <button

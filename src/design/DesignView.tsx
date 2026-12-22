@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Ellipsis, Frame, LayoutTemplate, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowRight, Ellipsis, Palette, Frame, LayoutTemplate, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { friendlyError } from '../utils/friendlyError';
@@ -25,6 +25,8 @@ import { EditableName, IconButton, Menu } from './ui/controls';
 import { DesignEditor, type DesignHost } from './ui/DesignEditor';
 import type { WorkspaceLinksApi } from './ui/LayerLinksOverlay';
 
+const BrandKit = lazy(() => import('./ui/BrandKit'));
+const Examples = lazy(() => import('./ui/Examples'));
 const NewDesignDialog = lazy(() => import('./ui/NewDesignDialog'));
 const TemplateGallery = lazy(() => import('./ui/TemplateGallery').then((m) => ({ default: m.TemplateGallery })));
 
@@ -68,6 +70,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
   const [deleting, setDeleting] = useState<Listed | null>(null);
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [branding, setBranding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [offlineList, setOfflineList] = useState(false);
@@ -244,7 +247,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
   };
   const firstPage = `${say('page')} 1`;
   const createFromTemplate = (tpl: DesignTemplate) => start(() => files.createFromTemplate(spaceId, tpl, firstPage));
-  const createFromStarter = (kitId: StarterKitId, name: string) => start(() => files.createFromStarterKit(spaceId, kitId, name, firstPage));
+  const createFromStarter = (kitId: StarterKitId, name: string) => start(() => files.createFromStarterKit(spaceId, kitId, name, firstPage, lang));
   const createFromGallery = (id: string) => start(async () => files.createFromTemplate(spaceId, await (await import('./gallery')).loadTemplate(id, lang), firstPage));
 
   const mine = templates.length === 0 ? <p className="designs__tpl-empty">{say('templateEmpty')}</p> : (
@@ -318,7 +321,10 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
               </span>
             )}
           </div>
+          <div className="designs__head-left">
+          <button type="button" className="btn btn--secondary btn--sm" onClick={() => setBranding(true)}><Palette size={16} /><span>{say('brandKit')}</span></button>
           <button type="button" className="btn btn--primary btn--sm" disabled={busy || atDesignLimit} title={atDesignLimit ? (quotaLimitMessage ?? undefined) : undefined} onClick={() => setStarting(true)}><Plus size={16} /><span>{say('newDesign')}</span></button>
+          </div>
         </div>
       )}
       {!openId && atDesignLimit && quotaLimitMessage && (
@@ -340,7 +346,11 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
             <span className={`designs__quota${atDesignLimit ? ' is-full' : ''}`} title={quotaTooltip ?? undefined}>{quotaLabel}</span>
           )}
           <button type="button" className="btn btn--primary" disabled={busy || atDesignLimit} title={atDesignLimit ? (quotaLimitMessage ?? undefined) : undefined} onClick={() => setStarting(true)}><Plus size={16} /><span>{say('newDesign')}</span></button>
+          <button type="button" className="de-link" onClick={() => setBranding(true)}>{say('brandKit')}</button>
         </div>
+      )}
+      {!openId && designs && !designs.length && !failed && (
+        <Suspense fallback={null}><Examples disabled={busy || atDesignLimit} onOpen={(ex) => start(async () => files.createFrom(spaceId, await (await import('./examples')).buildExample(ex, lang, firstPage)))} /></Suspense>
       )}
       {!openId && !designs && !failed && !loadTimedOut && <div className="loading-skeleton" aria-busy="true"><div className="skeleton-card" /><div className="skeleton-card" /></div>}
       {!openId && designs && !failed && (
@@ -376,6 +386,9 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
           </li>
         ))}
       </ul>
+      {branding && (
+        <Suspense fallback={null}><BrandKit files={files} spaceId={spaceId} spaceName={spaceName} templates={templates} onNotice={setNotice} onClose={() => setBranding(false)} onUse={(t) => { setBranding(false); createFromTemplate(t); }} /></Suspense>
+      )}
       {starting && (
         <Suspense fallback={null}>
           <NewDesignDialog

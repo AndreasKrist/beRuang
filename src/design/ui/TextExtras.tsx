@@ -38,7 +38,7 @@ export function ParagraphControls({ actions, nodes, say, range }: Part & { range
   );
 }
 
-const NAMES: Record<TextEffect, StringKey> = { none: 'fxNone', shadow: 'fxShadow', lift: 'fxLift', outline: 'fxOutline', neon: 'fxNeon', echo: 'fxEcho', splice: 'fxSplice', glitch: 'fxGlitch' };
+export const FX_NAMES: Record<TextEffect, StringKey> = { none: 'fxNone', shadow: 'fxShadow', lift: 'fxLift', outline: 'fxOutline', neon: 'fxNeon', echo: 'fxEcho', splice: 'fxSplice', glitch: 'fxGlitch' };
 const LOOKS: Record<TextEffect, CSSProperties> = {
   none: {}, shadow: { textShadow: '1.5px 1.5px 2px rgb(22 22 26 / 0.45)' }, lift: { textShadow: '0 2px 7px rgb(22 22 26 / 0.55)' },
   outline: { color: 'transparent', WebkitTextStroke: '1px var(--color-ink)' }, neon: { color: '#FFF0F8', textShadow: '0 0 2px #EC3D96, 0 0 5px #EC3D96, 0 0 11px #EC3D96' },
@@ -59,7 +59,7 @@ export function TextEffectControls({ actions, nodes, say }: Part) {
       <ul className="de-effects" aria-label={say('textEffects')}>
         {TEXT_EFFECTS.map((kind) => (
           <li key={kind}>
-            <button type="button" onClick={() => actions.patch((n) => textEffect(n, kind))}><b aria-hidden="true" style={LOOKS[kind]}>Aa</b><span>{say(NAMES[kind])}</span></button>
+            <button type="button" onClick={() => actions.patch((n) => textEffect(n, kind))}><b aria-hidden="true" style={LOOKS[kind]}>Aa</b><span>{say(FX_NAMES[kind])}</span></button>
           </li>
         ))}
       </ul>

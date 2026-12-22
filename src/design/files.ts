@@ -222,6 +222,9 @@ export class DesignFiles {
     return await this.begin(spaceId, createDocument(name, undefined, pageName));
   }
 
+  /** Starts a design from a document that was put together elsewhere. */
+  createFrom(spaceId: string, doc: DesignDocument): Promise<DesignDocument> { return this.begin(spaceId, doc); }
+
   private async begin(spaceId: string, doc: DesignDocument, preview?: string): Promise<DesignDocument> {
     await this.keep(doc, spaceId, 0, true);
     // Sync immediately to Convex when online so new designs never appear stuck as "local only".
@@ -709,10 +712,10 @@ export class DesignFiles {
   }
 
   /** Creates a new design pre-populated with a built-in Starter UI Kit component. */
-  async createFromStarterKit(spaceId: string, kitId: StarterKitId, name: string, pageName: string): Promise<DesignDocument> {
+  async createFromStarterKit(spaceId: string, kitId: StarterKitId, name: string, pageName: string, lang?: string): Promise<DesignDocument> {
     const base = createDocument(name, undefined, pageName);
     const edit = new Edit(base);
-    insertStarterKitItem(edit, kitId, Object.keys(base.pages)[0], 0, 0);
+    insertStarterKitItem(edit, kitId, Object.keys(base.pages)[0], 0, 0, lang);
     return await this.begin(spaceId, edit.finish());
   }
 

@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import { builtinEntry } from '../../src/design/model/builtinImages.ts';
 import { createDocument, createNode, Edit, newId, solid } from '../../src/design/model/document.ts';
-import { drawPath, ELEMENTS, insertElement } from '../../src/design/model/elements.ts';
+import { drawPath } from '../../src/design/model/drawPath.ts';
+import { ELEMENTS, insertElement } from '../../src/design/model/elements.ts';
 import { readIcons } from '../../src/design/model/icons.ts';
 
 const icons = new Map(readIcons(fs.readFileSync(new URL('../../src/design/assets/icons/lucide.txt', import.meta.url), 'utf8')).map((i) => [i.name, i]));

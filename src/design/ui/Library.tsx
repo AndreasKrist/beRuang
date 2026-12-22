@@ -9,13 +9,18 @@ import { ICON_SETS, readIcons, searchIcons, type IconEntry, type IconSet } from 
 import { FONT_PAIRS, type FontPair } from '../model/fontPairs';
 import { mockupParts, MOCKUPS, type MockupKind, type MockupView } from '../model/mockups';
 import { gridCells, PHOTO_GRIDS, type PhotoGrid } from '../model/photoGrids';
-import { placeElement, placeFontPair, placeIcon, placeMockup, placePhotoGrid, placeTexture } from '../libraryActions';
+import { brandColors, brandFonts, type Brand } from '../model/brand';
+import { importPaletteColors } from '../model/styles';
+import type { DesignStyles } from '../model/types';
+import { placeElement, placeFontPair, placeFonts, placeLogo, placeIcon, placeMockup, placePhotoGrid, placeTexture } from '../libraryActions';
 import { insertTemplate } from '../model/templates';
+import type { DesignImage } from '../model/types';
 import { useSay, type StringKey } from '../strings';
 import { focusCanvas, Section } from './controls';
+import { EmojiLibrary } from './EmojiLibrary';
 import { TemplateGallery } from './TemplateGallery';
 
-export type LibraryPart = 'templates' | 'text' | 'elements' | 'icons' | 'textures' | 'mockups' | 'data';
+export type LibraryPart = 'templates' | 'text' | 'elements' | 'icons' | 'textures' | 'mockups' | 'data' | 'emoji' | 'brand';
 
 const GROUP_NAMES: Record<ElementGroup, StringKey> = { arrows: 'egArrows', blobs: 'egBlobs', badges: 'egBadges', dividers: 'egDividers', bubbles: 'egBubbles', frames: 'egFrames', stickers: 'egStickers' };
 const TEXTURE_NAMES: Record<string, StringKey> = {
@@ -35,13 +40,15 @@ function loadIcons(set: IconSet): Promise<IconEntry[]> {
   return found;
 }
 
-export function Library({ part, query, actions, onNotice, readOnly }: { part: LibraryPart; query: string; actions: Actions; onNotice?: (text: string) => void; readOnly?: boolean }) {
+export function Library({ part, query, actions, brand, onNotice, readOnly }: { brand?: BrandInUse; part: LibraryPart; query: string; actions: Actions; onNotice?: (text: string) => void; readOnly?: boolean }) {
   const say = useSay();
   const [lang] = useLanguage();
   if (part === 'elements') return <Elements query={query} readOnly={readOnly} onGrid={(g) => { placePhotoGrid(actions, g, say('photoGrid')); focusCanvas(); }} onPick={(e, name) => { placeElement(actions, e, name); focusCanvas(); }} />;
   if (part === 'icons') return <Icons query={query} readOnly={readOnly} onPick={(icon, set) => { placeIcon(actions, icon, set); focusCanvas(); }} />;
   if (part === 'textures') return <Textures query={query} actions={actions} readOnly={readOnly} />;
   if (part === 'text') return <Pairs query={query} readOnly={readOnly} onPick={(pair) => { placeFontPair(actions, pair, say('pairHeading'), say('pairBody')); focusCanvas(); }} />;
+  if (part === 'brand') return <BrandLibrary actions={actions} brand={brand} readOnly={readOnly} onNotice={onNotice} />;
+  if (part === 'emoji') return <EmojiLibrary actions={actions} query={query} readOnly={readOnly} />;
   if (part === 'data') return <DataLibrary actions={actions} query={query} readOnly={readOnly} />;
   if (part === 'mockups') return <Mockups actions={actions} query={query} readOnly={readOnly} onNotice={onNotice} />;
   const insert = async (entry: GalleryEntry) => {
@@ -254,6 +261,47 @@ function DataLibrary({ actions, query, readOnly }: { actions: Actions; query: st
         ))}
       </ul>
       <p className="de-hint">{say('dataHint')}</p>
+    </div>
+  );
+}
+
+export interface BrandInUse { kit: Brand; styles: DesignStyles | null; addImage: (file: File) => Promise<DesignImage | null> }
+/** Logos, colors, fonts and templates of the space, ready to use. */
+function BrandLibrary({ actions, brand, readOnly, onNotice }: { actions: Actions; brand?: BrandInUse; readOnly?: boolean; onNotice?: (text: string) => void }) {
+  const say = useSay();
+  const colors = brandColors(brand?.styles);
+  const fonts = brandFonts(brand?.styles);
+  const kit = brand?.kit ?? { logos: [], templates: [] };
+  if (!colors.length && !fonts.heading && !kit.logos.length && !kit.templates.length) return <div className="de-library"><p className="de-hint">{say('brandEmpty')}</p></div>;
+  return (
+    <div className="de-library">
+      {kit.logos.length > 0 && (
+        <Section title={say('brandLogos')}>
+          <ul className="de-tiles de-tiles--pictures">
+            {kit.logos.map((l) => <li key={l.id}><button type="button" disabled={readOnly} onClick={() => { void placeLogo(actions, l, brand!.addImage).then((ok) => { if (ok) focusCanvas(); else onNotice?.(say('imageFailed', { name: l.name })); }); }}><span className="de-mockup"><img src={l.kind === 'svg' ? `data:image/svg+xml,${encodeURIComponent(l.data)}` : l.data} alt="" /></span><span>{l.name}</span></button></li>)}
+          </ul>
+        </Section>
+      )}
+      {colors.length > 0 && (
+        <Section title={say('brandColors')}>
+          <span className="de-strip" aria-hidden="true">{colors.map((c) => <i key={c.id} style={{ background: c.hex }} title={c.name} />)}</span>
+          <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={readOnly} onClick={() => { let count = 0; actions.editor.edit((e) => { count = importPaletteColors(e, colors.map((c) => c.hex), say('color')).length; }); onNotice?.(count ? say('paletteImported', { count }) : say('paletteNoNew')); }}>{say('brandInsertColors')}</button>
+        </Section>
+      )}
+      {fonts.heading && (
+        <Section title={say('brandFonts')}>
+          <p className="de-hint">{say('brandFontsNow', { heading: fonts.heading.fontFamily, body: fonts.body?.fontFamily ?? fonts.heading.fontFamily })}</p>
+          <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={readOnly} onClick={() => { placeFonts(actions, fonts.heading!, fonts.body ?? fonts.heading!, say('pairHeading'), say('pairBody')); focusCanvas(); }}>{say('brandApplyFonts')}</button>
+          <p className="de-hint">{say('pairsHint')}</p>
+        </Section>
+      )}
+      {kit.templates.length > 0 && (
+        <Section title={say('brandTemplates')}>
+          <ul className="de-pairs">
+            {kit.templates.map((t) => <li key={t.id}><button type="button" disabled={readOnly} onClick={() => { actions.placeFrame(t.width, t.height, (e, parentId, x, y) => insertTemplate(e, t, parentId, x, y)); focusCanvas(); }}>{t.preview && <img src={t.preview} alt="" />}<strong>{t.name}</strong><small>{t.width} × {t.height}</small></button></li>)}
+          </ul>
+        </Section>
+      )}
     </div>
   );
 }

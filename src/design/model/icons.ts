@@ -26,6 +26,9 @@ const INDONESIAN: Record<string, string> = {
   bola: 'ball', olahraga: 'dumbbell sport', piala: 'trophy', mahkota: 'crown', bendera: 'flag', lonceng: 'bell', peringatan: 'alert warning', info: 'info', tanya: 'help question', perisai: 'shield', roket: 'rocket', dunia: 'globe world', internet: 'wifi globe', baterai: 'battery', listrik: 'zap electric', kilat: 'zap lightning', berlian: 'gem diamond',
 };
 
+/** English words an everyday Indonesian one stands for. */
+export const englishWords = (word: string): string[] => INDONESIAN[word]?.split(' ') ?? [];
+
 /** Names first, then the words that belong to an icon. Every word has to be found. */
 export function searchIcons(icons: IconEntry[], query: string, most = 240): IconEntry[] {
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -34,7 +37,7 @@ export function searchIcons(icons: IconEntry[], query: string, most = 240): Icon
   for (const icon of icons) {
     let score = 0;
     const all = words.every((w) => {
-      const best = Math.max(...[w, ...(INDONESIAN[w]?.split(' ') ?? [])].map((v) => (icon.name === v ? 5 : icon.name.startsWith(v) ? 4 : icon.name.includes(v) ? 3 : ` ${icon.words} `.includes(` ${v} `) ? 2 : v.length > 2 && icon.words.includes(v) ? 1 : 0)));
+      const best = Math.max(...[w, ...englishWords(w)].map((v) => (icon.name === v ? 5 : icon.name.startsWith(v) ? 4 : icon.name.includes(v) ? 3 : ` ${icon.words} `.includes(` ${v} `) ? 2 : v.length > 2 && icon.words.includes(v) ? 1 : 0)));
       score += best;
       return best > 0;
     });

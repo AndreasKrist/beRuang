@@ -1,6 +1,6 @@
 import { createNode, newId, solid, type Edit } from './document.ts';
 import type { DesignNode } from './types.ts';
-import { fromPathText, shapeFrom } from './vector.ts';
+import { drawPath } from './drawPath.ts';
 
 /*
  * Our own drawings: arrows, blobs, badges, dividers, bubbles, photo frames and stickers. All of them are
@@ -106,15 +106,6 @@ export const findElements = (query: string): ElementShape[] => {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return ELEMENTS.filter((e) => { const all = `${e.en} ${e.idn} ${e.group} ${e.find ?? ''}`.toLowerCase(); return words.every((w) => all.includes(w)); });
 };
-
-/** A drawing from path data, at its own size times `scale`, with its corner at x, y of the drawing's grid. */
-export function drawPath(edit: Edit, d: string, parentId: string, x: number, y: number, scale: number, look: Partial<DesignNode>, evenOdd = false): string {
-  const { shape: vector, box: b } = shapeFrom(fromPathText(d), evenOdd);
-  return edit.insert(createNode('vector', {
-    parentId, order: edit.topOrder(parentId), x: x + b.x * scale, y: y + b.y * scale, width: b.width * scale, height: b.height * scale,
-    vector, strokeAlign: 'center', ...look,
-  })).id;
-}
 
 /** Puts one of our drawings into a design. `size` is how wide its 100-unit grid becomes. */
 export function insertElement(edit: Edit, element: ElementShape, parentId: string, x: number, y: number, size: number, name = element.en): string {

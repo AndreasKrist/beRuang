@@ -45,6 +45,10 @@ Only the drawings are in the repo, as `src/design/assets/icons/*.txt` (made by `
 
 License texts: `src/design/assets/icons/LICENSES.txt`.
 
+## Emoji
+
+780 drawings from Noto Emoji **v2.034**, https://github.com/googlefonts/noto-emoji, Apache License 2.0, made smaller by `design/templates/build-emoji.mjs`. License text: `src/design/assets/emoji/LICENSE.txt`. Later releases carry the Open Font License in the same file, so don't update without checking. Names come from emojibase-data (MIT).
+
 ## Our own work
 
 Shapes and stickers (`src/design/model/elements.ts`) and the 41 built-in templates (`design/templates/`) were made for beRuang. Templates use only the assets and fonts listed here.
@@ -56,5 +60,9 @@ Added in this stage. Loaded only when the feature is used.
 | Package | Version | Source | License | For |
 |---|---|---|---|---|
 | imagetracerjs | 1.2.6 | https://github.com/jankovicsandras/imagetracerjs | Unlicense | Image trace |
+| fflate | 0.8.4 | https://github.com/101arrowz/fflate | MIT | ZIP export |
+| qrcode-generator | 2.0.4 | https://github.com/kazuhikoarase/qrcode-generator | MIT | QR codes |
+| culori | 4.0.2 | https://github.com/Evercoder/culori | MIT | Palettes from one color |
+| d3-shape (and d3-path) | 3.2.1 | https://github.com/d3/d3-shape | ISC | Charts |
 
 Already used by the editor: `canvaskit-wasm` (BSD-3-Clause), `fontkit` (MIT), `lucide-react` (ISC), `zustand` (MIT).

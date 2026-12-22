@@ -115,6 +115,9 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 1.47 Foto ke dalam bentuk: jatuhkan foto ke bentuk, frame kosong, atau vektor tertutup dan foto itu jadi isinya (`Alt` untuk layer baru), plus **tempat foto** ("jatuhkan foto di sini") yang dipakai template; foto di kanvas juga bisa ditarik ke tempat foto
 - 🧪 1.48 Ganti gambar tanpa mengubah ukuran, crop, filter, opasitas, dan efeknya (menu klik kanan, Command Palette, panel Isian)
 - 🧪 1.49 Ukuran frame siap pakai per kategori (30 ukuran di `model/sizes.ts`, dengan tautan halaman resmi untuk media sosial, sampul, dan toko), bisa dicari dalam dua bahasa di Desain baru, Properti, dan Command Palette
+- 🧪 1.50 Satuan cetak (mm, cm, inci) dan DPI per frame, margin, area aman, dan bleed sebagai garis bantu; PDF memakai ukuran dan bleed-nya, PNG bisa diekspor 300 dpi
+- 🧪 1.51 Pengaturan ekspor tersimpan per layer, unduh semua sebagai ZIP (fflate), dan perkiraan ukuran file
+- 🧪 1.52 Panel Semua alat: alat, efek, ukuran, dan pustaka per kategori dengan pencarian (memakai daftar Command Palette)
 
 ---
 
@@ -138,6 +141,9 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 2.14 Taruh komponen live di canvas space: _memakai jalur kartu live yang sama dengan frame, belum dicoba khusus komponen_
 - ✅ 2.15 Starter kit komponen UI (Button 3 varian, Input, Badge, Card, Navbar, Tab Bar, Modal Dialog — Auto Layout)
 - 🧪 2.16 Kisi foto / kolase 2, 3, 4, dan 6 kotak (10 susunan) dari auto layout + tempat foto; foto yang dipilih langsung mengisi kotaknya
+- 🧪 2.17 Salin frame ke beberapa ukuran sekaligus: latar mengikuti tepi, constraint dihormati, layer lain tetap proporsional. _Belum memindah susunan teks untuk rasio yang sangat berbeda_
+- 🧪 2.18 Tabel dari auto layout: tambah/hapus baris dan kolom, judul, garis, warna, edit semua sel, tempel dari spreadsheet
+- 🧪 2.19 18 komponen baru di Kit UI: formulir, tabel, navigasi, kartu produk, dan versi ponsel, dalam dua bahasa. _Belum diperiksa satu per satu di Chrome_
 
 ---
 
@@ -177,6 +183,8 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 3.32 Tekstur sebagai efek: bintik di atas seluruh layer termasuk bayangannya; diekspor sebagai gambar di SVG, PDF, dan kode
 - 🧪 3.34 Efek teks siap pakai: bayangan, terangkat, garis tepi, neon, gema, geser, glitch (semuanya isian, garis, dan bayangan biasa), plus penggeser lengkung satu baris
 - 🧪 3.37 Jejak gambar jadi vektor (imagetracerjs) dengan pilihan logo, ilustrasi, dan poster foto serta jumlah warna 2–32; satu bentuk per warna, gambar asli disembunyikan
+- 🧪 3.38 Grafik dari data (batang, garis, area, lingkaran, donat) sebagai vektor, data diubah di tabel kecil (d3-shape)
+- 🧪 3.39 Kode QR vektor dari tautan atau teks (qrcode-generator), kotak atau sudut lembut; dibaca ulang dengan dekoder terpisah
 
 ---
 
@@ -198,6 +206,10 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 4.12 Mockup buatan sendiri (ponsel, tablet, laptop, monitor, browser, poster berbingkai, tumpukan kertas) dengan 4 sudut pandang; menyesuaikan bentuk frame dan ikut berubah langsung. _Berfungsi untuk frame di file yang sama_
 - 🧪 4.13 Pustaka ikon: Lucide, Tabler, dan Phosphor (9.400+ ikon) jadi vektor editable, dimuat per kumpulan saat dibuka, pencarian juga mengerti kata Indonesia sehari-hari
 - 🧪 4.14 Pustaka bentuk: panah, gumpalan, lencana, pemisah, balon bicara, bingkai foto, dan stiker buatan sendiri
+- 🧪 4.15 Tiga desain contoh tampil otomatis di ruang yang belum punya desain; baru jadi desain (dan dihitung ke batas paket) saat dibuka
+- 🧪 4.16 20 gradien dan 14 palet siap pakai, plus palet dari satu warna (culori, OkLCH)
+- 🧪 4.17 780 emoji dari Noto Emoji v2.034 (Apache 2.0) sebagai vektor, dimuat per kelompok. _Ketepatan gradiennya belum dibandingkan satu per satu dengan gambar aslinya_
+- 🧪 4.20 Kit merek per ruang: logo, warna, font, dan template merek, di atas Design System ruang; tersedia juga di panel Aset
 
 ---
 
