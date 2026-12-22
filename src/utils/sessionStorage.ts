@@ -1,24 +1,9 @@
 import { cookieDomainForHost } from './routes';
+import { readCookie, writeSharedCookie } from './sharedCookie';
 
 export const SESSION_STORAGE_KEY = 'beruang_session_token_v1';
 const SESSION_COOKIE_NAME = 'beruang_session_v1';
 const SESSION_COOKIE_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
-
-function readCookie(name: string): string {
-  if (typeof document === 'undefined' || !document.cookie) return '';
-  const prefix = `${name}=`;
-  for (const part of document.cookie.split(';')) {
-    const trimmed = part.trim();
-    if (trimmed.startsWith(prefix)) {
-      try {
-        return decodeURIComponent(trimmed.slice(prefix.length));
-      } catch {
-        return trimmed.slice(prefix.length);
-      }
-    }
-  }
-  return '';
-}
 
 /**
  * Reads the persisted session token across `app.getberuang.com`, `design.getberuang.com`,
@@ -58,11 +43,7 @@ export function writeSessionToken(token: string): void {
     // ignore storage errors
   }
   if (typeof document !== 'undefined' && typeof window !== 'undefined') {
-    const domain = cookieDomainForHost(window.location.hostname);
-    if (domain) {
-      const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-      document.cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Domain=${domain}; Path=/; Max-Age=${SESSION_COOKIE_MAX_AGE}; SameSite=Lax${secure}`;
-    }
+    if (cookieDomainForHost(window.location.hostname)) writeSharedCookie(SESSION_COOKIE_NAME, token, SESSION_COOKIE_MAX_AGE);
   }
 }
 

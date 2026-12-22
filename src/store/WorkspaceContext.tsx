@@ -61,7 +61,9 @@ import type {
   WorkspaceState,
 } from '../types/workspace';
 
-import { clearSessionToken, readSessionToken, writeSessionToken } from '../utils/sessionStorage';
+import { SESSION_STORAGE_KEY, clearSessionToken, readSessionToken, writeSessionToken } from '../utils/sessionStorage';
+import { markSignedOut, purgeAfterSignOut, signOutRound, signedOutSinceCleaning } from '../utils/deviceData';
+import { applyLanguage, getLanguage, onLanguageChosen, savedLanguage, type Language } from '../i18n/translations';
 
 const LOCAL_DB_NAME = 'beruang_workspace_v3';
 const LOCAL_STORE_NAME = 'snapshot';
@@ -280,9 +282,15 @@ const qGetAuthStatus = makeFunctionReference<'query'>('auth:getAuthStatus');
 const mRegisterWithEmail = makeFunctionReference<'mutation'>('auth:registerWithEmail');
 const mLoginWithEmail = makeFunctionReference<'mutation'>('auth:loginWithEmail');
 const aLoginWithGoogle = makeFunctionReference<'action'>('auth:loginWithGoogle');
-const mLogout = makeFunctionReference<'mutation'>('auth:logout');
 const mCompleteOnboarding = makeFunctionReference<'mutation'>('auth:completeOnboarding');
 const mUpdateProfile = makeFunctionReference<'mutation'>('auth:updateProfile');
+const mSetLanguage = makeFunctionReference<'mutation'>('auth:setLanguage');
+const qEmailFeatures = makeFunctionReference<'query'>('authEmail:getEmailFeatures');
+const mRequestPasswordReset = makeFunctionReference<'mutation'>('authEmail:requestPasswordReset');
+const mResetPassword = makeFunctionReference<'mutation'>('authEmail:resetPassword');
+const mChangePassword = makeFunctionReference<'mutation'>('authEmail:changePassword');
+const mVerifyEmail = makeFunctionReference<'mutation'>('authEmail:verifyEmail');
+const mResendVerification = makeFunctionReference<'mutation'>('authEmail:resendVerification');
 
 // Workspace function references
 const qGetWorkspace = makeFunctionReference<'query'>('workspace:getWorkspace');
@@ -318,6 +326,14 @@ const DELETE_PATHS: Record<ItemKind, string> = {
   connections: 'workspace:deleteConnection',
 };
 
+/** Designs changed offline live on this device until they're sent. Signing out is the last chance to. */
+async function sendUnsentDesigns(userId: string, sessionToken: string): Promise<void> {
+  const { localDesigns } = await import('../design/localDb');
+  if (!(await localDesigns.byOwner(userId)).some((d) => d.dirty)) return;
+  const [{ DesignFiles }, { connectCloud }] = await Promise.all([import('../design/files'), import('../design/cloud')]);
+  await new DesignFiles(userId, connectCloud(sessionToken)).sendUnsent();
+}
+
 function putPending<K extends keyof WorkspaceState>(
   sessionToken: string, collection: K, item: NonNullable<WorkspaceState[K]>[number]
 ) {
@@ -345,12 +361,25 @@ export interface AuthUser {
   isPrimaryOwner?: boolean;
   isTestAccount?: boolean;
   onboardingDone?: boolean;
+  emailVerified?: boolean;
+  hasPassword?: boolean;
+  language?: Language;
   plan?: UserPlanSummary;
   usage?: UserUsageSummary;
 }
 
 export interface AuthState {
   checking: boolean;
+  /** Finishing up after "Sign out". */
+  signingOut: boolean;
+  /** False when the server can't send email yet; undefined while unknown. */
+  emailAvailable: boolean | undefined;
+  requestPasswordReset: (email: string) => Promise<'sent' | 'unavailable'>;
+  /** Signs in with the new password when it worked. */
+  resetPassword: (token: string, password: string) => Promise<void>;
+  changePassword: (current: string, next: string) => Promise<void>;
+  verifyEmail: (token: string) => Promise<'verified' | 'expired' | 'other-account'>;
+  resendVerification: () => Promise<'sent' | 'verified' | 'unavailable'>;
   authenticated: boolean;
   sessionToken: string;
   user: AuthUser | null;
@@ -689,6 +718,13 @@ export const LocalWorkspaceProvider: React.FC<{
   const auth = useMemo<AuthState>(
     () => ({
       checking: false,
+      signingOut: false,
+      emailAvailable: false,
+      requestPasswordReset: async () => 'unavailable',
+      resetPassword: async () => {},
+      changePassword: async () => {},
+      verifyEmail: async () => 'expired',
+      resendVerification: async () => 'unavailable',
       authenticated: true,
       sessionToken: '',
       user: { name: 'This device', email: 'Not signed in', avatarUrl: '', role: 'user' },
@@ -1452,9 +1488,15 @@ export const ConvexWorkspaceProvider: React.FC<{
   const registerWithEmailMut = useMutation(mRegisterWithEmail);
   const loginWithEmailMut = useMutation(mLoginWithEmail);
   const loginWithGoogleAct = useAction(aLoginWithGoogle);
-  const logoutMut = useMutation(mLogout);
   const completeOnboardingMut = useMutation(mCompleteOnboarding);
   const updateProfileMut = useMutation(mUpdateProfile);
+  const setLanguageMut = useMutation(mSetLanguage);
+  const requestPasswordResetMut = useMutation(mRequestPasswordReset);
+  const resetPasswordMut = useMutation(mResetPassword);
+  const changePasswordMut = useMutation(mChangePassword);
+  const verifyEmailMut = useMutation(mVerifyEmail);
+  const resendVerificationMut = useMutation(mResendVerification);
+  const emailFeatures = useQuery(qEmailFeatures, {}) as { available: boolean } | undefined;
 
   const ensureFirstEmptySpaceMut = useMutation(mEnsureFirstEmptySpace);
   const upsertSpaceMut = useMutation(mUpsertSpace);
@@ -1665,7 +1707,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       const res = (await callMutation<{ sessionToken: string }>(
         'auth:registerWithEmail',
         (a) => registerWithEmailMut(a),
-        { name, email, password },
+        { name, email, password, lang: getLanguage() },
         { refreshWorkspaceAfterHttp: false }
       ));
       seededRef.current = false;
@@ -1705,35 +1747,106 @@ export const ConvexWorkspaceProvider: React.FC<{
     [loginWithGoogleAct, saveToken]
   );
 
+  const [signingOut, setSigningOut] = useState(false);
   const logout = useCallback(async (after?: Promise<unknown>) => {
-    const tokenToRevoke = sessionToken;
-    // Clear local session synchronously FIRST so Sign out works instantly even if Convex WebSocket is stalled/offline.
-    clearSessionToken();
-    try {
-      localStorage.removeItem(CACHED_SNAPSHOT_KEY);
-    } catch {
-      // ignore
+    const token = sessionToken;
+    const within = (work: Promise<unknown>, ms: number) =>
+      Promise.race([work.catch(() => {}), new Promise((done) => setTimeout(done, ms))]);
+    setSigningOut(true);
+    // From here on every tab and subdomain treats what is stored on this device as leftovers.
+    markSignedOut();
+    if (token && navigator.onLine) {
+      // Last changes still need the session. Each step has a limit, so signing out never hangs.
+      await within(Promise.all([edits.flush(), after]), 3000);
+      if (authUserId) await within(sendUnsentDesigns(authUserId, token), 5000);
+      await within(mutateConvexOverHttp('auth:logout', { sessionToken: token }, 4000), 4000);
     }
-    setHttpAuthFallback(null);
-    setHttpWorkspaceFallback(null);
-    setFailedWrites([]);
     saveToken('');
-    if (tokenToRevoke) {
-      try {
-        edits.flush();
-      } catch {
-        // ignore
-      }
-      // Deletes that are still on their way need the session, so give them a moment.
-      if (after) await Promise.race([after.catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
-      // Best-effort server revocation in background; never block UI sign-out.
-      if (wsConnectedRef.current) {
-        void logoutMut({ sessionToken: tokenToRevoke }).catch(() => {});
-      } else {
-        void mutateConvexOverHttp('auth:logout', { sessionToken: tokenToRevoke }).catch(() => {});
-      }
+    await purgeAfterSignOut();
+    const round = navigator.onLine ? signOutRound(window.location.hostname) : null;
+    if (round) {
+      window.location.replace(round);
+      return;
     }
-  }, [edits, logoutMut, sessionToken, saveToken]);
+    setSigningOut(false);
+  }, [edits, sessionToken, authUserId, saveToken]);
+
+  // Signed out in another tab or on another subdomain: stop showing the account here too.
+  useEffect(() => {
+    if (!sessionToken || signingOut) return;
+    const leave = () => {
+      void purgeAfterSignOut();
+      // Someone may have signed in again since; then this tab follows them.
+      setHttpAuthFallback(null);
+      setHttpWorkspaceFallback(null);
+      setFailedWrites([]);
+      setSessionToken(readSessionToken());
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SESSION_STORAGE_KEY && !e.newValue) leave();
+    };
+    const onLook = () => {
+      if (document.visibilityState === 'visible' && signedOutSinceCleaning()) leave();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', onLook);
+    document.addEventListener('visibilitychange', onLook);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', onLook);
+      document.removeEventListener('visibilitychange', onLook);
+    };
+  }, [sessionToken, signingOut]);
+
+  const quietAuth = useMemo(() => ({ refreshWorkspaceAfterHttp: false, refreshAuthAfterHttp: true }), []);
+
+  const requestPasswordReset = useCallback(async (email: string) =>
+    (await callMutation<{ status: 'sent' | 'unavailable' }>(
+      'authEmail:requestPasswordReset', (a) => requestPasswordResetMut(a), { email, lang: getLanguage() }, { refreshWorkspaceAfterHttp: false }
+    )).status, [callMutation, requestPasswordResetMut]);
+
+  const resetPassword = useCallback(async (token: string, password: string) => {
+    const res = await callMutation<{ sessionToken?: string; error?: string }>(
+      'authEmail:resetPassword', (a) => resetPasswordMut(a), { token, password }, { refreshWorkspaceAfterHttp: false }
+    );
+    if (!res.sessionToken) throw new Error(res.error ?? '');
+    seededRef.current = false;
+    saveToken(res.sessionToken);
+  }, [callMutation, resetPasswordMut, saveToken]);
+
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
+    const res = await callMutation<{ ok?: boolean; error?: string }>(
+      'authEmail:changePassword', (a) => changePasswordMut(a), { sessionToken, currentPassword, newPassword }, quietAuth
+    );
+    if (!res.ok) throw new Error(res.error ?? '');
+  }, [callMutation, changePasswordMut, sessionToken, quietAuth]);
+
+  const verifyEmail = useCallback(async (token: string) =>
+    (await callMutation<{ status: 'verified' | 'expired' | 'other-account' }>(
+      'authEmail:verifyEmail', (a) => verifyEmailMut(a), { sessionToken, token }, quietAuth
+    )).status, [callMutation, verifyEmailMut, sessionToken, quietAuth]);
+
+  const resendVerification = useCallback(async () =>
+    (await callMutation<{ status: 'sent' | 'verified' | 'unavailable' }>(
+      'authEmail:resendVerification', (a) => resendVerificationMut(a), { sessionToken, lang: getLanguage() }, quietAuth
+    )).status, [callMutation, resendVerificationMut, sessionToken, quietAuth]);
+
+  // The language belongs to the account. What it says wins; an account without one takes this device's choice.
+  const accountLanguage = effectiveAuthStatus?.user?.language;
+  useEffect(() => {
+    if (!isAuthenticated || !sessionToken) return;
+    const save = (language: Language) => {
+      void callMutation('auth:setLanguage', (a) => setLanguageMut(a), { sessionToken, language }, quietAuth).catch(() => {});
+    };
+    if (accountLanguage) {
+      if (accountLanguage !== getLanguage()) applyLanguage(accountLanguage);
+    } else {
+      const chosen = savedLanguage();
+      if (chosen) save(chosen);
+    }
+    onLanguageChosen(save);
+    return () => onLanguageChosen(null);
+  }, [isAuthenticated, sessionToken, accountLanguage, callMutation, setLanguageMut, quietAuth]);
 
   const completeOnboarding = useCallback(async () => {
     if (!sessionToken) return;
@@ -1852,21 +1965,22 @@ export const ConvexWorkspaceProvider: React.FC<{
 
   useEffect(() => {
     const onVisChange = () => {
-      if (document.visibilityState === 'hidden') edits.flush();
+      if (document.visibilityState === 'hidden') void edits.flush();
     };
     const onOnline = () => {
       retryFailedWrites();
       // Convex reconnects by itself here, unless it is stuck in an old handshake.
       syncMonitor.abortStuckHandshakes();
     };
-    window.addEventListener('pagehide', edits.flush);
+    const onHide = () => { void edits.flush(); };
+    window.addEventListener('pagehide', onHide);
     window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
-      window.removeEventListener('pagehide', edits.flush);
+      window.removeEventListener('pagehide', onHide);
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisChange);
-      edits.flush();
+      void edits.flush();
     };
   }, [edits, retryFailedWrites]);
 
@@ -2713,8 +2827,16 @@ export const ConvexWorkspaceProvider: React.FC<{
       logout,
       completeOnboarding,
       updateProfile,
+      signingOut,
+      emailAvailable: emailFeatures?.available,
+      requestPasswordReset,
+      resetPassword,
+      changePassword,
+      verifyEmail,
+      resendVerification,
     }),
-    [sessionToken, effectiveAuthStatus, isAuthenticated, authUserWithLiveUsage, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeOnboarding, updateProfile]
+    [sessionToken, effectiveAuthStatus, isAuthenticated, authUserWithLiveUsage, registerWithEmail, loginWithEmail, loginWithGoogle, logout, completeOnboarding, updateProfile,
+      signingOut, emailFeatures?.available, requestPasswordReset, resetPassword, changePassword, verifyEmail, resendVerification]
   );
 
   const unsavedCount = useMemo(() => {

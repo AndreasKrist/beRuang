@@ -74,8 +74,8 @@ export class WorkspaceEdits {
     this.notify();
   }
 
-  private save(key: string, edit: Edit) {
-    if (edit.timer === undefined && !edit.failed) return;
+  private save(key: string, edit: Edit): Promise<void> {
+    if (edit.timer === undefined && !edit.failed) return Promise.resolve();
     clearTimeout(edit.timer);
     edit.timer = undefined;
     edit.failed = false;
@@ -90,20 +90,18 @@ export class WorkspaceEdits {
       edit.failed = true;
       this.notify();
     };
-    void edit.send().then(succeed, fail);
+    return edit.send().then(succeed, fail);
   }
 
   retryFailed = () => {
     this.pending.forEach((edit, key) => {
-      if (edit.failed) this.save(key, edit);
+      if (edit.failed) void this.save(key, edit);
     });
   };
 
-  flush = () => {
-    this.pending.forEach((edit, key) => {
-      if (edit.timer !== undefined) this.save(key, edit);
-    });
-  };
+  /** Sends what is still waiting. Resolves when each save has been answered. */
+  flush = (): Promise<unknown> =>
+    Promise.all([...this.pending].filter(([, edit]) => edit.timer !== undefined).map(([key, edit]) => this.save(key, edit)));
 
   cancel(collection: Collection, id: string) {
     const key = `${collection}:${id}`;

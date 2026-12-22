@@ -375,6 +375,18 @@ export const updateUserAccess = mutation({
 
     if (Object.keys(patch).length > 0) {
       await ctx.db.patch(target._id, patch);
+      if ('planId' in patch) {
+        const next = patch.planId ? await ctx.db.get(patch.planId) : null;
+        await ctx.db.insert('adminAuditLogs', {
+          actorUserId: admin.userDocId,
+          actorEmail: admin.email,
+          action: 'user.plan',
+          targetUserId: target._id,
+          targetEmail: target.email,
+          summary: `Set plan to "${next?.name ?? 'default'}"`,
+          createdAt: Date.now(),
+        });
+      }
     }
   },
 });
@@ -455,13 +467,11 @@ export const upsertPlan = mutation({
         }
       }
     } else if (existingPlan?.isDefault) {
-      // Prevent having zero default plans when editing the current default
-      const another = allPlans.find((p) => String(p._id) !== String(existingPlan._id));
-      if (!another) {
-        isDefault = true;
-      } else {
-        await ctx.db.patch(another._id, { isDefault: true, updatedAt: now });
-      }
+      // There is always one default. Without another choice it goes back to Free, and never to
+      // whichever plan happens to come next: that once gave new accounts a paid plan.
+      const free = allPlans.find((p) => p.slug === 'free' && String(p._id) !== String(existingPlan._id));
+      if (free) await ctx.db.patch(free._id, { isDefault: true, updatedAt: now });
+      else isDefault = true;
     } else if (allPlans.length === 0) {
       isDefault = true;
     }

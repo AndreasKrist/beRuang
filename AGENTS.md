@@ -29,6 +29,9 @@ work.
   - `https://admin.getberuang.com`: Admin Console
   - `https://beruang-d4h.pages.dev/` and `http://localhost:5173`: everything on one origin, for previews and local dev
 - **Sign-in across subdomains:** a shared `.getberuang.com` cookie with a `localStorage` fallback (`src/utils/sessionStorage.ts`).
+- **www:** `functions/_middleware.js` (a Pages Function, deployed with the site) sends `www.getberuang.com` to `getberuang.com` with a 301. `public/_routes.json` keeps it away from static assets.
+- **Signing out** visits `/signout` (`signout.html`, `src/signout.ts`) on every subdomain, because each one can only clear its own storage. The rules are in `src/utils/deviceData.ts`.
+- **Account emails** (`convex/authEmail.ts`) need `RESEND_API_KEY` in Convex; `RESEND_FROM` and `APP_URL` are optional. Without the key the app shows these features as unavailable.
 - **Hosting:** Cloudflare Pages project `beruang` (production branch: `main`). Do NOT use `wrangler deploy` (Workers) or `@cloudflare/vite-plugin` — this is a static Vite SPA deployed via `wrangler pages deploy dist`.
 - **Backend & Real-Time DB:** Convex (`fiery-chinchilla-634.convex.cloud` in prod via `.env.production`, `groovy-horse-722.convex.cloud` in dev via `.env.local`).
 

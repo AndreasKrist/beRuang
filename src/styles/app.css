@@ -5906,6 +5906,43 @@
   gap: 10px;
 }
 
+.account-security {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1.5px solid var(--color-line);
+}
+
+.account-security__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.account-security__line > svg {
+  flex: none;
+}
+
+.account-security__line > span {
+  flex: 1 1 180px;
+}
+
+.account-security__form,
+.account-security__form label {
+  display: grid;
+  gap: 6px;
+  max-width: 420px;
+  font-size: var(--text-sm);
+}
+
+.account-security__form {
+  gap: 12px;
+}
+
 .restore-skipped {
   max-height: 40vh;
   margin: 10px 0 0;

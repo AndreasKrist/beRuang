@@ -36,6 +36,8 @@ export default defineSchema({
     isOriginalOwner: v.optional(v.boolean()),
     isTestAccount: v.optional(v.boolean()),
     onboardingDone: v.optional(v.boolean()),
+    /** Chosen in Settings; every subdomain and device follows it. */
+    language: v.optional(v.union(v.literal('en'), v.literal('id'))),
     aiRecapEnabled: v.optional(v.boolean()),
     /** Recall mode opt-out. Unset means on (still needs Bear AI on to make new questions). */
     recallEnabled: v.optional(v.boolean()),
@@ -102,6 +104,18 @@ export default defineSchema({
     .index('by_token', ['token'])
     .index('by_tokenHash', ['tokenHash'])
     .index('by_userId', ['userId'])
+    .index('by_expiresAt', ['expiresAt']),
+
+  /** Links sent by email. Only the hash is kept; each works once. */
+  emailTokens: defineTable({
+    userId: v.id('users'),
+    kind: v.union(v.literal('verify'), v.literal('reset')),
+    tokenHash: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index('by_tokenHash', ['tokenHash'])
+    .index('by_user_kind', ['userId', 'kind'])
     .index('by_expiresAt', ['expiresAt']),
 
   /** Items the owner deleted recently, so a late save can't bring them back. */

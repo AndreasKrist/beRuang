@@ -6,19 +6,34 @@ import { BrandMark } from './BrandMark';
 import { GoogleButton } from './GoogleButton';
 import { GrainGlow } from './GrainGlow';
 import { Reveal } from './Reveal';
+import { useT } from '../i18n/translations';
 import { friendlyError } from '../utils/friendlyError';
+import { DEVELOPER_EMAIL } from '../utils/planLimits';
 import '../styles/signin.css';
 
 const Playground = lazy(() => import('./Playground'));
 /** The canvas needs empty space on both sides of the form. */
 const ROOMY = '(min-width: 1080px) and (min-height: 560px) and (pointer: fine)';
 
+type Mode = 'signin' | 'signup' | 'forgot' | 'reset';
+
 interface VaultLockScreenProps {
   initialTab?: 'signin' | 'signup';
+  /** The admin address: signing in only, no new accounts. */
+  adminOnly?: boolean;
+  /** From the link in a "forgot password" email. */
+  resetToken?: string | null;
+  /** Someone opened the link that confirms their email, but isn't signed in here. */
+  confirmingEmail?: boolean;
+  emailAvailable?: boolean;
   onBack?: () => void;
   onRegister: (name: string, email: string, password: string) => Promise<void>;
   onLogin: (email: string, password: string) => Promise<void>;
   onLoginWithGoogle: (idToken: string) => Promise<void>;
+  onForgotPassword: (email: string) => Promise<'sent' | 'unavailable'>;
+  onResetPassword: (token: string, password: string) => Promise<void>;
+  /** The link was used or given up. */
+  onResetDone?: () => void;
 }
 
 const GOOGLE_CLIENT_ID =
@@ -26,13 +41,24 @@ const GOOGLE_CLIENT_ID =
 
 export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
   initialTab = 'signin',
+  adminOnly = false,
+  resetToken,
+  confirmingEmail = false,
+  emailAvailable,
   onBack,
   onRegister,
   onLogin,
   onLoginWithGoogle,
+  onForgotPassword,
+  onResetPassword,
+  onResetDone,
 }) => {
   usePaperTheme();
-  const [authTab, setAuthTab] = useState<'signin' | 'signup'>(initialTab);
+  const tr = useT();
+  const [mode, setMode] = useState<Mode>(resetToken ? 'reset' : adminOnly ? 'signin' : initialTab);
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const [linkExpired, setLinkExpired] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
   const [password, setPassword] = useState('');
@@ -40,7 +66,9 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [googleOff, setGoogleOff] = useState(!GOOGLE_CLIENT_ID);
-  const signup = authTab === 'signup';
+  const signup = mode === 'signup';
+  const choosing = mode === 'signin' || mode === 'signup';
+  const noReset = mode === 'forgot' && (unavailable || emailAvailable === false);
   const card = useRef<HTMLDivElement>(null);
   const [glow, setGlow] = useState('#FFC928');
   const [roomy, setRoomy] = useState(() => window.matchMedia(ROOMY).matches);
@@ -56,60 +84,67 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
     try {
       await onLoginWithGoogle(idToken);
     } catch (err) {
-      setError(friendlyError(err, 'Google sign-in didn’t work. Please try again.'));
+      setError(friendlyError(err, tr('auth.errGoogle')));
     } finally {
       setSubmitting(false);
     }
-  }, [onLoginWithGoogle]);
+  }, [onLoginWithGoogle, tr]);
 
-  const switchTo = (tab: 'signin' | 'signup') => {
-    setAuthTab(tab);
+  const switchTo = (next: Mode) => {
+    // Asking for a new link stays on this screen.
+    if (next === 'signin') onResetDone?.();
+    setMode(next);
     setError(null);
+    setSentTo(null);
+    setLinkExpired(false);
+    setPassword('');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const email = emailInput.trim();
 
-    if (!emailInput.trim() || !password.trim()) {
-      setError('Enter your email and password.');
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emailInput.trim())) {
-      setError('Check your email address. It should look like you@email.com.');
-      return;
-    }
+    if (choosing && (!email || !password.trim())) return setError(tr('auth.errEmpty'));
+    if (mode !== 'reset' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return setError(tr('auth.errEmail'));
+    if ((signup || mode === 'reset') && password.length < 8) return setError(tr('auth.errShort'));
 
     setSubmitting(true);
     try {
-      if (authTab === 'signup') {
-        if (password.length < 8) {
-          setError('Password must be at least 8 characters.');
-          setSubmitting(false);
-          return;
-        }
-        await onRegister(nameInput.trim() || emailInput.split('@')[0], emailInput, password);
-        setPassword('');
-      } else {
-        await onLogin(emailInput, password);
-        setPassword('');
+      if (mode === 'forgot') {
+        if ((await onForgotPassword(email)) === 'unavailable') setUnavailable(true);
+        else setSentTo(email);
+        return;
       }
+      if (mode === 'reset') {
+        await onResetPassword(resetToken ?? '', password);
+        onResetDone?.();
+      } else if (signup) {
+        await onRegister(nameInput.trim() || email.split('@')[0], email, password);
+      } else {
+        await onLogin(email, password);
+      }
+      setPassword('');
     } catch (err) {
-      setError(friendlyError(err, authTab === 'signup'
-        ? 'We couldn’t create your account. Please try again.'
-        : 'We couldn’t sign you in. Check your email and password, then try again.'));
+      if (err instanceof Error && err.message === 'EXPIRED_LINK') setLinkExpired(true);
+      else setError(friendlyError(err, tr(signup ? 'auth.errSignUp' : mode === 'signin' ? 'auth.errSignIn' : 'auth.errGeneric')));
     } finally {
       setSubmitting(false);
     }
   };
 
+  const title = { signin: adminOnly ? 'auth.adminTitle' : 'auth.welcomeBack', signup: 'auth.createTitle', forgot: 'auth.forgotTitle', reset: 'auth.resetTitle' } as const;
+  const intro = { signin: adminOnly ? 'auth.adminIntro' : confirmingEmail ? 'auth.verifySignIn' : 'auth.intro', signup: 'auth.intro', forgot: 'auth.forgotIntro', reset: 'auth.resetIntro' } as const;
+  const action = { signin: 'auth.signIn', signup: 'auth.createAccount', forgot: 'auth.sendLink', reset: 'auth.savePassword' } as const;
+  const working = { signin: 'auth.signingIn', signup: 'auth.creating', forgot: 'auth.sending', reset: 'auth.saving' } as const;
+
   return (
     <div className="vault-screen vault-auth">
       {onBack && (
         <div className="vault-back-row">
-          <button type="button" className="btn btn--secondary btn--sm" aria-label="Back to beRuang" onClick={onBack}>
+          <button type="button" className="btn btn--secondary btn--sm" aria-label={tr('auth.back')} onClick={onBack}>
             <ArrowLeft size={14} />
-            <span>Back to beRuang</span>
+            <span>{tr('auth.back')}</span>
           </button>
         </div>
       )}
@@ -156,19 +191,16 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
             <BrandMark />
             <span className="vault-lock-badge">
               <LockKeyhole size={13} />
-              <span>Private space</span>
+              <span>{tr(adminOnly ? 'auth.adminOnly' : 'auth.privateSpace')}</span>
             </span>
           </div>
 
           <div className="vault-card__intro">
-            <h1 className="swap">
-              <span data-on={!signup || undefined} aria-hidden={signup}>Welcome back</span>
-              <span data-on={signup || undefined} aria-hidden={!signup}>Create your account</span>
-            </h1>
-            <p className="muted-hint">Open up your space.</p>
+            <h1 key={mode} className="label-in">{tr(title[mode])}</h1>
+            <p className="muted-hint">{tr(intro[mode])}</p>
           </div>
 
-          <Reveal open={!googleOff}>
+          <Reveal open={!googleOff && choosing}>
             <div className="vault-google-wrap">
               {GOOGLE_CLIENT_ID && (
                 <GoogleButton
@@ -178,98 +210,114 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
                 />
               )}
               <div className="vault-divider">
-                <span>or with email</span>
+                <span>{tr('auth.orEmail')}</span>
               </div>
             </div>
           </Reveal>
 
-          <div className="auth-mode-tabs glass" role="group" aria-label="Account mode" data-mode={authTab}>
-            <button type="button" aria-pressed={!signup} className="auth-mode-tab" onClick={() => switchTo('signin')}>
-              Sign in
-            </button>
-            <button type="button" aria-pressed={signup} className="auth-mode-tab" onClick={() => switchTo('signup')}>
-              Create account
-            </button>
-          </div>
+          {choosing && !adminOnly && (
+            <div className="auth-mode-tabs glass" role="group" aria-label={tr('auth.mode')} data-mode={mode}>
+              <button type="button" aria-pressed={!signup} className="auth-mode-tab" onClick={() => switchTo('signin')}>
+                {tr('auth.signIn')}
+              </button>
+              <button type="button" aria-pressed={signup} className="auth-mode-tab" onClick={() => switchTo('signup')}>
+                {tr('auth.createAccount')}
+              </button>
+            </div>
+          )}
 
           <form className="vault-form" noValidate onSubmit={handleSubmit}>
-            <Reveal open={signup}>
+            {/* Only there when signing up. Hidden but present, people and password managers put the email in it. */}
+            {signup && (
               <label className="vault-field">
-                <span>Your name</span>
+                <span>{tr('auth.name')}</span>
                 <input
                   type="text"
                   className="field-input"
-                  placeholder="e.g. Andre"
+                  placeholder={tr('auth.namePlaceholder')}
                   value={nameInput}
                   onChange={(e) => setNameInput(e.target.value)}
                   autoComplete="name"
                 />
               </label>
-            </Reveal>
+            )}
 
-            <label className="vault-field">
-              <span>Email</span>
-              <input
-                type="email"
-                className="field-input"
-                placeholder="you@email.com"
-                value={emailInput}
-                onChange={(e) => setEmailInput(e.target.value)}
-                autoComplete="email"
-                required
-              />
-            </label>
-
-            <label className="vault-field">
-              <span>
-                Password <span className="fade-in-out" data-on={signup || undefined} aria-hidden={!signup}>(at least 8 characters)</span>
-              </span>
-              <div className="password-input-wrap">
+            {mode !== 'reset' && !sentTo && !noReset && (
+              <label className="vault-field">
+                <span>{tr('auth.email')}</span>
                 <input
-                  type={showPassword ? 'text' : 'password'}
+                  type="email"
                   className="field-input"
-                  placeholder="Enter password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete={authTab === 'signup' ? 'new-password' : 'current-password'}
+                  placeholder={tr('auth.emailPlaceholder')}
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  autoComplete="email"
                   required
                 />
-                <button
-                  type="button"
-                  className="icon-btn password-toggle"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  onClick={() => setShowPassword((v) => !v)}
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </label>
+              </label>
+            )}
+
+            {mode !== 'forgot' && !linkExpired && (
+              <label className="vault-field">
+                <span>
+                  {tr(mode === 'reset' ? 'auth.newPassword' : 'auth.password')}{' '}
+                  {mode !== 'signin' && <span>{tr('auth.passwordHint')}</span>}
+                </span>
+                <div className="password-input-wrap">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    className="field-input"
+                    placeholder={tr('auth.passwordPlaceholder')}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn password-toggle"
+                    aria-label={tr(showPassword ? 'auth.hidePassword' : 'auth.showPassword')}
+                    onClick={() => setShowPassword((v) => !v)}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </label>
+            )}
+
+            {sentTo && <p className="vault-note" role="status">{tr('auth.linkSent', { email: sentTo })}</p>}
+            {noReset && <p className="vault-note" role="status">{tr('auth.resetUnavailable', { email: DEVELOPER_EMAIL })}</p>}
+            {linkExpired && <p className="vault-note" role="alert">{tr('auth.linkExpired')}</p>}
 
             <Reveal open={!!error} role="alert">
               <div className="vault-error">{error}</div>
             </Reveal>
 
-            <button
-              type="submit"
-              className="btn btn--primary btn--full vault-submit"
-              disabled={submitting}
-            >
-              <span key={authTab + submitting} className="label-in">
-                {submitting
-                  ? signup ? 'Creating your account…' : 'Signing in…'
-                  : signup ? 'Create account' : 'Sign in'}
-              </span>
-              <ArrowRight size={16} />
-            </button>
+            {linkExpired ? (
+              <button type="button" className="btn btn--primary btn--full vault-submit" onClick={() => switchTo('forgot')}>
+                <span>{tr('auth.newLink')}</span>
+                <ArrowRight size={16} />
+              </button>
+            ) : !sentTo && !noReset && (
+              <button type="submit" className="btn btn--primary btn--full vault-submit" disabled={submitting}>
+                <span key={mode + submitting} className="label-in">{tr((submitting ? working : action)[mode])}</span>
+                <ArrowRight size={16} />
+              </button>
+            )}
+            {mode === 'signin' ? (
+              <button type="button" className="vault-text-link" onClick={() => switchTo('forgot')}>{tr('auth.forgot')}</button>
+            ) : !choosing && (
+              <button type="button" className="vault-text-link" onClick={() => switchTo('signin')}>{tr('auth.backToSignIn')}</button>
+            )}
           </form>
 
           <footer className="vault-legal-links">
-            <a href="/privacy">Privacy Policy</a>
-            <a href="/terms">Terms of Service</a>
+            <a href="/privacy">{tr('auth.privacy')}</a>
+            <a href="/terms">{tr('auth.terms')}</a>
           </footer>
         </div>
       </div>
-      {roomy && (
+      {roomy && choosing && !adminOnly && (
         <Suspense fallback={null}>
           <Playground card={card} glow={glow} onGlow={setGlow} onStart={() => switchTo('signup')} />
         </Suspense>

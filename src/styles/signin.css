@@ -367,3 +367,31 @@ li[data-done] .play-check {
   outline: none;
   cursor: text;
 }
+
+.vault-text-link {
+  justify-self: center;
+  align-self: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  background: rgb(255 255 255 / .82);
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.vault-text-link:hover {
+  background: #fff;
+}
+
+.vault-note {
+  padding: 12px 14px;
+  border: 1.5px solid var(--color-line-strong);
+  border-radius: var(--radius-md, 12px);
+  background: rgb(255 255 255 / .82);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

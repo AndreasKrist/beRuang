@@ -6,6 +6,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ConvexWorkspaceProvider, LocalWorkspaceProvider } from './store/WorkspaceContext';
 import { initSyncDebug, syncMonitor } from './utils/syncMonitor';
 import { shouldAttemptChunkReload } from './utils/lazyRetry';
+import { purgeAfterSignOut, signedOutSinceCleaning } from './utils/deviceData';
 import { initTheme } from './utils/theme';
 import './styles/base.css';
 import './styles/app.css';
@@ -116,7 +117,7 @@ const ConvexRoot: React.FC<{ url: string }> = ({ url }) => {
   );
 };
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+const render = () => ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>
       {convexUrl ? (
@@ -129,3 +130,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     </ErrorBoundary>
   </React.StrictMode>
 );
+
+// Someone signed out on another subdomain: clear what they left here before anything is shown.
+if (signedOutSinceCleaning()) void purgeAfterSignOut().finally(render);
+else render();

@@ -2,6 +2,7 @@ import { action, internalMutation, mutation, query } from './_generated/server';
 import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
+import { sendVerification } from './authEmail';
 import { enforceRateLimit, waitText } from './rateLimit';
 import {
   DUMMY_TEST_EMAIL,
@@ -28,13 +29,13 @@ function bytesToHex(bytes: Uint8Array): string {
     .join('');
 }
 
-function randomHex(byteLength = 32): string {
+export function randomHex(byteLength = 32): string {
   const bytes = new Uint8Array(byteLength);
   crypto.getRandomValues(bytes);
   return bytesToHex(bytes);
 }
 
-async function sha256Hex(input: string): Promise<string> {
+export async function sha256Hex(input: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
   return bytesToHex(new Uint8Array(buf));
 }
@@ -70,6 +71,19 @@ async function pbkdf2Hash(password: string, salt: string): Promise<string> {
   return `pbkdf2:${bytesToHex(new Uint8Array(derived))}`;
 }
 
+export async function hashNewPassword(password: string): Promise<{ salt: string; passwordHash: string }> {
+  if (password.length < 8 || password.length > 128) {
+    throw new ConvexError('Password must be between 8 and 128 characters.');
+  }
+  const salt = randomHex(16);
+  return { salt, passwordHash: await pbkdf2Hash(password, salt) };
+}
+
+export async function checkPassword(password: string, salt: string, passwordHash: string): Promise<boolean> {
+  if (!password || password.length > 128) return false;
+  return constantTimeEqual(await pbkdf2Hash(password, salt), passwordHash);
+}
+
 function sanitizeHttpsUrl(raw?: string): string | undefined {
   if (!raw) return undefined;
   try {
@@ -91,6 +105,9 @@ export interface SessionUser {
   isPrimaryOwner: boolean;
   isTestAccount: boolean;
   onboardingDone?: boolean;
+  emailVerified: boolean;
+  hasPassword: boolean;
+  language?: 'en' | 'id';
   planId?: Id<'plans'>;
 }
 
@@ -132,6 +149,9 @@ export async function requireSessionUser(
     isPrimaryOwner: isPrimaryOwnerEmail(user.email),
     isTestAccount: isRestrictedTestAccount(user),
     onboardingDone: user.onboardingDone,
+    emailVerified: user.emailVerified === true,
+    hasPassword: Boolean(user.passwordHash),
+    language: user.language,
     planId: user.planId as Id<'plans'> | undefined,
   };
 }
@@ -149,7 +169,7 @@ export async function requireAdminUser(
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function issueSession(ctx: { db: any }, userId: any): Promise<string> {
+export async function issueSession(ctx: { db: any }, userId: any): Promise<string> {
   const now = Date.now();
   // Prune expired or excess sessions for this user
   const existing = await ctx.db
@@ -222,6 +242,9 @@ export const getAuthStatus = query({
           isPrimaryOwner: user.isPrimaryOwner,
           isTestAccount: user.isTestAccount,
           onboardingDone: user.onboardingDone,
+          emailVerified: user.emailVerified,
+          hasPassword: user.hasPassword,
+          language: user.language,
           plan: {
             id: plan.id ? String(plan.id) : null,
             slug: plan.slug,
@@ -245,8 +268,9 @@ export const registerWithEmail = mutation({
     name: v.string(),
     email: v.string(),
     password: v.string(),
+    lang: v.optional(v.union(v.literal('en'), v.literal('id'))),
   },
-  handler: async (ctx, { name, email, password }) => {
+  handler: async (ctx, { name, email, password, lang }) => {
     // Global anti-spam signup cap + per-email cap
     await enforceRateLimit(
       ctx,
@@ -293,6 +317,7 @@ export const registerWithEmail = mutation({
       emailVerified: false,
       role: 'user',
       planId: defaultPlan?._id,
+      language: lang,
       salt,
       passwordHash,
       failedAttempts: 0,
@@ -300,6 +325,7 @@ export const registerWithEmail = mutation({
       lockedUntil: 0,
       createdAt: Date.now(),
     });
+    await sendVerification(ctx, userId, cleanEmail, lang ?? 'en');
 
     const sessionToken = await issueSession(ctx, userId);
     return { sessionToken };
@@ -548,6 +574,14 @@ export const completeOnboarding = mutation({
   },
 });
 
+export const setLanguage = mutation({
+  args: { sessionToken: v.string(), language: v.union(v.literal('en'), v.literal('id')) },
+  handler: async (ctx, { sessionToken, language }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    if (user.language !== language) await ctx.db.patch(user.userDocId, { language });
+  },
+});
+
 export const updateProfile = mutation({
   args: {
     sessionToken: v.string(),
@@ -704,6 +738,12 @@ export const runSecurityCleanup = internalMutation({
     for (const rl of expiredLimits) {
       await ctx.db.delete(rl._id);
     }
+
+    const oldLinks = await ctx.db
+      .query('emailTokens')
+      .withIndex('by_expiresAt', (q) => q.lt('expiresAt', now))
+      .take(200);
+    for (const row of oldLinks) await ctx.db.delete(row._id);
 
     // Delete orphaned storage blobs older than 20 minutes not registered in userFiles
     const orphanCutoff = now - 20 * 60 * 1000;

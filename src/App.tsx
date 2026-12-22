@@ -64,6 +64,7 @@ import {
   isAtOrOverLimit,
   isPlanLimitMessage,
 } from './utils/planLimits';
+import { takeEmailLink } from './utils/emailLinks';
 import { readUrl } from './utils/safeUrl';
 import {
   extractDesignShareToken,
@@ -208,6 +209,9 @@ class DesignTabErrorBoundary extends React.Component<
   }
 }
 
+// Read once, before anything can change the address.
+const openedEmailLink = takeEmailLink();
+
 const VALID_VIEWS: ViewMode[] = views.map((t) => t.id);
 
 const PLACE_KEY = 'beruang:last-place';
@@ -297,6 +301,7 @@ export const App: React.FC = () => {
   const [openDesign, setOpenDesign] = useState<{ id: string; node: string | null } | null>(
     initial.designId ? { id: initial.designId, node: initial.nodeId } : null
   );
+  const [emailLink, setEmailLink] = useState(openedEmailLink);
   const [designTabAttempt, setDesignTabAttempt] = useState(0);
   const DesignTabComponent = useMemo(() => loadDesignTab(), [designTabAttempt]);
   const [bearPromptThoughtId, setBearPromptThoughtId] = useState<string | null>(null);
@@ -578,6 +583,17 @@ export const App: React.FC = () => {
     }, action ? 6000 : Math.max(3200, message.length * 70));
   };
 
+  // The link that confirms an email address. It waits until the person is signed in.
+  useEffect(() => {
+    if (emailLink?.kind !== 'verify' || !auth.authenticated) return;
+    const { token } = emailLink;
+    setEmailLink(null);
+    void auth.verifyEmail(token).then(
+      (status) => showToast(tr(status === 'verified' ? 'account.verified' : status === 'expired' ? 'account.verifyExpired' : 'account.verifyOther')),
+      (err) => showToast(friendlyError(err, tr('auth.errGeneric')))
+    );
+  }, [emailLink, auth.authenticated]);
+
   // Track browser online/offline state
   useEffect(() => {
     const onOffline = () => setIsOffline(true);
@@ -761,9 +777,10 @@ export const App: React.FC = () => {
     }
     return (
       <LandingPage
-        authenticated={auth.authenticated}
+        // A saved session counts while it is being checked, so "Sign in" doesn't show first.
+        authenticated={auth.authenticated || auth.checking}
         onOpenAuth={(mode) => {
-          window.location.href = auth.authenticated
+          window.location.href = auth.authenticated || auth.checking
             ? SURFACE_ORIGINS.app
             : `${SURFACE_ORIGINS.app}/?auth=${mode}`;
         }}
@@ -781,6 +798,37 @@ export const App: React.FC = () => {
         onSecondaryAction={goBack}
       />
     );
+  }
+
+  if (auth.signingOut) {
+    return (
+      <div className="vault-screen">
+        <div className="vault-checking">
+          <BrandMark />
+          <p className="muted-hint" role="status">{tr('auth.signingOut')}</p>
+        </div>
+      </div>
+    );
+  }
+
+  const lockScreen = {
+    adminOnly: surface === 'admin' || route === 'admin' || adminOpen,
+    emailAvailable: auth.emailAvailable,
+    onBack: () => {
+      const landingUrl = surfaceUrl('landing', '/');
+      if (landingUrl) window.location.href = landingUrl;
+      else goHome();
+    },
+    onRegister: auth.registerWithEmail,
+    onLogin: auth.loginWithEmail,
+    onLoginWithGoogle: auth.loginWithGoogle,
+    onForgotPassword: auth.requestPasswordReset,
+    onResetPassword: auth.resetPassword,
+    onResetDone: () => setEmailLink(null),
+  };
+  // Choosing a new password works whoever is signed in here.
+  if (emailLink?.kind === 'reset') {
+    return <VaultLockScreen key="reset" {...lockScreen} adminOnly={false} resetToken={emailLink.token} />;
   }
 
   if (auth.checking) {
@@ -858,19 +906,14 @@ export const App: React.FC = () => {
       route === 'share' ||
       route === 'invite' ||
       sharedPayload ||
-      pendingInviteToken
+      pendingInviteToken ||
+      emailLink
     ) {
       return (
         <VaultLockScreen
-          initialTab={surface === 'admin' ? 'signin' : (authModalTab ?? 'signin')}
-          onBack={() => {
-            const landingUrl = surfaceUrl('landing', '/');
-            if (landingUrl) window.location.href = landingUrl;
-            else goHome();
-          }}
-          onRegister={auth.registerWithEmail}
-          onLogin={auth.loginWithEmail}
-          onLoginWithGoogle={auth.loginWithGoogle}
+          {...lockScreen}
+          initialTab={authModalTab ?? 'signin'}
+          confirmingEmail={emailLink?.kind === 'verify'}
         />
       );
     }

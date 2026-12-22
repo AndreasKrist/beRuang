@@ -110,7 +110,7 @@ function Doodles() {
   );
 }
 
-export function ScrollFeatureStory({ onStart }: { onStart: () => void }) {
+export function ScrollFeatureStory({ onStart, label = 'Start for free' }: { onStart: () => void; label?: string }) {
   const track = useRef<HTMLElement>(null);
   const scene = useRef<HTMLDivElement>(null);
   const [chapter, setChapter] = useState(-1);
@@ -297,7 +297,7 @@ export function ScrollFeatureStory({ onStart }: { onStart: () => void }) {
               </span></h1>
               <p>A creative space for your notes, sketches, and moodboards. All on one infinite canvas.</p>
               <div className="hero-actions">
-                <button type="button" className="landing-button" onClick={onStart}>Start for free <ArrowRight size={21} /></button>
+                <button type="button" className="landing-button" onClick={onStart}>{label} <ArrowRight size={21} /></button>
                 <a href="#workspace" className="landing-button landing-button--light"><Play size={16} fill="currentColor" />Try live demo</a>
               </div>
             </div>

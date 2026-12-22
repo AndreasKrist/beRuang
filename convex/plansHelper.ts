@@ -535,16 +535,23 @@ export async function getDefaultPlanDoc(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ctx: { db: any }
 ): Promise<Doc<'plans'> | null> {
-  const def = await ctx.db
+  const defaults = (await ctx.db
     .query('plans')
     .withIndex('by_isDefault', (q: { eq: (f: string, val: boolean) => unknown }) =>
       q.eq('isDefault', true)
     )
-    .first();
-  if (def) return def as Doc<'plans'>;
+    .collect()) as Doc<'plans'>[];
+  if (defaults.length === 1) return defaults[0];
 
-  const first = await ctx.db.query('plans').withIndex('by_sortOrder').first();
-  return (first as Doc<'plans'> | null) ?? null;
+  // None or several marked by mistake: new accounts get Free, never a paid plan by accident.
+  const free = (await ctx.db
+    .query('plans')
+    .withIndex('by_slug', (q: { eq: (f: string, val: string) => unknown }) => q.eq('slug', 'free'))
+    .first()) as Doc<'plans'> | null;
+  if (free) return free;
+  if (defaults.length) return defaults[0];
+  const all = (await ctx.db.query('plans').collect()) as Doc<'plans'>[];
+  return all.sort((a, b) => a.priceMonthly - b.priceMonthly || a.sortOrder - b.sortOrder)[0] ?? null;
 }
 
 export async function resolveEffectivePlanForUser(

@@ -133,7 +133,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, authentica
       <LandingNav onOpenAuth={onOpenAuth} hasPricing={plans.length > 0} authenticated={authenticated} />
       <main>
         <LocalWorkspaceProvider key={project} initialState={createLandingDemoWorkspace} persist={false}>
-          <ScrollFeatureStory onStart={start} />
+          <ScrollFeatureStory onStart={start} label={authenticated ? 'Open app' : undefined} />
           <section id="workspace" className="landing-demo">
             <div className="landing-container">
               <h2 className="landing-title">Take it for a spin.</h2>
@@ -157,7 +157,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, authentica
           <img src="/landing/artist.webp" width="136" height="136" alt="" />
           <h2 className="landing-title">What will you make?</h2>
           <button type="button" className="landing-button" onClick={start}>
-            Start for free <ArrowRight size={21} />
+            {authenticated ? 'Open app' : 'Start for free'} <ArrowRight size={21} />
           </button>
         </section>
       </main>

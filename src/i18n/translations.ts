@@ -1,40 +1,78 @@
 import { useEffect, useState } from 'react';
+import { readCookie, writeSharedCookie } from '../utils/sharedCookie.ts';
 
 export type Language = 'en' | 'id';
 
 const LANG_KEY = 'beruang:lang';
 const langListeners = new Set<() => void>();
 
-export function detectDefaultLanguage(): Language {
+/** Read by every subdomain, so the choice follows from the app to the design studio and back. */
+const LANG_COOKIE = 'beruang_lang';
+const YEAR = 60 * 60 * 24 * 365;
+
+const asLanguage = (value: string | null | undefined): Language | null => (value === 'en' || value === 'id' ? value : null);
+
+/** The language chosen on this device before, if any. */
+export function savedLanguage(): Language | null {
+  const shared = asLanguage(readCookie(LANG_COOKIE));
+  if (shared) return shared;
   try {
-    const saved = localStorage.getItem(LANG_KEY);
-    if (saved === 'en' || saved === 'id') return saved;
+    return asLanguage(localStorage.getItem(LANG_KEY));
   } catch {
-    // ignore
+    return null;
   }
+}
+
+export function detectDefaultLanguage(): Language {
+  const saved = savedLanguage();
+  if (saved) return saved;
   if (typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('id')) {
     return 'id';
   }
   return 'en';
 }
 
-let currentLanguage: Language = detectDefaultLanguage();
-
-export function getLanguage(): Language {
-  return currentLanguage;
-}
-
-export function setLanguage(lang: Language): void {
-  currentLanguage = lang;
+function remember(lang: Language): void {
+  writeSharedCookie(LANG_COOKIE, lang, YEAR);
   try {
     localStorage.setItem(LANG_KEY, lang);
   } catch {
     // ignore
   }
+}
+
+let currentLanguage: Language = detectDefaultLanguage();
+// A choice made before the subdomains shared it is passed on now.
+if (typeof document !== 'undefined') {
+  document.documentElement.lang = currentLanguage;
+  const saved = savedLanguage();
+  if (saved && !readCookie(LANG_COOKIE)) remember(saved);
+}
+
+export function getLanguage(): Language {
+  return currentLanguage;
+}
+
+/** Switches the language on this device, for example to what the account says. */
+export function applyLanguage(lang: Language): void {
+  currentLanguage = lang;
+  remember(lang);
   if (typeof document !== 'undefined') {
     document.documentElement.lang = lang;
   }
   langListeners.forEach((fn) => fn());
+}
+
+let onChosen: ((lang: Language) => void) | null = null;
+
+/** Hears when the person picks a language, to save it with their account. */
+export function onLanguageChosen(fn: ((lang: Language) => void) | null): void {
+  onChosen = fn;
+}
+
+export function setLanguage(lang: Language): void {
+  applyLanguage(lang);
+  onChosen?.(lang);
 }
 
 export function useLanguage(): [Language, (lang: Language) => void] {
@@ -605,6 +643,71 @@ export const translations = {
     'restore.reason.shared': 'belongs to a friend’s shared space',
     'restore.reason.limit': 'your plan is full',
     'restore.reason.refused': 'couldn’t be saved',
+    'auth.back': 'Back to beRuang',
+    'auth.privateSpace': 'Private space',
+    'auth.adminOnly': 'Admins only',
+    'auth.welcomeBack': 'Welcome back',
+    'auth.createTitle': 'Create your account',
+    'auth.adminTitle': 'Admin sign in',
+    'auth.intro': 'Open up your space.',
+    'auth.adminIntro': 'For people who look after beRuang. Accounts can’t be created here.',
+    'auth.orEmail': 'or with email',
+    'auth.mode': 'Account mode',
+    'auth.signIn': 'Sign in',
+    'auth.createAccount': 'Create account',
+    'auth.name': 'Your name',
+    'auth.namePlaceholder': 'e.g. Andre',
+    'auth.email': 'Email',
+    'auth.emailPlaceholder': 'you@email.com',
+    'auth.password': 'Password',
+    'auth.newPassword': 'New password',
+    'auth.passwordHint': '(at least 8 characters)',
+    'auth.passwordPlaceholder': 'Enter password',
+    'auth.showPassword': 'Show password',
+    'auth.hidePassword': 'Hide password',
+    'auth.signingIn': 'Signing in…',
+    'auth.creating': 'Creating your account…',
+    'auth.sending': 'Sending…',
+    'auth.saving': 'Saving…',
+    'auth.signingOut': 'Signing out…',
+    'auth.forgot': 'Forgot password?',
+    'auth.forgotTitle': 'Forgot your password?',
+    'auth.forgotIntro': 'Enter your email and we’ll send you a link to choose a new one.',
+    'auth.sendLink': 'Send link',
+    'auth.linkSent': 'If there’s an account for {email}, a link is on its way. It works for 1 hour. Check your spam folder too.',
+    'auth.resetUnavailable': 'Resetting your password by email isn’t available yet. Write to {email} and we’ll help you.',
+    'auth.resetTitle': 'Choose a new password',
+    'auth.resetIntro': 'This signs you out on your other devices.',
+    'auth.savePassword': 'Save and sign in',
+    'auth.linkExpired': 'This link has expired or was already used. Ask for a new one.',
+    'auth.newLink': 'Get a new link',
+    'auth.backToSignIn': 'Back to sign in',
+    'auth.verifySignIn': 'Sign in to confirm your email.',
+    'auth.errEmpty': 'Enter your email and password.',
+    'auth.errEmail': 'Check your email address. It should look like you@email.com.',
+    'auth.errShort': 'Password must be at least 8 characters.',
+    'auth.errGoogle': 'Google sign-in didn’t work. Please try again.',
+    'auth.errSignUp': 'We couldn’t create your account. Please try again.',
+    'auth.errSignIn': 'We couldn’t sign you in. Check your email and password, then try again.',
+    'auth.errGeneric': 'That didn’t work. Please try again.',
+    'auth.privacy': 'Privacy Policy',
+    'auth.terms': 'Terms of Service',
+    'account.emailVerified': 'Email confirmed',
+    'account.emailUnverified': 'Your email isn’t confirmed yet.',
+    'account.sendVerification': 'Send confirmation email',
+    'account.verificationSent': 'Sent. Check your inbox and spam folder.',
+    'account.verificationUnavailable': 'Confirming by email isn’t available yet.',
+    'account.verified': 'Your email is confirmed.',
+    'account.verifyExpired': 'That link has expired. Send a new one in Settings.',
+    'account.verifyOther': 'That link belongs to another account.',
+    'account.password': 'Password',
+    'account.changePassword': 'Change password',
+    'account.currentPassword': 'Current password',
+    'account.googleOnly': 'You sign in with Google. To add a password, sign out and use “Forgot password?”.',
+    'account.googleOnlyNoEmail': 'You sign in with Google, so there’s no password to change.',
+    'account.passwordChanged': 'Password changed. Your other devices are signed out.',
+    'account.wrongPassword': 'That’s not your current password.',
+    'account.samePassword': 'Choose a password that’s different from the current one.',
     'design.loadFailed': 'Your designs could not be loaded.',
   },
   id: {
@@ -1162,6 +1265,71 @@ export const translations = {
     'restore.reason.shared': 'milik ruang bersama temanmu',
     'restore.reason.limit': 'paketmu sudah penuh',
     'restore.reason.refused': 'tidak bisa disimpan',
+    'auth.back': 'Kembali ke beRuang',
+    'auth.privateSpace': 'Ruang pribadi',
+    'auth.adminOnly': 'Khusus admin',
+    'auth.welcomeBack': 'Selamat datang lagi',
+    'auth.createTitle': 'Buat akunmu',
+    'auth.adminTitle': 'Masuk admin',
+    'auth.intro': 'Buka ruangmu.',
+    'auth.adminIntro': 'Untuk pengelola beRuang. Akun tidak bisa dibuat di sini.',
+    'auth.orEmail': 'atau dengan email',
+    'auth.mode': 'Mode akun',
+    'auth.signIn': 'Masuk',
+    'auth.createAccount': 'Buat akun',
+    'auth.name': 'Namamu',
+    'auth.namePlaceholder': 'mis. Andre',
+    'auth.email': 'Email',
+    'auth.emailPlaceholder': 'kamu@email.com',
+    'auth.password': 'Kata sandi',
+    'auth.newPassword': 'Kata sandi baru',
+    'auth.passwordHint': '(minimal 8 karakter)',
+    'auth.passwordPlaceholder': 'Masukkan kata sandi',
+    'auth.showPassword': 'Tampilkan kata sandi',
+    'auth.hidePassword': 'Sembunyikan kata sandi',
+    'auth.signingIn': 'Sedang masuk…',
+    'auth.creating': 'Membuat akunmu…',
+    'auth.sending': 'Mengirim…',
+    'auth.saving': 'Menyimpan…',
+    'auth.signingOut': 'Sedang keluar…',
+    'auth.forgot': 'Lupa kata sandi?',
+    'auth.forgotTitle': 'Lupa kata sandimu?',
+    'auth.forgotIntro': 'Masukkan emailmu dan kami kirim tautan untuk membuat yang baru.',
+    'auth.sendLink': 'Kirim tautan',
+    'auth.linkSent': 'Kalau ada akun untuk {email}, tautannya sedang dikirim. Berlaku 1 jam. Cek juga folder spam.',
+    'auth.resetUnavailable': 'Atur ulang kata sandi lewat email belum tersedia. Tulis ke {email} dan kami bantu.',
+    'auth.resetTitle': 'Buat kata sandi baru',
+    'auth.resetIntro': 'Kamu akan keluar dari perangkat lainnya.',
+    'auth.savePassword': 'Simpan dan masuk',
+    'auth.linkExpired': 'Tautan ini sudah kedaluwarsa atau sudah dipakai. Minta yang baru.',
+    'auth.newLink': 'Minta tautan baru',
+    'auth.backToSignIn': 'Kembali ke halaman masuk',
+    'auth.verifySignIn': 'Masuk untuk mengonfirmasi emailmu.',
+    'auth.errEmpty': 'Masukkan email dan kata sandimu.',
+    'auth.errEmail': 'Periksa alamat emailmu. Contohnya kamu@email.com.',
+    'auth.errShort': 'Kata sandi minimal 8 karakter.',
+    'auth.errGoogle': 'Masuk dengan Google gagal. Coba lagi.',
+    'auth.errSignUp': 'Akunmu belum bisa dibuat. Coba lagi.',
+    'auth.errSignIn': 'Belum bisa masuk. Periksa email dan kata sandimu, lalu coba lagi.',
+    'auth.errGeneric': 'Belum berhasil. Coba lagi.',
+    'auth.privacy': 'Kebijakan Privasi',
+    'auth.terms': 'Ketentuan Layanan',
+    'account.emailVerified': 'Email sudah dikonfirmasi',
+    'account.emailUnverified': 'Emailmu belum dikonfirmasi.',
+    'account.sendVerification': 'Kirim email konfirmasi',
+    'account.verificationSent': 'Terkirim. Cek kotak masuk dan folder spam.',
+    'account.verificationUnavailable': 'Konfirmasi lewat email belum tersedia.',
+    'account.verified': 'Emailmu sudah dikonfirmasi.',
+    'account.verifyExpired': 'Tautan itu sudah kedaluwarsa. Kirim yang baru di Pengaturan.',
+    'account.verifyOther': 'Tautan itu milik akun lain.',
+    'account.password': 'Kata sandi',
+    'account.changePassword': 'Ganti kata sandi',
+    'account.currentPassword': 'Kata sandi saat ini',
+    'account.googleOnly': 'Kamu masuk dengan Google. Untuk menambah kata sandi, keluar lalu pakai “Lupa kata sandi?”.',
+    'account.googleOnlyNoEmail': 'Kamu masuk dengan Google, jadi tidak ada kata sandi untuk diganti.',
+    'account.passwordChanged': 'Kata sandi diganti. Perangkat lainnya sudah keluar.',
+    'account.wrongPassword': 'Itu bukan kata sandimu saat ini.',
+    'account.samePassword': 'Pilih kata sandi yang berbeda dari sekarang.',
     'design.loadFailed': 'Desainmu gagal dimuat.',
   },
 } as const;

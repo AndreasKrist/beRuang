@@ -84,3 +84,29 @@ export const localImages = {
   put: (id: string, blob: Blob) => run(IMAGES, 'readwrite', (s) => s.put(blob, id)),
   remove: (id: string) => run(IMAGES, 'readwrite', (s) => s.delete(id)),
 };
+
+/**
+ * Removes the designs an account leaves on this device. Changes that never reached the cloud are the
+ * one exception: they stay under that account, where no other account sees them, and are sent when it
+ * signs in again.
+ */
+export async function clearDesignsAfterSignOut(): Promise<void> {
+  const db = await open();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([DESIGNS, IMAGES], 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('storage-failed'));
+    const all = tx.objectStore(DESIGNS).getAll() as IDBRequest<LocalDesign[]>;
+    all.onsuccess = () => {
+      const kept = new Set<string>();
+      for (const design of all.result) {
+        if (design.dirty && design.owner !== 'local') Object.keys(design.doc?.images ?? {}).forEach((id) => kept.add(id));
+        else tx.objectStore(DESIGNS).delete(design.id);
+      }
+      const images = tx.objectStore(IMAGES);
+      const keys = images.getAllKeys();
+      keys.onsuccess = () => keys.result.forEach((key) => { if (!kept.has(String(key))) images.delete(key); });
+    };
+  });
+}

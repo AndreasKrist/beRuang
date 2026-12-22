@@ -1,3 +1,4 @@
+import { AccountSecurity } from './AccountSecurity';
 import { ConfirmDialog } from './ConfirmDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -784,6 +785,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 )}
               </form>
             </div>
+            {syncMode === 'convex' && <AccountSecurity onToast={onToast} />}
           </div>
         )}
 
