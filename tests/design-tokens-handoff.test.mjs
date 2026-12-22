@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDocument, createNode, Edit, packDocument, parseDocument, solid } from '../src/design/model/document.ts';
-import { addLayout, addPageGuide, movePageGuide, outlineStroke, removeAll, removePageGuide, reparent, replaceColorAcrossDoc, replaceFontAcrossDoc, scaleSelection, tidyUpSelection } from '../src/design/model/commands.ts';
+import { addLayout, addPageGuide, createBooleanGroup, flattenBoolean, movePageGuide, outlineStroke, removeAll, removePageGuide, reparent, replaceColorAcrossDoc, replaceFontAcrossDoc, scaleSelection, tidyUpSelection } from '../src/design/model/commands.ts';
 import { frameAt } from '../src/design/model/hit.ts';
 import { extractDesignShareToken, resolvePathname, shouldSyncWorkspaceUrl } from '../src/utils/routes.ts';
 import {
@@ -17,7 +17,7 @@ import {
   shouldRunDesignListTimeout,
 } from '../src/utils/lazyRetry.ts';
 import { readFileSync } from 'node:fs';
-import { outlineOf } from '../src/design/model/vector.ts';
+import { addPointAfter, deleteVectorPoint, joinPaths, outlineOf, setPointMode, splitPathAt } from '../src/design/model/vector.ts';
 import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
 import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
@@ -1669,4 +1669,78 @@ test('B4 (3.10) SVG import helpers preserve editable text styles and embedded/li
   assert.equal(parsed.images[0].href, 'data:image/png;base64,iVBORw0KGgo=');
   assert.equal(parsed.images[0].width, 200);
   assert.equal(parsed.images[0].height, 120);
+});
+
+test('B5: Non-destructive boolean groups preserve editable children + Flatten, and Pen path editing supports add/delete/corner/smooth/split/join', () => {
+  let doc = createDocument('B5 Vector & Bool');
+  const pageId = Object.keys(doc.pages)[0];
+  let rectA = '';
+  let circleB = '';
+
+  doc = runEdit(doc, (e) => {
+    rectA = e.insert(createNode('rectangle', { parentId: pageId, order: 'A', name: 'A', x: 0, y: 0, width: 100, height: 100, fills: [solid('#2653F5')] })).id;
+    circleB = e.insert(createNode('ellipse', { parentId: pageId, order: 'B', name: 'B', x: 50, y: 0, width: 100, height: 100, fills: [solid('#FF5626')] })).id;
+  });
+
+  // Non-destructive boolean group keeps A & B editable as children
+  let boolId = '';
+  doc = runEdit(doc, (e) => {
+    boolId = createBooleanGroup(e, [rectA, circleB], 'subtract') ?? '';
+  });
+  assert.ok(boolId);
+  assert.equal(doc.nodes[boolId].type, 'group');
+  assert.equal(doc.nodes[boolId].booleanOp, 'subtract');
+  assert.equal(doc.nodes[rectA].parentId, boolId);
+  assert.equal(doc.nodes[circleB].parentId, boolId);
+  assert.equal(doc.nodes[boolId].fills[0].color, '#2653F5');
+
+  // Switch op live & edit child position without losing boolean group
+  doc = runEdit(doc, (e) => {
+    e.patch(boolId, { booleanOp: 'intersect' });
+    e.patch(circleB, { x: 60 });
+  });
+  assert.equal(doc.nodes[boolId].booleanOp, 'intersect');
+  assert.equal(doc.nodes[circleB].x, 60);
+
+  // Flatten bakes the boolean group into a single vector node and removes source children
+  let flatId = '';
+  const stubCombine = (shapes) => ({ paths: shapes.flatMap((s) => s.paths), evenOdd: false });
+  doc = runEdit(doc, (e) => {
+    flatId = flattenBoolean(e, boolId, stubCombine) ?? '';
+  });
+  assert.ok(flatId);
+  assert.equal(doc.nodes[flatId].type, 'vector');
+  assert.equal(doc.nodes[boolId], undefined);
+  assert.equal(doc.nodes[rectA], undefined);
+
+  // Pen path editing: add point, convert smooth/corner, split closed -> open -> two subpaths, join back, delete point
+  const square = {
+    closed: true,
+    points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }],
+  };
+  const added = addPointAfter(square, 0);
+  assert.equal(added.path.points.length, 5);
+  assert.equal(added.insertedIndex, 1);
+  assert.equal(added.path.points[1].x, 50);
+
+  const smoothed = setPointMode(added.path, 1, 'smooth');
+  assert.ok(smoothed.points[1].in && smoothed.points[1].out);
+  const cornered = setPointMode(smoothed, 1, 'corner');
+  assert.equal(cornered.points[1].in, undefined);
+  assert.equal(cornered.points[1].out, undefined);
+
+  // Split closed path into open path, then split open path into 2 subpaths, then join back
+  const opened = splitPathAt([square], 0, 2);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].closed, false);
+  const twoParts = splitPathAt(opened, 0, 2);
+  assert.equal(twoParts.length, 2);
+  const rejoined = joinPaths(twoParts, 0);
+  assert.equal(rejoined.length, 1);
+  const closedAgain = joinPaths(rejoined, 0);
+  assert.equal(closedAgain[0].closed, true);
+
+  // Delete point
+  const trimmed = deleteVectorPoint([square], 0, 1);
+  assert.equal(trimmed[0].points.length, 3);
 });

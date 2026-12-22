@@ -583,17 +583,73 @@ export type OutlineStroke = (n: DesignNode) => { paths: VectorPath[]; evenOdd: b
 
 export const canCombine = (nodes: Nodes, ids: string[]): boolean => {
   const items = topLevel(nodes, ids);
-  return items.length > 1 && items.every((id) => ['rectangle', 'ellipse', 'polygon', 'vector'].includes(nodes[id].type) && !isInsideInstance(nodes, id));
+  const isShape = (n: DesignNode) => ['rectangle', 'ellipse', 'polygon', 'vector'].includes(n.type) || (n.type === 'group' && Boolean(n.booleanOp));
+  return items.length > 1 && items.every((id) => nodes[id] && isShape(nodes[id]) && !isInsideInstance(nodes, id));
 };
+
+function resolvedOutline(nodes: Nodes, id: string, combine: CombineShapes): { paths: VectorPath[]; evenOdd: boolean } | null {
+  const n = nodes[id];
+  if (!n) return null;
+  if (n.type === 'group' && n.booleanOp) {
+    const kids = childrenOf(nodes, id).filter((k) => k.visible);
+    const shapes = kids
+      .map((k) => resolvedOutline(nodes, k.id, combine))
+      .filter((s): s is { paths: VectorPath[]; evenOdd: boolean } => Boolean(s?.paths.length));
+    if (!shapes.length) return null;
+    return shapes.length === 1 ? shapes[0] : combine(shapes, n.booleanOp);
+  }
+  const o = outlineOf(n);
+  if (!o) return null;
+  return { paths: transformPaths(o.paths, worldMatrix(nodes, id)), evenOdd: o.evenOdd };
+}
+
+/** Creates a non-destructive boolean group keeping source shapes editable as children. */
+export function createBooleanGroup(edit: Edit, ids: string[], op: BooleanOp): string | null {
+  const items = topLevel(edit.nodes, ids);
+  if (!canCombine(edit.nodes, ids)) return null;
+  const back = edit.nodes[items[0]];
+  const groupId = wrap(edit, items, 'group');
+  if (!groupId) return null;
+  const names = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
+  edit.patch(groupId, {
+    name: names[op],
+    booleanOp: op,
+    fills: back.fills.map((p) => ({ ...p, id: newId() })),
+    strokes: back.strokes.map((p) => ({ ...p, id: newId() })),
+    strokeWidth: back.strokeWidth,
+    strokeAlign: back.strokeAlign,
+    strokeDash: back.strokeDash,
+    strokeCap: back.strokeCap,
+    strokeJoin: back.strokeJoin,
+    effects: back.effects.map((e) => ({ ...e, id: newId() })),
+  });
+  return groupId;
+}
+
+/** Flattens a non-destructive boolean group into one editable vector shape, removing its source children. */
+export function flattenBoolean(edit: Edit, id: string, combine: CombineShapes): string | null {
+  const n = edit.nodes[id];
+  if (!n || n.type !== 'group' || !n.booleanOp || isInsideInstance(edit.nodes, id)) return null;
+  const result = resolvedOutline(edit.nodes, id, combine);
+  if (!result?.paths.length) return null;
+  const { parentId, order, name, fills, strokes, strokeWidth, strokeAlign, strokeDash, strokeCap, strokeJoin, effects, opacity, blendMode, visible, locked } = n;
+  const made = edit.insert(createNode('vector', {
+    parentId, order, name, fills, strokes, strokeWidth, strokeAlign, strokeDash, strokeCap, strokeJoin, effects, opacity, blendMode, visible, locked,
+    x: 0, y: 0, width: 1, height: 1, rotation: 0,
+  }));
+  setPaths(edit, made.id, transformPaths(result.paths, invert(worldMatrix(edit.nodes, parentId))), result.evenOdd);
+  edit.remove(id);
+  return made.id;
+}
 
 /** Merges shapes into one drawn shape that looks like the one at the back. Returns its id. */
 export function combineShapes(edit: Edit, ids: string[], op: BooleanOp, combine: CombineShapes): string | null {
   const items = topLevel(edit.nodes, ids);
   if (!canCombine(edit.nodes, ids)) return null;
-  const result = combine(items.map((id) => {
-    const o = outlineOf(edit.nodes[id])!;
-    return { paths: transformPaths(o.paths, worldMatrix(edit.nodes, id)), evenOdd: o.evenOdd };
-  }), op);
+  const shapes = items
+    .map((id) => resolvedOutline(edit.nodes, id, combine))
+    .filter((s): s is { paths: VectorPath[]; evenOdd: boolean } => Boolean(s?.paths.length));
+  const result = shapes.length ? combine(shapes, op) : null;
   if (!result?.paths.length) return null;
   const back = edit.nodes[items[0]];
   const front = edit.nodes[items.at(-1)!];

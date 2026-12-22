@@ -16,7 +16,7 @@ import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/ri
 import { addShadowToken, booleanIn, booleanTokens, firstMode, numberTokens, resolveNumberToken, shadowTokens, sorted } from '../model/styles';
 import { applyLook, pickedRange } from './TextBox';
 import { inspectNode } from '../model/tokenExport';
-import type { AutoLayout, BlendMode, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, SolidPaint, StrokeAlign, StrokeCap, StrokeJoin, TextCase, TextStyle, VConstraint } from '../model/types';
+import type { AutoLayout, BlendMode, BooleanOp, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, SolidPaint, StrokeAlign, StrokeCap, StrokeJoin, TextCase, TextStyle, VConstraint } from '../model/types';
 import { useSay, type Say, type StringKey } from '../strings';
 import { focusCanvas, IconButton, MIXED, NumberField, Popover, readNumber, Section, SelectField, shared, type Maybe } from './controls';
 import { ColorStylePicker, FileStyles, LinkedColor, TextStylePicker, VariantSettings } from './StylesPanel';
@@ -60,6 +60,8 @@ export function PropertiesPanel({ actions, onPickImage, children }: Props) {
       <h2 className="de-props__title">{title}</h2>
       <ComponentRow actions={actions} say={say} />
       <SlotSettings actions={actions} nodes={nodes} say={say} />
+      <BooleanSettings actions={actions} nodes={nodes} say={say} />
+      <VectorPathSettings actions={actions} nodes={nodes} say={say} />
       <OverrideChips actions={actions} nodes={nodes} say={say} />
       <VariantSettings actions={actions} />
       {actions.canCombine && (
@@ -91,10 +93,10 @@ export function PropertiesPanel({ actions, onPickImage, children }: Props) {
       {all((n) => n.type === 'frame') && <FrameExtras actions={actions} nodes={nodes} say={say} />}
       {all((n) => n.type === 'text') && <TextSettings actions={actions} nodes={nodes} say={say} />}
       <Appearance actions={actions} nodes={nodes} say={say} />
-      {all((n) => n.type !== 'group' && n.type !== 'line') && (
+      {all((n) => (n.type !== 'group' || Boolean(n.booleanOp)) && n.type !== 'line') && (
         <Paints actions={actions} nodes={nodes} field="fills" title={say('fill')} add={say('addFill')} say={say} onPickImage={onPickImage} />
       )}
-      {all((n) => n.type !== 'group') && (
+      {all((n) => n.type !== 'group' || Boolean(n.booleanOp)) && (
         <Paints actions={actions} nodes={nodes} field="strokes" title={say('stroke')} add={say('addStroke')} say={say} onPickImage={onPickImage}>
           <StrokeSettings actions={actions} nodes={nodes} say={say} />
         </Paints>
@@ -119,6 +121,63 @@ function ComponentRow({ actions, say }: { actions: Actions; say: Say }) {
       {changed && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.resetChanges}>{say('resetChanges')}</button>}
       {instances && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.detachInstances}>{say('detach')}</button>}
     </div>
+  );
+}
+
+function BooleanSettings({ actions, nodes, say }: Part) {
+  if (nodes.length !== 1) return null;
+  const [n] = nodes;
+  if (n.type !== 'group' || !n.booleanOp) return null;
+  return (
+    <Section title={say('combine')}>
+      <div className="de-with-button">
+        <SelectField<BooleanOp>
+          label={say('combine')}
+          value={n.booleanOp}
+          options={[
+            { value: 'union', label: say('union') },
+            { value: 'subtract', label: say('subtract') },
+            { value: 'intersect', label: say('intersect') },
+            { value: 'exclude', label: say('exclude') },
+          ]}
+          onChange={(booleanOp) => actions.patch({ booleanOp })}
+        />
+        <button type="button" className="btn btn--secondary btn--sm" onClick={actions.flatten}>
+          {say('flatten')}
+        </button>
+      </div>
+      <p className="de-hint">{say('booleanLiveHint')}</p>
+    </Section>
+  );
+}
+
+function VectorPathSettings({ actions, nodes, say }: Part) {
+  const editingVector = useStore(actions.editor.store, (s) => s.editingVector);
+  const selPoint = useStore(actions.editor.store, (s) => s.selectedVectorPoint);
+  if (nodes.length !== 1) return null;
+  const [n] = nodes;
+  const isEditing = editingVector === n.id;
+  if (n.type !== 'vector' && !isEditing) return null;
+  const pathCount = n.vector?.paths.length ?? 0;
+  const hasOpen = Boolean(n.vector?.paths.some((p) => !p.closed));
+  return (
+    <Section
+      title={say('pathEditing')}
+      action={(
+        <button type="button" className="btn btn--secondary btn--sm" onClick={actions.toggleEditVector}>
+          {isEditing ? say('done') : say('editPoints')}
+        </button>
+      )}
+    >
+      <div className="de-scale-bar">
+        <button type="button" className="btn btn--secondary btn--sm" onClick={actions.addVectorPoint}>{say('addPoint')}</button>
+        <button type="button" className="btn btn--secondary btn--sm" disabled={!selPoint && !isEditing} onClick={actions.deleteVectorPoint}>{say('deletePoint')}</button>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.setVectorPointMode('corner')}>{say('pointCorner')}</button>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.setVectorPointMode('smooth')}>{say('pointSmooth')}</button>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={actions.splitVectorPath}>{say('splitPath')}</button>
+        <button type="button" className="btn btn--secondary btn--sm" disabled={!hasOpen && pathCount < 2} onClick={actions.joinVectorPaths}>{say('joinPath')}</button>
+      </div>
+    </Section>
   );
 }
 

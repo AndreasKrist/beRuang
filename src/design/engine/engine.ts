@@ -890,19 +890,49 @@ export class Engine {
 
   // ---------------------------------------------------------------- tree
 
+  /** Live-combines children of a non-destructive boolean group into a Skia Path in the group's own space. */
+  private booleanPath(doc: DesignDocument, n: DesignNode): Path | null {
+    if (!n.booleanOp) return null;
+    const { ck } = this;
+    const how = { union: ck.PathOp.Union, subtract: ck.PathOp.Difference, intersect: ck.PathOp.Intersect, exclude: ck.PathOp.XOR }[n.booleanOp];
+    const kids = childrenOf(doc.nodes, n.id).filter((k) => k.visible);
+    let out: Path | null = null;
+    for (const k of kids) {
+      const raw = k.type === 'group' && k.booleanOp ? this.booleanPath(doc, k) : (k.type !== 'text' && k.type !== 'group' ? this.makePath(k) : null);
+      if (!raw) continue;
+      const pb = new ck.PathBuilder();
+      pb.addPath(raw);
+      pb.transform(toMat3(localMatrix(k)));
+      raw.delete();
+      const childPath = pb.detachAndDelete();
+      if (!out) {
+        out = childPath;
+        continue;
+      }
+      const merged = ck.Path.MakeFromOp(out, childPath, how);
+      out.delete();
+      childPath.delete();
+      if (!merged) return null;
+      out = merged;
+    }
+    return out;
+  }
+
   private drawNode(c: Canvas, doc: DesignDocument, n: DesignNode, parent: Matrix, view: Rect | null, skip: string | null): void {
     if (!n.visible || n.opacity <= 0 || n.id === skip) return;
     const { ck } = this;
     const local = localMatrix(n);
     const world = multiply(parent, local);
+    const isBoolGroup = n.type === 'group' && Boolean(n.booleanOp);
     const kids = hasChildren(n) ? childrenOf(doc.nodes, n.id) : [];
     const selfContained = n.type !== 'group' && (!kids.length || n.clip);
     if (view && selfContained) {
       const o = overflowOf(n) + (n.type === 'text' ? n.textStyle!.fontSize * 0.5 : 0);
       if (!intersects(transformRect(world, { x: -o, y: -o, width: n.width + o * 2, height: n.height + o * 2 }), view)) return;
     }
-    const shape = n.type !== 'text' && n.type !== 'group';
-    const path = shape ? this.pathFor(n) : null;
+    const shape = (n.type !== 'text' && n.type !== 'group') || isBoolGroup;
+    const boolPathOwned = isBoolGroup ? this.booleanPath(doc, n) : null;
+    const path = isBoolGroup ? boolPathOwned : (shape ? this.pathFor(n) : null);
     const effects = n.effects.filter((e) => e.visible);
     const boxShadow = !!path && n.type !== 'line' && visiblePaints(n.fills).length > 0;
     const blur = effects.reduce((sum, e) => (e.type === 'layer-blur' ? sum + e.blur : sum), 0);
@@ -949,13 +979,14 @@ export class Engine {
       if (n.type !== 'line') for (const e of effects) if (e.type === 'inner-shadow') this.drawBoxShadow(c, n, path, e);
     } else if (n.type === 'text') this.drawText(c, n);
 
-    if (kids.length) {
+    if (kids.length && !isBoolGroup) {
       c.save();
       if (n.clip && path) c.clipPath(path, ck.ClipOp.Intersect, true);
       this.drawList(c, doc, kids, world, view, skip);
       c.restore();
     }
     if (path) this.drawStrokes(c, n, path);
+    boolPathOwned?.delete();
     for (; layers > 0; layers--) c.restore();
     c.restore();
   }

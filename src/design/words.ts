@@ -241,6 +241,16 @@ const en = {
   patternSpacing: 'Spacing',
   patternOffsetX: 'Offset X',
   patternOffsetY: 'Offset Y',
+  booleanLiveHint: 'Source shapes stay editable inside this group. Flatten bakes them into one vector.',
+  pathEditing: 'Path',
+  editPoints: 'Edit points',
+  done: 'Done',
+  addPoint: 'Add point',
+  deletePoint: 'Delete point',
+  pointCorner: 'Corner',
+  pointSmooth: 'Smooth',
+  splitPath: 'Split path',
+  joinPath: 'Join / Close',
 };
 
 export type StringKey = keyof typeof en;
@@ -476,6 +486,16 @@ const id: Record<StringKey, string> = {
   patternSpacing: 'Jarak ubin',
   patternOffsetX: 'Geser X',
   patternOffsetY: 'Geser Y',
+  booleanLiveHint: 'Bentuk asal tetap bisa diedit di dalam grup ini. Ratakan (Flatten) mengubahnya jadi satu vektor.',
+  pathEditing: 'Path vektor',
+  editPoints: 'Edit titik',
+  done: 'Selesai',
+  addPoint: 'Tambah titik',
+  deletePoint: 'Hapus titik',
+  pointCorner: 'Sudut',
+  pointSmooth: 'Halus',
+  splitPath: 'Potong path',
+  joinPath: 'Sambung / Tutup',
 };
 
 export const tables = { en, id };

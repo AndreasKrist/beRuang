@@ -23,7 +23,8 @@ export interface PenView {
 
 /** The pen tool, and moving the points of a shape that's already there. */
 export class PenTool {
-  selected: PointRef | null = null;
+  get selected(): PointRef | null { return this.editor.state.selectedVectorPoint; }
+  set selected(v: PointRef | null) { this.editor.set({ selectedVectorPoint: v }); }
   private editor: Editor;
   private toPage: (p: Point) => Point;
   /** The path being drawn, in the parent's space. The layer exists once there are two points. */

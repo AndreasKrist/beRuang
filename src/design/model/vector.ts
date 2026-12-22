@@ -382,9 +382,19 @@ export function splitAt(path: VectorPath, segment: number, t: number): VectorPat
 
 /** Turns a corner into a smooth point that follows its neighbours, or a smooth point into a corner. */
 export function toggleSmooth(path: VectorPath, index: number): VectorPath {
+  const p = path.points[index];
+  return setPointMode(path, index, p?.in || p?.out ? 'corner' : 'smooth');
+}
+
+/** Explicitly converts a point to a sharp corner (no handles) or smooth curve point (mirrored tangents). */
+export function setPointMode(path: VectorPath, index: number, mode: 'corner' | 'smooth'): VectorPath {
+  if (index < 0 || index >= path.points.length) return path;
   const points = path.points.map((p) => ({ ...p }));
   const p = points[index];
-  if (p.in || p.out) { delete p.in; delete p.out; } else {
+  if (mode === 'corner') {
+    delete p.in;
+    delete p.out;
+  } else {
     const before = points[index - 1] ?? (path.closed ? points[points.length - 1] : p);
     const after = points[index + 1] ?? (path.closed ? points[0] : p);
     const along = { x: (after.x - before.x) / 4, y: (after.y - before.y) / 4 };
@@ -392,4 +402,103 @@ export function toggleSmooth(path: VectorPath, index: number): VectorPath {
     p.out = { x: tidy(along.x), y: tidy(along.y) };
   }
   return { closed: path.closed, points };
+}
+
+/** Inserts a new point midway along the segment following `index` without changing the curve shape. */
+export function addPointAfter(path: VectorPath, index: number): { path: VectorPath; insertedIndex: number } {
+  const segCount = path.closed ? path.points.length : path.points.length - 1;
+  if (segCount <= 0) return { path, insertedIndex: 0 };
+  const seg = Math.max(0, Math.min(segCount - 1, index));
+  return { path: splitAt(path, seg, 0.5), insertedIndex: seg + 1 };
+}
+
+/** Deletes a single point from `paths[pathIndex]`, dropping subpaths with fewer than 2 points. */
+export function deleteVectorPoint(paths: VectorPath[], pathIndex: number, pointIndex: number): VectorPath[] {
+  return paths
+    .map((path, i) => (i === pathIndex ? { ...path, points: path.points.filter((_, k) => k !== pointIndex) } : path))
+    .filter((path) => path.points.length > 1);
+}
+
+/**
+ * Splits a path at `pointIndex`:
+ * - A closed path opens at `pointIndex` (keeping all points in order with an open seam).
+ * - An open path splits into two open subpaths `[0..pointIndex]` and `[pointIndex..end]` (when interior).
+ */
+export function splitPathAt(paths: VectorPath[], pathIndex: number, pointIndex: number): VectorPath[] {
+  const target = paths[pathIndex];
+  if (!target || pointIndex < 0 || pointIndex >= target.points.length) return paths;
+  const before = paths.slice(0, pathIndex);
+  const after = paths.slice(pathIndex + 1);
+  if (target.closed) {
+    const rotated = [
+      ...target.points.slice(pointIndex).map((p) => ({ ...p })),
+      ...target.points.slice(0, pointIndex + 1).map((p) => ({ ...p })),
+    ];
+    delete rotated[0].in;
+    delete rotated[rotated.length - 1].out;
+    return [...before, { closed: false, points: rotated }, ...after];
+  }
+  if (pointIndex <= 0 || pointIndex >= target.points.length - 1) return paths;
+  const firstPts = target.points.slice(0, pointIndex + 1).map((p) => ({ ...p }));
+  const secondPts = target.points.slice(pointIndex).map((p) => ({ ...p }));
+  delete firstPts[firstPts.length - 1].out;
+  delete secondPts[0].in;
+  const parts = [
+    ...(firstPts.length > 1 ? [{ closed: false, points: firstPts }] : []),
+    ...(secondPts.length > 1 ? [{ closed: false, points: secondPts }] : []),
+  ];
+  return [...before, ...parts, ...after];
+}
+
+function reversePath(path: VectorPath): VectorPath {
+  return {
+    closed: path.closed,
+    points: [...path.points].reverse().map((p) => {
+      const next: VectorPoint = { x: p.x, y: p.y };
+      if (p.out) next.in = { ...p.out };
+      if (p.in) next.out = { ...p.in };
+      return next;
+    }),
+  };
+}
+
+/**
+ * Joins open subpaths:
+ * - If 2+ open subpaths exist, connects the two closest endpoints (reversing if needed) into one continuous path.
+ * - If only 1 open subpath exists with >= 2 points, closes it.
+ */
+export function joinPaths(paths: VectorPath[], primaryIndex = 0): VectorPath[] {
+  const openIndices = paths.map((p, i) => (!p.closed && p.points.length >= 2 ? i : -1)).filter((i) => i >= 0);
+  if (!openIndices.length) return paths;
+  if (openIndices.length === 1) {
+    const idx = openIndices[0];
+    return paths.map((p, i) => (i === idx ? { ...p, closed: true } : p));
+  }
+  const aIdx = openIndices.includes(primaryIndex) ? primaryIndex : openIndices[0];
+  const bIdx = openIndices.find((i) => i !== aIdx)!;
+  const a = paths[aIdx];
+  const b = paths[bIdx];
+  const dist = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y);
+  const a0 = a.points[0], a1 = a.points[a.points.length - 1];
+  const b0 = b.points[0], b1 = b.points[b.points.length - 1];
+  const options: { d: number; pa: VectorPath; pb: VectorPath }[] = [
+    { d: dist(a1, b0), pa: a, pb: b },
+    { d: dist(a1, b1), pa: a, pb: reversePath(b) },
+    { d: dist(a0, b1), pa: b, pb: a },
+    { d: dist(a0, b0), pa: reversePath(a), pb: b },
+  ];
+  options.sort((x, y) => x.d - y.d);
+  const { pa, pb } = options[0];
+  const left = pa.points.map((p) => ({ ...p }));
+  const right = pb.points.map((p) => ({ ...p }));
+  const mergedPoints = dist(left[left.length - 1], right[0]) < 1e-3
+    ? [...left.slice(0, -1), { ...left[left.length - 1], out: right[0].out }, ...right.slice(1)]
+    : [...left, ...right];
+  const joined: VectorPath = { closed: false, points: mergedPoints };
+  const out: VectorPath[] = [];
+  paths.forEach((p, i) => {
+    if (i === Math.min(aIdx, bIdx)) out.push(joined);
+    else if (i !== Math.max(aIdx, bIdx)) out.push(p);
+  });
+  return out;
 }

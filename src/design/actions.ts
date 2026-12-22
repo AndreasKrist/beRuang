@@ -1,7 +1,8 @@
 import type { Editor, Tool } from './editorStore';
 import {
-  addLayout, align, canCombine, canOutlineStroke, combineShapes, createComponents, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setText, tidyUpSelection, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
+  addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setPaths, setText, tidyUpSelection, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
+import { addPointAfter, deleteVectorPoint, joinPaths, localPaths, setPointMode, splitPathAt } from './model/vector';
 import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides, resetSlot, resolveInstanceInsertTarget, toggleSlot } from './model/components';
 import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix } from './model/document';
 import { imageOf } from './model/crop';
@@ -32,17 +33,102 @@ export class Actions {
   setTool = (tool: Tool) => this.editor.set({ tool, editingText: null, editingVector: null, editingCrop: null });
 
   combineShapes = (op: BooleanOp) => this.withSelection((ids) => {
-    const { combine } = this.editor;
-    if (!combine) return;
     this.editor.edit((e) => {
-      const made = combineShapes(e, ids, op, combine);
+      const made = createBooleanGroup(e, ids, op);
       return made ? [made] : undefined;
     });
   });
   flatten = () => this.withSelection((ids) => {
-    if (canCombine(this.s.doc.nodes, ids)) this.combineShapes('union');
-    else this.editor.edit((e) => ids.forEach((id) => toVector(e, id)));
+    const { doc } = this.s;
+    const { combine } = this.editor;
+    if (ids.length === 1 && doc.nodes[ids[0]]?.type === 'group' && doc.nodes[ids[0]]?.booleanOp && combine) {
+      this.editor.edit((e) => {
+        const made = flattenBoolean(e, ids[0], combine);
+        return made ? [made] : undefined;
+      });
+      return;
+    }
+    if (canCombine(doc.nodes, ids) && combine) {
+      this.editor.edit((e) => {
+        const made = combineShapes(e, ids, 'union', combine);
+        return made ? [made] : undefined;
+      });
+    } else this.editor.edit((e) => ids.forEach((id) => toVector(e, id)));
   });
+
+  // ---- Pen path editing actions (add/delete points, split/join paths, corner/smooth) ----
+  private activeVector(): { id: string; paths: ReturnType<typeof localPaths>; sel: { path: number; index: number } } | null {
+    const { doc, editingVector, selection, selectedVectorPoint } = this.s;
+    const id = editingVector ?? (selection.length === 1 ? selection[0] : null);
+    const n = id ? doc.nodes[id] : undefined;
+    if (!n?.vector || !n.vector.paths.length) return null;
+    const paths = localPaths(n);
+    const sel = selectedVectorPoint && paths[selectedVectorPoint.path]?.points[selectedVectorPoint.index]
+      ? selectedVectorPoint
+      : { path: 0, index: 0 };
+    return { id: n.id, paths, sel };
+  }
+
+  toggleEditVector = () => {
+    const { doc, editingVector, selection } = this.s;
+    if (editingVector) {
+      this.editor.set({ editingVector: null, selectedVectorPoint: null });
+      return;
+    }
+    if (selection.length !== 1) return;
+    const id = selection[0];
+    const n = doc.nodes[id];
+    if (!n) return;
+    if (n.type !== 'vector') {
+      this.editor.edit((e) => { toVector(e, id); });
+    }
+    if (this.s.doc.nodes[id]?.vector) {
+      this.editor.set({ editingVector: id, selectedVectorPoint: { path: 0, index: 0 }, editingText: null, editingCrop: null });
+    }
+  };
+
+  addVectorPoint = () => {
+    const v = this.activeVector();
+    if (!v) return;
+    const { path: nextPath, insertedIndex } = addPointAfter(v.paths[v.sel.path], v.sel.index);
+    const next = v.paths.map((p, i) => (i === v.sel.path ? nextPath : p));
+    this.editor.edit((e) => setPaths(e, v.id, next));
+    this.editor.set({ selectedVectorPoint: { path: v.sel.path, index: insertedIndex } });
+  };
+
+  deleteVectorPoint = () => {
+    const v = this.activeVector();
+    if (!v) return;
+    const next = deleteVectorPoint(v.paths, v.sel.path, v.sel.index);
+    this.editor.edit((e) => {
+      if (next.length) setPaths(e, v.id, next);
+      else e.remove(v.id);
+    });
+    this.editor.set({ selectedVectorPoint: next.length ? { path: Math.min(v.sel.path, next.length - 1), index: 0 } : null, ...(next.length ? {} : { editingVector: null }) });
+  };
+
+  setVectorPointMode = (mode: 'corner' | 'smooth') => {
+    const v = this.activeVector();
+    if (!v) return;
+    const next = v.paths.map((p, i) => (i === v.sel.path ? setPointMode(p, v.sel.index, mode) : p));
+    this.editor.edit((e) => setPaths(e, v.id, next));
+  };
+
+  splitVectorPath = () => {
+    const v = this.activeVector();
+    if (!v) return;
+    const next = splitPathAt(v.paths, v.sel.path, v.sel.index);
+    this.editor.edit((e) => setPaths(e, v.id, next));
+    this.editor.set({ selectedVectorPoint: { path: v.sel.path, index: 0 } });
+  };
+
+  joinVectorPaths = () => {
+    const v = this.activeVector();
+    if (!v) return;
+    const next = joinPaths(v.paths, v.sel.path);
+    this.editor.edit((e) => setPaths(e, v.id, next));
+    this.editor.set({ selectedVectorPoint: { path: 0, index: 0 } });
+  };
   flip = (axis: FlipAxis) => this.withSelection((ids) => this.editor.edit((e) => flip(e, ids, axis)));
   quarterTurn = () => this.withSelection((ids) => this.editor.edit((e) => quarterTurn(e, ids)));
   scaleBy = (factor: number) => this.withSelection((ids) => this.editor.edit((e) => scaleSelection(e, ids, factor)));

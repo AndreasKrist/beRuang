@@ -58,6 +58,7 @@ export type Effect =
 export type StrokeAlign = 'inside' | 'center' | 'outside';
 export type StrokeCap = 'butt' | 'round' | 'square';
 export type StrokeJoin = 'miter' | 'round' | 'bevel';
+export type BooleanOp = 'union' | 'subtract' | 'intersect' | 'exclude';
 export type HConstraint = 'left' | 'right' | 'left-right' | 'center' | 'scale';
 export type VConstraint = 'top' | 'bottom' | 'top-bottom' | 'center' | 'scale';
 
@@ -256,6 +257,8 @@ export interface DesignNode {
   vector?: VectorShape;
   /** Only lets the layers above it, in the same frame or group, show where this one is. */
   mask?: boolean;
+  /** Groups only: non-destructive boolean operation combining child shapes live until flattened. */
+  booleanOp?: BooleanOp;
   /** Text only. */
   text?: string;
   textStyle?: TextStyle;

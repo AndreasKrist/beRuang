@@ -69,8 +69,8 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 ### Vector & file
 | No | Sekarang | Bisa dikembangkan jadi | Dampak |
 |---|---|---|---|
-| 3.01 | Titik dan handle satu per satu | Pilih banyak titik, potong path, sambung dua path, tekuk garis langsung | 🔥 |
-| 3.03 | Boolean langsung menyatukan bentuk | **Boolean yang tetap bisa diedit** (bentuk asal tidak hilang) | 🔥 |
+| 3.01 | Pen tool + edit titik: tambah/hapus titik, potong path, sambung/tutup path, ubah sudut/halus | Pilih banyak titik sekaligus, tekuk garis langsung | 👍 |
+| 3.03 | Boolean non-destruktif (bentuk asal tetap bisa diedit di dalam grup boolean, bisa ganti operasi live + Flatten) | — | 👍 |
 | 3.06 | Flatten dan teks jadi path (satu bentuk per warna, garis bawah tidak ikut) | **Stroke jadi bentuk**, satu bentuk per huruf | 👍 |
 | 3.10 | SVG masuk sebagai bentuk, teks dan gambar dilewati | Baca teks, gambar, mask, ujung garis, dan efek; export SVG dengan teks jadi path | 👍 |
 | 3.11 | PDF berisi gambar | **PDF vector** dengan teks yang bisa dipilih, lalu bleed dan CMYK | 👍 |
