@@ -114,7 +114,11 @@ export function InspectPanel({ actions, spaceName, onNotice, children }: Props) 
                   {tok.swatch && <span className="de-ref-dot" style={{ background: tok.swatch }} aria-hidden="true" />}
                   <div className="de-inspect__token-meta">
                     <strong>{tok.cssVar}</strong>
-                    <small>{tok.role} · {tok.value}</small>
+                    <small>
+                      {tok.role}
+                      {tok.primitive ? ` · → ${tok.primitive}` : ''}
+                      {` · ${tok.value}`}
+                    </small>
                   </div>
                   {copiedKey === `tok-${i}` ? <Check size={12} /> : <Copy size={12} />}
                 </button>

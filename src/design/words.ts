@@ -186,6 +186,15 @@ const en = {
   designQuotaUsed: '{used} / {limit} designs',
   designQuotaUnlimited: '{used} designs · Unlimited',
   designQuotaFull: 'You’ve reached your {plan} plan limit of {limit} designs ({used} / {limit}). Delete a design or upgrade your plan.',
+  booleanTokens: 'Booleans',
+  addBooleanToken: 'Add boolean token',
+  tokenAlias: 'Alias of',
+  tokenDirectValue: 'Direct value',
+  tokenResolvesTo: 'Resolves to {name}',
+  tokenCycleBlocked: 'Can’t alias that token because it would create a cycle.',
+  visibilityToken: 'Visibility token',
+  boolOn: 'True',
+  boolOff: 'False',
 };
 
 export type StringKey = keyof typeof en;
@@ -366,6 +375,15 @@ const id: Record<StringKey, string> = {
   designQuotaUsed: '{used} / {limit} desain',
   designQuotaUnlimited: '{used} desain · Tanpa batas',
   designQuotaFull: 'Kamu sudah mencapai batas {limit} desain di paket {plan} ({used} / {limit}). Hapus sebagian desain atau upgrade paketmu.',
+  booleanTokens: 'Boolean',
+  addBooleanToken: 'Tambah token boolean',
+  tokenAlias: 'Alias dari',
+  tokenDirectValue: 'Nilai langsung',
+  tokenResolvesTo: 'Mengarah ke {name}',
+  tokenCycleBlocked: 'Tidak bisa membuat alias karena akan membentuk siklus.',
+  visibilityToken: 'Token tampilan',
+  boolOn: 'Aktif',
+  boolOff: 'Mati',
 };
 
 export const tables = { en, id };

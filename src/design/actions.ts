@@ -252,7 +252,10 @@ export class Actions {
 
   toggleHidden = () => this.withSelection((ids) => {
     const show = ids.every((id) => !this.s.doc.nodes[id].visible);
-    this.patch({ visible: show });
+    this.patch((n) => ({
+      visible: show,
+      ...(n.tokenRefs?.visible ? { tokenRefs: { ...n.tokenRefs, visible: undefined } } : {}),
+    }));
   });
 
   toggleLocked = () => this.withSelection((ids) => {

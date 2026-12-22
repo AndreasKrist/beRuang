@@ -179,7 +179,7 @@ export function parseDocument(input: unknown): DesignDocument {
   });
   Object.keys(raw.pages).forEach(walk);
   const rawStyles = raw.styles && Object.keys(raw.styles.modes ?? {}).length
-    ? { ...emptyStyles(), ...raw.styles, numbers: raw.styles.numbers ?? {}, shadows: raw.styles.shadows ?? {} }
+    ? { ...emptyStyles(), ...raw.styles, numbers: raw.styles.numbers ?? {}, shadows: raw.styles.shadows ?? {}, booleans: raw.styles.booleans ?? {} }
     : emptyStyles();
   const doc: DesignDocument = {
     schemaVersion: SCHEMA_VERSION, id: raw.id, name: raw.name || 'Untitled', pages: raw.pages, nodes: reachable, images: raw.images ?? {},

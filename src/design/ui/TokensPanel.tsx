@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Check, CloudUpload, Copy, Download, Minus, Plus, RefreshCw } from 'lucide-react';
+import { Check, CloudUpload, Copy, Download, Link2, Minus, Plus, RefreshCw } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
 import type { SpaceTokensSnapshot } from '../files';
 import { newId } from '../model/document';
 import {
-  addColor, addMode, addNumberToken, addShadowToken, colorIn, numberTokens, patchColor, patchNumberToken, patchShadowToken, patchTextStyle,
-  removeColor, removeMode, removeNumberToken, removeShadowToken, removeTextStyle, renameMode, shadowTokens, sorted, syncSpaceTokens,
+  addBooleanToken, addColor, addMode, addNumberToken, addShadowToken, booleanIn, booleanTokens, colorAliasIn, colorIn,
+  firstMode, numberTokens, patchBooleanToken, patchColor, patchNumberToken, patchShadowToken, patchTextStyle,
+  removeBooleanToken, removeColor, removeMode, removeNumberToken, removeShadowToken, removeTextStyle, renameMode,
+  resolveBooleanToken, resolveColor, resolveNumberToken, resolveShadowToken, shadowTokens, sorted, syncSpaceTokens,
+  wouldCreateBooleanCycle, wouldCreateColorCycle, wouldCreateNumberCycle, wouldCreateShadowCycle,
 } from '../model/styles';
 import { effectsToBoxShadow, exportCssVariables, exportTailwindV4, exportTokensJson } from '../model/tokenExport';
 import type { DesignStyles } from '../model/types';
@@ -47,14 +50,22 @@ export function TokensPanel({ actions, spaceTokens, onSaveSpaceTokens, onNotice,
 
   const q = query.trim().toLowerCase();
   const modes = sorted(styles.modes);
-  const colors = useMemo(() => sorted(styles.colors).filter((c) => !q || c.name.toLowerCase().includes(q)), [styles.colors, q]);
+  const baseMode = firstMode(styles);
+  const allColors = useMemo(() => sorted(styles.colors), [styles.colors]);
+  const colors = useMemo(() => allColors.filter((c) => !q || c.name.toLowerCase().includes(q)), [allColors, q]);
   const texts = useMemo(() => sorted(styles.texts).filter((t) => !q || t.name.toLowerCase().includes(q) || t.look.fontFamily.toLowerCase().includes(q)), [styles.texts, q]);
-  const spacings = useMemo(() => numberTokens(styles, 'spacing').filter((t) => !q || t.name.toLowerCase().includes(q)), [styles, q]);
-  const radii = useMemo(() => numberTokens(styles, 'radius').filter((t) => !q || t.name.toLowerCase().includes(q)), [styles, q]);
-  const shadows = useMemo(() => shadowTokens(styles).filter((t) => !q || t.name.toLowerCase().includes(q)), [styles, q]);
+  const allSpacings = useMemo(() => numberTokens(styles, 'spacing'), [styles]);
+  const spacings = useMemo(() => allSpacings.filter((t) => !q || t.name.toLowerCase().includes(q)), [allSpacings, q]);
+  const allRadii = useMemo(() => numberTokens(styles, 'radius'), [styles]);
+  const radii = useMemo(() => allRadii.filter((t) => !q || t.name.toLowerCase().includes(q)), [allRadii, q]);
+  const allShadows = useMemo(() => shadowTokens(styles), [styles]);
+  const shadows = useMemo(() => allShadows.filter((t) => !q || t.name.toLowerCase().includes(q)), [allShadows, q]);
+  const allBooleans = useMemo(() => booleanTokens(styles), [styles]);
+  const booleans = useMemo(() => allBooleans.filter((t) => !q || t.name.toLowerCase().includes(q)), [allBooleans, q]);
 
   const hasSpaceUpdate = Boolean(spaceTokens && spaceTokens.revision > syncedRev);
-  const totalCount = Object.keys(styles.colors).length + Object.keys(styles.texts).length + Object.keys(styles.numbers ?? {}).length + Object.keys(styles.shadows ?? {}).length;
+  const totalCount =
+    allColors.length + Object.keys(styles.texts).length + Object.keys(styles.numbers ?? {}).length + allShadows.length + allBooleans.length;
 
   const exportText = useMemo(() => {
     if (!exportOpen) return '';
@@ -115,6 +126,8 @@ export function TokensPanel({ actions, spaceTokens, onSaveSpaceTokens, onNotice,
   );
 
   const currentColor = openColor && styles.colors[openColor.id];
+  const currentColorAlias = openColor && currentColor ? colorAliasIn(styles, currentColor, openColor.mode) : undefined;
+  const currentColorResolved = openColor && currentColor ? resolveColor(styles, currentColor, openColor.mode) : null;
 
   return (
     <div className="de-tokens">
@@ -217,29 +230,47 @@ export function TokensPanel({ actions, spaceTokens, onSaveSpaceTokens, onNotice,
             )}
           </div>
         )}
-        {colors.map((c) => (
-          <div key={c.id} className="de-style-row" data-modes={modes.length > 1 || undefined}>
-            {modes.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                className="de-chip"
-                aria-label={`${c.name}, ${m.name}`}
-                title={`${c.name}, ${m.name}: ${colorIn(styles, c, m.id)}`}
-                aria-expanded={openColor?.id === c.id && openColor.mode === m.id}
-                style={{ background: colorIn(styles, c, m.id) }}
-                disabled={readOnly}
-                onClick={(e) => setOpenColor(openColor?.id === c.id && openColor.mode === m.id ? null : { id: c.id, mode: m.id, anchor: e.currentTarget })}
-              />
-            ))}
-            {editable(c.id, c.name, (next) => editor.edit((e) => patchColor(e, c.id, { name: next })))}
-            {!readOnly && (
-              <IconButton label={say('removeNamed', { name: c.name })} onClick={() => { setOpenColor(null); editor.edit((e) => removeColor(e, c.id)); }}>
-                <Minus size={14} />
-              </IconButton>
-            )}
-          </div>
-        ))}
+        {colors.map((c) => {
+          const baseRes = resolveColor(styles, c, baseMode);
+          const isAlias = Boolean(baseRes.directAliasId);
+          return (
+            <div key={c.id} className="de-style-row" data-modes={modes.length > 1 || undefined}>
+              {modes.map((m) => {
+                const res = resolveColor(styles, c, m.id);
+                const tip = res.directAliasId
+                  ? `${c.name}, ${m.name} → ${res.primitive.name} (${res.value})`
+                  : `${c.name}, ${m.name}: ${res.value}`;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`de-chip${res.directAliasId ? ' is-alias' : ''}`}
+                    aria-label={`${c.name}, ${m.name}`}
+                    title={tip}
+                    aria-expanded={openColor?.id === c.id && openColor.mode === m.id}
+                    style={{ background: res.value }}
+                    disabled={readOnly}
+                    onClick={(e) => setOpenColor(openColor?.id === c.id && openColor.mode === m.id ? null : { id: c.id, mode: m.id, anchor: e.currentTarget })}
+                  />
+                );
+              })}
+              <div className="de-token-name-stack">
+                {editable(c.id, c.name, (next) => editor.edit((e) => { patchColor(e, c.id, { name: next }); }))}
+                {isAlias && (
+                  <span className="de-token-alias-badge" title={say('tokenResolvesTo', { name: baseRes.primitive.name })}>
+                    <Link2 size={10} aria-hidden="true" />
+                    <span>{baseRes.primitive.name}</span>
+                  </span>
+                )}
+              </div>
+              {!readOnly && (
+                <IconButton label={say('removeNamed', { name: c.name })} onClick={() => { setOpenColor(null); editor.edit((e) => removeColor(e, c.id)); }}>
+                  <Minus size={14} />
+                </IconButton>
+              )}
+            </div>
+          );
+        })}
       </Section>
 
       <Section
@@ -252,26 +283,60 @@ export function TokensPanel({ actions, spaceTokens, onSaveSpaceTokens, onNotice,
           }}><Plus size={15} /></IconButton>
         )}
       >
-        {spacings.map((t) => (
-          <div key={t.id} className="de-token-num-row">
-            {editable(t.id, t.name, (next) => editor.edit((e) => patchNumberToken(e, t.id, { name: next })))}
-            <NumberField
-              label={t.name}
-              icon="px"
-              min={0}
-              max={2000}
-              disabled={readOnly}
-              value={t.value}
-              mixedLabel=""
-              onChange={(value) => editor.edit((e) => patchNumberToken(e, t.id, { value }), `tok:${t.id}`)}
-            />
-            {!readOnly && (
-              <IconButton label={say('removeNamed', { name: t.name })} onClick={() => editor.edit((e) => removeNumberToken(e, t.id))}>
-                <Minus size={14} />
-              </IconButton>
-            )}
-          </div>
-        ))}
+        {spacings.map((t) => {
+          const res = resolveNumberToken(styles, t);
+          const aliasOptions = allSpacings.filter((cand) => !wouldCreateNumberCycle(styles, t.id, cand.id));
+          return (
+            <div key={t.id} className="de-token-num-block">
+              <div className="de-token-num-row">
+                <div className="de-token-name-stack">
+                  {editable(t.id, t.name, (next) => editor.edit((e) => { patchNumberToken(e, t.id, { name: next }); }))}
+                  {res.directAliasId && (
+                    <span className="de-token-alias-badge" title={say('tokenResolvesTo', { name: res.primitive.name })}>
+                      <Link2 size={10} aria-hidden="true" />
+                      <span>{res.primitive.name} ({res.value}px)</span>
+                    </span>
+                  )}
+                </div>
+                <NumberField
+                  label={t.name}
+                  icon="px"
+                  min={0}
+                  max={2000}
+                  disabled={readOnly}
+                  value={res.value}
+                  mixedLabel=""
+                  onChange={(value) => editor.edit((e) => { patchNumberToken(e, t.id, { value }); }, `tok:${t.id}`)}
+                />
+                {!readOnly && (
+                  <IconButton label={say('removeNamed', { name: t.name })} onClick={() => editor.edit((e) => removeNumberToken(e, t.id))}>
+                    <Minus size={14} />
+                  </IconButton>
+                )}
+              </div>
+              {!readOnly && aliasOptions.length > 0 && (
+                <select
+                  className="de-token-alias-select"
+                  aria-label={`${say('tokenAlias')} ${t.name}`}
+                  value={t.aliasOf ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    let ok = true;
+                    editor.edit((ed) => { ok = patchNumberToken(ed, t.id, { aliasOf: val || null }); });
+                    if (!ok) onNotice(say('tokenCycleBlocked'));
+                  }}
+                >
+                  <option value="">{say('tokenDirectValue')}</option>
+                  {aliasOptions.map((cand) => (
+                    <option key={cand.id} value={cand.id}>
+                      → {cand.name} ({resolveNumberToken(styles, cand).value}px)
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          );
+        })}
       </Section>
 
       <Section
@@ -284,26 +349,60 @@ export function TokensPanel({ actions, spaceTokens, onSaveSpaceTokens, onNotice,
           }}><Plus size={15} /></IconButton>
         )}
       >
-        {radii.map((t) => (
-          <div key={t.id} className="de-token-num-row">
-            {editable(t.id, t.name, (next) => editor.edit((e) => patchNumberToken(e, t.id, { name: next })))}
-            <NumberField
-              label={t.name}
-              icon="px"
-              min={0}
-              max={999}
-              disabled={readOnly}
-              value={t.value}
-              mixedLabel=""
-              onChange={(value) => editor.edit((e) => patchNumberToken(e, t.id, { value }), `tok:${t.id}`)}
-            />
-            {!readOnly && (
-              <IconButton label={say('removeNamed', { name: t.name })} onClick={() => editor.edit((e) => removeNumberToken(e, t.id))}>
-                <Minus size={14} />
-              </IconButton>
-            )}
-          </div>
-        ))}
+        {radii.map((t) => {
+          const res = resolveNumberToken(styles, t);
+          const aliasOptions = allRadii.filter((cand) => !wouldCreateNumberCycle(styles, t.id, cand.id));
+          return (
+            <div key={t.id} className="de-token-num-block">
+              <div className="de-token-num-row">
+                <div className="de-token-name-stack">
+                  {editable(t.id, t.name, (next) => editor.edit((e) => { patchNumberToken(e, t.id, { name: next }); }))}
+                  {res.directAliasId && (
+                    <span className="de-token-alias-badge" title={say('tokenResolvesTo', { name: res.primitive.name })}>
+                      <Link2 size={10} aria-hidden="true" />
+                      <span>{res.primitive.name} ({res.value}px)</span>
+                    </span>
+                  )}
+                </div>
+                <NumberField
+                  label={t.name}
+                  icon="px"
+                  min={0}
+                  max={999}
+                  disabled={readOnly}
+                  value={res.value}
+                  mixedLabel=""
+                  onChange={(value) => editor.edit((e) => { patchNumberToken(e, t.id, { value }); }, `tok:${t.id}`)}
+                />
+                {!readOnly && (
+                  <IconButton label={say('removeNamed', { name: t.name })} onClick={() => editor.edit((e) => removeNumberToken(e, t.id))}>
+                    <Minus size={14} />
+                  </IconButton>
+                )}
+              </div>
+              {!readOnly && aliasOptions.length > 0 && (
+                <select
+                  className="de-token-alias-select"
+                  aria-label={`${say('tokenAlias')} ${t.name}`}
+                  value={t.aliasOf ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    let ok = true;
+                    editor.edit((ed) => { ok = patchNumberToken(ed, t.id, { aliasOf: val || null }); });
+                    if (!ok) onNotice(say('tokenCycleBlocked'));
+                  }}
+                >
+                  <option value="">{say('tokenDirectValue')}</option>
+                  {aliasOptions.map((cand) => (
+                    <option key={cand.id} value={cand.id}>
+                      → {cand.name} ({resolveNumberToken(styles, cand).value}px)
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          );
+        })}
       </Section>
 
       <Section
@@ -320,18 +419,124 @@ export function TokensPanel({ actions, spaceTokens, onSaveSpaceTokens, onNotice,
           }}><Plus size={15} /></IconButton>
         )}
       >
-        {shadows.map((t) => (
-          <div key={t.id} className="de-style-row">
-            <span className="de-shadow-chip" style={{ boxShadow: effectsToBoxShadow(t.effects) || 'none' }} aria-hidden="true" />
-            {editable(t.id, t.name, (next) => editor.edit((e) => patchShadowToken(e, t.id, { name: next })))}
-            <small title={effectsToBoxShadow(t.effects)}>{t.effects.length} fx</small>
-            {!readOnly && (
-              <IconButton label={say('removeNamed', { name: t.name })} onClick={() => editor.edit((e) => removeShadowToken(e, t.id))}>
-                <Minus size={14} />
-              </IconButton>
-            )}
-          </div>
-        ))}
+        {shadows.map((t) => {
+          const res = resolveShadowToken(styles, t);
+          const aliasOptions = allShadows.filter((cand) => !wouldCreateShadowCycle(styles, t.id, cand.id));
+          return (
+            <div key={t.id} className="de-token-num-block">
+              <div className="de-style-row">
+                <span className="de-shadow-chip" style={{ boxShadow: effectsToBoxShadow(res.effects) || 'none' }} aria-hidden="true" />
+                <div className="de-token-name-stack">
+                  {editable(t.id, t.name, (next) => editor.edit((e) => { patchShadowToken(e, t.id, { name: next }); }))}
+                  {res.directAliasId && (
+                    <span className="de-token-alias-badge" title={say('tokenResolvesTo', { name: res.primitive.name })}>
+                      <Link2 size={10} aria-hidden="true" />
+                      <span>{res.primitive.name}</span>
+                    </span>
+                  )}
+                </div>
+                <small title={effectsToBoxShadow(res.effects)}>{res.effects.length} fx</small>
+                {!readOnly && (
+                  <IconButton label={say('removeNamed', { name: t.name })} onClick={() => editor.edit((e) => removeShadowToken(e, t.id))}>
+                    <Minus size={14} />
+                  </IconButton>
+                )}
+              </div>
+              {!readOnly && aliasOptions.length > 0 && (
+                <select
+                  className="de-token-alias-select"
+                  aria-label={`${say('tokenAlias')} ${t.name}`}
+                  value={t.aliasOf ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    let ok = true;
+                    editor.edit((ed) => { ok = patchShadowToken(ed, t.id, { aliasOf: val || null }); });
+                    if (!ok) onNotice(say('tokenCycleBlocked'));
+                  }}
+                >
+                  <option value="">{say('tokenDirectValue')}</option>
+                  {aliasOptions.map((cand) => (
+                    <option key={cand.id} value={cand.id}>→ {cand.name}</option>
+                  ))}
+                </select>
+              )}
+            </div>
+          );
+        })}
+      </Section>
+
+      <Section
+        title={say('booleanTokens')}
+        action={!readOnly && (
+          <IconButton label={say('addBooleanToken')} onClick={() => {
+            let id = '';
+            editor.edit((e) => { id = addBooleanToken(e, fresh('show', booleanTokens(e.styles).map((b) => b.name)), true); });
+            setRenaming(id);
+          }}><Plus size={15} /></IconButton>
+        )}
+      >
+        {booleans.map((b) => {
+          const baseRes = resolveBooleanToken(styles, b, baseMode);
+          const aliasOptions = allBooleans.filter((cand) => !wouldCreateBooleanCycle(styles, b.id, cand.id, baseMode));
+          return (
+            <div key={b.id} className="de-token-num-block">
+              <div className="de-style-row">
+                <div className="de-token-name-stack">
+                  {editable(b.id, b.name, (next) => editor.edit((e) => { patchBooleanToken(e, b.id, { name: next }); }))}
+                  {baseRes.directAliasId && (
+                    <span className="de-token-alias-badge" title={say('tokenResolvesTo', { name: baseRes.primitive.name })}>
+                      <Link2 size={10} aria-hidden="true" />
+                      <span>{baseRes.primitive.name}</span>
+                    </span>
+                  )}
+                </div>
+                <div className="de-bool-modes">
+                  {modes.map((m) => {
+                    const on = booleanIn(styles, b, m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`de-bool-toggle${on ? ' is-on' : ''}`}
+                        disabled={readOnly}
+                        aria-pressed={on}
+                        title={`${b.name}, ${m.name}: ${on ? say('boolOn') : say('boolOff')}`}
+                        onClick={() => editor.edit((e) => { patchBooleanToken(e, b.id, { mode: m.id, value: !on }); })}
+                      >
+                        {modes.length > 1 ? `${m.name.slice(0, 1)}: ` : ''}{on ? say('boolOn') : say('boolOff')}
+                      </button>
+                    );
+                  })}
+                </div>
+                {!readOnly && (
+                  <IconButton label={say('removeNamed', { name: b.name })} onClick={() => editor.edit((e) => removeBooleanToken(e, b.id))}>
+                    <Minus size={14} />
+                  </IconButton>
+                )}
+              </div>
+              {!readOnly && aliasOptions.length > 0 && (
+                <select
+                  className="de-token-alias-select"
+                  aria-label={`${say('tokenAlias')} ${b.name}`}
+                  value={b.aliases?.[baseMode] ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    let ok = true;
+                    editor.edit((ed) => { ok = patchBooleanToken(ed, b.id, { mode: baseMode, alias: val || null }); });
+                    if (!ok) onNotice(say('tokenCycleBlocked'));
+                  }}
+                >
+                  <option value="">{say('tokenDirectValue')}</option>
+                  {aliasOptions.map((cand) => (
+                    <option key={cand.id} value={cand.id}>
+                      → {cand.name} ({booleanIn(styles, cand, baseMode) ? say('boolOn') : say('boolOff')})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          );
+        })}
       </Section>
 
       {texts.length > 0 && (
@@ -352,13 +557,43 @@ export function TokensPanel({ actions, spaceTokens, onSaveSpaceTokens, onNotice,
 
       {openColor && currentColor && !readOnly && (
         <Popover anchor={openColor.anchor} label={currentColor.name} onClose={() => setOpenColor(null)}>
+          {allColors.length > 1 && (
+            <div className="de-color-alias-bar">
+              <label className="de-color-alias-bar__label" htmlFor="de-color-alias-sel">{say('tokenAlias')}</label>
+              <select
+                id="de-color-alias-sel"
+                className="de-token-alias-select"
+                value={currentColorAlias ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  let ok = true;
+                  editor.edit((ed) => { ok = patchColor(ed, openColor.id, { mode: openColor.mode, alias: val || null }); });
+                  if (!ok) onNotice(say('tokenCycleBlocked'));
+                }}
+              >
+                <option value="">{say('tokenDirectValue')}</option>
+                {allColors
+                  .filter((cand) => !wouldCreateColorCycle(styles, openColor.id, cand.id, openColor.mode))
+                  .map((cand) => (
+                    <option key={cand.id} value={cand.id}>
+                      → {cand.name} ({colorIn(styles, cand, openColor.mode)})
+                    </option>
+                  ))}
+              </select>
+              {currentColorResolved?.directAliasId && (
+                <small className="de-color-alias-bar__hint">
+                  {say('tokenResolvesTo', { name: `${currentColorResolved.primitive.name} (${currentColorResolved.value})` })}
+                </small>
+              )}
+            </div>
+          )}
           <ColorArea
             key={`${openColor.id}${openColor.mode}`}
             color={colorIn(styles, currentColor, openColor.mode)}
             opacity={1}
             used={used}
             solidOnly
-            onChange={(value) => editor.edit((e) => patchColor(e, openColor.id, { mode: openColor.mode, value }), `style:${openColor.id}${openColor.mode}`)}
+            onChange={(value) => editor.edit((e) => { patchColor(e, openColor.id, { mode: openColor.mode, value }); }, `style:${openColor.id}${openColor.mode}`)}
           />
         </Popover>
       )}

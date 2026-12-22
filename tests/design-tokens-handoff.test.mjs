@@ -24,8 +24,9 @@ import { toSvg } from '../src/design/model/svgExport.ts';
 import { addComponentProp, addInstance, makeComponent, removeComponentProp, resetNodeOverride, setInstanceProp } from '../src/design/model/components.ts';
 import { applyTextCase, compositeHex, contrastRatio, worstContrastRatio } from '../src/design/model/contrast.ts';
 import {
-  addColor, addMode, addNumberToken, addShadowToken, addTextStyle, importPaletteColors,
-  patchColor, patchNumberToken, removeNumberToken, syncSpaceTokens,
+  addBooleanToken, addColor, addMode, addNumberToken, addShadowToken, addTextStyle, importPaletteColors,
+  patchBooleanToken, patchColor, patchNumberToken, removeColor, removeNumberToken, resolveColor, syncSpaceTokens,
+  wouldCreateColorCycle, wouldCreateNumberCycle,
 } from '../src/design/model/styles.ts';
 import {
   exportCssVariables, exportTailwindV4, exportTokensJson, inspectNode, toHandoffJson, toNodeCss, toReactComponent, toTailwindClasses,
@@ -1055,4 +1056,124 @@ test('React export preserves x/y absolute positioning for non-auto-layout frames
   assert.match(lineTw, /h-\[7px\]/);
   assert.match(lineTw, /rotate-\[-12deg\]/);
   assert.doesNotMatch(lineTw, /border-\[7px\]/);
+});
+
+test('Token aliases resolve across canvas, Inspect, CSS/Tailwind/JSON exports, Copy for AI, prevent cycles, and boolean tokens drive layer visibility', () => {
+  let doc = createDocument('Aliases & Booleans');
+  const pageId = Object.keys(doc.pages)[0];
+  const baseMode = Object.keys(doc.styles.modes)[0];
+  let darkMode = '';
+  let blue600 = '';
+  let blue400 = '';
+  let btnPrimary = '';
+  let spaceMd = '';
+  let cardPad = '';
+  let showBeta = '';
+  let badgeVis = '';
+  let btnId = '';
+  let badgeId = '';
+
+  doc = runEdit(doc, (e) => {
+    blue600 = addColor(e, 'blue.600', '#2563EB');
+    blue400 = addColor(e, 'blue.400', '#60A5FA');
+    btnPrimary = addColor(e, 'button.primary', '#000000', blue600);
+    darkMode = addMode(e, 'Dark');
+    patchColor(e, btnPrimary, { mode: darkMode, alias: blue400 });
+
+    spaceMd = addNumberToken(e, 'md', 'spacing', 16);
+    cardPad = addNumberToken(e, 'card.pad', 'spacing', 0, spaceMd);
+
+    showBeta = addBooleanToken(e, 'feature.beta', true);
+    badgeVis = addBooleanToken(e, 'badge.visible', true, showBeta);
+
+    const btn = e.insert(createNode('frame', {
+      parentId: pageId, order: 'A', name: 'CTA', width: 160, height: 48,
+      fills: [{ id: 'f1', type: 'solid', color: '#000000', style: btnPrimary, opacity: 1, visible: true }],
+    }));
+    btnId = btn.id;
+    addLayout(e, [btnId]);
+    e.patch(btnId, { tokenRefs: { gap: cardPad, padding: [cardPad, cardPad, cardPad, cardPad] } });
+    badgeId = e.insert(createNode('rectangle', {
+      parentId: btnId, order: 'A', name: 'Beta Badge', width: 24, height: 16,
+      fills: [solid('#FFC928')],
+      tokenRefs: { visible: badgeVis },
+    })).id;
+  });
+
+  // Resolved on canvas
+  assert.equal(doc.nodes[btnId].fills[0].type === 'solid' && doc.nodes[btnId].fills[0].color, '#2563EB');
+  assert.equal(doc.nodes[btnId].layout.gap, 16);
+  assert.equal(doc.nodes[badgeId].visible, true);
+
+  // Cycle prevention (self-alias & indirect cycle rejected)
+  assert.equal(wouldCreateColorCycle(doc.styles, blue600, btnPrimary, baseMode), true);
+  assert.equal(wouldCreateNumberCycle(doc.styles, spaceMd, cardPad), true);
+  let cycleAllowed = true;
+  doc = runEdit(doc, (e) => {
+    cycleAllowed = patchColor(e, blue600, { mode: baseMode, alias: btnPrimary });
+  });
+  assert.equal(cycleAllowed, false);
+
+  // Updating primitive updates all dependents (canvas + resolved alias!)
+  doc = runEdit(doc, (e) => {
+    patchColor(e, blue600, { mode: baseMode, value: '#1D4ED8' });
+    patchNumberToken(e, spaceMd, { value: 24 });
+    patchBooleanToken(e, showBeta, { mode: baseMode, value: false });
+  });
+  assert.equal(doc.nodes[btnId].fills[0].type === 'solid' && doc.nodes[btnId].fills[0].color, '#1D4ED8');
+  assert.equal(doc.nodes[btnId].layout.gap, 24);
+  assert.equal(doc.nodes[badgeId].visible, false);
+
+  // Inspect shows primitive target & boolean token
+  const inspectedBtn = inspectNode(doc, btnId);
+  const fillTok = inspectedBtn?.tokens.find((t) => t.role === 'fill');
+  assert.equal(fillTok?.primitive, 'blue.600');
+  assert.equal(fillTok?.value, '#1d4ed8');
+  const gapTok = inspectedBtn?.tokens.find((t) => t.role === 'gap');
+  assert.equal(gapTok?.primitive, 'md');
+  assert.equal(gapTok?.value, '24px');
+  const inspectedBadge = inspectNode(doc, badgeId);
+  const visTok = inspectedBadge?.tokens.find((t) => t.role === 'visibility');
+  assert.equal(visTok?.kind, 'boolean');
+  assert.equal(visTok?.primitive, 'feature.beta');
+  assert.equal(visTok?.value, 'false');
+
+  // CSS Variables & Tailwind keep aliases as `var(--...)` references!
+  const cssVars = exportCssVariables(doc.styles);
+  assert.match(cssVars, /--color-blue-600: #1d4ed8;/);
+  assert.match(cssVars, /--color-button-primary: var\(--color-blue-600\);/);
+  assert.match(cssVars, /\[data-mode="dark"\][\s\S]*--color-button-primary: var\(--color-blue-400\);/);
+  assert.match(cssVars, /--space-card-pad: var\(--space-md\);/);
+  assert.match(cssVars, /--bool-feature-beta: 0;/);
+  assert.match(cssVars, /--bool-badge-visible: var\(--bool-feature-beta\);/);
+
+  const tw4 = exportTailwindV4(doc.styles);
+  assert.match(tw4, /--color-button-primary: var\(--color-blue-600\);/);
+
+  // JSON export keeps aliases as `{...}` references alongside resolved values + booleans
+  const json = JSON.parse(exportTokensJson(doc.styles));
+  assert.equal(json.colors['button.primary'].aliases.Light, '{color.blue.600}');
+  assert.equal(json.colors['button.primary'].aliases.Dark, '{color.blue.400}');
+  assert.equal(json.colors['button.primary'].values.Light, '#1d4ed8');
+  assert.equal(json.spacing['card.pad'].alias, '{space.md}');
+  assert.equal(json.spacing['card.pad'].px, 24);
+  assert.equal(json.booleans['badge.visible'].aliases.Light, '{bool.feature.beta}');
+  assert.equal(json.booleans['badge.visible'].values.Light, false);
+
+  // Copy for AI handoff includes aliasOf & primitive metadata
+  const handoff = JSON.parse(toHandoffJson(doc, btnId));
+  assert.equal(handoff.tokensUsed['color.button.primary'].value, '#1d4ed8');
+  assert.equal(handoff.tokensUsed['color.button.primary'].aliasOf, 'color.blue.600');
+  assert.equal(handoff.tokensUsed['color.button.primary'].primitive, 'color.blue.600');
+
+  // HTML/CSS export pulls in transitive primitive variables so `var(--blue-600)` always resolves
+  const code = toCode(doc, btnId, noopSvgHelp);
+  assert.match(code.css, /--blue-600: #1d4ed8;/);
+  assert.match(code.css, /--button-primary: var\(--blue-600\);/);
+
+  // Deleting primitive preserves last resolved value on semantic alias
+  doc = runEdit(doc, (e) => removeColor(e, blue600));
+  const afterDelete = resolveColor(doc.styles, doc.styles.colors[btnPrimary], baseMode);
+  assert.equal(afterDelete.value, '#1D4ED8');
+  assert.equal(afterDelete.directAliasId, undefined);
 });

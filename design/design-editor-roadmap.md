@@ -127,7 +127,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 2.07 Variants dan component properties (varian + **properti teks & boolean tampil/sembunyi**)
 - ⬜ 2.08 Slots (isi komponen yang bisa diganti)
 - ✅ 2.09 Styles warna, teks, dan efek (shadow tokens)
-- 🟡 2.10 Variables / design tokens: _warna (dengan mode), spacing, radius, dan shadow per-space sudah (sinkron Convex + banner Review & update); alias dan boolean belum_
+- ✅ 2.10 Variables / design tokens (warna dengan mode, spacing, radius, shadow, boolean untuk visibilitas layer, serta alias semantik → primitif dengan pencegahan siklus, sinkron Convex, Inspect, Copy for AI, dan export CSS/Tailwind/JSON)
 - ✅ 2.11 Mode variables, misalnya light/dark
 - ✅ 2.12 Library komponen yang dipakai lintas file (Space Library di tab Aset + publikasi ke Ruang)
 - ✅ 2.13 Cari dan ganti layer, teks, font, atau warna sekaligus di seluruh file

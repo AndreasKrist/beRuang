@@ -68,7 +68,7 @@ export function FileStyles({ actions }: { actions: Actions }) {
                 aria-expanded={open?.id === c.id && open.mode === m.id} style={{ background: colorIn(styles, c, m.id) }}
                 onClick={(e) => setOpen(open?.id === c.id && open.mode === m.id ? null : { id: c.id, mode: m.id, anchor: e.currentTarget })} />
             ))}
-            {name(c.id, c.name, (next) => editor.edit((e) => patchColor(e, c.id, { name: next })))}
+            {name(c.id, c.name, (next) => editor.edit((e) => { patchColor(e, c.id, { name: next }); }))}
             <IconButton label={say('removeNamed', { name: c.name })} onClick={() => { setOpen(null); editor.edit((e) => removeColor(e, c.id)); }}><Minus size={14} /></IconButton>
           </div>
         ))}
@@ -87,7 +87,7 @@ export function FileStyles({ actions }: { actions: Actions }) {
       {open && current && (
         <Popover anchor={open.anchor} label={current.name} onClose={() => setOpen(null)}>
           <ColorArea key={`${open.id}${open.mode}`} color={colorIn(styles, current, open.mode)} opacity={1} used={used} solidOnly
-            onChange={(value) => editor.edit((e) => patchColor(e, open.id, { mode: open.mode, value }), `style:${open.id}${open.mode}`)} />
+            onChange={(value) => editor.edit((e) => { patchColor(e, open.id, { mode: open.mode, value }); }, `style:${open.id}${open.mode}`)} />
         </Popover>
       )}
       {menu && (

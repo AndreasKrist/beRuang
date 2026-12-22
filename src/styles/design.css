@@ -153,6 +153,17 @@
 .de-space-banner { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--color-accent); border-radius: 8px; background: var(--color-accent-soft); color: var(--color-ink); font-size: 0.72rem; }
 .de-token-export { display: grid; gap: 8px; padding-top: 4px; }
 .de-token-num-row { display: grid; grid-template-columns: minmax(0, 1fr) 74px auto; align-items: center; gap: 5px; min-height: 28px; }
+.de-token-num-block { display: grid; gap: 4px; }
+.de-token-name-stack { display: grid; gap: 2px; min-width: 0; }
+.de-token-alias-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; color: var(--color-accent-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.de-token-alias-select { width: 100%; height: 24px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--color-line); background: var(--color-panel); color: var(--color-ink); font-size: 11px; }
+.de-color-alias-bar { display: grid; gap: 4px; padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--color-line); }
+.de-color-alias-bar__label { font-size: 11px; font-weight: 700; color: var(--color-ink-muted); }
+.de-color-alias-bar__hint { font-size: 10px; color: var(--color-accent-ink); }
+.de-chip.is-alias { box-shadow: inset 0 0 0 2px var(--color-surface), 0 0 0 1.5px var(--color-accent); }
+.de-bool-modes { display: flex; gap: 4px; flex-wrap: wrap; }
+.de-bool-toggle { height: 22px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--color-line); background: var(--color-panel); color: var(--color-ink-muted); font-size: 10px; font-weight: 700; cursor: pointer; }
+.de-bool-toggle.is-on { border-color: var(--accent-mint); background: color-mix(in srgb, var(--accent-mint) 16%, var(--color-surface)); color: var(--color-ink); }
 .de-shadow-chip { flex: none; width: 22px; height: 22px; border-radius: 5px; background: var(--color-surface); border: 1px solid var(--color-line); }
 .de-code-box { margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-panel); color: var(--color-ink); font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace; font-size: 0.69rem; line-height: 1.45; white-space: pre; user-select: text; -webkit-user-select: text; }
 

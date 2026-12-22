@@ -1,7 +1,10 @@
 import { applyTextCase, compositeHex, contrastRatio, worstContrastRatio, type ContrastResult } from './contrast.ts';
 import { childrenOf } from './document.ts';
 import { inFlow } from './layout.ts';
-import { colorIn, firstMode, modeOf, numberTokens, shadowTokens, sorted } from './styles.ts';
+import {
+  booleanAliasIn, booleanIn, booleanTokens, colorAliasIn, colorIn, firstMode, modeOf, numberTokens,
+  resolveBooleanToken, resolveColor, resolveNumberToken, resolveShadowToken, shadowTokens, sorted,
+} from './styles.ts';
 import type { DesignDocument, DesignNode, DesignStyles, Effect, Paint } from './types.ts';
 
 /*
@@ -63,9 +66,10 @@ function fontFallback(family: string): string {
 
 export interface TokenVarMaps {
   colors: Map<string, { css: string; key: string; name: string }>;
-  spacing: Map<string, { css: string; key: string; name: string; value: number }>;
-  radius: Map<string, { css: string; key: string; name: string; value: number }>;
-  shadows: Map<string, { css: string; key: string; name: string; value: string }>;
+  spacing: Map<string, { css: string; key: string; name: string; value: number; directAliasId?: string; primitiveName?: string }>;
+  radius: Map<string, { css: string; key: string; name: string; value: number; directAliasId?: string; primitiveName?: string }>;
+  shadows: Map<string, { css: string; key: string; name: string; value: string; directAliasId?: string; primitiveName?: string }>;
+  booleans: Map<string, { css: string; key: string; name: string }>;
   texts: Map<string, { css: string; key: string; name: string }>;
 }
 
@@ -86,25 +90,53 @@ export function tokenMapsOf(styles: DesignStyles): TokenVarMaps {
     colors.set(c.id, { css, key: `color.${dotKey(c.name, 'color')}`, name: c.name });
   }
 
-  const spacing = new Map<string, { css: string; key: string; name: string; value: number }>();
+  const spacing = new Map<string, { css: string; key: string; name: string; value: number; directAliasId?: string; primitiveName?: string }>();
   for (const t of numberTokens(styles, 'spacing')) {
     const s = tokenSlug(t.name, 'space');
     const css = unique(takenCss, `--space-${s}`);
-    spacing.set(t.id, { css, key: `space.${dotKey(t.name, 'space')}`, name: t.name, value: t.value });
+    const res = resolveNumberToken(styles, t);
+    spacing.set(t.id, {
+      css,
+      key: `space.${dotKey(t.name, 'space')}`,
+      name: t.name,
+      value: res.value,
+      ...(res.directAliasId ? { directAliasId: res.directAliasId, primitiveName: res.primitive.name } : {}),
+    });
   }
 
-  const radius = new Map<string, { css: string; key: string; name: string; value: number }>();
+  const radius = new Map<string, { css: string; key: string; name: string; value: number; directAliasId?: string; primitiveName?: string }>();
   for (const t of numberTokens(styles, 'radius')) {
     const s = tokenSlug(t.name, 'radius');
     const css = unique(takenCss, `--radius-${s}`);
-    radius.set(t.id, { css, key: `radius.${dotKey(t.name, 'radius')}`, name: t.name, value: t.value });
+    const res = resolveNumberToken(styles, t);
+    radius.set(t.id, {
+      css,
+      key: `radius.${dotKey(t.name, 'radius')}`,
+      name: t.name,
+      value: res.value,
+      ...(res.directAliasId ? { directAliasId: res.directAliasId, primitiveName: res.primitive.name } : {}),
+    });
   }
 
-  const shadows = new Map<string, { css: string; key: string; name: string; value: string }>();
+  const shadows = new Map<string, { css: string; key: string; name: string; value: string; directAliasId?: string; primitiveName?: string }>();
   for (const t of shadowTokens(styles)) {
     const s = tokenSlug(t.name, 'shadow');
     const css = unique(takenCss, `--shadow-${s}`);
-    shadows.set(t.id, { css, key: `shadow.${dotKey(t.name, 'shadow')}`, name: t.name, value: effectsToBoxShadow(t.effects) || 'none' });
+    const res = resolveShadowToken(styles, t);
+    shadows.set(t.id, {
+      css,
+      key: `shadow.${dotKey(t.name, 'shadow')}`,
+      name: t.name,
+      value: effectsToBoxShadow(res.effects) || 'none',
+      ...(res.directAliasId ? { directAliasId: res.directAliasId, primitiveName: res.primitive.name } : {}),
+    });
+  }
+
+  const booleans = new Map<string, { css: string; key: string; name: string }>();
+  for (const t of booleanTokens(styles)) {
+    const s = tokenSlug(t.name, 'bool');
+    const css = unique(takenCss, `--bool-${s}`);
+    booleans.set(t.id, { css, key: `bool.${dotKey(t.name, 'bool')}`, name: t.name });
   }
 
   const texts = new Map<string, { css: string; key: string; name: string }>();
@@ -114,31 +146,50 @@ export function tokenMapsOf(styles: DesignStyles): TokenVarMaps {
     texts.set(t.id, { css, key: `text.${dotKey(t.name, 'text')}`, name: t.name });
   }
 
-  return { colors, spacing, radius, shadows, texts };
+  return { colors, spacing, radius, shadows, booleans, texts };
 }
 
-/** Deterministic CSS custom properties export (`:root` + per-mode blocks). */
+/** Deterministic CSS custom properties export (`:root` + per-mode blocks), keeping aliases as `var(--...)` references. */
 export function exportCssVariables(styles: DesignStyles, rootModeId?: string): string {
   const maps = tokenMapsOf(styles);
   const modes = sorted(styles.modes);
   const rootMode = rootModeId && styles.modes[rootModeId] ? rootModeId : firstMode(styles);
   const rootLines: string[] = [];
 
+  const colorExpr = (c: DesignStyles['colors'][string], modeId: string): string => {
+    const aliasId = colorAliasIn(styles, c, modeId);
+    const targetCss = aliasId ? maps.colors.get(aliasId)?.css : undefined;
+    return targetCss ? `var(${targetCss})` : colorIn(styles, c, modeId).toLowerCase();
+  };
+
+  const boolExpr = (b: NonNullable<DesignStyles['booleans']>[string], modeId: string): string => {
+    const aliasId = booleanAliasIn(styles, b, modeId);
+    const targetCss = aliasId ? maps.booleans.get(aliasId)?.css : undefined;
+    return targetCss ? `var(${targetCss})` : (booleanIn(styles, b, modeId) ? '1' : '0');
+  };
+
   for (const c of sorted(styles.colors)) {
     const m = maps.colors.get(c.id)!;
-    rootLines.push(`  ${m.css}: ${colorIn(styles, c, rootMode).toLowerCase()};`);
+    rootLines.push(`  ${m.css}: ${colorExpr(c, rootMode)};`);
   }
   for (const t of numberTokens(styles, 'spacing')) {
     const m = maps.spacing.get(t.id)!;
-    rootLines.push(`  ${m.css}: ${px(t.value)};`);
+    const aliasCss = m.directAliasId ? maps.spacing.get(m.directAliasId)?.css : undefined;
+    rootLines.push(`  ${m.css}: ${aliasCss ? `var(${aliasCss})` : px(m.value)};`);
   }
   for (const t of numberTokens(styles, 'radius')) {
     const m = maps.radius.get(t.id)!;
-    rootLines.push(`  ${m.css}: ${px(t.value)};`);
+    const aliasCss = m.directAliasId ? maps.radius.get(m.directAliasId)?.css : undefined;
+    rootLines.push(`  ${m.css}: ${aliasCss ? `var(${aliasCss})` : px(m.value)};`);
   }
   for (const t of shadowTokens(styles)) {
     const m = maps.shadows.get(t.id)!;
-    rootLines.push(`  ${m.css}: ${m.value};`);
+    const aliasCss = m.directAliasId ? maps.shadows.get(m.directAliasId)?.css : undefined;
+    rootLines.push(`  ${m.css}: ${aliasCss ? `var(${aliasCss})` : m.value};`);
+  }
+  for (const b of booleanTokens(styles)) {
+    const m = maps.booleans.get(b.id)!;
+    rootLines.push(`  ${m.css}: ${boolExpr(b, rootMode)};`);
   }
   const seenFonts = new Set<string>();
   for (const t of sorted(styles.texts)) {
@@ -157,13 +208,13 @@ export function exportCssVariables(styles: DesignStyles, rootModeId?: string): s
   if (rootLines.length) blocks.push(`:root {\n${rootLines.join('\n')}\n}`);
   else blocks.push(':root {\n  /* No tokens defined yet */\n}');
 
-  if (modes.length > 1 && sorted(styles.colors).length > 0) {
+  if (modes.length > 1 && (sorted(styles.colors).length > 0 || booleanTokens(styles).length > 0)) {
     for (const mode of modes) {
       if (mode.id === rootMode) continue;
-      const lines = sorted(styles.colors).map((c) => {
-        const m = maps.colors.get(c.id)!;
-        return `  ${m.css}: ${colorIn(styles, c, mode.id).toLowerCase()};`;
-      });
+      const lines = [
+        ...sorted(styles.colors).map((c) => `  ${maps.colors.get(c.id)!.css}: ${colorExpr(c, mode.id)};`),
+        ...booleanTokens(styles).map((b) => `  ${maps.booleans.get(b.id)!.css}: ${boolExpr(b, mode.id)};`),
+      ];
       blocks.push(`[data-mode="${tokenSlug(mode.name, mode.id)}"] {\n${lines.join('\n')}\n}`);
     }
   }
@@ -204,7 +255,7 @@ export function exportTailwindV4(styles: DesignStyles, rootModeId?: string): str
   return `@import "tailwindcss";\n\n${cssVars}\n\n${themeBlock}\n`;
 }
 
-/** Deterministic structured JSON tokens export (`beruang.tokens.v1`). */
+/** Deterministic structured JSON tokens export (`beruang.tokens.v1`), preserving aliases as references alongside resolved values. */
 export function exportTokensJson(styles: DesignStyles): string {
   const maps = tokenMapsOf(styles);
   const modes = sorted(styles.modes);
@@ -212,13 +263,22 @@ export function exportTokensJson(styles: DesignStyles): string {
     schema: 'beruang.tokens.v1',
     modes: modes.map((m) => ({ id: m.id, name: m.name })),
     colors: Object.fromEntries(
-      sorted(styles.colors).map((c) => [
-        c.name,
-        {
-          css: maps.colors.get(c.id)!.css,
-          values: Object.fromEntries(modes.map((m) => [m.name, colorIn(styles, c, m.id).toLowerCase()])),
-        },
-      ]),
+      sorted(styles.colors).map((c) => {
+        const aliasesByMode: Record<string, string> = {};
+        for (const m of modes) {
+          const aliasId = colorAliasIn(styles, c, m.id);
+          const target = aliasId ? maps.colors.get(aliasId) : undefined;
+          if (target) aliasesByMode[m.name] = `{${target.key}}`;
+        }
+        return [
+          c.name,
+          {
+            css: maps.colors.get(c.id)!.css,
+            values: Object.fromEntries(modes.map((m) => [m.name, colorIn(styles, c, m.id).toLowerCase()])),
+            ...(Object.keys(aliasesByMode).length ? { aliases: aliasesByMode } : {}),
+          },
+        ];
+      }),
     ),
     typography: Object.fromEntries(
       sorted(styles.texts).map((t) => [
@@ -235,22 +295,66 @@ export function exportTokensJson(styles: DesignStyles): string {
       ]),
     ),
     spacing: Object.fromEntries(
-      numberTokens(styles, 'spacing').map((t) => [
-        t.name,
-        { css: maps.spacing.get(t.id)!.css, value: px(t.value), px: t.value },
-      ]),
+      numberTokens(styles, 'spacing').map((t) => {
+        const m = maps.spacing.get(t.id)!;
+        const target = m.directAliasId ? maps.spacing.get(m.directAliasId) : undefined;
+        return [
+          t.name,
+          {
+            css: m.css,
+            value: px(m.value),
+            px: m.value,
+            ...(target ? { alias: `{${target.key}}` } : {}),
+          },
+        ];
+      }),
     ),
     radius: Object.fromEntries(
-      numberTokens(styles, 'radius').map((t) => [
-        t.name,
-        { css: maps.radius.get(t.id)!.css, value: px(t.value), px: t.value },
-      ]),
+      numberTokens(styles, 'radius').map((t) => {
+        const m = maps.radius.get(t.id)!;
+        const target = m.directAliasId ? maps.radius.get(m.directAliasId) : undefined;
+        return [
+          t.name,
+          {
+            css: m.css,
+            value: px(m.value),
+            px: m.value,
+            ...(target ? { alias: `{${target.key}}` } : {}),
+          },
+        ];
+      }),
     ),
     shadows: Object.fromEntries(
-      shadowTokens(styles).map((t) => [
-        t.name,
-        { css: maps.shadows.get(t.id)!.css, value: maps.shadows.get(t.id)!.value },
-      ]),
+      shadowTokens(styles).map((t) => {
+        const m = maps.shadows.get(t.id)!;
+        const target = m.directAliasId ? maps.shadows.get(m.directAliasId) : undefined;
+        return [
+          t.name,
+          {
+            css: m.css,
+            value: m.value,
+            ...(target ? { alias: `{${target.key}}` } : {}),
+          },
+        ];
+      }),
+    ),
+    booleans: Object.fromEntries(
+      booleanTokens(styles).map((b) => {
+        const aliasesByMode: Record<string, string> = {};
+        for (const m of modes) {
+          const aliasId = booleanAliasIn(styles, b, m.id);
+          const target = aliasId ? maps.booleans.get(aliasId) : undefined;
+          if (target) aliasesByMode[m.name] = `{${target.key}}`;
+        }
+        return [
+          b.name,
+          {
+            css: maps.booleans.get(b.id)!.css,
+            values: Object.fromEntries(modes.map((m) => [m.name, booleanIn(styles, b, m.id)])),
+            ...(Object.keys(aliasesByMode).length ? { aliases: aliasesByMode } : {}),
+          },
+        ];
+      }),
     ),
   };
   return `${JSON.stringify(out, null, 2)}\n`;
@@ -260,11 +364,13 @@ export function exportTokensJson(styles: DesignStyles): string {
 
 export interface BoundTokenInfo {
   role: string;
-  kind: 'color' | 'spacing' | 'radius' | 'shadow' | 'typography';
+  kind: 'color' | 'spacing' | 'radius' | 'shadow' | 'typography' | 'boolean';
   name: string;
   cssVar: string;
   value: string;
   swatch?: string;
+  aliasOf?: string;
+  primitive?: string;
 }
 
 export interface NodeInspection {
@@ -307,10 +413,20 @@ export function inspectNode(doc: DesignDocument, id: string): NodeInspection | n
       if (p.type !== 'solid') continue;
       const style = p.style ? doc.styles.colors[p.style] : undefined;
       const meta = style ? maps.colors.get(style.id) : undefined;
-      const hex = (style ? colorIn(doc.styles, style, modeId) : p.color).toLowerCase();
+      const resolvedColor = style ? resolveColor(doc.styles, style, modeId) : null;
+      const hex = (resolvedColor ? resolvedColor.value : p.color).toLowerCase();
       colors.push({ role, hex, opacity: p.opacity, tokenName: style?.name, cssVar: meta?.css });
       if (style && meta) {
-        tokens.push({ role, kind: 'color', name: style.name, cssVar: meta.css, value: hex, swatch: hex });
+        const directTarget = resolvedColor?.directAliasId ? doc.styles.colors[resolvedColor.directAliasId] : undefined;
+        tokens.push({
+          role,
+          kind: 'color',
+          name: style.name,
+          cssVar: meta.css,
+          value: hex,
+          swatch: hex,
+          ...(directTarget ? { aliasOf: directTarget.name, primitive: resolvedColor!.primitive.name } : {}),
+        });
       }
     }
   }
@@ -329,24 +445,72 @@ export function inspectNode(doc: DesignDocument, id: string): NodeInspection | n
 
   if (n.tokenRefs?.radius && maps.radius.has(n.tokenRefs.radius)) {
     const r = maps.radius.get(n.tokenRefs.radius)!;
-    tokens.push({ role: 'radius', kind: 'radius', name: r.name, cssVar: r.css, value: px(r.value) });
+    const directTarget = r.directAliasId ? maps.radius.get(r.directAliasId) : undefined;
+    tokens.push({
+      role: 'radius',
+      kind: 'radius',
+      name: r.name,
+      cssVar: r.css,
+      value: px(r.value),
+      ...(directTarget ? { aliasOf: directTarget.name, primitive: r.primitiveName } : {}),
+    });
   }
   if (n.tokenRefs?.gap && maps.spacing.has(n.tokenRefs.gap)) {
     const g = maps.spacing.get(n.tokenRefs.gap)!;
-    tokens.push({ role: 'gap', kind: 'spacing', name: g.name, cssVar: g.css, value: px(g.value) });
+    const directTarget = g.directAliasId ? maps.spacing.get(g.directAliasId) : undefined;
+    tokens.push({
+      role: 'gap',
+      kind: 'spacing',
+      name: g.name,
+      cssVar: g.css,
+      value: px(g.value),
+      ...(directTarget ? { aliasOf: directTarget.name, primitive: g.primitiveName } : {}),
+    });
   }
   if (n.tokenRefs?.padding) {
     const sideNames = ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'];
     n.tokenRefs.padding.forEach((tid, i) => {
       if (tid && maps.spacing.has(tid)) {
         const sp = maps.spacing.get(tid)!;
-        tokens.push({ role: sideNames[i], kind: 'spacing', name: sp.name, cssVar: sp.css, value: px(sp.value) });
+        const directTarget = sp.directAliasId ? maps.spacing.get(sp.directAliasId) : undefined;
+        tokens.push({
+          role: sideNames[i],
+          kind: 'spacing',
+          name: sp.name,
+          cssVar: sp.css,
+          value: px(sp.value),
+          ...(directTarget ? { aliasOf: directTarget.name, primitive: sp.primitiveName } : {}),
+        });
       }
     });
   }
   if (n.tokenRefs?.shadow && maps.shadows.has(n.tokenRefs.shadow)) {
     const sh = maps.shadows.get(n.tokenRefs.shadow)!;
-    tokens.push({ role: 'shadow', kind: 'shadow', name: sh.name, cssVar: sh.css, value: sh.value });
+    const directTarget = sh.directAliasId ? maps.shadows.get(sh.directAliasId) : undefined;
+    tokens.push({
+      role: 'shadow',
+      kind: 'shadow',
+      name: sh.name,
+      cssVar: sh.css,
+      value: sh.value,
+      ...(directTarget ? { aliasOf: directTarget.name, primitive: sh.primitiveName } : {}),
+    });
+  }
+  if (n.tokenRefs?.visible && doc.styles.booleans?.[n.tokenRefs.visible]) {
+    const b = doc.styles.booleans[n.tokenRefs.visible];
+    const meta = maps.booleans.get(b.id);
+    if (meta) {
+      const res = resolveBooleanToken(doc.styles, b, modeId);
+      const directTarget = res.directAliasId ? doc.styles.booleans[res.directAliasId] : undefined;
+      tokens.push({
+        role: 'visibility',
+        kind: 'boolean',
+        name: b.name,
+        cssVar: meta.css,
+        value: String(res.value),
+        ...(directTarget ? { aliasOf: directTarget.name, primitive: res.primitive.name } : {}),
+      });
+    }
   }
 
   let component: NodeInspection['component'] = null;
@@ -757,6 +921,7 @@ interface HandoffNode {
   fill?: string;
   stroke?: string;
   shadow?: string;
+  visible?: string;
   opacity?: number;
   text?: string;
   textStyle?: string;
@@ -776,15 +941,23 @@ export function toHandoffJson(
   const maps = tokenMapsOf(doc.styles);
   const rootModeId = modeOf(doc.nodes, doc.styles, id);
   const rootModeName = doc.styles.modes[rootModeId]?.name ?? 'Light';
-  const tokensUsed: Record<string, { css: string; value: string }> = {};
+  const tokensUsed: Record<string, { css: string; value: string; aliasOf?: string; primitive?: string }> = {};
   const maxDepth = options.maxDepth ?? 8;
 
   const refColor = (p: Extract<Paint, { type: 'solid' }>, modeId: string): string => {
     const style = p.style ? doc.styles.colors[p.style] : undefined;
     const meta = style ? maps.colors.get(style.id) : undefined;
-    const resolved = withAlpha(style ? colorIn(doc.styles, style, modeId) : p.color, p.opacity);
+    const resolvedColor = style ? resolveColor(doc.styles, style, modeId) : null;
+    const resolved = withAlpha(resolvedColor ? resolvedColor.value : p.color, p.opacity);
     if (style && meta) {
-      tokensUsed[meta.key] = { css: meta.css, value: colorIn(doc.styles, style, modeId).toLowerCase() };
+      const aliasTarget = resolvedColor?.directAliasId ? maps.colors.get(resolvedColor.directAliasId) : undefined;
+      const primTarget = resolvedColor && resolvedColor.primitive.id !== style.id ? maps.colors.get(resolvedColor.primitive.id) : undefined;
+      tokensUsed[meta.key] = {
+        css: meta.css,
+        value: resolvedColor!.value.toLowerCase(),
+        ...(aliasTarget ? { aliasOf: aliasTarget.key } : {}),
+        ...(primTarget ? { primitive: primTarget.key } : {}),
+      };
       return p.opacity < 1 ? `$${meta.key} (${Math.round(p.opacity * 100)}%)` : `$${meta.key}`;
     }
     return resolved;
@@ -807,7 +980,8 @@ export function toHandoffJson(
       if (n.layout.gap) {
         const gTok = n.tokenRefs?.gap ? maps.spacing.get(n.tokenRefs.gap) : undefined;
         if (gTok) {
-          tokensUsed[gTok.key] = { css: gTok.css, value: px(gTok.value) };
+          const aliasTarget = gTok.directAliasId ? maps.spacing.get(gTok.directAliasId) : undefined;
+          tokensUsed[gTok.key] = { css: gTok.css, value: px(gTok.value), ...(aliasTarget ? { aliasOf: aliasTarget.key } : {}) };
           out.gap = `$${gTok.key}`;
         } else out.gap = n.layout.gap;
       }
@@ -816,7 +990,8 @@ export function toHandoffJson(
           const tid = n.tokenRefs?.padding?.[i];
           const sp = tid ? maps.spacing.get(tid) : undefined;
           if (sp) {
-            tokensUsed[sp.key] = { css: sp.css, value: px(sp.value) };
+            const aliasTarget = sp.directAliasId ? maps.spacing.get(sp.directAliasId) : undefined;
+            tokensUsed[sp.key] = { css: sp.css, value: px(sp.value), ...(aliasTarget ? { aliasOf: aliasTarget.key } : {}) };
             return `$${sp.key}`;
           }
           return v;
@@ -826,7 +1001,8 @@ export function toHandoffJson(
 
     if (n.tokenRefs?.radius && maps.radius.has(n.tokenRefs.radius)) {
       const r = maps.radius.get(n.tokenRefs.radius)!;
-      tokensUsed[r.key] = { css: r.css, value: px(r.value) };
+      const aliasTarget = r.directAliasId ? maps.radius.get(r.directAliasId) : undefined;
+      tokensUsed[r.key] = { css: r.css, value: px(r.value), ...(aliasTarget ? { aliasOf: aliasTarget.key } : {}) };
       out.radius = `$${r.key}`;
     } else if (n.radius.some((r) => r > 0)) {
       out.radius = n.radius.every((r) => r === n.radius[0]) ? n.radius[0] : [...n.radius];
@@ -844,11 +1020,27 @@ export function toHandoffJson(
 
     if (n.tokenRefs?.shadow && maps.shadows.has(n.tokenRefs.shadow)) {
       const sh = maps.shadows.get(n.tokenRefs.shadow)!;
-      tokensUsed[sh.key] = { css: sh.css, value: sh.value };
+      const aliasTarget = sh.directAliasId ? maps.shadows.get(sh.directAliasId) : undefined;
+      tokensUsed[sh.key] = { css: sh.css, value: sh.value, ...(aliasTarget ? { aliasOf: aliasTarget.key } : {}) };
       out.shadow = `$${sh.key}`;
     } else {
       const sh = effectsToBoxShadow(n.effects);
       if (sh) out.shadow = sh;
+    }
+
+    if (n.tokenRefs?.visible && doc.styles.booleans?.[n.tokenRefs.visible]) {
+      const b = doc.styles.booleans[n.tokenRefs.visible];
+      const bMeta = maps.booleans.get(b.id);
+      if (bMeta) {
+        const res = resolveBooleanToken(doc.styles, b, modeId);
+        const aliasTarget = res.directAliasId ? maps.booleans.get(res.directAliasId) : undefined;
+        tokensUsed[bMeta.key] = {
+          css: bMeta.css,
+          value: String(res.value),
+          ...(aliasTarget ? { aliasOf: aliasTarget.key } : {}),
+        };
+        out.visible = `$${bMeta.key}`;
+      }
     }
 
     if (n.opacity < 1) out.opacity = Math.round(n.opacity * 100) / 100;

@@ -359,7 +359,7 @@ export class DesignFiles {
       return {
         revision: parsed.revision,
         updatedAt: parsed.updatedAt ?? 0,
-        styles: { ...emptyStyles(), ...parsed.styles, numbers: parsed.styles.numbers ?? {}, shadows: parsed.styles.shadows ?? {} },
+        styles: { ...emptyStyles(), ...parsed.styles, numbers: parsed.styles.numbers ?? {}, shadows: parsed.styles.shadows ?? {}, booleans: parsed.styles.booleans ?? {} },
       };
     } catch {
       return null;
@@ -383,7 +383,7 @@ export class DesignFiles {
           const snap: SpaceTokensSnapshot = {
             revision: remote.revision,
             updatedAt: remote.updatedAt,
-            styles: { ...emptyStyles(), ...parsed, numbers: parsed.numbers ?? {}, shadows: parsed.shadows ?? {} },
+            styles: { ...emptyStyles(), ...parsed, numbers: parsed.numbers ?? {}, shadows: parsed.shadows ?? {}, booleans: parsed.booleans ?? {} },
           };
           this.writeLocalSpaceTokens(spaceId, snap);
           return snap;
@@ -402,6 +402,7 @@ export class DesignFiles {
       texts: styles.texts,
       numbers: styles.numbers ?? {},
       shadows: styles.shadows ?? {},
+      booleans: styles.booleans ?? {},
     };
     if (this.cloud?.saveSpaceTokens) {
       const res = await this.cloud.saveSpaceTokens(spaceId, JSON.stringify(clean));

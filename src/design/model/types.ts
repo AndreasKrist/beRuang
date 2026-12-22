@@ -98,25 +98,58 @@ export type TextRunLook = Partial<Pick<TextStyle, 'fontFamily' | 'fontWeight' | 
 export interface TextRun { start: number; end: number; look: TextRunLook }
 
 export interface StyleMode { id: string; name: string; order: string }
-export interface ColorStyle { id: string; name: string; order: string; values: Record<string, string> }
+export interface ColorStyle {
+  id: string;
+  name: string;
+  order: string;
+  values: Record<string, string>;
+  /** Optional per-mode alias to another ColorStyle id (semantic → primitive). */
+  aliases?: Record<string, string>;
+}
 export interface NamedTextStyle { id: string; name: string; order: string; look: TextLook }
 export type NumberTokenGroup = 'spacing' | 'radius';
-export interface NumberToken { id: string; name: string; group: NumberTokenGroup; order: string; value: number }
-export interface ShadowToken { id: string; name: string; order: string; effects: Effect[] }
+export interface NumberToken {
+  id: string;
+  name: string;
+  group: NumberTokenGroup;
+  order: string;
+  value: number;
+  /** Optional alias to another NumberToken id in the same group. */
+  aliasOf?: string;
+}
+export interface ShadowToken {
+  id: string;
+  name: string;
+  order: string;
+  effects: Effect[];
+  /** Optional alias to another ShadowToken id. */
+  aliasOf?: string;
+}
+export interface BooleanToken {
+  id: string;
+  name: string;
+  order: string;
+  /** Boolean value per mode. */
+  values: Record<string, boolean>;
+  /** Optional per-mode alias to another BooleanToken id. */
+  aliases?: Record<string, string>;
+}
 export interface DesignStyles {
   modes: Record<string, StyleMode>;
   colors: Record<string, ColorStyle>;
   texts: Record<string, NamedTextStyle>;
   numbers?: Record<string, NumberToken>;
   shadows?: Record<string, ShadowToken>;
+  booleans?: Record<string, BooleanToken>;
 }
 
-/** Optional bindings to spacing, radius, or shadow tokens. Resolved values always stay on the node. */
+/** Optional bindings to spacing, radius, shadow, or boolean visibility tokens. Resolved values always stay on the node. */
 export interface NodeTokenRefs {
   radius?: string;
   gap?: string;
   padding?: [string?, string?, string?, string?];
   shadow?: string;
+  visible?: string;
 }
 
 /** Columns to line things up with. Only a guide, never exported. */

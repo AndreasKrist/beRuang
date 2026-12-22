@@ -214,7 +214,13 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
                     >{held ? <Lock size={13} /> : <LockOpen size={13} />}</IconButton>
                     <IconButton
                       label={say(node.visible ? 'hide' : 'show')} tabIndex={-1} data-on={!node.visible || undefined}
-                      onClick={(e) => { e.stopPropagation(); actions.patchOne(node.id, { visible: !node.visible }); }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        actions.patchOne(node.id, {
+                          visible: !node.visible,
+                          ...(node.tokenRefs?.visible ? { tokenRefs: { ...node.tokenRefs, visible: undefined } } : {}),
+                        });
+                      }}
                     >{node.visible ? <Eye size={13} /> : <EyeOff size={13} />}</IconButton>
                   </span>
                 </div>

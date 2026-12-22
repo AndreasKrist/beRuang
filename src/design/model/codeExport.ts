@@ -1,6 +1,9 @@
 import { childrenOf } from './document.ts';
 import { inFlow } from './layout.ts';
-import { colorIn, firstMode, numberTokens, shadowTokens, sorted } from './styles.ts';
+import {
+  booleanIn, booleanTokens, colorAliasIn, colorIn, firstMode, numberTokens,
+  resolveColor, resolveNumberToken, resolveShadowToken, shadowTokens, sorted,
+} from './styles.ts';
 import { toSvg, type SvgHelp } from './svgExport.ts';
 import { piecesOf, styleWith } from './richText.ts';
 import { effectsToBoxShadow, tokenMapsOf } from './tokenExport.ts';
@@ -297,21 +300,49 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
   };
 
   const html = write({ ...nodes[id], visible: true }, 0, true);
+  // Pull in transitive alias targets so `var(--primitive)` always resolves in exported CSS
+  const modes = sorted(styles.modes);
+  for (const cid of [...usedVariables]) {
+    const c = styles.colors[cid];
+    if (!c) continue;
+    for (const m of modes) {
+      for (const step of resolveColor(styles, c, m.id).chain) usedVariables.add(step.id);
+    }
+  }
+  for (const nid of [...usedNumbers]) {
+    const t = styles.numbers?.[nid];
+    if (!t) continue;
+    for (const step of resolveNumberToken(styles, t).chain) usedNumbers.add(step.id);
+  }
+  for (const sid of [...usedShadows]) {
+    const t = styles.shadows?.[sid];
+    if (!t) continue;
+    for (const step of resolveShadowToken(styles, t).chain) usedShadows.add(step.id);
+  }
   const colors = sorted(styles.colors).filter((c) => usedVariables.has(c.id));
   const usedNums = numberTokens(styles).filter((t) => usedNumbers.has(t.id));
   const usedShads = shadowTokens(styles).filter((t) => usedShadows.has(t.id));
-  const modes = sorted(styles.modes);
   const start = nodes[id];
   const rootMode = [start, ...chain(doc, id)].find((n) => n.mode && styles.modes[n.mode])?.mode ?? firstMode(styles);
+  const colorDeclVal = (c: DesignDocument['styles']['colors'][string], modeId: string): string => {
+    const aliasId = colorAliasIn(styles, c, modeId);
+    const targetVar = aliasId ? variables.get(aliasId) : undefined;
+    return targetVar ? `var(${targetVar})` : colorIn(styles, c, modeId).toLowerCase();
+  };
   const rootDecls = [
-    ...colors.map((c) => `  ${variables.get(c.id)}: ${colorIn(styles, c, rootMode).toLowerCase()};`),
+    ...colors.map((c) => `  ${variables.get(c.id)}: ${colorDeclVal(c, rootMode)};`),
     ...usedNums.map((t) => {
-      const css = (t.group === 'radius' ? tokenMaps.radius.get(t.id) : tokenMaps.spacing.get(t.id))!.css;
-      return `  ${css}: ${px(t.value)};`;
+      const m = (t.group === 'radius' ? tokenMaps.radius.get(t.id) : tokenMaps.spacing.get(t.id))!;
+      const aliasCss = m.directAliasId ? (t.group === 'radius' ? tokenMaps.radius.get(m.directAliasId) : tokenMaps.spacing.get(m.directAliasId))?.css : undefined;
+      return `  ${m.css}: ${aliasCss ? `var(${aliasCss})` : px(m.value)};`;
     }),
-    ...usedShads.map((t) => `  ${tokenMaps.shadows.get(t.id)!.css}: ${effectsToBoxShadow(t.effects) || 'none'};`),
+    ...usedShads.map((t) => {
+      const m = tokenMaps.shadows.get(t.id)!;
+      const aliasCss = m.directAliasId ? tokenMaps.shadows.get(m.directAliasId)?.css : undefined;
+      return `  ${m.css}: ${aliasCss ? `var(${aliasCss})` : m.value};`;
+    }),
   ];
-  const modeBlock = (selector: string, mode: string) => `${selector} {\n${colors.map((c) => `  ${variables.get(c.id)}: ${colorIn(styles, c, mode).toLowerCase()};`).join('\n')}\n}`;
+  const modeBlock = (selector: string, mode: string) => `${selector} {\n${colors.map((c) => `  ${variables.get(c.id)}: ${colorDeclVal(c, mode)};`).join('\n')}\n}`;
   const head = rootDecls.length
     ? [`:root {\n${rootDecls.join('\n')}\n}`, ...(colors.length && modes.length > 1 ? modes.filter((m) => m.id !== rootMode).map((m) => modeBlock(`[data-mode="${slug(m.name) || m.id}"]`, m.id)) : [])]
     : [];
@@ -358,11 +389,22 @@ export function toBrief(doc: DesignDocument, id: string, code: CodeExport): stri
   }
   if (texts.length) parts.push('## Text styles', texts.map((t) => `- ${t.name}: ${t.look.fontFamily} ${t.look.fontWeight}${t.look.italic ? ' italic' : ''}, ${t.look.fontSize}px, line height ${t.look.lineHeight}, letter spacing ${t.look.letterSpacing}px`).join('\n'));
   const spacings = numberTokens(styles, 'spacing');
-  if (spacings.length) parts.push('## Spacing tokens', spacings.map((t) => `- ${t.name}: ${px(t.value)}`).join('\n'));
+  if (spacings.length) parts.push('## Spacing tokens', spacings.map((t) => {
+    const r = resolveNumberToken(styles, t);
+    return `- ${t.name}: ${px(r.value)}${r.directAliasId ? ` (→ ${r.primitive.name})` : ''}`;
+  }).join('\n'));
   const radii = numberTokens(styles, 'radius');
-  if (radii.length) parts.push('## Radius tokens', radii.map((t) => `- ${t.name}: ${px(t.value)}`).join('\n'));
+  if (radii.length) parts.push('## Radius tokens', radii.map((t) => {
+    const r = resolveNumberToken(styles, t);
+    return `- ${t.name}: ${px(r.value)}${r.directAliasId ? ` (→ ${r.primitive.name})` : ''}`;
+  }).join('\n'));
   const shads = shadowTokens(styles);
-  if (shads.length) parts.push('## Shadow tokens', shads.map((t) => `- ${t.name}: ${effectsToBoxShadow(t.effects) || 'none'}`).join('\n'));
+  if (shads.length) parts.push('## Shadow tokens', shads.map((t) => {
+    const r = resolveShadowToken(styles, t);
+    return `- ${t.name}: ${effectsToBoxShadow(r.effects) || 'none'}${r.directAliasId ? ` (→ ${r.primitive.name})` : ''}`;
+  }).join('\n'));
+  const bools = booleanTokens(styles);
+  if (bools.length) parts.push('## Boolean tokens', bools.map((b) => `- ${b.name}: ${modes.map((m) => `${m.name}=${booleanIn(styles, b, m.id)}`).join(', ')}`).join('\n'));
   if (code.fonts.length) parts.push('## Fonts', code.fonts.map((f) => `- ${f}`).join('\n'));
   if (code.images.length) parts.push('## Images', `Not included here. Ask for these files or use placeholders:\n${code.images.map((i) => `- ${i}`).join('\n')}`);
   parts.push('## HTML', `\`\`\`html\n${code.html}\n\`\`\``, '## CSS', `\`\`\`css\n${code.css}\n\`\`\``);

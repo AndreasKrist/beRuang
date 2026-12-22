@@ -11,7 +11,7 @@ import { isInFlow, setSize } from '../model/commands';
 import { newId } from '../model/document';
 import { normalizeAngle } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
-import { addShadowToken, numberTokens, shadowTokens, sorted } from '../model/styles';
+import { addShadowToken, booleanIn, booleanTokens, firstMode, numberTokens, resolveNumberToken, shadowTokens, sorted } from '../model/styles';
 import { applyLook, pickedRange } from './TextBox';
 import { inspectNode } from '../model/tokenExport';
 import type { AutoLayout, BlendMode, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, SolidPaint, StrokeAlign, StrokeCap, StrokeJoin, TextCase, TextStyle, VConstraint } from '../model/types';
@@ -416,14 +416,14 @@ function AutoLayoutSettings({ actions, nodes, say }: Part) {
             label={`${say('gap')} ${say('bindToken')}`}
             value={gapTok}
             mixedLabel={mixed}
-            options={[{ value: '-', label: `${say('gap')}: ${say('tokenNone')}` }, ...spacings.map((t) => ({ value: t.id, label: `${t.name} (${t.value}px)` }))]}
+            options={[{ value: '-', label: `${say('gap')}: ${say('tokenNone')}` }, ...spacings.map((t) => ({ value: t.id, label: `${t.name} (${resolveNumberToken(styles, t).value}px)` }))]}
             onChange={bindGapToken}
           />
           <SelectField
             label={`${say('padX')} ${say('bindToken')}`}
             value={padTok}
             mixedLabel={mixed}
-            options={[{ value: '-', label: `Pad: ${say('tokenNone')}` }, ...spacings.map((t) => ({ value: t.id, label: `${t.name} (${t.value}px)` }))]}
+            options={[{ value: '-', label: `Pad: ${say('tokenNone')}` }, ...spacings.map((t) => ({ value: t.id, label: `${t.name} (${resolveNumberToken(styles, t).value}px)` }))]}
             onChange={bindPadToken}
           />
         </div>
@@ -442,10 +442,13 @@ function Appearance({ actions, nodes, say }: Part) {
   const [each, setEach] = useState(false);
   const styles = useStore(actions.editor.store, (s) => s.doc.styles);
   const radii = numberTokens(styles, 'radius');
+  const booleans = booleanTokens(styles);
+  const baseMode = firstMode(styles);
   const cornered = nodes.every((n) => n.type === 'rectangle' || n.type === 'frame');
   const polygon = nodes.every((n) => n.type === 'polygon');
   const uniform = shared(nodes.flatMap((n) => n.radius), (r) => r);
   const radiusTok = shared(nodes, (n) => n.tokenRefs?.radius ?? '-');
+  const visibleTok = shared(nodes, (n) => n.tokenRefs?.visible ?? '-');
   const most = Math.max(...nodes.map((n) => Math.min(n.width, n.height) / 2));
   const set = (i: number, value: number) => actions.patch((n) => {
     const radius = [...n.radius] as DesignNode['radius'];
@@ -476,8 +479,22 @@ function Appearance({ actions, nodes, say }: Part) {
               label={`${say('radius')} ${say('bindToken')}`}
               value={radiusTok}
               mixedLabel={mixed}
-              options={[{ value: '-', label: `${say('radius')}: ${say('tokenNone')}` }, ...radii.map((t) => ({ value: t.id, label: `${t.name} (${t.value}px)` }))]}
+              options={[{ value: '-', label: `${say('radius')}: ${say('tokenNone')}` }, ...radii.map((t) => ({ value: t.id, label: `${t.name} (${resolveNumberToken(styles, t).value}px)` }))]}
               onChange={(id) => actions.patch((n) => ({ tokenRefs: { ...(n.tokenRefs ?? {}), radius: id === '-' ? undefined : id } }))}
+            />
+          </div>
+        )}
+        {booleans.length > 0 && (
+          <div className="de-with-button">
+            <SelectField
+              label={say('visibilityToken')}
+              value={visibleTok}
+              mixedLabel={mixed}
+              options={[
+                { value: '-', label: `${say('visibilityToken')}: ${say('tokenNone')}` },
+                ...booleans.map((b) => ({ value: b.id, label: `${b.name} (${booleanIn(styles, b, baseMode) ? say('boolOn') : say('boolOff')})` })),
+              ]}
+              onChange={(id) => actions.patch((n) => ({ tokenRefs: { ...(n.tokenRefs ?? {}), visible: id === '-' ? undefined : id } }))}
             />
           </div>
         )}
