@@ -580,16 +580,27 @@ export const App: React.FC = () => {
     }, action ? 6000 : Math.max(3200, message.length * 70));
   };
 
+  /** What went wrong with that link, for someone who can't get in yet. */
+  const [confirmNote, setConfirmNote] = useState<string | null>(null);
   // The link that confirms an email address. It waits until the person is signed in.
   useEffect(() => {
-    if (emailLink?.kind !== 'verify' || !auth.authenticated) return;
+    if (emailLink?.kind !== 'verify' || (!auth.authenticated && !auth.pendingEmail)) return;
     const { token } = emailLink;
+    const pending = Boolean(auth.pendingEmail);
     setEmailLink(null);
+    setConfirmNote(null);
     void auth.verifyEmail(token).then(
-      (status) => showToast(tr(status === 'verified' ? 'account.verified' : status === 'expired' ? 'account.verifyExpired' : 'account.verifyOther')),
-      (err) => showToast(friendlyError(err, tr('auth.errGeneric')))
+      (status) => {
+        if (pending && status !== 'verified') setConfirmNote(tr(status === 'expired' ? 'auth.confirmExpired' : 'account.verifyOther'));
+        else showToast(tr(status === 'verified' ? 'account.verified' : status === 'expired' ? 'account.verifyExpired' : 'account.verifyOther'));
+      },
+      (err) => {
+        const message = friendlyError(err, tr('auth.errGeneric'));
+        if (pending) setConfirmNote(message);
+        else showToast(message);
+      }
     );
-  }, [emailLink, auth.authenticated]);
+  }, [emailLink, auth.authenticated, auth.pendingEmail]);
 
   // Track browser online/offline state
   useEffect(() => {
@@ -820,10 +831,14 @@ export const App: React.FC = () => {
     onForgotPassword: auth.requestPasswordReset,
     onResetPassword: auth.resetPassword,
     onResetDone: () => setEmailLink(null),
+    pendingEmail: auth.pendingEmail,
+    pendingNote: confirmNote,
+    onResendConfirmation: auth.resendVerification,
+    onSignOut: () => auth.logout(),
   };
   // Choosing a new password works whoever is signed in here.
   if (emailLink?.kind === 'reset') {
-    return <VaultLockScreen key="reset" {...lockScreen} adminOnly={false} resetToken={emailLink.token} />;
+    return <VaultLockScreen key="reset" {...lockScreen} adminOnly={false} pendingEmail={undefined} resetToken={emailLink.token} />;
   }
 
   if (auth.checking) {
@@ -902,6 +917,7 @@ export const App: React.FC = () => {
       route === 'invite' ||
       sharedPayload ||
       pendingInviteToken ||
+      auth.pendingEmail ||
       emailLink
     ) {
       return (

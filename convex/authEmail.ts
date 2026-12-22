@@ -111,7 +111,7 @@ export async function sendVerification(ctx: MutationCtx, userId: Id<'users'>, em
 export const resendVerification = mutation({
   args: { sessionToken: v.string(), lang: vLang },
   handler: async (ctx, { sessionToken, lang = 'en' }) => {
-    const user = await requireSessionUser(ctx, sessionToken);
+    const user = await requireSessionUser(ctx, sessionToken, { allowUnconfirmed: true });
     if (user.emailVerified) return { status: 'verified' as const };
     if (!emailAvailable()) return { status: 'unavailable' as const };
     await limitEmails(ctx, 'verify', user.email);
@@ -204,13 +204,13 @@ async function findToken(ctx: MutationCtx, kind: Kind, token: string): Promise<D
 export const verifyEmail = mutation({
   args: { sessionToken: v.string(), token: v.string() },
   handler: async (ctx, { sessionToken, token }) => {
-    const user = await requireSessionUser(ctx, sessionToken);
+    const user = await requireSessionUser(ctx, sessionToken, { allowUnconfirmed: true });
     if (user.emailVerified) return { status: 'verified' as const };
     const row = await findToken(ctx, 'verify', token);
     if (!row) return { status: 'expired' as const };
     if (row.userId !== user.userDocId) return { status: 'other-account' as const };
     await dropTokens(ctx, row.userId, 'verify');
-    await ctx.db.patch(row.userId, { emailVerified: true });
+    await ctx.db.patch(row.userId, { emailVerified: true, mustConfirmEmail: undefined });
     return { status: 'verified' as const };
   },
 });
@@ -231,7 +231,7 @@ export const resetPassword = mutation({
     await dropTokens(ctx, row.userId, 'verify');
     await endSessions(ctx, row.userId);
     // The link only reaches the owner of the address, so this also confirms the email.
-    await ctx.db.patch(row.userId, { ...secret, emailVerified: true, failedAttempts: 0, lockoutStep: 0, lockedUntil: 0 });
+    await ctx.db.patch(row.userId, { ...secret, emailVerified: true, mustConfirmEmail: undefined, failedAttempts: 0, lockoutStep: 0, lockedUntil: 0 });
     return { sessionToken: await issueSession(ctx, row.userId) };
   },
 });

@@ -2,7 +2,7 @@ import { action, internalMutation, mutation, query } from './_generated/server';
 import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
-import { sendVerification } from './authEmail';
+import { emailAvailable, sendVerification } from './authEmail';
 import { enforceRateLimit, waitText } from './rateLimit';
 import {
   DUMMY_TEST_EMAIL,
@@ -18,6 +18,8 @@ import {
 } from './plansHelper';
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+/** Accounts whose email was never confirmed are removed after this. */
+const UNCONFIRMED_TTL_MS = 1000 * 60 * 60 * 24 * 7;
 const MAX_SESSIONS_PER_USER = 10;
 const MAX_FAILED_BEFORE_BACKOFF = 5;
 const BACKOFF_STEPS_MS = [30_000, 120_000, 600_000, 1_800_000, 3_600_000]; // 30s -> 2m -> 10m -> 30m -> 1h
@@ -106,6 +108,7 @@ export interface SessionUser {
   isTestAccount: boolean;
   onboardingDone?: boolean;
   emailVerified: boolean;
+  mustConfirmEmail: boolean;
   hasPassword: boolean;
   language?: 'en' | 'id';
   planId?: Id<'plans'>;
@@ -114,7 +117,9 @@ export interface SessionUser {
 export async function requireSessionUser(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ctx: { db: any },
-  sessionToken?: string
+  sessionToken?: string,
+  /** Only for the steps that confirm the email. Everything else is closed until that is done. */
+  { allowUnconfirmed = false }: { allowUnconfirmed?: boolean } = {}
 ): Promise<SessionUser> {
   if (!sessionToken || sessionToken.length < 32 || sessionToken.length > 128) {
     throw new ConvexError('UNAUTHORIZED');
@@ -137,6 +142,11 @@ export async function requireSessionUser(
     throw new ConvexError('UNAUTHORIZED');
   }
 
+  const mustConfirmEmail = user.mustConfirmEmail === true && user.emailVerified !== true;
+  if (mustConfirmEmail && !allowUnconfirmed) {
+    throw new ConvexError('UNAUTHORIZED');
+  }
+
   const role = resolveUserRole(user);
 
   return {
@@ -150,6 +160,7 @@ export async function requireSessionUser(
     isTestAccount: isRestrictedTestAccount(user),
     onboardingDone: user.onboardingDone,
     emailVerified: user.emailVerified === true,
+    mustConfirmEmail,
     hasPassword: Boolean(user.passwordHash),
     language: user.language,
     planId: user.planId as Id<'plans'> | undefined,
@@ -213,7 +224,10 @@ export const getAuthStatus = query({
       return { authenticated: false, user: null };
     }
     try {
-      const user = await requireSessionUser(ctx, sessionToken);
+      const user = await requireSessionUser(ctx, sessionToken, { allowUnconfirmed: true });
+      if (user.mustConfirmEmail) {
+        return { authenticated: false, user: null, pendingEmail: user.email };
+      }
       let plan = FALLBACK_PLAN;
       let usage = { spacesCount: 0, filesCount: 0, fontsCount: 0, fontBytes: 0, storageBytes: 0, designsCount: 0, designSystemsCount: 0 };
       try {
@@ -315,6 +329,8 @@ export const registerWithEmail = mutation({
       email: cleanEmail,
       name: cleanName,
       emailVerified: false,
+      // Without a way to send email nobody could ever confirm, so then the account works right away.
+      mustConfirmEmail: emailAvailable() ? true : undefined,
       role: 'user',
       planId: defaultPlan?._id,
       language: lang,
@@ -471,6 +487,7 @@ export const completeGoogleSession = internalMutation({
           avatarUrl: safeAvatar || user.avatarUrl,
           googleSub,
           emailVerified: true,
+          mustConfirmEmail: undefined,
           role: nextRole,
           passwordHash: undefined,
           salt: undefined,
@@ -484,6 +501,7 @@ export const completeGoogleSession = internalMutation({
           avatarUrl: safeAvatar || user.avatarUrl,
           googleSub,
           emailVerified: true,
+          mustConfirmEmail: undefined,
           ...(nextRole && nextRole !== user.role ? { role: nextRole } : {}),
         });
       }
@@ -737,6 +755,25 @@ export const runSecurityCleanup = internalMutation({
       .take(200);
     for (const rl of expiredLimits) {
       await ctx.db.delete(rl._id);
+    }
+
+    // Made-up or mistyped addresses. Nothing else can belong to these accounts yet.
+    const unconfirmed = await ctx.db
+      .query('users')
+      .withIndex('by_mustConfirmEmail', (q) => q.eq('mustConfirmEmail', true).lt('createdAt', now - UNCONFIRMED_TTL_MS))
+      .take(50);
+    for (const user of unconfirmed) {
+      if (user.emailVerified) {
+        await ctx.db.patch(user._id, { mustConfirmEmail: undefined });
+        continue;
+      }
+      for (const s of await ctx.db.query('sessions').withIndex('by_userId', (q) => q.eq('userId', user._id)).collect()) {
+        await ctx.db.delete(s._id);
+      }
+      for (const row of await ctx.db.query('emailTokens').withIndex('by_user_kind', (q) => q.eq('userId', user._id)).collect()) {
+        await ctx.db.delete(row._id);
+      }
+      await ctx.db.delete(user._id);
     }
 
     const oldLinks = await ctx.db
