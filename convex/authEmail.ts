@@ -4,7 +4,7 @@ import { internalAction, internalMutation, mutation, query, type MutationCtx } f
 import { ConvexError, v } from 'convex/values';
 import { checkPassword, hashNewPassword, issueSession, randomHex, requireSessionUser, sha256Hex } from './auth';
 import { isRestrictedTestAccount } from './plansHelper';
-import { enforceRateLimit } from './rateLimit';
+import { enforceRateLimit, limitByNetwork } from './rateLimit';
 
 /*
  * Emails that prove someone owns an address: confirming a new account and choosing a new password.
@@ -91,10 +91,12 @@ export const getEmailFeatures = query({
   handler: async () => ({ available: emailAvailable() }),
 });
 
+/** Each kind has its own cap for everyone together, so made-up sign-ups can't stop password resets. */
 async function limitEmails(ctx: MutationCtx, kind: Kind, email: string): Promise<void> {
+  await limitByNetwork(ctx, `email:${kind}`, 15, HOUR, 'We already sent a few emails.');
   await enforceRateLimit(ctx, `email:${kind}:minute:${email}`, 1, 60_000, 'We just sent an email.');
   await enforceRateLimit(ctx, `email:${kind}:${email}`, 4, HOUR, 'We already sent a few emails.');
-  await enforceRateLimit(ctx, 'email:all', 100, HOUR, 'A lot of emails are going out right now.');
+  await enforceRateLimit(ctx, `email:all:${kind}`, 60, HOUR, 'A lot of emails are going out right now.');
 }
 
 /** Called by sign-up. Never gets in the way of it. */
@@ -226,7 +228,9 @@ export const resetPassword = mutation({
   handler: async (ctx, { token, password }): Promise<{ sessionToken: string } | { error: string }> => {
     const row = await findToken(ctx, 'reset', token);
     if (!row) return { error: 'EXPIRED_LINK' };
-    const secret = await hashNewPassword(password);
+    const owner = await ctx.db.get(row.userId);
+    if (!owner) return { error: 'EXPIRED_LINK' };
+    const secret = await hashNewPassword(password, owner.email);
     await dropTokens(ctx, row.userId, 'reset');
     await dropTokens(ctx, row.userId, 'verify');
     await endSessions(ctx, row.userId);
@@ -246,7 +250,7 @@ export const changePassword = mutation({
     if (!user?.passwordHash || !user.salt) return { error: 'NO_PASSWORD' };
     if (!(await checkPassword(currentPassword, user.salt, user.passwordHash))) return { error: 'WRONG_PASSWORD' };
     if (currentPassword === newPassword) return { error: 'SAME_PASSWORD' };
-    await ctx.db.patch(user._id, await hashNewPassword(newPassword));
+    await ctx.db.patch(user._id, await hashNewPassword(newPassword, user.email));
     await dropTokens(ctx, user._id, 'reset');
     await endSessions(ctx, user._id, await sha256Hex(sessionToken));
     return { ok: true };

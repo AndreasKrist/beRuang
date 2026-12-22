@@ -1,4 +1,5 @@
-import { action, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
+import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
+import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
 import { requireSessionUser, type SessionUser } from './auth';
@@ -1996,6 +1997,14 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 4000): Promise<Reco
   }
 }
 
+export const allowLinkPreview = internalMutation({
+  args: { sessionToken: v.optional(v.string()) },
+  handler: async (ctx, { sessionToken }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await enforceRateLimit(ctx, `link-preview:${user.userId}`, 60, 60_000);
+  },
+});
+
 /**
  * Safely fetches rich link preview metadata (title, thumbnailUrl, author, description).
  * - Uses official public oEmbed for YouTube, TikTok, and X/Twitter (no API keys).
@@ -2003,10 +2012,10 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 4000): Promise<Reco
  * - Never blocks saving if any upstream site declines or times out.
  */
 export const fetchLinkTitle = action({
-  args: { url: v.string() },
+  args: { url: v.string(), sessionToken: v.optional(v.string()) },
   handler: async (
-    _ctx,
-    { url }
+    ctx,
+    { url, sessionToken }
   ): Promise<{
     title: string | null;
     thumbnailUrl: string | null;
@@ -2014,6 +2023,12 @@ export const fetchLinkTitle = action({
     description: string | null;
   }> => {
     const empty = { title: null, thumbnailUrl: null, author: null, description: null };
+    // Only for people who are signed in: otherwise anyone could make our server visit pages for them.
+    try {
+      await ctx.runMutation(internal.workspace.allowLinkPreview, { sessionToken });
+    } catch {
+      return empty;
+    }
     let parsed: URL;
     try {
       parsed = new URL(url.trim());

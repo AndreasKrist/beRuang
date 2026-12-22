@@ -1760,12 +1760,13 @@ export const ConvexWorkspaceProvider: React.FC<{
 
   const registerWithEmail = useCallback(
     async (name: string, email: string, password: string) => {
-      const res = (await callMutation<{ sessionToken: string }>(
+      const res = (await callMutation<{ sessionToken?: string; error?: string }>(
         'auth:registerWithEmail',
         (a) => registerWithEmailMut(a),
         { name, email, password, lang: getLanguage() },
         { refreshWorkspaceAfterHttp: false }
       ));
+      if (!res.sessionToken) throw new Error(res.error ?? '');
       seededRef.current = false;
       saveToken(res.sessionToken);
     },
@@ -2328,11 +2329,11 @@ export const ConvexWorkspaceProvider: React.FC<{
       try {
         let res: Partial<LinkPreviewMetadata> | null = null;
         if (wsConnectedRef.current) {
-          res = (await fetchLinkTitleAct({ url })) as Partial<LinkPreviewMetadata> | null;
+          res = (await fetchLinkTitleAct({ url, sessionToken })) as Partial<LinkPreviewMetadata> | null;
         } else {
           const httpRes = await actionConvexOverHttp<Partial<LinkPreviewMetadata> | null>(
             'workspace:fetchLinkTitle',
-            { url },
+            { url, sessionToken },
             10000
           );
           if (httpRes.ok) res = httpRes.value ?? null;
@@ -2352,7 +2353,7 @@ export const ConvexWorkspaceProvider: React.FC<{
         };
       }
     },
-    [fetchLinkTitleAct]
+    [fetchLinkTitleAct, sessionToken]
   );
 
   const fetchLinkTitle = useCallback(

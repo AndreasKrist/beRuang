@@ -10,6 +10,8 @@ const EXACT: Record<string, string> = {
   'Your session ended. Please sign in again.': 'Sesimu sudah berakhir. Silakan masuk lagi.',
   'You don’t have permission to access that.': 'Kamu tidak punya izin untuk membuka itu.',
   'Password must be between 8 and 128 characters.': 'Kata sandi harus 8 sampai 128 karakter.',
+  'That password is too easy to guess. Please choose another one.': 'Kata sandi itu terlalu mudah ditebak. Pilih yang lain.',
+  'This person has to confirm their email before they can be an admin.': 'Orang ini harus mengonfirmasi emailnya dulu sebelum bisa jadi admin.',
   'Too many new accounts were created recently.': 'Terlalu banyak akun baru dibuat belakangan ini.',
   'Please enter a valid email address.': 'Masukkan alamat email yang benar.',
   'Too many signup attempts for this email.': 'Terlalu banyak percobaan mendaftar dengan email ini.',
