@@ -1,3 +1,4 @@
+import { printGuides } from '../model/units';
 import { hasPoint } from '../model/points';
 import { shownName } from '../strings';
 import type { Editor } from '../editorStore';
@@ -105,6 +106,21 @@ export function drawOverlay(
     c.fillStyle = 'rgba(236,61,150,0.09)';
     for (const r of columnsOf(n)) c.fillRect(r.x, 0, r.width, n.height);
     c.restore();
+  }
+
+  // Margins, safe areas and bleed. Lines to work with, never part of an export.
+  for (const n of Object.values(nodes)) {
+    if (!n.print || !n.visible || pageOf(nodes, n.id) !== pageId) continue;
+    const m = multiply(cam, worldMatrix(nodes, n.id));
+    for (const { kind, rect: r } of printGuides(n)) {
+      trace(c, [{ x: r.x, y: r.y }, { x: r.x + r.width, y: r.y }, { x: r.x + r.width, y: r.y + r.height }, { x: r.x, y: r.y + r.height }].map((p) => applyTo(m, p)));
+      c.save();
+      c.setLineDash(kind === 'bleed' ? [2, 3] : [5, 4]);
+      c.strokeStyle = { margin: '#0092B3', safe: '#0B8A5A', bleed: '#D9361E' }[kind];
+      c.lineWidth = 1;
+      c.stroke();
+      c.restore();
+    }
   }
 
   c.lineJoin = 'miter';

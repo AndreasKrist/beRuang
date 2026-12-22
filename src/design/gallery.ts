@@ -1,6 +1,6 @@
 import { extractFrameTemplate, type DesignTemplate } from './model/templates';
 import { childrenOf, createNode, parseDocument, solid } from './model/document';
-import type { DesignNode, TextRun } from './model/types';
+import type { DesignNode, PrintSettings, TextRun } from './model/types';
 import list from './templates/index.json';
 
 /*
@@ -43,6 +43,6 @@ export function findTemplates(query: string, category: string | null): GalleryEn
 }
 
 /** One empty frame, so a ready-made size opens like any template. */
-export function blankTemplate(name: string, width: number, height: number): DesignTemplate {
-  return { id: 'blank', name, width, height, nodes: [createNode('frame', { parentId: '', order: 'V', name, width, height, fills: [solid('#FFFFFF')] })], images: [], createdAt: 0, updatedAt: 0 };
+export function blankTemplate(name: string, width: number, height: number, print?: PrintSettings): DesignTemplate {
+  return { id: 'blank', name, width, height, nodes: [createNode('frame', { parentId: '', order: 'V', name, width, height, fills: [solid('#FFFFFF')], ...(print ? { print } : {}) })], images: [], createdAt: 0, updatedAt: 0 };
 }

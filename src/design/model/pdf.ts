@@ -1,3 +1,4 @@
+import { ptPerPx } from './units.ts';
 import { hasWidths, widthOutline } from './widths.ts';
 import { SMALL_CAP_SCALE, smallCapsRuns } from './typography.ts';
 import { applyTextCase } from './contrast.ts';
@@ -368,8 +369,9 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
 
   for (const page of pages) {
     const { doc, id: rootId, bounds } = page;
-    const trimW = Math.max(1, bounds.width * 0.75);
-    const trimH = Math.max(1, bounds.height * 0.75);
+    const pt = ptPerPx(doc.nodes[rootId]);
+    const trimW = Math.max(1, bounds.width * pt);
+    const trimH = Math.max(1, bounds.height * pt);
     const boxes = computePrintBoxes(trimW, trimH, printOpts);
     const useCmyk = printOpts?.colorSpace === 'cmyk';
     const fillColorOp = (hex: string): string => {
@@ -667,7 +669,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
       const [tx0, ty0] = boxes.trimBox;
       ops.push('q');
       ops.push(`${num(bx0)} ${num(by0)} ${num(bx1 - bx0)} ${num(by1 - by0)} re W n`);
-      ops.push(`0.75 0 0 -0.75 ${num(tx0)} ${num(ty0 + trimH)} cm`);
+      ops.push(`${pt} 0 0 ${-pt} ${num(tx0)} ${num(ty0 + trimH)} cm`);
       ops.push(`1 0 0 1 ${num(-bounds.x)} ${num(-bounds.y)} cm`);
       const whole = pageIsPicture(doc, rootId) ? getPicture(rootId, 'page') : null;
       if (!whole) ops.push(pdfMatrix(worldMatrix(doc.nodes, root.parentId)));

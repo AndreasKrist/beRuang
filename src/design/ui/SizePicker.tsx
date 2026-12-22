@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useLanguage } from '../../i18n/translations';
 import { findSizes, SIZE_GROUPS, type SizeGroup } from '../model/sizes';
+import type { PrintSettings } from '../model/types';
+import { NEW_PRINT } from '../model/units';
 import { useSay, type StringKey } from '../strings';
 
 export const GROUP_NAMES: Record<SizeGroup, StringKey> = {
@@ -8,7 +10,7 @@ export const GROUP_NAMES: Record<SizeGroup, StringKey> = {
 };
 
 /** Ready-made sizes by where they are for, with a search that knows both languages. */
-export function SizePicker({ onPick, disabled, folded }: { onPick: (name: string, width: number, height: number) => void; disabled?: boolean; /** Groups start closed, for a narrow panel. */ folded?: boolean }) {
+export function SizePicker({ onPick, disabled, folded }: { onPick: (name: string, width: number, height: number, print?: PrintSettings) => void; disabled?: boolean; /** Groups start closed, for a narrow panel. */ folded?: boolean }) {
   const say = useSay();
   const [lang] = useLanguage();
   const [query, setQuery] = useState('');
@@ -27,7 +29,7 @@ export function SizePicker({ onPick, disabled, folded }: { onPick: (name: string
                 const name = lang === 'id' ? s.idn : s.en;
                 return (
                   <li key={s.id}>
-                    <button type="button" disabled={disabled} title={s.source ? say('sizeSource') : undefined} onClick={() => onPick(name, s.width, s.height)}>
+                    <button type="button" disabled={disabled} title={s.source ? say('sizeSource') : undefined} onClick={() => onPick(name, s.width, s.height, s.mm ? NEW_PRINT : undefined)}>
                       <span>{name}</span><small>{s.mm ? `${s.mm[0]} × ${s.mm[1]} mm` : `${s.width} × ${s.height}`}</small>
                     </button>
                   </li>

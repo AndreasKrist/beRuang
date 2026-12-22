@@ -15,7 +15,7 @@ import { useSay, type StringKey } from '../strings';
 import { focusCanvas, Section } from './controls';
 import { TemplateGallery } from './TemplateGallery';
 
-export type LibraryPart = 'templates' | 'text' | 'elements' | 'icons' | 'textures' | 'mockups';
+export type LibraryPart = 'templates' | 'text' | 'elements' | 'icons' | 'textures' | 'mockups' | 'data';
 
 const GROUP_NAMES: Record<ElementGroup, StringKey> = { arrows: 'egArrows', blobs: 'egBlobs', badges: 'egBadges', dividers: 'egDividers', bubbles: 'egBubbles', frames: 'egFrames', stickers: 'egStickers' };
 const TEXTURE_NAMES: Record<string, StringKey> = {
@@ -42,6 +42,7 @@ export function Library({ part, query, actions, onNotice, readOnly }: { part: Li
   if (part === 'icons') return <Icons query={query} readOnly={readOnly} onPick={(icon, set) => { placeIcon(actions, icon, set); focusCanvas(); }} />;
   if (part === 'textures') return <Textures query={query} actions={actions} readOnly={readOnly} />;
   if (part === 'text') return <Pairs query={query} readOnly={readOnly} onPick={(pair) => { placeFontPair(actions, pair, say('pairHeading'), say('pairBody')); focusCanvas(); }} />;
+  if (part === 'data') return <DataLibrary actions={actions} query={query} readOnly={readOnly} />;
   if (part === 'mockups') return <Mockups actions={actions} query={query} readOnly={readOnly} onNotice={onNotice} />;
   const insert = async (entry: GalleryEntry) => {
     try {
@@ -228,6 +229,31 @@ function Mockups({ actions, query, readOnly, onNotice }: { actions: Actions; que
           return <li key={m.id}><button type="button" disabled={readOnly} onClick={() => { if (placeMockup(actions, m.id, view, name)) focusCanvas(); else onNotice?.(say('mockupNeedsFrame')); }}><span className="de-mockup"><MockupPicture kind={m.id} /></span><span>{name}</span></button></li>;
         })}
       </ul>
+    </div>
+  );
+}
+
+/** Small pictures of what each kind looks like. */
+const DATA_ART = {
+  table: 'M8 14h84v72H8ZM8 32h84M8 50h84M8 68h84M36 14v72M64 14v72', bar: 'M12 88V56h16v32ZM38 88V30h16v58ZM64 88V44h16v44ZM6 90h88', line: 'M8 74l24-26 22 12 36-42M6 90h88', area: 'M8 88V66l24-20 22 12 36-34v64Z',
+  pie: 'M50 10a40 40 0 1 1-38 52l38-12ZM44 6v40L8 58A38 38 0 0 1 44 6Z', donut: 'M50 8a42 42 0 1 1 0 84a42 42 0 0 1 0-84ZM50 30a20 20 0 1 0 0 40a20 20 0 0 0 0-40Z', qr: 'M10 10h26v26H10ZM18 18h10v10H18ZM64 10h26v26H64ZM72 18h10v10H72ZM10 64h26v26H10ZM18 72h10v10H18ZM46 10h8v20h-8ZM46 46h20v8H46ZM64 64h10v10H64ZM80 80h10v10H80ZM80 56h10v10H80ZM46 66h8v24h-8Z',
+} as const;
+const DATA_KINDS = [['table', 'table'], ['bar', 'chartBar'], ['line', 'chartLine'], ['area', 'chartArea'], ['pie', 'chartPie'], ['donut', 'chartDonut'], ['qr', 'qr']] as const;
+
+function DataLibrary({ actions, query, readOnly }: { actions: Actions; query: string; readOnly?: boolean }) {
+  const say = useSay();
+  const words = query.toLowerCase().trim();
+  return (
+    <div className="de-library">
+      <ul className="de-tiles de-tiles--pictures">
+        {DATA_KINDS.filter(([, key]) => !words || `${say(key)} ${say('chart')}`.toLowerCase().includes(words)).map(([id, key]) => (
+          <li key={id}><button type="button" disabled={readOnly} onClick={() => { void import('../dataLibrary').then((m) => { m.placeData(actions, id, say); focusCanvas(); }); }}>
+            <span className="de-mockup"><svg viewBox="0 0 100 100" aria-hidden="true"><path d={DATA_ART[id]} fill={id === 'table' || id === 'line' ? 'none' : 'var(--color-accent)'} fillRule="evenodd" stroke="var(--color-accent)" strokeWidth={id === 'qr' || id === 'donut' ? 0 : 3} strokeLinejoin="round" /></svg></span>
+            <span>{say(key)}</span>
+          </button></li>
+        ))}
+      </ul>
+      <p className="de-hint">{say('dataHint')}</p>
     </div>
   );
 }

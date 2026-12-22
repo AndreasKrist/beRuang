@@ -1,3 +1,4 @@
+import { printGuides } from '../model/units';
 import { eraseAlong, lassoPick } from '../model/erase';
 import type { Editor, Tool } from '../editorStore';
 import type { Camera } from '../engine/engine';
@@ -555,7 +556,7 @@ export class PointerTools {
     );
     if (!parent) return [...list, ...pageGuides];
     const m = worldMatrix(nodes, parentId);
-    return [whole(worldBounds(nodes, parentId)), ...columnsOf(parent).map((r) => whole(transformRect(m, r))), ...list, ...pageGuides];
+    return [whole(worldBounds(nodes, parentId)), ...columnsOf(parent).map((r) => whole(transformRect(m, r))), ...printGuides(parent).filter((g) => g.kind !== 'bleed').map((g) => whole(transformRect(m, g.rect))), ...list, ...pageGuides];
   }
 
   private moving(p: Pointer): Gesture {

@@ -8,11 +8,14 @@ import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
 import { findFont, hasItalic } from '../engine/fonts';
 import { hasPhoto, isWaiting } from '../model/photos';
+import { tableAbove } from '../model/table';
 import type { TraceKind } from '../model/trace';
 import { EffectsPanel } from './EffectsPanel';
+import { PrintSettings } from './PrintSettings';
 import { RepeatSettings } from './RepeatSettings';
 import { SizePicker } from './SizePicker';
 
+const DataSettings = lazy(() => import('./DataSettings'));
 const TraceSettings = lazy(() => import('./TraceSettings').then((m) => ({ default: m.TraceSettings })));
 import { ParagraphControls, TextEffectControls } from './TextExtras';
 import { FontPicker } from './FontPicker';
@@ -90,7 +93,7 @@ export function PropertiesPanel({ actions, onPickImage, onTrace, customFonts, on
         {tool !== 'frame' && !drawing && <FileStyles actions={actions} />}
         {(tool === 'frame' || (!nodes.length && !drawing)) && (
           <Section title={say('framePresets')}>
-            <SizePicker folded onPick={(name, w, h) => { actions.addFrame(name, w, h); focusCanvas(); }} />
+            <SizePicker folded onPick={(name, w, h, print) => { actions.addFrame(name, w, h, print); focusCanvas(); }} />
           </Section>
         )}
       </div>
@@ -105,6 +108,7 @@ export function PropertiesPanel({ actions, onPickImage, onTrace, customFonts, on
       <SlotSettings actions={actions} nodes={nodes} say={say} />
       <BooleanSettings actions={actions} nodes={nodes} say={say} />
       <VectorPathSettings actions={actions} nodes={nodes} say={say} onNotice={onNotice ?? (() => {})} />
+      {nodes.length === 1 && !isInsideInstance(nodeMap, nodes[0].id) && (nodes[0].chart || nodes[0].qr || tableAbove(nodeMap, nodes[0].id)) && <Suspense fallback={null}><DataSettings actions={actions} node={nodes[0]} say={say} /></Suspense>}
       <OverrideChips actions={actions} nodes={nodes} say={say} />
       <VariantSettings actions={actions} />
       {actions.canCombine && (
@@ -601,6 +605,7 @@ function FrameExtras({ actions, nodes, say }: Part) {
           </div>
         )}
       </Section>
+      <PrintSettings actions={actions} nodes={nodes} say={say} />
     </>
   );
 }

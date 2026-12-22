@@ -1,7 +1,7 @@
 import type { Editor, Tool } from './editorStore';
 import { shownName } from './strings';
 import {
-  flattenRepeat,
+  flattenRepeat, setSize,
   addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setPaths, setText, tidyUpSelection, toVector, arrange, canClipBelow, distribute, duplicate, isInFlow, maskTogether, toggleClipBelow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
 import { addPointAfter, deleteVectorPoint, joinEnds, localPaths, splitPathAt } from './model/vector';
@@ -16,7 +16,7 @@ import { applyTo, intersects, invert, unionRects } from './model/geometry';
 import { placeSvg, readSvg, type SvgDrawing } from './engine/svgImport';
 import { frameAt } from './model/hit';
 import { alignPoints, deletePoints, movePoints, setPointModes, widenPoints, type PointRef } from './model/points';
-import type { DesignImage, DesignNode, Point, Repeat, VectorPath } from './model/types';
+import type { DesignImage, DesignNode, Point, PrintSettings, Repeat, VectorPath } from './model/types';
 
 const CLIP_PREFIX = 'beruang-design:';
 
@@ -102,6 +102,8 @@ export class Actions {
       this.editor.set({ editingVector: id, selectedVectorPoint: { path: 0, index: 0 }, editingText: null, editingCrop: null });
     }
   };
+
+  resizeEach = (size: (n: DesignNode) => { width?: number; height?: number }) => this.withSelection((ids) => this.editor.edit((e) => ids.forEach((id) => setSize(e, id, size(e.nodes[id])))));
 
   /** Repeats what is selected, changes how, or stops with null. */
   setRepeat = (change: ((r: Repeat | undefined, n: DesignNode) => Repeat) | null, key?: string) =>
@@ -609,7 +611,7 @@ export class Actions {
     this.editor.edit((e) => [placeSvg(e, drawing, name, parentId, Math.round(local.x - drawing.width / 2), Math.round(local.y - drawing.height / 2), resolvedImages)]);
   }
 
-  addFrame(name: string, width: number, height: number): void {
+  addFrame(name: string, width: number, height: number, print?: PrintSettings): void {
     const { doc, pageId } = this.s;
     const others = childrenOf(doc.nodes, pageId).map((n) => worldBounds(doc.nodes, n.id));
     const all = unionRects(others);
@@ -617,7 +619,7 @@ export class Actions {
     const spot = { x: c.x - Math.round(width / 2), y: c.y - Math.round(height / 2), width, height };
     const free = !others.some((o) => intersects(o, spot));
     this.editor.edit((e) => [e.insert(createNode('frame', {
-      parentId: pageId, order: e.topOrder(pageId), name, width, height,
+      parentId: pageId, order: e.topOrder(pageId), name, width, height, ...(print ? { print } : {}),
       x: free || !all ? spot.x : Math.round(all.x + all.width + 80), y: free || !all ? spot.y : Math.round(all.y),
     })).id]);
     this.setTool('select');

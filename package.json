@@ -33,9 +33,13 @@
     "@fontsource-variable/syne": "^5.3.1",
     "canvaskit-wasm": "^0.42.0",
     "convex": "^1.21.0",
+    "culori": "^4.0.2",
+    "d3-shape": "^3.2.1",
+    "fflate": "^0.8.4",
     "fontkit": "^3.1.1",
     "imagetracerjs": "^1.2.6",
     "lucide-react": "^0.475.0",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zustand": "^5.1.0"
@@ -43,6 +47,8 @@
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.72.1",
     "@edge-runtime/vm": "^5.0.0",
+    "@types/culori": "^4.0.1",
+    "@types/d3-shape": "^3.2.0",
     "@types/fontkit": "^2.0.9",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",

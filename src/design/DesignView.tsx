@@ -381,7 +381,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
           <NewDesignDialog
             disabled={busy || atDesignLimit} mine={mine} kit={kit} onClose={() => setStarting(false)}
             onBlank={() => start(() => files.create(spaceId, say('untitled'), firstPage))}
-            onSize={(name, width, height) => start(async () => files.createFromTemplate(spaceId, (await import('./gallery')).blankTemplate(name, width, height), firstPage))}
+            onSize={(name, width, height, print) => start(async () => files.createFromTemplate(spaceId, (await import('./gallery')).blankTemplate(name, width, height, print), firstPage))}
             onTemplate={(t) => createFromGallery(t.id)}
           />
         </Suspense>

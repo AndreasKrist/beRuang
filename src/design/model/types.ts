@@ -230,6 +230,37 @@ export interface NodeTokenRefs {
   visible?: string;
 }
 
+export type PrintUnit = 'px' | 'mm' | 'cm' | 'in';
+/** The real size of a frame, and lines to keep to that are never exported. */
+export interface PrintSettings {
+  unit: PrintUnit;
+  /** How many px of the design make an inch. */
+  dpi: number;
+  /** In px, from the edge inward. */
+  margin?: number;
+  safe?: number;
+  /** In mm, how far color runs past where the paper is cut. */
+  bleed?: number;
+}
+/** How a table looks; see `table.ts`. */
+export interface TableLook { header: boolean; borders: 'all' | 'rows' | 'none'; line: string; headFill: string; headText: string }
+export type ChartKind = 'bar' | 'line' | 'area' | 'pie' | 'donut';
+/** What a chart is drawn from; see `charts.ts`. */
+export interface ChartSpec {
+  kind: ChartKind;
+  /** As typed. The first row names the series, the first column the labels. */
+  data: string[][];
+  colors: string[];
+  legend: boolean; grid: boolean; values: boolean; smooth: boolean;
+  /** One series only: every bar gets a color of its own. */
+  varied?: boolean;
+  ink: string; paper: string; font: string;
+}
+export interface QrSpec { text: string; /** How much of it may be damaged or covered: 7, 15, 25 or 30%. */ level: 'L' | 'M' | 'Q' | 'H'; /** Squares with soft corners. */ soft: boolean }
+
+/** One way a layer gets exported, kept with the layer. */
+export interface ExportSetting { id: string; format: 'png' | 'jpg' | 'webp' | 'svg' | 'pdf'; scale: number; /** Goes after the name, like "@2x". */ suffix: string }
+
 /** Draws a layer several times. See `repeat.ts`. */
 export interface Repeat {
   kind: 'linear' | 'radial';
@@ -327,6 +358,15 @@ export interface DesignNode {
   arrowEnd?: boolean;
   /** Vectors only. */
   vector?: VectorShape;
+  /** Frames only: size on paper, margins and bleed. */
+  print?: PrintSettings;
+  exports?: ExportSetting[];
+  /** Frames only: this one is a table. */
+  table?: TableLook;
+  /** Frames only: this one is a chart, and its layers are drawn from this. */
+  chart?: ChartSpec;
+  /** Vectors only: this one is a QR code. */
+  qr?: QrSpec;
   /** Drawn more than once, in a row or around a circle. */
   repeat?: Repeat;
   /** A place for a picture: shows a hint until it has one. */

@@ -141,6 +141,7 @@ export function scaleSelection(edit: Edit, ids: string[], factor: number, anchor
         padding: n.layout.padding.map((p) => s(p)) as AutoLayout['padding'],
       };
     }
+    if (n.print) patch.print = { ...n.print, ...(n.print.margin ? { margin: s(n.print.margin) } : {}), ...(n.print.safe ? { safe: s(n.print.safe) } : {}) };
     if (n.effects.length) {
       patch.effects = n.effects.map((e): Effect =>
         e.type === 'texture' ? { ...e, size: Math.max(1, s(e.size)) }

@@ -11,7 +11,7 @@ type Tab = 'templates' | 'sizes' | 'mine' | 'kit';
 
 /** Everything a design can start from: nothing at all, a size, a template of ours or one of your own. */
 export default function NewDesignDialog({ start = 'templates', disabled, onBlank, onSize, onTemplate, mine, kit, onClose }: {
-  start?: Tab; disabled?: boolean; onBlank: () => void; onSize: (name: string, width: number, height: number) => void; onTemplate: (entry: GalleryEntry) => void;
+  start?: Tab; disabled?: boolean; onBlank: () => void; onSize: Parameters<typeof SizePicker>[0]['onPick']; onTemplate: (entry: GalleryEntry) => void;
   mine: ReactNode; kit: ReactNode; onClose: () => void;
 }) {
   const say = useSay();

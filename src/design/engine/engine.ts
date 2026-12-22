@@ -14,6 +14,7 @@ import { hasParagraphs, markNode, paraNode, parasOf, plainStyle } from '../model
 import { buildPathPolyline, isOnPath, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
 import { fontVariationsList, openTypeFeatureList, SMALL_CAP_SCALE, smallCapsRuns } from '../model/typography';
 import { isAdvanced } from '../model/adjust';
+import { ptPerPx } from '../model/units';
 import { evenBlur, isShade, progressiveBlur, progressiveLine, shadeOf, textureOf, type BlurEffect, type Shade, type TextureEffect } from '../model/effects';
 import { expandRepeats, repeatNodes, repeats } from '../model/repeat';
 import { hasWidths, widthOutline } from '../model/widths';
@@ -1780,16 +1781,17 @@ export class Engine {
       colorSpace: opts?.colorSpace ?? 'rgb',
     };
     if (opts?.mode === 'raster') {
-      const bleedPx = ((printOpts.bleedMm ?? 0) * 96) / 25.4;
       const pages: PdfPage[] = [];
       for (const id of ids) {
+        const pt = ptPerPx(doc.nodes[id]);
+        const bleedPx = (((printOpts.bleedMm ?? 0) / 25.4) * 72) / pt;
         const b = this.exportBounds(doc, id);
         const capW = b.width + bleedPx * 2;
         const capH = b.height + bleedPx * 2;
         const scale = Math.min(3, MAX_EXPORT_SIDE / Math.max(capW, capH));
         const jpeg = await this.exportNode(doc, id, scale, 'jpg', bleedPx);
         pages.push({
-          jpeg: new Uint8Array(await jpeg.arrayBuffer()), width: b.width * 0.75, height: b.height * 0.75,
+          jpeg: new Uint8Array(await jpeg.arrayBuffer()), width: b.width * pt, height: b.height * pt,
           pixelWidth: Math.max(1, Math.round(capW * scale)), pixelHeight: Math.max(1, Math.round(capH * scale)),
         });
       }
