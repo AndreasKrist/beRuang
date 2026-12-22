@@ -639,6 +639,16 @@
 .de-gallery__grid strong { font-size: 0.74rem; line-height: 1.25; }
 .de-library { display: grid; gap: 10px; padding: 0 10px 10px; }
 .de-library > section { margin: 0 -10px; }
+.de-mockup { display: grid; place-items: center; width: 100%; height: 92px; padding: 4px; }
+.de-mockup svg { width: 100%; height: 100%; }
+.de-looks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin: 0; padding: 0; list-style: none; }
+.de-looks button { display: grid; gap: 2px; width: 100%; padding: 0 0 3px; border: 1px solid var(--color-line); border-radius: 7px; background: var(--color-panel); color: var(--color-ink); font: inherit; font-size: 0.64rem; overflow: hidden; }
+.de-looks img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.de-looks button[aria-pressed=true] { border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); }
+.de-maps { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.de-maps button { width: 26px; height: 26px; border: 1px solid color-mix(in srgb, var(--color-ink) 25%, transparent); border-radius: 50%; }
+.de-maps button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-accent); }
+.de-maps .is-off { background: linear-gradient(to top right, transparent 46%, #FF5626 47% 53%, transparent 54%), var(--color-surface); }
 .de-effects { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin: 0; padding: 0; list-style: none; }
 .de-effects button { display: grid; justify-items: center; gap: 2px; width: 100%; padding: 7px 2px 5px; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-panel); color: var(--color-ink); font: inherit; font-size: 0.66rem; overflow: hidden; }
 .de-effects button:hover { border-color: var(--color-accent); }

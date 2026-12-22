@@ -7,13 +7,15 @@ import { BUILTIN_IMAGES } from '../model/builtinImages';
 import { ELEMENT_GROUPS, findElements, type ElementGroup, type ElementShape } from '../model/elements';
 import { ICON_SETS, readIcons, searchIcons, type IconEntry, type IconSet } from '../model/icons';
 import { FONT_PAIRS, type FontPair } from '../model/fontPairs';
-import { placeElement, placeFontPair, placeIcon, placeTexture } from '../libraryActions';
+import { mockupParts, MOCKUPS, type MockupKind, type MockupView } from '../model/mockups';
+import { gridCells, PHOTO_GRIDS, type PhotoGrid } from '../model/photoGrids';
+import { placeElement, placeFontPair, placeIcon, placeMockup, placePhotoGrid, placeTexture } from '../libraryActions';
 import { insertTemplate } from '../model/templates';
 import { useSay, type StringKey } from '../strings';
 import { focusCanvas, Section } from './controls';
 import { TemplateGallery } from './TemplateGallery';
 
-export type LibraryPart = 'templates' | 'text' | 'elements' | 'icons' | 'textures';
+export type LibraryPart = 'templates' | 'text' | 'elements' | 'icons' | 'textures' | 'mockups';
 
 const GROUP_NAMES: Record<ElementGroup, StringKey> = { arrows: 'egArrows', blobs: 'egBlobs', badges: 'egBadges', dividers: 'egDividers', bubbles: 'egBubbles', frames: 'egFrames', stickers: 'egStickers' };
 const TEXTURE_NAMES: Record<string, StringKey> = {
@@ -36,10 +38,11 @@ function loadIcons(set: IconSet): Promise<IconEntry[]> {
 export function Library({ part, query, actions, onNotice, readOnly }: { part: LibraryPart; query: string; actions: Actions; onNotice?: (text: string) => void; readOnly?: boolean }) {
   const say = useSay();
   const [lang] = useLanguage();
-  if (part === 'elements') return <Elements query={query} readOnly={readOnly} onPick={(e, name) => { placeElement(actions, e, name); focusCanvas(); }} />;
+  if (part === 'elements') return <Elements query={query} readOnly={readOnly} onGrid={(g) => { placePhotoGrid(actions, g, say('photoGrid')); focusCanvas(); }} onPick={(e, name) => { placeElement(actions, e, name); focusCanvas(); }} />;
   if (part === 'icons') return <Icons query={query} readOnly={readOnly} onPick={(icon, set) => { placeIcon(actions, icon, set); focusCanvas(); }} />;
   if (part === 'textures') return <Textures query={query} actions={actions} readOnly={readOnly} />;
   if (part === 'text') return <Pairs query={query} readOnly={readOnly} onPick={(pair) => { placeFontPair(actions, pair, say('pairHeading'), say('pairBody')); focusCanvas(); }} />;
+  if (part === 'mockups') return <Mockups actions={actions} query={query} readOnly={readOnly} onNotice={onNotice} />;
   const insert = async (entry: GalleryEntry) => {
     try {
       const template = await loadTemplate(entry.id, lang);
@@ -86,13 +89,27 @@ function Drawing({ element }: { element: ElementShape }) {
   );
 }
 
-function Elements({ query, readOnly, onPick }: { query: string; readOnly?: boolean; onPick: (e: ElementShape, name: string) => void }) {
+function Elements({ query, readOnly, onGrid, onPick }: { query: string; readOnly?: boolean; onGrid: (g: PhotoGrid) => void; onPick: (e: ElementShape, name: string) => void }) {
   const say = useSay();
   const [lang] = useLanguage();
   const found = useMemo(() => findElements(query), [query]);
+  const words = query.toLowerCase().trim();
+  const grids = PHOTO_GRIDS.filter((g) => !words || `${say('photoGrids')} photo grid collage kolase foto ${g.count}`.toLowerCase().includes(words));
   return (
     <div className="de-library">
-      {!found.length && <p className="de-hint">{say('nothingFound')}</p>}
+      {grids.length > 0 && (
+        <Section title={say('photoGrids')}>
+          <ul className="de-tiles">
+            {grids.map((g) => (
+              <li key={g.id}><button type="button" disabled={readOnly} title={`${say('photoGrid')} (${g.count})`} aria-label={say('insertTemplate', { name: `${say('photoGrid')} ${g.id}` })} onClick={() => onGrid(g)}>
+                <svg viewBox="0 0 100 100" aria-hidden="true">{gridCells(g).map((c, i) => { const [w, h] = [Math.min(100, 100 * g.ratio), Math.min(100, 100 / g.ratio)]; return <rect key={i} x={(100 - w) / 2 + c.x * w + 2} y={(100 - h) / 2 + c.y * h + 2} width={c.width * w - 4} height={c.height * h - 4} rx={3} fill="currentColor" opacity={0.3 + (i % 3) * 0.15} />; })}</svg>
+              </button></li>
+            ))}
+          </ul>
+          <p className="de-hint">{say('photoGridHint')}</p>
+        </Section>
+      )}
+      {!found.length && !grids.length && <p className="de-hint">{say('nothingFound')}</p>}
       {ELEMENT_GROUPS.map((group) => {
         const list = found.filter((e) => e.group === group);
         return list.length > 0 && (
@@ -172,6 +189,43 @@ function Textures({ query, actions, readOnly }: { query: string; actions: Action
               </button>
             </li>
           );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+const VIEWS: [MockupView, StringKey][] = [['front', 'viewFront'], ['left', 'viewLeft'], ['right', 'viewRight'], ['above', 'viewAbove']];
+/** The shapes the little pictures are drawn around. */
+const SAMPLE: Record<MockupKind, [number, number]> = { phone: [390, 844], tablet: [834, 1112], laptop: [1440, 900], monitor: [1600, 900], browser: [1440, 860], poster: [700, 990], card: [900, 550] };
+
+function MockupPicture({ kind }: { kind: MockupKind }) {
+  const [w, h] = SAMPLE[kind];
+  const room = Math.min(w, h) * 0.28;
+  return (
+    <svg viewBox={`${-room} ${-room} ${w + room * 2} ${h + room * 2}`} aria-hidden="true">
+      {mockupParts(kind, w, h).map((p, i) => (p.screen
+        ? <rect key={i} width={w} height={h} rx={p.radius} fill="var(--color-accent-soft)" stroke="var(--color-accent)" strokeWidth={Math.min(w, h) * 0.008} />
+        : <path key={i} d={p.d} fill={p.fill ?? 'none'} stroke={p.stroke} strokeWidth={p.strokeWidth} />))}
+    </svg>
+  );
+}
+
+function Mockups({ actions, query, readOnly, onNotice }: { actions: Actions; query: string; readOnly?: boolean; onNotice?: (text: string) => void }) {
+  const say = useSay();
+  const [lang] = useLanguage();
+  const [view, setView] = useState<MockupView>('front');
+  const words = query.toLowerCase().trim();
+  return (
+    <div className="de-library">
+      <p className="de-hint">{say('mockupHint')}</p>
+      <div className="de-pills" role="group" aria-label={say('mockupView')}>
+        {VIEWS.map(([id, key]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{say(key)}</button>)}
+      </div>
+      <ul className="de-tiles de-tiles--pictures">
+        {MOCKUPS.filter((m) => !words || `${m.en} ${m.idn}`.toLowerCase().includes(words)).map((m) => {
+          const name = lang === 'id' ? m.idn : m.en;
+          return <li key={m.id}><button type="button" disabled={readOnly} onClick={() => { if (placeMockup(actions, m.id, view, name)) focusCanvas(); else onNotice?.(say('mockupNeedsFrame')); }}><span className="de-mockup"><MockupPicture kind={m.id} /></span><span>{name}</span></button></li>;
         })}
       </ul>
     </div>

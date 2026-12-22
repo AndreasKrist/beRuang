@@ -5,7 +5,7 @@ import type {
 import wasmUrl from 'canvaskit-wasm/bin/canvaskit.wasm?url';
 import { childrenOf, hasChildren, worldBounds, worldMatrix } from '../model/document';
 import { intersects, localMatrix, multiply, polygonPoints, transformRect, type Matrix } from '../model/geometry';
-import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, ImagePaint, NoisePaint, Paint, PatternPaint, Rect, TextRunLook, TextStyle, VectorPath, VectorShape } from '../model/types';
+import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, ImagePaint, NoisePaint, Paint, PatternPaint, ProgressiveBlur, Rect, TextRunLook, TextStyle, VectorPath, VectorShape } from '../model/types';
 import { imageBox, imageOf } from '../model/crop';
 import { piecesOf, styleWith } from '../model/richText';
 import { applyTextCase } from '../model/contrast';
@@ -14,6 +14,7 @@ import { hasParagraphs, markNode, paraNode, parasOf, plainStyle } from '../model
 import { buildPathPolyline, isOnPath, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
 import { fontVariationsList, openTypeFeatureList, SMALL_CAP_SCALE, smallCapsRuns } from '../model/typography';
 import { isAdvanced } from '../model/adjust';
+import { evenBlur, isShade, progressiveBlur, progressiveLine, shadeOf, textureOf, type BlurEffect, type Shade, type TextureEffect } from '../model/effects';
 import { expandRepeats, repeatNodes, repeats } from '../model/repeat';
 import { hasWidths, widthOutline } from '../model/widths';
 import { isWaiting } from '../model/photos';
@@ -850,31 +851,16 @@ export class Engine {
   private drawPattern(c: Canvas, doc: DesignDocument, p: PatternPaint, path: Path): void {
     const { ck } = this;
     let sourceImg: SkImage | null = null;
-    let ownSource = false;
-
+    /** Pixels of the source for one unit of the design. */
+    let sharp = 1;
     if (p.sourceFrameId && this.patternDepth < 2) {
       const src = doc.nodes[p.sourceFrameId];
       if (src && src.width > 0 && src.height > 0) {
-        const fit = Math.min(1, 512 / Math.max(src.width, src.height, 1));
-        const tw = Math.max(1, Math.round(src.width * fit));
-        const th = Math.max(1, Math.round(src.height * fit));
-        const surf = ck.MakeSurface(tw, th);
-        if (surf) {
-          this.patternDepth++;
-          try {
-            const sc = surf.getCanvas();
-            sc.clear(ck.TRANSPARENT);
-            sc.scale(tw / src.width, th / src.height);
-            sc.translate(-src.x, -src.y);
-            this.drawNode(sc, doc, { ...src, visible: true, rotation: 0, skewX: undefined, skewY: undefined }, [1, 0, 0, 1, 0, 0], null, null);
-            surf.flush();
-            sourceImg = surf.makeImageSnapshot();
-            ownSource = true;
-          } finally {
-            this.patternDepth--;
-            surf.delete();
-          }
-        }
+        this.patternDepth++;
+        const flat = { ...src, x: 0, y: 0, rotation: 0, skewX: undefined, skewY: undefined, visible: true };
+        const own = this.flatPicture(c, doc, src, `${src.id}:tile`, { x: 0, y: 0, width: src.width, height: src.height }, flat, null);
+        this.patternDepth--;
+        if (own) { sourceImg = own.image; sharp = own.scale; }
       }
     } else if (p.imageId) {
       sourceImg = this.imageFor(p.imageId);
@@ -894,11 +880,15 @@ export class Engine {
     const oy = p.offsetY || 0;
     let tileImg: SkImage = sourceImg;
     let ownTile = false;
-    let mat: number[] = [scale, 0, ox, 0, scale, oy, 0, 0, 1];
+    let mat: number[] = [scale / sharp, 0, ox, 0, scale / sharp, oy, 0, 0, 1];
 
-    if (spacing > 0) {
-      const dw = Math.max(1, Math.min(1024, Math.round(sourceImg.width() * scale)));
-      const dh = Math.max(1, Math.min(1024, Math.round(sourceImg.height() * scale)));
+    if (p.cover) {
+      const [x1, y1, x2, y2] = path.getBounds();
+      const k = Math.max((x2 - x1) / sourceImg.width(), (y2 - y1) / sourceImg.height());
+      mat = [k, 0, x1 + (x2 - x1 - sourceImg.width() * k) / 2, 0, k, y1 + (y2 - y1 - sourceImg.height() * k) / 2, 0, 0, 1];
+    } else if (spacing > 0) {
+      const dw = Math.max(1, Math.min(1024, Math.round((sourceImg.width() * scale) / sharp)));
+      const dh = Math.max(1, Math.min(1024, Math.round((sourceImg.height() * scale) / sharp)));
       const cw = Math.max(1, Math.min(1280, Math.round(dw + spacing)));
       const ch = Math.max(1, Math.min(1280, Math.round(dh + spacing)));
       const surf = ck.MakeSurface(cw, ch);
@@ -933,7 +923,6 @@ export class Engine {
     paint.delete();
     shader.delete();
     if (ownTile) tileImg.delete();
-    if (ownSource) sourceImg.delete();
   }
 
   private drawFills(c: Canvas, doc: DesignDocument, n: DesignNode, path: Path): void {
@@ -1179,9 +1168,14 @@ export class Engine {
 
   // ---------------------------------------------------------------- effects
 
-  private drawBoxShadow(c: Canvas, n: DesignNode, path: Path, e: Extract<Effect, { color: string }>): void {
+  private drawBoxShadow(c: Canvas, n: DesignNode, path: Path, e: Shade): void {
     const { ck } = this;
-    const inner = e.type === 'inner-shadow';
+    const { inner } = e;
+    // Spread moves the edge that is blurred: outward for a glow around, inward for one inside.
+    const edge = e.spread > 0 ? path.makeStroked({ width: e.spread * 2, join: ck.StrokeJoin.Round }) : null;
+    const wide = edge && ck.Path.MakeFromOp(path, edge, inner ? ck.PathOp.Difference : ck.PathOp.Union);
+    edge?.delete();
+    const from = wide ?? path;
     const paint = new ck.Paint();
     paint.setAntiAlias(true);
     paint.setColor(ck.Color4f(...rgb(e.color), e.opacity));
@@ -1195,13 +1189,14 @@ export class Engine {
       const reach = e.blur * 2 + Math.max(Math.abs(e.x), Math.abs(e.y)) + 10;
       const b = new ck.PathBuilder();
       b.addRect(ck.LTRBRect(-reach, -reach, n.width + reach, n.height + reach));
-      b.addPath(path);
+      b.addPath(from);
       b.setFillType(ck.FillType.EvenOdd);
       const ring = b.detachAndDelete();
       c.drawPath(ring, paint);
       ring.delete();
-    } else c.drawPath(path, paint);
+    } else c.drawPath(from, paint);
     c.restore();
+    wide?.delete();
     blur?.delete();
     paint.delete();
   }
@@ -1260,9 +1255,12 @@ export class Engine {
     const path = byPath ? this.tracePaths(warpPaths(n, outlineOf(n)!.paths), outlineOf(n)!.evenOdd) : flat;
     const effects = n.effects.filter((e) => e.visible);
     const boxShadow = !!path && n.type !== 'line' && !n.warp && visiblePaints(n.fills).length > 0;
-    const blur = effects.reduce((sum, e) => (e.type === 'layer-blur' ? sum + e.blur : sum), 0);
-    const bgBlur = effects.reduce((sum, e) => (e.type === 'background-blur' ? sum + e.blur : sum), 0);
-    const castShadows = boxShadow ? [] : effects.filter((e) => e.type === 'drop-shadow');
+    const soft = progressiveBlur(n, 'layer-blur');
+    const blur = soft ? 0 : evenBlur(n, 'layer-blur');
+    const bgBlur = evenBlur(n, 'background-blur');
+    const shades = effects.filter(isShade).map(shadeOf);
+    const castShadows = boxShadow || soft ? [] : shades.filter((e) => !e.inner);
+    const texture = soft ? undefined : textureOf(n);
 
     c.save();
     c.concat(toMat3(local));
@@ -1278,8 +1276,25 @@ export class Engine {
       paint.delete();
       layers++;
     }
+    // Grain goes over all that follows, so it waits underneath until the rest is there.
+    const beforeGrain = layers;
+    if (texture) { c.saveLayer(); layers++; }
+    const finish = () => {
+      if (texture) {
+        for (; layers > beforeGrain + 1; layers--) c.restore();
+        this.drawGrain(c, visualBox(doc.nodes, n), texture);
+      }
+      boolPathOwned?.delete();
+      if (byPath) path?.delete();
+      for (; layers > 0; layers--) c.restore();
+      c.restore();
+    };
+    if (soft) {
+      this.drawSoft(c, doc, n, soft, skip);
+      finish();
+      return;
+    }
     for (const e of castShadows) {
-      if (e.type !== 'drop-shadow') continue;
       const paint = new ck.Paint();
       const filter = ck.ImageFilter.MakeDropShadow(e.x, e.y, e.blur / 2, e.blur / 2, ck.Color4f(...rgb(e.color), e.opacity), null);
       paint.setImageFilter(filter);
@@ -1294,15 +1309,13 @@ export class Engine {
       if (isPerspective(n.warp) && !hasPictures(doc, n)) c.concat(perspectiveMatrix(n));
       else {
         this.drawBent(c, doc, n, skip);
-        boolPathOwned?.delete();
-        for (; layers > 0; layers--) c.restore();
-        c.restore();
+        finish();
         return;
       }
     }
 
     if (path) {
-      if (boxShadow) for (const e of effects) if (e.type === 'drop-shadow') this.drawBoxShadow(c, n, path, e);
+      if (boxShadow) for (const e of shades) if (!e.inner) this.drawBoxShadow(c, n, path, e);
       if (bgBlur > 0 && n.type !== 'line') {
         c.save();
         c.clipPath(path, ck.ClipOp.Intersect, true);
@@ -1312,9 +1325,11 @@ export class Engine {
         backdrop.delete();
         c.restore();
       }
+      const fade = n.type !== 'line' && progressiveBlur(n, 'background-blur');
+      if (fade) this.drawSoftBackdrop(c, n, path, fade);
       this.drawFills(c, doc, n, path);
       if (this.hints && isWaiting(n)) this.drawWaiting(c, n);
-      if (n.type !== 'line') for (const e of effects) if (e.type === 'inner-shadow') this.drawBoxShadow(c, n, path, e);
+      if (n.type !== 'line') for (const e of shades) if (e.inner) this.drawBoxShadow(c, n, path, e);
     } else if (n.type === 'text') this.drawText(c, doc, n);
 
     if (kids.length && !isBoolGroup) {
@@ -1324,35 +1339,117 @@ export class Engine {
       c.restore();
     }
     if (path) this.drawStrokes(c, n, path);
-    boolPathOwned?.delete();
-    if (byPath) path?.delete();
-    for (; layers > 0; layers--) c.restore();
+    finish();
+  }
+
+  /** A layer as a picture, made again only when something in it changed or it has to be sharper. */
+  private flatPicture(c: Canvas, doc: DesignDocument, n: DesignNode, key: string, area: Rect, draw: DesignNode, skip: string | null): BentPicture | null {
+    const m = c.getTotalMatrix();
+    const onScreen = Math.hypot(m[0], m[3]) || 1;
+    const most = 4096 / Math.max(area.width, area.height);
+    const scale = Math.min(most, 2 ** Math.ceil(Math.log2(Math.max(0.25, Math.min(4, onScreen)))));
+    const parts: unknown[] = [skip, this.fontsReady, this.imagesReady, scale, area.width, area.height];
+    const collect = (k: DesignNode, depth: number) => {
+      parts.push(k);
+      for (const p of k.fills) if (p.type === 'pattern' && p.sourceFrameId && doc.nodes[p.sourceFrameId] && depth < 3) collect(doc.nodes[p.sourceFrameId], depth + 1);
+      for (const child of childrenOf(doc.nodes, k.id)) collect(child, depth);
+    };
+    collect(n, 0);
+    const old = this.bent.get(key);
+    if (old && old.signature.length === parts.length && old.signature.every((v, i) => v === parts[i])) return old;
+    const image = this.snapshot(area, scale, (sc) => this.drawNode(sc, doc, draw, [1, 0, 0, 1, 0, 0], null, skip));
+    if (!image) return null;
+    old?.image.delete();
+    const made = { signature: parts, image, box: area, scale };
+    this.bent.set(key, made);
+    return made;
+  }
+
+  /** Grain over what is on the canvas already, and nowhere else. */
+  private drawGrain(c: Canvas, area: Rect, e: TextureEffect): void {
+    const { ck } = this;
+    const tile = this.noiseTile(e.mono, e.amount);
+    if (!tile) return;
+    const s = Math.max(1, Math.min(16, e.size));
+    const shader = tile.makeShaderOptions(ck.TileMode.Repeat, ck.TileMode.Repeat, ck.FilterMode.Nearest, ck.MipmapMode.None, [s, 0, 0, 0, s, 0, 0, 0, 1]);
+    const paint = new ck.Paint();
+    paint.setShader(shader);
+    paint.setAlphaf(e.opacity);
+    paint.setBlendMode(ck.BlendMode.SrcATop);
+    c.drawRect(ck.XYWHRect(area.x, area.y, area.width, area.height), paint);
+    paint.delete();
+    shader.delete();
+  }
+
+  /** Keeps what is in the current layer only where the blur has this strength: between two steps on either side. */
+  private keepStep(c: Canvas, n: DesignNode, p: ProgressiveBlur, area: Rect, stops: [number, number][]): void {
+    const { ck } = this;
+    const [x1, y1, x2, y2] = progressiveLine(n, p);
+    const shader = ck.Shader.MakeLinearGradient([x1, y1], [x2, y2], stops.map(([, a]) => ck.Color4f(0, 0, 0, a)), stops.map(([t]) => t), ck.TileMode.Clamp);
+    const paint = new ck.Paint();
+    paint.setShader(shader);
+    paint.setBlendMode(ck.BlendMode.DstIn);
+    c.drawRect(ck.XYWHRect(area.x, area.y, area.width, area.height), paint);
+    paint.delete();
+    shader.delete();
+  }
+
+  /** Blur that grows across the layer: a few even blurs that fade into each other. */
+  private drawSoft(c: Canvas, doc: DesignDocument, n: DesignNode, e: BlurEffect & { progressive: ProgressiveBlur }, skip: string | null): void {
+    const { ck } = this;
+    const sharp: DesignNode = { ...flatten(n), warp: n.warp, effects: n.effects.filter((k) => k !== e) };
+    const box = visualBox(doc.nodes, sharp);
+    const room = e.blur * 1.5 + 2;
+    const area = { x: box.x - room, y: box.y - room, width: box.width + room * 2, height: box.height + room * 2 };
+    const own = this.flatPicture(c, doc, n, `${n.id}:soft`, area, sharp, skip);
+    if (!own) return;
+    const last = SOFT_STEPS - 1;
+    c.saveLayer();
+    for (let i = 0; i <= last; i++) {
+      const add = new ck.Paint();
+      add.setBlendMode(ck.BlendMode.Plus);
+      c.saveLayer(add);
+      const paint = new ck.Paint();
+      const sigma = (e.blur / 2) * (i / last);
+      const filter = sigma > 0 ? ck.ImageFilter.MakeBlur(sigma, sigma, ck.TileMode.Decal, null) : null;
+      if (filter) paint.setImageFilter(filter);
+      c.drawImageRectOptions(own.image, ck.LTRBRect(0, 0, own.image.width(), own.image.height()), ck.XYWHRect(area.x, area.y, area.width, area.height), ck.FilterMode.Linear, ck.MipmapMode.None, paint);
+      this.keepStep(c, n, e.progressive, area, [...(i > 0 ? [[(i - 1) / last, 0] as [number, number]] : []), [i / last, 1], ...(i < last ? [[(i + 1) / last, 0] as [number, number]] : [])]);
+      c.restore();
+      filter?.delete();
+      paint.delete();
+      add.delete();
+    }
+    c.restore();
+  }
+
+  private drawSoftBackdrop(c: Canvas, n: DesignNode, path: Path, e: BlurEffect & { progressive: ProgressiveBlur }): void {
+    const { ck } = this;
+    const last = SOFT_STEPS - 1;
+    c.save();
+    c.clipPath(path, ck.ClipOp.Intersect, true);
+    for (let i = 1; i <= last; i++) {
+      // Each step blurs what the one before left, so together they add up to the whole.
+      const sigma = (e.blur / 2) * Math.sqrt((i * i - (i - 1) * (i - 1)) / (last * last));
+      const filter = ck.ImageFilter.MakeBlur(sigma, sigma, ck.TileMode.Clamp, null);
+      c.saveLayer(undefined, undefined, filter);
+      this.keepStep(c, n, e.progressive, { x: 0, y: 0, width: n.width, height: n.height }, [[(i - 1) / last, 0], [i / last, 1]]);
+      c.restore();
+      filter.delete();
+    }
     c.restore();
   }
 
   /** Draws the layer flat into a picture, and that picture on a bent grid. */
   private drawBent(c: Canvas, doc: DesignDocument, n: DesignNode, skip: string | null): void {
     const { ck } = this;
-    const m = c.getTotalMatrix();
-    const onScreen = Math.hypot(m[0], m[3]) || 1;
     const box = visualBox(doc.nodes, { ...n, warp: undefined, effects: [] });
     // Empty room around it keeps the bent edges smooth, and slanted letters whole.
     const room = 2 + (n.type === 'text' ? n.textStyle!.fontSize * 0.35 : 0);
-    const area = { x: box.x - room, y: box.y - room, width: box.width + room * 2, height: box.height + room * 2 };
-    const most = 4096 / Math.max(area.width, area.height);
-    const scale = Math.min(most, 2 ** Math.ceil(Math.log2(Math.max(0.25, Math.min(4, onScreen)))));
-    const parts: unknown[] = [skip, this.fontsReady, this.imagesReady, scale];
-    const collect = (k: DesignNode) => { parts.push(k); for (const child of childrenOf(doc.nodes, k.id)) collect(child); };
-    collect(doc.nodes[n.id] ?? n);
-    let own = this.bent.get(n.id);
-    if (!own || own.signature.length !== parts.length || own.signature.some((v, i) => v !== parts[i])) {
-      const image = this.snapshot(area, scale, (sc) => this.drawNode(sc, doc, flatten(n), [1, 0, 0, 1, 0, 0], null, skip));
-      if (!image) return;
-      own?.image.delete();
-      this.bent.set(n.id, own = { signature: parts, image, box: area, scale });
-    }
+    const own = this.flatPicture(c, doc, n, `${n.id}:bent`, { x: box.x - room, y: box.y - room, width: box.width + room * 2, height: box.height + room * 2 }, flatten(n), skip);
+    if (!own) return;
     const mesh = warpMesh(n, own.box);
-    const toPicture = (v: number, i: number) => (i % 2 ? (v - own!.box.y) * own!.scale : (v - own!.box.x) * own!.scale);
+    const toPicture = (v: number, i: number) => (i % 2 ? (v - own.box.y) * own.scale : (v - own.box.x) * own.scale);
     const vertices = ck.MakeVertices(ck.VertexMode.Triangles, mesh.positions, mesh.from.map(toPicture), null, mesh.indices);
     const shader = own.image.makeShaderOptions(ck.TileMode.Decal, ck.TileMode.Decal, ck.FilterMode.Linear, ck.MipmapMode.None);
     const paint = new ck.Paint();
@@ -1481,7 +1578,13 @@ export class Engine {
   sweep(doc: DesignDocument): void {
     for (const [id, t] of this.texts) if (!doc.nodes[id]) { freeText(t.layout); this.texts.delete(id); }
     for (const [id, p] of this.paths) if (!doc.nodes[id.split(':')[0]]) { p.path.delete(); this.paths.delete(id); }
-    for (const [id, b] of this.bent) if (!doc.nodes[id]?.warp) { b.image.delete(); this.bent.delete(id); }
+    for (const [key, b] of this.bent) {
+      const [id, use] = key.split(':');
+      const n = doc.nodes[id];
+      if (n && (use !== 'bent' || n.warp) && (use !== 'soft' || progressiveBlur(n, 'layer-blur'))) continue;
+      b.image.delete();
+      this.bent.delete(key);
+    }
   }
 
   // ---------------------------------------------------------------- export
@@ -1899,6 +2002,9 @@ half4 main(float2 p) {
   v = vignette > 0.0 ? v * (1.0 - vignette * edge) : mix(v, float3(1.0), -vignette * edge);
   return half4(half3(clamp(v, float3(0.0), float3(1.0)) * a), half(a));
 }`;
+
+/** How many even blurs a growing one is made of. */
+const SOFT_STEPS = 6;
 
 /** Skia is built with PNG only, so the browser writes the other formats. */
 async function reencode(png: Blob, format: 'jpg' | 'webp'): Promise<Blob> {

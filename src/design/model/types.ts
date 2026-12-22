@@ -62,12 +62,20 @@ export interface PatternPaint extends PaintBase {
   spacing: number;
   offsetX: number;
   offsetY: number;
+  /** Shown once, as big as it has to be to cover the layer, instead of repeated. */
+  cover?: boolean;
 }
 export type Paint = SolidPaint | GradientPaint | ImagePaint | NoisePaint | PatternPaint;
 
 export type Effect =
   | { id: string; type: 'drop-shadow' | 'inner-shadow'; visible: boolean; color: string; opacity: number; x: number; y: number; blur: number }
-  | { id: string; type: 'layer-blur' | 'background-blur'; visible: boolean; blur: number };
+  /** Light around the layer or along its inside edge. `spread` makes it reach further before it fades. */
+  | { id: string; type: 'outer-glow' | 'inner-glow'; visible: boolean; color: string; opacity: number; blur: number; spread: number }
+  | { id: string; type: 'layer-blur' | 'background-blur'; visible: boolean; blur: number; progressive?: ProgressiveBlur }
+  /** Grain over everything the layer shows, its shadows included. */
+  | { id: string; type: 'texture'; visible: boolean; amount: number; size: number; mono: boolean; opacity: number };
+/** Blur that grows along `angle` (180 is downward): none before `from`, full from `to` on, as parts of the layer. */
+export interface ProgressiveBlur { angle: number; from: number; to: number }
 
 export type StrokeAlign = 'inside' | 'center' | 'outside';
 export type StrokeCap = 'butt' | 'round' | 'square';

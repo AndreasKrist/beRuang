@@ -1,10 +1,14 @@
 import type { Actions } from './actions';
 import { builtinEntry, type BuiltinImage } from './model/builtinImages';
-import { createNode, newId, solid } from './model/document';
+import { isInsideInstance } from './model/components';
+import { ancestorsOf, childrenOf, createNode, newId, solid } from './model/document';
 import { drawPath, insertElement, type ElementShape } from './model/elements';
 import { applyFontPair, insertFontPair, type FontPair } from './model/fontPairs';
 import { ICON_SETS, type IconEntry, type IconSet } from './model/icons';
-import { imagePaint } from './model/photos';
+import { unionRects } from './model/geometry';
+import { insertMockup, type MockupKind, type MockupView } from './model/mockups';
+import { insertPhotoGrid, type PhotoGrid } from './model/photoGrids';
+import { hasPhoto, imagePaint } from './model/photos';
 import type { Paint } from './model/types';
 
 /* What the library panel puts into a design. Kept out of `actions.ts` so the editor opens without it. */
@@ -69,4 +73,35 @@ export function placeFontPair(actions: Actions, pair: FontPair, heading: string,
   const { parentId, x, y, room } = actions.spot();
   const size = Math.max(16, Math.min(120, Math.round(room * 0.1)));
   editor.edit((e) => [insertFontPair(e, pair, parentId, Math.round(x - size * 4), Math.round(y - size), size, heading, body)]);
+}
+
+/** A collage. Selected photos move into it, in the order they lie on the canvas. */
+export function placePhotoGrid(actions: Actions, grid: PhotoGrid, name: string): void {
+  const { editor } = actions;
+  const { doc, selection } = editor.state;
+  const photos = selection.map((id) => doc.nodes[id]).filter((n) => n && hasPhoto(n) && !isInsideInstance(doc.nodes, n.id) && !childrenOf(doc.nodes, n.id).length).slice(0, grid.count);
+  const images = photos.map((n) => n.fills.filter((p) => p.type === 'image').at(-1)!.imageId);
+  if (photos.length) {
+    const box = unionRects(photos.map((n) => ({ x: n.x, y: n.y, width: n.width, height: n.height })))!;
+    const { parentId } = photos[0];
+    editor.edit((e) => {
+      photos.forEach((n) => e.remove(n.id));
+      return [insertPhotoGrid(e, grid, e.nodes[parentId] || e.pages[parentId] ? parentId : editor.state.pageId, Math.round(box.x), Math.round(box.y), Math.round(Math.max(200, box.width)), name, images)];
+    });
+    return;
+  }
+  const { parentId, x, y, room } = actions.spot();
+  const width = Math.round(room * 0.8 * Math.min(1, grid.ratio));
+  editor.edit((e) => [insertPhotoGrid(e, grid, parentId, Math.round(x - width / 2), Math.round(y - width / grid.ratio / 2), width, name)]);
+}
+
+/** Next to the selected frame, or the one the selection is in. False when there is none. */
+export function placeMockup(actions: Actions, kind: MockupKind, view: MockupView, name: string): boolean {
+  const { nodes } = actions.editor.state.doc;
+  const [id] = actions.editor.state.selection;
+  const frame = id && [id, ...ancestorsOf(nodes, id)].filter((a) => nodes[a]?.type === 'frame').at(-1);
+  if (!frame) return false;
+  const room = Math.min(nodes[frame].width, nodes[frame].height) * 0.2;
+  actions.placeFrame(nodes[frame].width, nodes[frame].height, (e, page, x, y) => insertMockup(e, frame, kind, view, page, x + room, y, name));
+  return true;
 }

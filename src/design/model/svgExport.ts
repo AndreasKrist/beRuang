@@ -1,3 +1,4 @@
+import { isShade, needsBaking, shadeOf } from './effects.ts';
 import { applyTextCase } from './contrast.ts';
 import { childrenOf, worldMatrix } from './document.ts';
 import { localMatrix, multiply, type Matrix } from './geometry.ts';
@@ -182,15 +183,23 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
 
   const filter = (n: DesignNode): string => {
     const steps: string[] = [];
+    // A layer with grain or growing blur is a picture that has its effects in it.
+    if (needsBaking(n)) return '';
     for (const e of n.effects) {
       if (!e.visible) continue;
-      if (e.type === 'drop-shadow') steps.push(`<feDropShadow dx="${num(e.x)}" dy="${num(e.y)}" stdDeviation="${num(e.blur / 2)}" flood-color="${e.color}" flood-opacity="${num(e.opacity)}"/>`);
-      else if (e.type === 'layer-blur') steps.push(`<feGaussianBlur stdDeviation="${num(e.blur / 2)}"/>`);
-      else if (e.type === 'inner-shadow') {
+      if (e.type === 'layer-blur') { steps.push(`<feGaussianBlur stdDeviation="${num(e.blur / 2)}"/>`); continue; }
+      if (!isShade(e)) continue;
+      const s = shadeOf(e);
+      const grow = (from: string) => (s.spread ? `<feMorphology in="${from}" operator="dilate" radius="${num(s.spread)}"/>` : '');
+      if (!s.inner) {
+        steps.push(s.spread
+          ? `${grow('SourceAlpha')}<feGaussianBlur stdDeviation="${num(s.blur / 2)}" result="soft"/><feFlood flood-color="${s.color}" flood-opacity="${num(s.opacity)}"/><feComposite in2="soft" operator="in" result="glow"/><feMerge><feMergeNode in="glow"/><feMergeNode in="SourceGraphic"/></feMerge>`
+          : `<feDropShadow dx="${num(s.x)}" dy="${num(s.y)}" stdDeviation="${num(s.blur / 2)}" flood-color="${s.color}" flood-opacity="${num(s.opacity)}"/>`);
+      } else {
         steps.push(
-          `<feComponentTransfer in="SourceAlpha" result="out"><feFuncA type="linear" slope="-1" intercept="1"/></feComponentTransfer>`
-          + `<feGaussianBlur in="out" stdDeviation="${num(e.blur / 2)}"/><feOffset dx="${num(e.x)}" dy="${num(e.y)}" result="soft"/>`
-          + `<feFlood flood-color="${e.color}" flood-opacity="${num(e.opacity)}"/><feComposite in2="soft" operator="in"/><feComposite in2="SourceAlpha" operator="in" result="inner"/>`
+          `<feComponentTransfer in="SourceAlpha" result="out"><feFuncA type="linear" slope="-1" intercept="1"/></feComponentTransfer>${grow('out')}`
+          + `<feGaussianBlur${s.spread ? '' : ' in="out"'} stdDeviation="${num(s.blur / 2)}"/><feOffset dx="${num(s.x)}" dy="${num(s.y)}" result="soft"/>`
+          + `<feFlood flood-color="${s.color}" flood-opacity="${num(s.opacity)}"/><feComposite in2="soft" operator="in"/><feComposite in2="SourceAlpha" operator="in" result="inner"/>`
           + '<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="inner"/></feMerge>',
         );
       }

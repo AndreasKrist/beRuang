@@ -1,3 +1,4 @@
+import { needsBaking, shadesOf } from './effects.ts';
 import { isAdvanced } from './adjust.ts';
 import { childrenOf, hasChildren, type Nodes } from './document.ts';
 import { invert, localMatrix, multiply, transformRect, unionRects } from './geometry.ts';
@@ -27,11 +28,8 @@ export function overflowOf(n: DesignNode): number {
   let reach = shown(n.strokes).length
     ? sw * (n.type === 'line' ? (n.arrowStart || n.arrowEnd ? 5 : 1) : n.strokeAlign === 'outside' ? 1 : 0.5)
     : 0;
-  for (const e of n.effects) {
-    if (!e.visible) continue;
-    if (e.type === 'layer-blur') reach += e.blur * 1.5;
-    else if (e.type === 'drop-shadow') reach = Math.max(reach, e.blur * 1.5 + Math.max(Math.abs(e.x), Math.abs(e.y)));
-  }
+  for (const e of n.effects) if (e.visible && e.type === 'layer-blur') reach += e.blur * 1.5;
+  for (const e of shadesOf(n)) if (!e.inner) reach = Math.max(reach, e.blur * 1.5 + e.spread + Math.max(Math.abs(e.x), Math.abs(e.y)));
   return reach;
 }
 
@@ -68,6 +66,7 @@ const paintNeeds = (p: Paint, target: ExportTarget, n: DesignNode): boolean => {
 /** Whether this layer has to be a picture in this kind of file. */
 export function needsPicture(doc: DesignDocument, n: DesignNode, target: ExportTarget): 'self' | 'all' | null {
   if (n.warp && !bendsAsPath(n) && !(target === 'code' && isPerspective(n.warp))) return 'all';
+  if (needsBaking(n)) return 'all';
   const kids = hasChildren(n) && childrenOf(doc.nodes, n.id).some((k) => k.visible);
   if (target === 'pdf') {
     const effects = n.effects.filter((e) => e.visible);
@@ -109,7 +108,7 @@ export function pictureJobs(doc: DesignDocument, id: string, target: ExportTarge
     if (!n.visible || n.opacity <= 0) return;
     const kind = needsPicture(doc, n, target);
     // SVG and CSS draw shadows and blur themselves, around the picture.
-    if (kind) out.push({ key: jobKey(kind, n.id), kind, ids: [n.id], parentId: n.parentId, effects: target === 'pdf' });
+    if (kind) out.push({ key: jobKey(kind, n.id), kind, ids: [n.id], parentId: n.parentId, effects: target === 'pdf' || needsBaking(n) });
     if (kind === 'all' || !hasChildren(n) || (n.type === 'group' && n.booleanOp)) return;
     for (const run of runsOf(childrenOf(doc.nodes, n.id))) {
       if (run.kind === 'plain') { visit(run.node); continue; }
@@ -128,3 +127,9 @@ export function pictureNames(doc: DesignDocument, ids: string[], target: ExportT
   const names = ids.flatMap((id) => pictureJobs(doc, id, target)).map((j) => doc.nodes[j.ids[0]].name);
   return { page, names: [...new Set(names)] };
 }
+
+/** SVG can't blur what is behind a layer, and no picture of the layer alone could show it either. */
+export const losesBackdrop = (doc: DesignDocument, id: string): boolean => {
+  const n = doc.nodes[id];
+  return !!n?.visible && (n.effects.some((e) => e.visible && e.type === 'background-blur') || (hasChildren(n) && childrenOf(doc.nodes, id).some((k) => losesBackdrop(doc, k.id))));
+};

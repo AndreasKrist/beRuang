@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignCenterHorizontal, AlignLeft, AlignRight, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignHorizontalSpaceBetween, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, CheckSquare, Columns3, ExternalLink, Eye, EyeOff, FileText, FlipHorizontal2, FlipVertical2, FoldVertical,
@@ -7,9 +7,13 @@ import {
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
 import { findFont, hasItalic } from '../engine/fonts';
-import { isWaiting } from '../model/photos';
+import { hasPhoto, isWaiting } from '../model/photos';
+import type { TraceKind } from '../model/trace';
+import { EffectsPanel } from './EffectsPanel';
 import { RepeatSettings } from './RepeatSettings';
 import { SizePicker } from './SizePicker';
+
+const TraceSettings = lazy(() => import('./TraceSettings').then((m) => ({ default: m.TraceSettings })));
 import { ParagraphControls, TextEffectControls } from './TextExtras';
 import { FontPicker } from './FontPicker';
 import { MaskSettings, TransformSettings } from './MaskAndTransform';
@@ -39,10 +43,12 @@ interface Props {
   onDeleteFont?: (id: string) => Promise<void>;
   workspaceLinks?: WorkspaceLinksApi;
   onNotice?: (message: string) => void;
+  /** Turns the picture of a layer into shapes. */
+  onTrace?: (id: string, kind: TraceKind, colors: number) => Promise<boolean>;
   children?: React.ReactNode;
 }
 
-export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFont, onDeleteFont, workspaceLinks, onNotice, children }: Props) {
+export function PropertiesPanel({ actions, onPickImage, onTrace, customFonts, onUploadFont, onDeleteFont, workspaceLinks, onNotice, children }: Props) {
   const say = useSay();
   const { editor } = actions;
   const nodeMap = useStore(editor.store, (s) => s.doc.nodes);
@@ -150,7 +156,8 @@ export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFon
           <StrokeSettings actions={actions} nodes={nodes} say={say} />
         </Paints>
       )}
-      <Effects actions={actions} nodes={nodes} say={say} />
+      <EffectsPanel actions={actions} nodes={nodes} say={say} />
+      {onTrace && nodes.length === 1 && hasPhoto(nodes[0]) && nodes[0].type !== 'text' && !isInsideInstance(nodeMap, nodes[0].id) && <Suspense fallback={null}><TraceSettings nodes={nodes} say={say} onTrace={onTrace} /></Suspense>}
       {workspaceLinks && nodes.length === 1 && (
         <LayerLinksSection node={nodes[0]} workspaceLinks={workspaceLinks} say={say} />
       )}
@@ -1244,99 +1251,6 @@ function StrokeSettings({ actions, nodes, say }: Part) {
   );
 }
 
-type Shadow = Extract<Effect, { color: string }>;
-
-function Effects({ actions, nodes, say }: Part) {
-  const [open, setOpen] = useState<{ index: number; anchor: HTMLElement } | null>(null);
-  const styles = useStore(actions.editor.store, (s) => s.doc.styles);
-  const shadows = shadowTokens(styles);
-  const shadowTok = shared(nodes, (n) => n.tokenRefs?.shadow ?? '-');
-  const used = useUsedColors(actions.editor);
-  const list = nodes[0].effects;
-  const same = nodes.every((n) => JSON.stringify(n.effects.map((e) => ({ ...e, id: 0 }))) === JSON.stringify(list.map((e) => ({ ...e, id: 0 }))));
-  const set = (next: Effect[], key?: string) => actions.patch((n) => ({
-    effects: next,
-    ...(n.tokenRefs?.shadow ? { tokenRefs: { ...n.tokenRefs, shadow: undefined } } : {}),
-  }), key && `effects${key}`);
-  const change = (i: number, next: Effect, key?: string) => set(list.map((e, j) => (j === i ? next : e)), key && `${key}${i}`);
-  const shadow = (type: Shadow['type']): Shadow => ({ id: newId(), type, visible: true, color: '#000000', opacity: 0.2, x: 0, y: 4, blur: 12 });
-  // Inner shadows and background blur need a shape surface.
-  const boxed = nodes.every((n) => !['text', 'group', 'line'].includes(n.type));
-  const options = [
-    { value: 'drop-shadow' as const, label: say('dropShadow') },
-    ...(boxed ? [{ value: 'inner-shadow' as const, label: say('innerShadow') }] : []),
-    { value: 'layer-blur' as const, label: say('layerBlur') },
-    ...(boxed ? [{ value: 'background-blur' as const, label: say('backgroundBlur') }] : []),
-  ];
-  const isBlur = (e: Effect): e is Extract<Effect, { type: 'layer-blur' | 'background-blur' }> =>
-    e.type === 'layer-blur' || e.type === 'background-blur';
-  return (
-    <Section title={say('effects')} action={(
-      <IconButton label={say('addEffect')} onClick={() => set([...(same ? list : []), shadow('drop-shadow')])}><Plus size={15} /></IconButton>
-    )}>
-      {(shadows.length > 0 || (nodes.length === 1 && list.length > 0 && shadowTok === '-')) && (
-        <div className="de-with-button">
-          {shadows.length > 0 && (
-            <SelectField
-              label={say('shadowTokens')}
-              value={shadowTok}
-              mixedLabel={say('mixed')}
-              options={[{ value: '-', label: say('tokenNone') }, ...shadows.map((t) => ({ value: t.id, label: t.name }))]}
-              onChange={(id) => actions.patch((n) => ({ tokenRefs: { ...(n.tokenRefs ?? {}), shadow: id === '-' ? undefined : id } }))}
-            />
-          )}
-          {nodes.length === 1 && list.length > 0 && shadowTok === '-' && (
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              onClick={() => {
-                const [n] = nodes;
-                actions.editor.edit((e) => {
-                  const id = addShadowToken(e, `${n.name} shadow`, n.effects);
-                  e.patch(n.id, { tokenRefs: { ...(n.tokenRefs ?? {}), shadow: id } });
-                });
-              }}
-            >
-              {say('saveShadowToken')}
-            </button>
-          )}
-        </div>
-      )}
-      {!same && <p className="de-hint">{say('mixedPaints')}</p>}
-      {same && list.map((e, i) => (
-        <div className="de-effect" key={e.id} data-off={!e.visible || undefined}>
-          <div className="de-paint-row">
-            <SelectField<Effect['type']> label={say('effectType')} value={e.type} options={options} onChange={(type) => {
-              if (type === e.type) return;
-              change(i, type === 'layer-blur' || type === 'background-blur'
-                ? { id: e.id, type, visible: e.visible, blur: e.blur }
-                : { ...shadow(type), ...(isBlur(e) ? { blur: e.blur } : e), id: e.id, type });
-            }} />
-            <IconButton label={say(e.visible ? 'hide' : 'show')} onClick={() => change(i, { ...e, visible: !e.visible })}>{e.visible ? <Eye size={14} /> : <EyeOff size={14} />}</IconButton>
-            <IconButton label={say('remove')} onClick={() => { setOpen(null); set(list.filter((_, j) => j !== i)); }}><Minus size={14} /></IconButton>
-          </div>
-          <div className="de-effect__values">
-            {!isBlur(e) && (
-              <>
-                <button type="button" className="de-chip" aria-label={say('editColor', { name: say('effects') })} aria-expanded={open?.index === i} style={{ background: e.color }}
-                  onClick={(ev) => setOpen(open?.index === i ? null : { index: i, anchor: ev.currentTarget })} />
-                <NumberField label="X" icon="X" value={e.x} mixedLabel="" onChange={(x) => change(i, { ...e, x }, 'x')} />
-                <NumberField label="Y" icon="Y" value={e.y} mixedLabel="" onChange={(y) => change(i, { ...e, y }, 'y')} />
-              </>
-            )}
-            <NumberField label={say('blur')} icon={<Square size={11} />} min={0} max={500} value={e.blur} mixedLabel="" onChange={(blur) => change(i, { ...e, blur }, 'b')} />
-          </div>
-        </div>
-      ))}
-      {open && same && list[open.index] && !isBlur(list[open.index]) && (
-        <Popover anchor={open.anchor} label={say('effects')} onClose={() => setOpen(null)}>
-          <ColorArea color={(list[open.index] as Shadow).color} opacity={(list[open.index] as Shadow).opacity} used={used}
-            onChange={(color, opacity) => change(open.index, { ...(list[open.index] as Shadow), color, opacity }, 'c')} />
-        </Popover>
-      )}
-    </Section>
-  );
-}
 
 /** Two overlapping squares; the filled part is what stays. */
 function CombineIcon({ op }: { op: 'union' | 'subtract' | 'intersect' | 'exclude' }) {

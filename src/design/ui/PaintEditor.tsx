@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Minus, Pipette, Plus, RotateCw } from 'lucide-react';
 import type { Editor } from '../editorStore';
 import {
@@ -10,6 +10,8 @@ import { round } from '../model/geometry';
 import type { GradientPaint, ImageAdjustments, Paint } from '../model/types';
 import { useSay, shownName, type StringKey } from '../strings';
 import { IconButton, NumberField, SelectField } from './controls';
+
+const PhotoLooks = lazy(() => import('./PhotoLooks'));
 
 const FILTER_NAMES: Record<Exclude<keyof ImageAdjustments, 'map'>, StringKey> = {
   exposure: 'imgExposure', contrast: 'imgContrast', saturation: 'imgSaturation', highlights: 'fHighlights', shadows: 'fShadows', vibrance: 'fVibrance',
@@ -351,8 +353,9 @@ export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange,
             </button>
           )}
           <NumberField label={say('opacity')} icon="%" value={Math.round(paint.opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange({ ...paint, opacity: v / 100 })} />
+          <Suspense fallback={null}><PhotoLooks adjust={paint.adjust} used={used} onChange={(adjust) => onChange({ ...paint, adjust })} /></Suspense>
           {(['light', 'color', 'detail'] as const).map((group) => (
-            <details key={group} className="de-fold" open={group === 'light' || undefined}>
+            <details key={group} className="de-fold" >
               <summary>{say(({ light: 'fLight', color: 'fColor', detail: 'fDetail' } as const)[group])}</summary>
               {FILTERS.filter((f) => f.group === group).map(({ key, min }) => (
                 <label key={key} className="de-range">
@@ -403,18 +406,19 @@ export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange,
               onChange={(fid) => onChange({ ...paint, sourceFrameId: fid === '-' ? undefined : fid, ...(fid === '-' ? {} : { imageId: undefined }) })}
             />
           )}
-          <label className="de-range">
+          <label className="de-check"><input type="checkbox" checked={!!paint.cover} onChange={(e) => onChange({ ...paint, cover: e.target.checked || undefined })} /><span>{say('patternCover')}</span></label>
+          {!paint.cover && <label className="de-range">
             <span>{say('patternScale')} ({Math.round(paint.scale * 100)}%)</span>
             <input type="range" min={0.1} max={4} step={0.05} value={paint.scale} onChange={(e) => onChange({ ...paint, scale: Number(e.target.value) })} />
-          </label>
-          <label className="de-range">
+          </label>}
+          {!paint.cover && <label className="de-range">
             <span>{say('patternSpacing')} ({paint.spacing}px)</span>
             <input type="range" min={0} max={120} step={1} value={paint.spacing} onChange={(e) => onChange({ ...paint, spacing: Number(e.target.value) })} />
-          </label>
-          <div className="de-grid">
+          </label>}
+          {!paint.cover && <div className="de-grid">
             <NumberField label={say('patternOffsetX')} icon="X" min={-500} max={500} value={paint.offsetX} mixedLabel="" onChange={(offsetX) => onChange({ ...paint, offsetX })} />
             <NumberField label={say('patternOffsetY')} icon="Y" min={-500} max={500} value={paint.offsetY} mixedLabel="" onChange={(offsetY) => onChange({ ...paint, offsetY })} />
-          </div>
+          </div>}
           <NumberField label={say('opacity')} icon="%" value={Math.round(paint.opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange({ ...paint, opacity: v / 100 })} />
         </div>
       )}

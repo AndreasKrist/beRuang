@@ -13,7 +13,7 @@ import type { LibraryPart } from './Library';
 
 const Library = lazy(() => import('./Library').then((m) => ({ default: m.Library })));
 export type AssetsPart = 'components' | LibraryPart;
-const PARTS = [['components', 'partComponents'], ['templates', 'templates'], ['text', 'text'], ['elements', 'partElements'], ['icons', 'partIcons'], ['textures', 'partTextures']] as const;
+const PARTS = [['components', 'partComponents'], ['templates', 'templates'], ['text', 'text'], ['elements', 'partElements'], ['icons', 'partIcons'], ['textures', 'partTextures'], ['mockups', 'partMockups']] as const;
 
 export interface SpaceRefImage {
   id: string;

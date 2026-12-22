@@ -1,3 +1,4 @@
+import { evenBlur, progressiveBlur, shadesOf } from './effects.ts';
 import { childrenOf } from './document.ts';
 import { inFlow } from './layout.ts';
 import {
@@ -94,6 +95,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     }
     if (p.type === 'pattern') {
       const href = p.imageId ? fileOf(p.imageId) : `pattern-${slug(doc.nodes[p.sourceFrameId ?? '']?.name ?? 'tile')}.png`;
+      if (p.cover) return `url("${href}") center / cover no-repeat`;
       const pos = p.offsetX || p.offsetY ? `${px(p.offsetX)} ${px(p.offsetY)}` : '0 0';
       const tileW = p.imageId ? doc.images[p.imageId]?.width : doc.nodes[p.sourceFrameId ?? '']?.width;
       const size = tileW ? `${px(tileW * (p.scale || 1) + (p.spacing || 0))}` : `${Math.round((p.scale || 1) * 100)}%`;
@@ -186,7 +188,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       usedShadows.add(n.tokenRefs.shadow);
       out.push(`box-shadow: var(${shTok.css})`);
     } else {
-      const shadows = n.effects.flatMap((e) => (e.visible && (e.type === 'drop-shadow' || e.type === 'inner-shadow') ? [`${e.type === 'inner-shadow' ? 'inset ' : ''}${px(e.x)} ${px(e.y)} ${px(e.blur)} ${withAlpha(e.color, e.opacity)}`] : []));
+      const shadows = shadesOf(n).map((e) => `${e.inner ? 'inset ' : ''}${px(e.x)} ${px(e.y)} ${px(e.blur)}${e.spread ? ` ${px(e.spread)}` : ''} ${withAlpha(e.color, e.opacity)}`);
       if (shadows.length) out.push(`box-shadow: ${shadows.join(', ')}`);
     }
     return out.concat(blurOf(n));
@@ -194,7 +196,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
   const blurOf = (n: DesignNode): string[] => {
     const out: string[] = [];
     const filters: string[] = [];
-    const blur = n.effects.reduce((sum, e) => (e.visible && e.type === 'layer-blur' ? sum + e.blur / 2 : sum), 0);
+    const blur = evenBlur(n, 'layer-blur') / 2;
     if (blur) filters.push(`blur(${px(blur)})`);
     const img = n.fills.find((p) => p.type === 'image' && p.visible && p.adjust);
     if (img?.type === 'image' && img.adjust) {
@@ -203,7 +205,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       if (img.adjust.saturation) filters.push(`saturate(${Math.round((1 + img.adjust.saturation) * 100)}%)`);
     }
     if (filters.length) out.push(`filter: ${filters.join(' ')}`);
-    const bgBlur = n.effects.reduce((sum, e) => (e.visible && e.type === 'background-blur' ? sum + e.blur / 2 : sum), 0);
+    const bgBlur = evenBlur(n, 'background-blur') / 2;
     if (bgBlur) out.push(`backdrop-filter: blur(${px(bgBlur)})`, `-webkit-backdrop-filter: blur(${px(bgBlur)})`);
     return out;
   };
@@ -251,7 +253,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     if (fills.length === 1 && fills[0].type === 'solid') out.push(`color: ${color(fills[0])}`);
     else if (fills.length) out.push(`background: ${fills.map((p) => background(p, false)).join(', ')}`, '-webkit-background-clip: text', 'background-clip: text', 'color: transparent', ...(fills.some((p) => p.blendMode && p.blendMode !== 'normal') ? [`background-blend-mode: ${fills.map((p) => p.blendMode ?? 'normal').join(', ')}`] : []));
     else out.push('color: transparent');
-    const shadows = n.effects.flatMap((e) => (e.visible && e.type === 'drop-shadow' ? [`${px(e.x)} ${px(e.y)} ${px(e.blur)} ${withAlpha(e.color, e.opacity)}`] : []));
+    const shadows = shadesOf(n).filter((e) => !e.inner).map((e) => `${px(e.x)} ${px(e.y)} ${px(e.blur)} ${withAlpha(e.color, e.opacity)}`);
     if (shadows.length) out.push(`text-shadow: ${shadows.join(', ')}`);
     return out.concat(blurOf(n));
   };
@@ -277,7 +279,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       const drawn = help.picture?.(jobKey(kind, n.id));
       const file = `images/${name}.png`;
       images.add(file);
-      rule(n.type === 'text' ? [] : kind === 'self' ? looks({ ...n, fills: [] }) : []);
+      rule(n.type === 'text' || kind === 'all' ? [] : looks({ ...n, fills: [] }));
       const box = drawn ?? { x: 0, y: 0, width: n.width, height: n.height };
       const kids = kind === 'all' ? [] : childrenOf(nodes, n.id).filter((k) => k.visible && k.opacity > 0).map((k) => write(k, depth + 1, false));
       const art = `${pad}  <img src="${file}" alt="${n.type === 'text' ? esc(n.text ?? '').replace(/"/g, '&quot;') : ''}" style="position: absolute; left: ${px(box.x)}; top: ${px(box.y)}; width: ${px(box.width)}; height: ${px(box.height)}">`;
@@ -318,6 +320,13 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       return `${pad}<div class="${name}">${drawing(n)}</div>`;
     }
     const extra = n.type === 'group' ? blurOf(n) : looks(n);
+    const soft = progressiveBlur(n, 'background-blur');
+    if (soft) {
+      // The blur fades in with a mask, which would hide the content too, so it gets a layer of its own.
+      const { angle, from, to } = soft.progressive;
+      const mask = `linear-gradient(${angle}deg, transparent ${Math.round(from * 100)}%, #000 ${Math.round(to * 100)}%)`;
+      rules.push(`.${name}::before {\n  content: "";\n  position: absolute;\n  inset: 0;\n  border-radius: inherit;\n  -webkit-backdrop-filter: blur(${px(soft.blur / 2)});\n  backdrop-filter: blur(${px(soft.blur / 2)});\n  -webkit-mask-image: ${mask};\n  mask-image: ${mask};\n}`);
+    }
     const l = n.layout;
     if (l) {
       const pushPadding = () => {

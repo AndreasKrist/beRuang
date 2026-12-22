@@ -143,9 +143,11 @@ export function scaleSelection(edit: Edit, ids: string[], factor: number, anchor
     }
     if (n.effects.length) {
       patch.effects = n.effects.map((e): Effect =>
-        e.type === 'drop-shadow' || e.type === 'inner-shadow'
-          ? { ...e, x: s(e.x), y: s(e.y), blur: s(e.blur) }
-          : { ...e, blur: s(e.blur) },
+        e.type === 'texture' ? { ...e, size: Math.max(1, s(e.size)) }
+          : e.type === 'outer-glow' || e.type === 'inner-glow' ? { ...e, blur: s(e.blur), spread: s(e.spread) }
+            : e.type === 'drop-shadow' || e.type === 'inner-shadow'
+              ? { ...e, x: s(e.x), y: s(e.y), blur: s(e.blur) }
+              : { ...e, blur: s(e.blur) },
       );
     }
     if (n.type === 'text' && n.textStyle) {

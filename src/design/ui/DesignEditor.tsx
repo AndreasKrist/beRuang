@@ -15,8 +15,10 @@ import { friendlyError } from '../../utils/friendlyError';
 import type { DesignDocument, DesignImage, DesignStyles, Point } from '../model/types';
 import { useLanguage } from '../../i18n/translations';
 import { newRepeat } from '../model/repeat';
+import { setPaths } from '../model/commands';
+import type { TraceKind } from '../model/trace';
 import { FRAME_SIZES } from '../model/sizes';
-import { pictureNames } from '../model/fallback';
+import { losesBackdrop, pictureNames } from '../model/fallback';
 import { shownName, useSay, type Say, type StringKey } from '../strings';
 import { AssetsPanel, type AssetsPart, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
@@ -294,6 +296,22 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     pickImage((imageId) => actions.fillWithImage(ids, imageId));
   }, [editor, actions, pickImage]);
 
+  const traceImage = useCallback(async (id: string, kind: TraceKind, colors: number): Promise<boolean> => {
+    const { doc, pageId } = editor.state;
+    const n = doc.nodes[id];
+    if (!engine || !n) return false;
+    const { tracePicture } = await import('../trace');
+    const { insertTrace } = await import('../model/trace');
+    // What gets traced is what the layer shows: cropped, filtered and cut to its shape, but lying flat.
+    const flat = { ...n, parentId: pageId, x: 0, y: 0, rotation: 0, skewX: undefined, skewY: undefined, warp: undefined, effects: [], strokes: [], opacity: 1, blendMode: 'normal' as const, repeat: undefined, mask: undefined, clipBelow: undefined };
+    const picture = await engine.exportNode({ ...doc, nodes: { ...doc.nodes, [id]: flat } }, id, Math.min(4, 900 / Math.max(n.width, n.height)), 'png');
+    const traced = await tracePicture(picture, kind, colors);
+    if (!editor.state.doc.nodes[id]) return false;
+    let made: string | null = null;
+    editor.edit((e) => { made = insertTrace(e, id, traced.colors, traced.width, traced.height, setPaths); return made ? [made] : undefined; });
+    return !!made;
+  }, [editor, engine]);
+
   const outlineText = useCallback(() => {
     void actions.outlineText().catch(() => false).then((ok) => { if (!ok) hostRef.current.onNotice(say('outlineFailed')); });
   }, [actions, say]);
@@ -408,7 +426,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'rulers', label: say('rulers'), group: say('canvas'), keys: 'Shift+R', run: () => editor.set({ showRulers: !editor.state.showRulers }) },
       { id: 'clear-guides', label: say('clearGuides'), group: say('canvas'), disabled: !hasGuides || devMode, run: actions.clearGuides },
       { id: 'tab-tokens', label: say('tokens'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('tokens'); } },
-      ...([['templates', 'templates'], ['text', 'fontPairs'], ['elements', 'partElements'], ['icons', 'partIcons'], ['textures', 'partTextures']] as const).map(([part, key]) => ({ id: `library-${part}`, label: say(key), group: say('tabAssets'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); setAssetsPart(part); if (window.innerWidth < 900) setMobileSheet('layers'); } })),
+      ...([['templates', 'templates'], ['text', 'fontPairs'], ['elements', 'partElements'], ['icons', 'partIcons'], ['textures', 'partTextures'], ['mockups', 'partMockups']] as const).map(([part, key]) => ({ id: `library-${part}`, label: say(key), group: say('tabAssets'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); setAssetsPart(part); if (window.innerWidth < 900) setMobileSheet('layers'); } })),
       { id: 'tab-assets', label: say('tabAssets'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); } },
       { id: 'tab-refs', label: say('refsTitle'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('refs'); } },
       { id: 'find', label: say('find'), group: say('layersPanel'), keys: 'Ctrl+F', run: find },
@@ -881,7 +899,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
           ) : protoMode ? (
             <PrototypePanel actions={actions} device={previewDevice} onDevice={setPreviewDevice} onPlay={() => setPlaying(true)} />
           ) : (
-            <PropertiesPanel
+            <PropertiesPanel onTrace={devMode ? undefined : traceImage}
               actions={actions}
               onPickImage={pickImage}
               customFonts={customFonts}
@@ -1122,6 +1140,7 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
         {format === 'svg' && <label className="de-check"><input type="checkbox" checked={svgShapes} onChange={(e) => setSvgShapes(e.target.checked)} />{say('svgShapes')}</label>}
         {(format === 'svg' || format === 'pdf') && <p className="de-hint">{say(format === 'svg' ? (svgShapes ? 'svgShapesHint' : 'svgHint') : pdfMode === 'vector' ? 'pdfHintVector' : 'pdfHintRaster')}</p>}
         {pictures.page && <p className="de-hint">{say('exportPagePicture')}</p>}
+        {format === 'svg' && selection.some((id) => losesBackdrop(editor.state.doc, id)) && <p className="de-hint">{say('exportNoBackdrop')}</p>}
         {!pictures.page && pictures.names.length > 0 && <p className="de-hint">{say('exportPictures', { names: shortList(pictures.names.map(shownName), say) })}</p>}
         <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={busy} onClick={() => void download()}>
           <Download size={15} />
