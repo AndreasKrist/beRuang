@@ -6,6 +6,13 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: { main: 'index.html', signout: 'signout.html' },
+      // A dot before the hash, not Vite's dash: in December 2026 Cloudflare had stored a wrong
+      // copy of some files under their old names.
+      output: {
+        entryFileNames: 'assets/[name].[hash].js',
+        chunkFileNames: 'assets/[name].[hash].js',
+        assetFileNames: 'assets/[name].[hash][extname]',
+      },
     },
   },
   server: {
