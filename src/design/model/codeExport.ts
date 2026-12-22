@@ -81,10 +81,21 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       const size = p.fit === 'stretch' ? '100% 100%' : p.fit === 'fit' ? 'contain' : 'cover';
       return `url("${fileOf(p.imageId)}") ${p.fit === 'fill' ? `${spot(p.panX, p.flipX)} ${spot(p.panY, p.flipY)}` : 'center'} / ${size} no-repeat`;
     }
+    if (p.type === 'noise') {
+      const freq = Math.round((0.8 / Math.max(1, p.size || 1)) * 1000) / 1000;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="${freq}" numOctaves="2"${p.mono ? ' color-interpolation-filters="sRGB"' : ''}/>${p.mono ? '<feColorMatrix type="saturate" values="0"/>' : ''}</filter><rect width="100%" height="100%" filter="url(%23n)" opacity="${Math.round(p.amount * p.opacity * 100) / 100}"/></svg>`;
+      return `url("data:image/svg+xml,${encodeURIComponent(svg)}") repeat`;
+    }
+    if (p.type === 'pattern') {
+      const href = p.imageId ? fileOf(p.imageId) : `pattern-${slug(doc.nodes[p.sourceFrameId ?? '']?.name ?? 'tile')}.png`;
+      const pos = p.offsetX || p.offsetY ? `${px(p.offsetX)} ${px(p.offsetY)}` : '0 0';
+      const tileW = p.imageId ? doc.images[p.imageId]?.width : doc.nodes[p.sourceFrameId ?? '']?.width;
+      const size = tileW ? `${px(tileW * (p.scale || 1) + (p.spacing || 0))}` : `${Math.round((p.scale || 1) * 100)}%`;
+      return `url("${href}") ${pos} / ${size} repeat`;
+    }
     const stops = [...p.stops].sort((a, b) => a.offset - b.offset).map((s) => `${withAlpha(s.color, p.opacity)} ${Math.round(s.offset * 1000) / 10}%`).join(', ');
     if (p.type === 'linear') return `linear-gradient(${p.angle}deg, ${stops})`;
     if (p.type === 'angular') return `conic-gradient(from ${p.angle}deg, ${stops})`;
-    if (p.type === 'diamond') return `radial-gradient(closest-side, ${stops})`;
     return `radial-gradient(closest-side, ${stops})`;
   };
 

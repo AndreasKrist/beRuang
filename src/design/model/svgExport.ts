@@ -53,7 +53,7 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
     return define((name) => `<linearGradient id="${name}" gradientUnits="userSpaceOnUse" x1="${num(w / 2 - dx)}" y1="${num(h / 2 - dy)}" x2="${num(w / 2 + dx)}" y2="${num(h / 2 + dy)}">${stops}</linearGradient>`);
   };
   const ink = (p: Paint, n: DesignNode, key: 'fill' | 'stroke'): string => {
-    const value = p.type === 'solid' ? p.color : p.type === 'image' ? 'none' : `url(#${gradient(p, n)})`;
+    const value = p.type === 'solid' ? p.color : (p.type === 'image' || p.type === 'noise' || p.type === 'pattern') ? 'none' : `url(#${gradient(p, n)})`;
     return ` ${key}="${value}"${p.opacity < 1 ? ` ${key}-opacity="${num(p.opacity)}"` : ''}`;
   };
 
@@ -116,11 +116,11 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
       const iw = Math.max(0, n.width - (l + r) * inScale);
       const ih = Math.max(0, n.height - (t + b) * inScale);
       const d = `M${num(ox)} ${num(oy)}h${num(ow)}v${num(oh)}h${num(-ow)}Z M${num(ix)} ${num(iy)}h${num(iw)}v${num(ih)}h${num(-iw)}Z`;
-      return visible(n.strokes).filter((p) => p.type !== 'image').map((p) => `<path d="${d}" fill-rule="evenodd"${ink(p, n, 'fill')}/>`).join('');
+      return visible(n.strokes).filter((p) => p.type !== 'image' && p.type !== 'noise' && p.type !== 'pattern').map((p) => `<path d="${d}" fill-rule="evenodd"${ink(p, n, 'fill')}/>`).join('');
     }
     const open = n.type === 'line' || !!n.vector?.paths.some((p) => !p.closed);
     const center = n.strokeAlign === 'center' || open || n.type === 'text';
-    return visible(n.strokes).filter((p) => p.type !== 'image').map((p) => {
+    return visible(n.strokes).filter((p) => p.type !== 'image' && p.type !== 'noise' && p.type !== 'pattern').map((p) => {
       const dash = n.strokeDash > 0 ? ` stroke-dasharray="${num(n.strokeDash)}"` : '';
       const join = n.strokeJoin ?? (n.type === 'vector' || n.type === 'text' ? 'round' : 'miter');
       const cap = n.strokeCap ?? (n.type === 'vector' ? 'round' : 'butt');

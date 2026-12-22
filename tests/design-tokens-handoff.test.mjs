@@ -1568,3 +1568,57 @@ test('B2: Per-side strokes, angular & diamond gradients export cleanly to CSS, T
   assert.equal(reloaded.nodes[conicId].fills[0].type, 'angular');
   assert.equal(reloaded.nodes[diamondId].fills[0].type, 'diamond');
 });
+
+test('B3 (3.13) Noise and Pattern fills stack cleanly, survive round-trip, and export CSS/React backgroundImage', () => {
+  let doc = createDocument('B3 Textures');
+  const pageId = Object.keys(doc.pages)[0];
+  doc.images.imgTile = { id: 'imgTile', name: 'dots.png', width: 40, height: 40 };
+  let tileFrameId = '';
+  let cardId = '';
+  let patId = '';
+
+  doc = runEdit(doc, (e) => {
+    tileFrameId = e.insert(createNode('frame', { parentId: pageId, order: 'A', name: 'Dot Tile', width: 24, height: 24, fills: [solid('#2653F5')] })).id;
+    cardId = e.insert(createNode('frame', {
+      parentId: pageId, order: 'B', name: 'Grainy Card', width: 320, height: 200,
+      fills: [
+        solid('#FAF7F0'),
+        { id: 'n1', type: 'noise', visible: true, opacity: 0.4, amount: 0.5, size: 2, mono: true },
+      ],
+    })).id;
+    patId = e.insert(createNode('rectangle', {
+      parentId: pageId, order: 'C', name: 'Patterned Box', width: 300, height: 180,
+      fills: [
+        solid('#FFFFFF'),
+        { id: 'p1', type: 'pattern', visible: true, opacity: 0.8, imageId: 'imgTile', scale: 0.5, spacing: 8, offsetX: 4, offsetY: 6 },
+      ],
+    })).id;
+  });
+
+  // Noise CSS & React export emit inline SVG data-URI backgroundImage
+  assert.match(toNodeCss(doc, cardId), /background-image: url\("data:image\/svg\+xml,/);
+  const cardReact = toReactComponent(doc, cardId);
+  assert.match(cardReact, /backgroundImage:/);
+  assert.match(cardReact, /feTurbulence/);
+
+  // Pattern CSS & React export emit backgroundImage, backgroundRepeat, backgroundSize, backgroundPosition
+  const patCss = toNodeCss(doc, patId);
+  assert.match(patCss, /background-image: url\("images\/dots\.webp"\);/);
+  assert.match(patCss, /background-repeat: repeat;/);
+  assert.match(patCss, /background-size: 28px;/);
+  assert.match(patCss, /background-position: 4px 6px;/);
+  const patReact = toReactComponent(doc, patId);
+  assert.match(patReact, /backgroundImage:/);
+  assert.match(patReact, /backgroundRepeat: 'repeat'/);
+
+  // Frame-sourced pattern and noise survive pack/parse round-trip
+  doc = runEdit(doc, (e) => {
+    e.patch(patId, {
+      fills: [{ id: 'p2', type: 'pattern', visible: true, opacity: 1, sourceFrameId: tileFrameId, scale: 1, spacing: 4, offsetX: 0, offsetY: 0 }],
+    });
+  });
+  const reloaded = parseDocument(JSON.parse(JSON.stringify(packDocument(doc))));
+  assert.equal(reloaded.nodes[cardId].fills[1].type, 'noise');
+  assert.equal(reloaded.nodes[patId].fills[0].type, 'pattern');
+  assert.equal(reloaded.nodes[patId].fills[0].sourceFrameId, tileFrameId);
+});

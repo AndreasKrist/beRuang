@@ -53,7 +53,7 @@ function usedImageIds(doc: DesignDocument): Set<string> {
   return new Set(
     Object.values(doc.nodes)
       .flatMap((n) => [...n.fills, ...n.strokes])
-      .flatMap((p) => (p.type === 'image' ? [p.imageId] : [])),
+      .flatMap((p) => (p.type === 'image' ? [p.imageId] : p.type === 'pattern' && p.imageId ? [p.imageId] : [])),
   );
 }
 

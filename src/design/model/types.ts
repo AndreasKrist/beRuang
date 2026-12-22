@@ -27,7 +27,29 @@ export interface ImagePaint extends PaintBase {
   flipX?: boolean; flipY?: boolean;
   adjust?: ImageAdjustments;
 }
-export type Paint = SolidPaint | GradientPaint | ImagePaint;
+/** Procedural grain/noise fill (3.13), stackable with other fills. */
+export interface NoisePaint extends PaintBase {
+  type: 'noise';
+  /** Grain strength 0..1 */
+  amount: number;
+  /** Grain dot scale in px (1..16) */
+  size: number;
+  /** True for monochrome grain, false for RGB color grain */
+  mono: boolean;
+}
+/** Repeating pattern fill from an image or another frame in the document (3.13). */
+export interface PatternPaint extends PaintBase {
+  type: 'pattern';
+  imageId?: string;
+  sourceFrameId?: string;
+  /** Tile scale factor (0.1..5) */
+  scale: number;
+  /** Gap between repeated tiles in px (0..200) */
+  spacing: number;
+  offsetX: number;
+  offsetY: number;
+}
+export type Paint = SolidPaint | GradientPaint | ImagePaint | NoisePaint | PatternPaint;
 
 export type Effect =
   | { id: string; type: 'drop-shadow' | 'inner-shadow'; visible: boolean; color: string; opacity: number; x: number; y: number; blur: number }

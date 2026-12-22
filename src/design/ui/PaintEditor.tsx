@@ -52,6 +52,8 @@ export function HexField({ value, label, onChange }: { value: string; label: str
 const swatch = (p: Paint): string => {
   if (p.type === 'solid') return p.color;
   if (p.type === 'image') return 'repeating-conic-gradient(#B8B3A8 0 25%, #F2ECE0 0 50%) 0 0 / 8px 8px';
+  if (p.type === 'noise') return 'radial-gradient(#16161A 1px, transparent 1px), radial-gradient(#8A8577 1px, #F2ECE0 1px)';
+  if (p.type === 'pattern') return 'repeating-linear-gradient(45deg, #2653F5 0 3px, #E6ECFF 3px 6px)';
   const stops = [...p.stops].sort((a, b) => a.offset - b.offset).map((s) => `${s.color} ${round(s.offset * 100)}%`).join(', ');
   if (p.type === 'linear') return `linear-gradient(${p.angle}deg, ${stops})`;
   if (p.type === 'angular') return `conic-gradient(from ${p.angle}deg, ${stops})`;
@@ -156,17 +158,38 @@ export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage, 
     { value: 'radial', label: say('radial') },
     { value: 'angular', label: say('angular') },
     { value: 'diamond', label: say('diamond') },
-    ...(allowImage ? [{ value: 'image', label: say('image') }] : []),
+    ...(allowImage ? [
+      { value: 'image', label: say('image') },
+      { value: 'noise', label: say('noise') },
+      { value: 'pattern', label: say('pattern') },
+    ] : []),
   ] as { value: Paint['type']; label: string }[];
   const base = { id: paint.id, visible: paint.visible, opacity: paint.opacity };
   const isGrad = (p: Paint): p is GradientPaint => p.type === 'linear' || p.type === 'radial' || p.type === 'angular' || p.type === 'diamond';
-  const color = paint.type === 'solid' ? paint.color : paint.type === 'image' ? '#2653F5' : paint.stops[0].color.slice(0, 7);
+  const color = paint.type === 'solid' ? paint.color : isGrad(paint) ? paint.stops[0].color.slice(0, 7) : '#2653F5';
+  const frames = useMemo(
+    () => Object.values(editor.state.doc.nodes).filter((n) => n.type === 'frame').sort((a, b) => a.name.localeCompare(b.name)),
+    [editor],
+  );
 
   const switchTo = (type: Paint['type']) => {
     if (type === paint.type) return;
     if (type === 'image') { onPickImage(); return; }
     if (type === 'solid') onChange({ ...base, type, color });
-    else if (isGrad(paint)) onChange({ ...paint, type });
+    else if (type === 'noise') onChange({ ...base, type: 'noise', amount: 0.35, size: 2, mono: true });
+    else if (type === 'pattern') {
+      const firstImg = Object.keys(editor.state.doc.images)[0];
+      const firstFrame = frames[0]?.id;
+      onChange({
+        ...base,
+        type: 'pattern',
+        ...(firstImg ? { imageId: firstImg } : firstFrame ? { sourceFrameId: firstFrame } : {}),
+        scale: 1,
+        spacing: 0,
+        offsetX: 0,
+        offsetY: 0,
+      });
+    } else if (isGrad(paint)) onChange({ ...paint, type });
     else onChange({ ...base, type, angle: 180, stops: [{ offset: 0, color }, { offset: 1, color: `${color}00` }] });
   };
 
@@ -246,6 +269,51 @@ export function PaintEditor({ editor, paint, allowImage, onChange, onPickImage, 
               {say('resetAdjust')}
             </button>
           )}
+        </div>
+      )}
+      {paint.type === 'noise' && (
+        <div className="de-image-fill">
+          <label className="de-range">
+            <span>{say('noiseAmount')} ({Math.round(paint.amount * 100)}%)</span>
+            <input type="range" min={0.05} max={1} step={0.01} value={paint.amount} onChange={(e) => onChange({ ...paint, amount: Number(e.target.value) })} />
+          </label>
+          <label className="de-range">
+            <span>{say('noiseSize')} ({paint.size}px)</span>
+            <input type="range" min={1} max={16} step={1} value={paint.size} onChange={(e) => onChange({ ...paint, size: Number(e.target.value) })} />
+          </label>
+          <label className="de-check">
+            <input type="checkbox" checked={paint.mono} onChange={(e) => onChange({ ...paint, mono: e.target.checked })} />
+            <span>{paint.mono ? say('noiseMono') : say('noiseColor')}</span>
+          </label>
+          <NumberField label={say('opacity')} icon="%" value={Math.round(paint.opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange({ ...paint, opacity: v / 100 })} />
+        </div>
+      )}
+      {paint.type === 'pattern' && (
+        <div className="de-image-fill">
+          <div className="de-with-button">
+            <button type="button" className="btn btn--secondary btn--sm" onClick={onPickImage}>{say('chooseImage')}</button>
+          </div>
+          {frames.length > 0 && (
+            <SelectField
+              label={say('patternFrame')}
+              value={paint.sourceFrameId ?? '-'}
+              options={[{ value: '-', label: say('patternUseImage') }, ...frames.map((f) => ({ value: f.id, label: f.name }))]}
+              onChange={(fid) => onChange({ ...paint, sourceFrameId: fid === '-' ? undefined : fid, ...(fid === '-' ? {} : { imageId: undefined }) })}
+            />
+          )}
+          <label className="de-range">
+            <span>{say('patternScale')} ({Math.round(paint.scale * 100)}%)</span>
+            <input type="range" min={0.1} max={4} step={0.05} value={paint.scale} onChange={(e) => onChange({ ...paint, scale: Number(e.target.value) })} />
+          </label>
+          <label className="de-range">
+            <span>{say('patternSpacing')} ({paint.spacing}px)</span>
+            <input type="range" min={0} max={120} step={1} value={paint.spacing} onChange={(e) => onChange({ ...paint, spacing: Number(e.target.value) })} />
+          </label>
+          <div className="de-grid">
+            <NumberField label={say('patternOffsetX')} icon="X" min={-500} max={500} value={paint.offsetX} mixedLabel="" onChange={(offsetX) => onChange({ ...paint, offsetX })} />
+            <NumberField label={say('patternOffsetY')} icon="Y" min={-500} max={500} value={paint.offsetY} mixedLabel="" onChange={(offsetY) => onChange({ ...paint, offsetY })} />
+          </div>
+          <NumberField label={say('opacity')} icon="%" value={Math.round(paint.opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange({ ...paint, opacity: v / 100 })} />
         </div>
       )}
     </div>

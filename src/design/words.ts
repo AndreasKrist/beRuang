@@ -229,6 +229,18 @@ const en = {
   strokeLeft: 'Left stroke',
   cropImage: 'Crop & position',
   resetCrop: 'Reset crop',
+  noise: 'Noise',
+  pattern: 'Pattern',
+  noiseAmount: 'Amount',
+  noiseSize: 'Size',
+  noiseMono: 'Monochrome grain',
+  noiseColor: 'Color grain',
+  patternFrame: 'Tile from frame',
+  patternUseImage: 'Image source',
+  patternScale: 'Scale',
+  patternSpacing: 'Spacing',
+  patternOffsetX: 'Offset X',
+  patternOffsetY: 'Offset Y',
 };
 
 export type StringKey = keyof typeof en;
@@ -452,6 +464,18 @@ const id: Record<StringKey, string> = {
   strokeLeft: 'Garis kiri',
   cropImage: 'Potong & posisi',
   resetCrop: 'Reset potongan',
+  noise: 'Noise',
+  pattern: 'Pola',
+  noiseAmount: 'Intensitas',
+  noiseSize: 'Ukuran',
+  noiseMono: 'Noise monokrom',
+  noiseColor: 'Noise berwarna',
+  patternFrame: 'Ubin dari frame',
+  patternUseImage: 'Sumber gambar',
+  patternScale: 'Skala',
+  patternSpacing: 'Jarak ubin',
+  patternOffsetX: 'Geser X',
+  patternOffsetY: 'Geser Y',
 };
 
 export const tables = { en, id };

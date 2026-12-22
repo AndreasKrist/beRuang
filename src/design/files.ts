@@ -155,7 +155,7 @@ const toDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject)
 });
 
 const usedImages = (doc: DesignDocument): Set<string> => new Set(
-  Object.values(doc.nodes).flatMap((n) => [...n.fills, ...n.strokes]).flatMap((p) => (p.type === 'image' ? [p.imageId] : [])),
+  Object.values(doc.nodes).flatMap((n) => [...n.fills, ...n.strokes]).flatMap((p) => (p.type === 'image' ? [p.imageId] : p.type === 'pattern' && p.imageId ? [p.imageId] : [])),
 );
 
 /** The designs of one account on this device, and their copies in the cloud. */

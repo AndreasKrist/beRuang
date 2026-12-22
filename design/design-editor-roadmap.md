@@ -152,7 +152,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🟡 3.10 Import dan export SVG: _teks dan gambar di dalam SVG belum ikut masuk_
 - 🟡 3.11 Export PDF dan WebP: _WebP sudah; PDF masih berisi gambar, belum vector_
 - ✅ 3.12 Penyesuaian gambar: exposure, kontras, saturasi (Skia ColorMatrix + CSS filter)
-- ⬜ 3.13 Pattern, texture, dan noise
+- ✅ 3.13 Pattern, texture, dan noise (fill Noise: intensitas, ukuran, mono/berwarna, opasitas; fill Pattern dari gambar atau frame: skala, jarak ubin, offset X/Y; bisa ditumpuk bersama fill lain di kanvas, prototipe, PNG/PDF, dan export CSS/React `backgroundImage`)
 - ⬜ 3.14 Warna OkLCH dan Display P3
 - ⬜ 3.15 Vector networks, brush, dan shape builder
 - ⬜ 3.16 PDF siap cetak: bleed dan CMYK (riset dulu)

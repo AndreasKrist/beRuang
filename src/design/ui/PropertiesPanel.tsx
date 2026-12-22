@@ -803,7 +803,7 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
   const shownFor = useRef(ids);
   if (shownFor.current !== ids) { shownFor.current = ids; if (open) setOpen(null); }
   const current = open && same ? list[open.index] : undefined;
-  const names = { solid: say('solid'), linear: say('linear'), radial: say('radial'), angular: say('angular'), diamond: say('diamond'), image: say('image') };
+  const names = { solid: say('solid'), linear: say('linear'), radial: say('radial'), angular: say('angular'), diamond: say('diamond'), image: say('image'), noise: say('noise'), pattern: say('pattern') };
   return (
     <Section title={title} action={(
       <IconButton label={add} onClick={() => set([...(same ? list : []), newSolid(list.length && same ? '#16161A' : field === 'fills' ? '#D5CEBE' : '#16161A')])}><Plus size={15} /></IconButton>
@@ -836,7 +836,10 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
             key={open.index} editor={actions.editor} paint={current} allowImage={field === 'fills'}
             onChange={(p) => set(list.map((q, j) => (j === open.index ? p : q)), `p${open.index}`)}
             onPickImage={() => onPickImage((imageId) => set(list.map((q, j) => (j === open.index
-              ? { id: q.id, visible: q.visible, opacity: q.opacity, type: 'image', imageId, fit: 'fill', zoom: 1, panX: 0, panY: 0 } : q))))}
+              ? (q.type === 'pattern'
+                ? { ...q, imageId, sourceFrameId: undefined }
+                : { id: q.id, visible: q.visible, opacity: q.opacity, type: 'image', imageId, fit: 'fill', zoom: 1, panX: 0, panY: 0 })
+              : q))))}
             onEditGradientOnCanvas={field === 'fills' && nodes.length === 1 && current.type === 'linear'
               ? () => { actions.editor.set({ editingGradient: { nodeId: nodes[0].id, fillIndex: open.index } }); setOpen(null); }
               : undefined}

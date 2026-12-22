@@ -39,6 +39,24 @@ function withAlpha(hex: string, opacity: number): string {
   return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
+function noiseToDataUri(p: Extract<Paint, { type: 'noise' }>): string {
+  const freq = Math.round((0.8 / Math.max(1, p.size || 1)) * 1000) / 1000;
+  const op = Math.round(Math.max(0, Math.min(1, p.amount * p.opacity)) * 100) / 100;
+  const sat = p.mono ? '<feColorMatrix type="saturate" values="0"/>' : '';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="${freq}" numOctaves="2"/>${sat}</filter><rect width="100%" height="100%" filter="url(#n)" opacity="${op}"/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+function patternToCssImage(doc: DesignDocument, p: Extract<Paint, { type: 'pattern' }>): { image: string; size?: string; position?: string } {
+  const name = p.imageId
+    ? `images/${tokenSlug(doc.images[p.imageId]?.name.replace(/\.[^.]+$/, '') ?? 'pattern', 'pattern')}.webp`
+    : `images/pattern-${tokenSlug(doc.nodes[p.sourceFrameId ?? '']?.name ?? 'tile', 'tile')}.png`;
+  const baseW = p.imageId ? doc.images[p.imageId]?.width : doc.nodes[p.sourceFrameId ?? '']?.width;
+  const size = baseW ? px(baseW * (p.scale || 1) + (p.spacing || 0)) : undefined;
+  const position = p.offsetX || p.offsetY ? `${px(p.offsetX)} ${px(p.offsetY)}` : undefined;
+  return { image: `url("${name}")`, size, position };
+}
+
 function gradientToCss(p: Extract<Paint, { type: 'linear' | 'radial' | 'angular' | 'diamond' }>): string {
   const stops = [...p.stops]
     .sort((a, b) => a.offset - b.offset)
@@ -698,6 +716,15 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
     if (fills[0]?.type === 'solid') lines.push(`background: ${paintColor(fills[0])};`);
     else if (fills[0]?.type === 'linear' || fills[0]?.type === 'radial' || fills[0]?.type === 'angular' || fills[0]?.type === 'diamond') {
       lines.push(`background: ${gradientToCss(fills[0])};`);
+    } else if (fills[0]?.type === 'noise') {
+      lines.push(`background-image: ${noiseToDataUri(fills[0])};`);
+      lines.push('background-repeat: repeat;');
+    } else if (fills[0]?.type === 'pattern') {
+      const pat = patternToCssImage(doc, fills[0]);
+      lines.push(`background-image: ${pat.image};`);
+      lines.push('background-repeat: repeat;');
+      if (pat.size) lines.push(`background-size: ${pat.size};`);
+      if (pat.position) lines.push(`background-position: ${pat.position};`);
     }
   }
 
@@ -1209,15 +1236,19 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
 
   const gradientStyleEntries = (n: DesignNode): string[] => {
     const fills = visiblePaints(n.fills).reverse();
-    if (!fills.some((p) => p.type === 'linear' || p.type === 'radial')) return [];
+    const hasSpecial = fills.some((p) => p.type === 'linear' || p.type === 'radial' || p.type === 'angular' || p.type === 'diamond' || p.type === 'noise' || p.type === 'pattern');
+    if (!hasSpecial) return [];
     const modeId = modeOf(doc.nodes, doc.styles, n.id);
+    const hasPatternOrNoise = fills.some((p) => p.type === 'noise' || p.type === 'pattern');
     const layers = fills
       .map((p, _i, arr) => {
-        if (p.type === 'linear' || p.type === 'radial') return gradientToCss(p);
+        if (p.type === 'linear' || p.type === 'radial' || p.type === 'angular' || p.type === 'diamond') return gradientToCss(p);
+        if (p.type === 'noise') return noiseToDataUri(p);
+        if (p.type === 'pattern') return patternToCssImage(doc, p).image;
         if (p.type === 'solid') {
           const st = p.style ? doc.styles.colors[p.style] : undefined;
           const resolved = withAlpha(st ? colorIn(doc.styles, st, modeId) : p.color, p.opacity);
-          return arr.length === 1 ? resolved : `linear-gradient(${resolved}, ${resolved})`;
+          return arr.length === 1 && !hasPatternOrNoise ? resolved : `linear-gradient(${resolved}, ${resolved})`;
         }
         return null;
       })
@@ -1230,6 +1261,16 @@ export function toReactComponent(doc: DesignDocument, id: string): string {
         `WebkitBackgroundClip: 'text'`,
         `backgroundClip: 'text'`,
         `color: 'transparent'`,
+      ];
+    }
+    if (hasPatternOrNoise) {
+      const firstPat = fills.find((p): p is Extract<Paint, { type: 'pattern' }> => p.type === 'pattern');
+      const patMeta = firstPat ? patternToCssImage(doc, firstPat) : null;
+      return [
+        `backgroundImage: ${jsString(bg)}`,
+        `backgroundRepeat: 'repeat'`,
+        ...(patMeta?.size ? [`backgroundSize: ${jsString(patMeta.size)}`] : []),
+        ...(patMeta?.position ? [`backgroundPosition: ${jsString(patMeta.position)}`] : []),
       ];
     }
     return [`background: ${jsString(bg)}`];

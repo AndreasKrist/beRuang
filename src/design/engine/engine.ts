@@ -5,7 +5,7 @@ import type {
 import wasmUrl from 'canvaskit-wasm/bin/canvaskit.wasm?url';
 import { childrenOf, hasChildren, worldBounds, worldMatrix } from '../model/document';
 import { intersects, localMatrix, multiply, polygonPoints, transformRect, type Matrix } from '../model/geometry';
-import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, ImagePaint, Paint, Rect, TextRunLook, TextStyle, VectorPath, VectorShape } from '../model/types';
+import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, ImagePaint, NoisePaint, Paint, PatternPaint, Rect, TextRunLook, TextStyle, VectorPath, VectorShape } from '../model/types';
 import { imageBox, imageOf } from '../model/crop';
 import { piecesOf, styleWith } from '../model/richText';
 import { applyTextCase } from '../model/contrast';
@@ -67,6 +67,8 @@ export class Engine {
   private texts = new Map<string, CachedText>();
   private paths = new Map<string, CachedPath>();
   private images = new Map<string, SkImage | 'loading' | 'failed'>();
+  private noiseCache = new Map<string, SkImage>();
+  private patternDepth = 0;
   private diamondEffect: ReturnType<CanvasKit['RuntimeEffect']['Make']> | undefined;
   private loadImage: (id: string) => Promise<Blob | null>;
   /** Called when a font or image arrives and the design should be measured and drawn again. */
@@ -89,9 +91,11 @@ export class Engine {
     for (const t of this.texts.values()) t.paragraph.delete();
     for (const p of this.paths.values()) p.path.delete();
     for (const i of this.images.values()) if (typeof i !== 'string') i.delete();
+    for (const i of this.noiseCache.values()) i.delete();
     this.texts.clear();
     this.paths.clear();
     this.images.clear();
+    this.noiseCache.clear();
     this.diamondEffect?.delete();
     this.diamondEffect = undefined;
     this.provider.delete();
@@ -239,13 +243,16 @@ export class Engine {
           }
         }
         for (const p of n.fills) {
-          if (p.type !== 'image') continue;
-          this.imageFor(p.imageId);
+          if (p.type === 'image') this.imageFor(p.imageId);
+          else if (p.type === 'pattern' && p.imageId) this.imageFor(p.imageId);
         }
       }
     };
     const hasPendingImages = () => Object.values(doc.nodes).some((n) =>
-      n.fills.some((p) => p.type === 'image' && this.images.get(p.imageId) === 'loading'),
+      n.fills.some((p) =>
+        (p.type === 'image' && this.images.get(p.imageId) === 'loading') ||
+        (p.type === 'pattern' && p.imageId && this.images.get(p.imageId) === 'loading'),
+      ),
     );
 
     startPending();
@@ -530,7 +537,7 @@ export class Engine {
     paint.setAntiAlias(true);
     let shader: Shader | null = null;
     if (p.type === 'solid') paint.setColor(ck.Color4f(...rgb(p.color), p.opacity));
-    else if (p.type !== 'image') {
+    else if (p.type === 'linear' || p.type === 'radial' || p.type === 'angular' || p.type === 'diamond') {
       shader = this.gradient(p, n.width, n.height);
       paint.setShader(shader);
       paint.setAlphaf(p.opacity);
@@ -583,7 +590,146 @@ export class Engine {
     paint.delete();
   }
 
-  private drawFills(c: Canvas, n: DesignNode, path: Path): void {
+  private noiseTile(mono: boolean, amount: number): SkImage | null {
+    const amt = Math.max(0.02, Math.min(1, Math.round(amount * 50) / 50));
+    const key = `${mono ? 'm' : 'c'}:${amt}`;
+    const cached = this.noiseCache.get(key);
+    if (cached) return cached;
+    const { ck } = this;
+    const dim = 128;
+    const bytes = new Uint8Array(dim * dim * 4);
+    let seed = mono ? 0x9e3779b9 : 0x85ebca6b;
+    const next = () => {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      return (seed >>> 0) & 255;
+    };
+    const alphaByte = Math.round(amt * 255);
+    for (let i = 0; i < dim * dim * 4; i += 4) {
+      if (mono) {
+        const v = next();
+        bytes[i] = v;
+        bytes[i + 1] = v;
+        bytes[i + 2] = v;
+      } else {
+        bytes[i] = next();
+        bytes[i + 1] = next();
+        bytes[i + 2] = next();
+      }
+      bytes[i + 3] = Math.round((next() / 255) * alphaByte);
+    }
+    const img = ck.MakeImage(
+      { width: dim, height: dim, alphaType: ck.AlphaType.Unpremul, colorType: ck.ColorType.RGBA_8888, colorSpace: ck.ColorSpace.SRGB },
+      bytes,
+      dim * 4,
+    );
+    if (img) this.noiseCache.set(key, img);
+    return img;
+  }
+
+  private drawNoise(c: Canvas, p: NoisePaint, path: Path): void {
+    const tile = this.noiseTile(p.mono, p.amount);
+    if (!tile) return;
+    const { ck } = this;
+    const s = Math.max(1, Math.min(16, p.size || 1));
+    const shader = tile.makeShaderOptions(ck.TileMode.Repeat, ck.TileMode.Repeat, ck.FilterMode.Nearest, ck.MipmapMode.None, [s, 0, 0, 0, s, 0, 0, 0, 1]);
+    const paint = new ck.Paint();
+    paint.setShader(shader);
+    paint.setAlphaf(p.opacity);
+    c.drawPath(path, paint);
+    paint.delete();
+    shader.delete();
+  }
+
+  private drawPattern(c: Canvas, doc: DesignDocument, p: PatternPaint, path: Path): void {
+    const { ck } = this;
+    let sourceImg: SkImage | null = null;
+    let ownSource = false;
+
+    if (p.sourceFrameId && this.patternDepth < 2) {
+      const src = doc.nodes[p.sourceFrameId];
+      if (src && src.width > 0 && src.height > 0) {
+        const fit = Math.min(1, 512 / Math.max(src.width, src.height, 1));
+        const tw = Math.max(1, Math.round(src.width * fit));
+        const th = Math.max(1, Math.round(src.height * fit));
+        const surf = ck.MakeSurface(tw, th);
+        if (surf) {
+          this.patternDepth++;
+          try {
+            const sc = surf.getCanvas();
+            sc.clear(ck.TRANSPARENT);
+            sc.scale(tw / src.width, th / src.height);
+            sc.translate(-src.x, -src.y);
+            this.drawNode(sc, doc, { ...src, visible: true, rotation: 0 }, [1, 0, 0, 1, 0, 0], null, null);
+            surf.flush();
+            sourceImg = surf.makeImageSnapshot();
+            ownSource = true;
+          } finally {
+            this.patternDepth--;
+            surf.delete();
+          }
+        }
+      }
+    } else if (p.imageId) {
+      sourceImg = this.imageFor(p.imageId);
+    }
+
+    if (!sourceImg) {
+      const paint = new ck.Paint();
+      paint.setColor(ck.Color4f(0.5, 0.5, 0.5, 0.16 * p.opacity));
+      c.drawPath(path, paint);
+      paint.delete();
+      return;
+    }
+
+    const scale = Math.max(0.1, Math.min(5, p.scale || 1));
+    const spacing = Math.max(0, Math.min(200, p.spacing || 0));
+    const ox = p.offsetX || 0;
+    const oy = p.offsetY || 0;
+    let tileImg: SkImage = sourceImg;
+    let ownTile = false;
+    let mat: number[] = [scale, 0, ox, 0, scale, oy, 0, 0, 1];
+
+    if (spacing > 0) {
+      const dw = Math.max(1, Math.min(1024, Math.round(sourceImg.width() * scale)));
+      const dh = Math.max(1, Math.min(1024, Math.round(sourceImg.height() * scale)));
+      const cw = Math.max(1, Math.min(1280, Math.round(dw + spacing)));
+      const ch = Math.max(1, Math.min(1280, Math.round(dh + spacing)));
+      const surf = ck.MakeSurface(cw, ch);
+      if (surf) {
+        const sc = surf.getCanvas();
+        sc.clear(ck.TRANSPARENT);
+        const drawPaint = new ck.Paint();
+        sc.drawImageRectOptions(
+          sourceImg,
+          ck.LTRBRect(0, 0, sourceImg.width(), sourceImg.height()),
+          ck.XYWHRect(0, 0, dw, dh),
+          ck.FilterMode.Linear,
+          ck.MipmapMode.Linear,
+          drawPaint,
+        );
+        drawPaint.delete();
+        surf.flush();
+        tileImg = surf.makeImageSnapshot();
+        ownTile = true;
+        surf.delete();
+        mat = [1, 0, ox, 0, 1, oy, 0, 0, 1];
+      }
+    }
+
+    const shader = tileImg.makeShaderOptions(ck.TileMode.Repeat, ck.TileMode.Repeat, ck.FilterMode.Linear, ck.MipmapMode.Linear, mat);
+    const paint = new ck.Paint();
+    paint.setShader(shader);
+    paint.setAlphaf(p.opacity);
+    c.drawPath(path, paint);
+    paint.delete();
+    shader.delete();
+    if (ownTile) tileImg.delete();
+    if (ownSource) sourceImg.delete();
+  }
+
+  private drawFills(c: Canvas, doc: DesignDocument, n: DesignNode, path: Path): void {
     const { ck } = this;
     for (const p of visiblePaints(n.fills)) {
       if (p.type === 'image') {
@@ -591,13 +737,17 @@ export class Engine {
         c.clipPath(path, ck.ClipOp.Intersect, true);
         this.drawImage(c, p, n);
         c.restore();
+      } else if (p.type === 'noise') {
+        this.drawNoise(c, p, path);
+      } else if (p.type === 'pattern') {
+        this.drawPattern(c, doc, p, path);
       } else this.withPaint(p, n, (paint) => c.drawPath(path, paint));
     }
   }
 
   private drawStrokes(c: Canvas, n: DesignNode, path: Path): void {
     const { ck } = this;
-    const strokes = visiblePaints(n.strokes).filter((p) => p.type !== 'image');
+    const strokes = visiblePaints(n.strokes).filter((p) => p.type !== 'image' && p.type !== 'noise' && p.type !== 'pattern');
     const sides = (n.type === 'rectangle' || n.type === 'frame') ? n.strokeSides : undefined;
     const hasPerSide = Boolean(sides && sides.some((w) => w > 0));
     if (!strokes.length || (!hasPerSide && n.strokeWidth <= 0)) return;
@@ -795,7 +945,7 @@ export class Engine {
         backdrop.delete();
         c.restore();
       }
-      this.drawFills(c, n, path);
+      this.drawFills(c, doc, n, path);
       if (n.type !== 'line') for (const e of effects) if (e.type === 'inner-shadow') this.drawBoxShadow(c, n, path, e);
     } else if (n.type === 'text') this.drawText(c, n);
 
