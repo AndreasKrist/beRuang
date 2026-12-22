@@ -134,7 +134,7 @@ export const getOverview = query({
   handler: async (ctx, { sessionToken }) => {
     await requireAdminUser(ctx, sessionToken);
 
-    const [users, plans, spaces, userFiles, notes, todos, canvasItems] = await Promise.all([
+    const [users, plans, spaces, userFiles, notes, todos, canvasItems, designs] = await Promise.all([
       ctx.db.query('users').collect(),
       ctx.db.query('plans').withIndex('by_sortOrder').collect(),
       ctx.db.query('spaces').collect(),
@@ -142,6 +142,7 @@ export const getOverview = query({
       ctx.db.query('notes').collect(),
       ctx.db.query('todos').collect(),
       ctx.db.query('canvasItems').collect(),
+      ctx.db.query('designs').collect(),
     ]);
 
     const sortedPlans = [...plans].sort(
@@ -179,6 +180,11 @@ export const getOverview = query({
     const cardsByOwner = new Map<string, number>();
     for (const c of canvasItems) {
       if (c.ownerId) cardsByOwner.set(c.ownerId, (cardsByOwner.get(c.ownerId) ?? 0) + 1);
+    }
+
+    const designsByOwner = new Map<string, number>();
+    for (const d of designs) {
+      if (d.ownerId) designsByOwner.set(d.ownerId, (designsByOwner.get(d.ownerId) ?? 0) + 1);
     }
 
     const planUserCounts = new Map<string, number>();
@@ -221,6 +227,7 @@ export const getOverview = query({
             maxSpaces: effectiveLimits.maxSpaces,
             maxStorageMb: effectiveLimits.maxStorageMb,
             maxFiles: effectiveLimits.maxFiles,
+            maxDesigns: effectiveLimits.maxDesigns,
           },
           usage: {
             spacesCount: spacesByOwner.get(uid) ?? 0,
@@ -229,6 +236,7 @@ export const getOverview = query({
             notesCount: notesByOwner.get(uid) ?? 0,
             todosCount: todosByOwner.get(uid) ?? 0,
             canvasItemsCount: cardsByOwner.get(uid) ?? 0,
+            designsCount: designsByOwner.get(uid) ?? 0,
           },
           createdAt: u.createdAt,
         };
@@ -257,6 +265,10 @@ export const getOverview = query({
         maxDrawings: eff.maxDrawings,
         maxCommonplace: eff.maxCommonplace,
         maxConnections: eff.maxConnections,
+        maxDesigns: eff.maxDesigns,
+        maxDesignSystems: eff.maxDesignSystems,
+        maxDesignTokens: eff.maxDesignTokens,
+        maxLibraryComponents: eff.maxLibraryComponents,
         aiMessagesPerMonth: eff.aiMessagesPerMonth,
         aiChangesPerDay: eff.aiChangesPerDay,
         aiRecapsPerMonth: eff.aiRecapsPerMonth,
@@ -385,6 +397,10 @@ export const upsertPlan = mutation({
     maxDrawings: v.optional(vLimit),
     maxCommonplace: v.optional(vLimit),
     maxConnections: v.optional(vLimit),
+    maxDesigns: v.optional(vLimit),
+    maxDesignSystems: v.optional(vLimit),
+    maxDesignTokens: v.optional(vLimit),
+    maxLibraryComponents: v.optional(vLimit),
     aiMessagesPerMonth: v.optional(vLimit),
     aiChangesPerDay: v.optional(vLimit),
     aiRecapsPerMonth: v.optional(vLimit),
@@ -482,6 +498,22 @@ export const upsertPlan = mutation({
         args.maxConnections === undefined
           ? existingPlan?.maxConnections ?? FALLBACK_LIMITS.maxConnections
           : sanitizeLimit(args.maxConnections, 1, 100_000, 'Max connections'),
+      maxDesigns:
+        args.maxDesigns === undefined
+          ? existingPlan?.maxDesigns
+          : sanitizeLimit(args.maxDesigns, 0, 100_000, 'Max designs'),
+      maxDesignSystems:
+        args.maxDesignSystems === undefined
+          ? existingPlan?.maxDesignSystems
+          : sanitizeLimit(args.maxDesignSystems, 0, 10_000, 'Max design systems'),
+      maxDesignTokens:
+        args.maxDesignTokens === undefined
+          ? existingPlan?.maxDesignTokens
+          : sanitizeLimit(args.maxDesignTokens, 0, 100_000, 'Max design tokens'),
+      maxLibraryComponents:
+        args.maxLibraryComponents === undefined
+          ? existingPlan?.maxLibraryComponents
+          : sanitizeLimit(args.maxLibraryComponents, 0, 100_000, 'Max library components'),
       aiMessagesPerMonth:
         args.aiMessagesPerMonth === undefined
           ? existingPlan?.aiMessagesPerMonth

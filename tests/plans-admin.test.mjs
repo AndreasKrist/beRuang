@@ -23,6 +23,7 @@ import {
   TEST_ACCOUNT_HARD_CAPS,
   applyTestAccountHardCaps,
   defaultAiLimitsForSlug,
+  defaultDesignLimitsForSlug,
   isPrimaryOwnerEmail,
   isRestrictedTestAccount,
   nextMonthlyResetUtcMs,
@@ -141,6 +142,10 @@ test('dummy test account stays strictly hard-capped even on an Unlimited tier an
     maxDrawings: null,
     maxCommonplace: null,
     maxConnections: null,
+    maxDesigns: null,
+    maxDesignSystems: null,
+    maxDesignTokens: null,
+    maxLibraryComponents: null,
     aiMessagesPerMonth: null,
     aiChangesPerDay: null,
     aiRecapsPerMonth: null,
@@ -231,4 +236,30 @@ test('AI tier defaults, monthly UTC reset rollover, and reset time formatter wor
 
   assert.ok(formatResetTime(Date.UTC(2027, 0, 1, 0, 0, 0), 'en').length > 4);
   assert.ok(formatResetTime(Date.UTC(2027, 0, 1, 0, 0, 0), 'id').length > 4);
+
+  // Design tier defaults follow pricing-plans-and-ai-limits.md
+  assert.deepEqual(defaultDesignLimitsForSlug('free'), {
+    maxDesigns: 25,
+    maxDesignSystems: 1,
+    maxDesignTokens: 50,
+    maxLibraryComponents: 10,
+  });
+  assert.deepEqual(defaultDesignLimitsForSlug('bronze'), {
+    maxDesigns: 100,
+    maxDesignSystems: 5,
+    maxDesignTokens: 200,
+    maxLibraryComponents: 50,
+  });
+  assert.deepEqual(defaultDesignLimitsForSlug('silver'), {
+    maxDesigns: 500,
+    maxDesignSystems: null,
+    maxDesignTokens: null,
+    maxLibraryComponents: null,
+  });
+  assert.deepEqual(defaultDesignLimitsForSlug('gold'), {
+    maxDesigns: null,
+    maxDesignSystems: null,
+    maxDesignTokens: null,
+    maxLibraryComponents: null,
+  });
 });

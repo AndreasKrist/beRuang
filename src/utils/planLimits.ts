@@ -15,6 +15,10 @@ export interface PlanLimits {
   maxDrawings: number | null;
   maxCommonplace: number | null;
   maxConnections: number | null;
+  maxDesigns?: number | null;
+  maxDesignSystems?: number | null;
+  maxDesignTokens?: number | null;
+  maxLibraryComponents?: number | null;
   aiMessagesPerMonth?: number | null;
   aiChangesPerDay?: number | null;
   aiRecapsPerMonth?: number | null;
@@ -37,6 +41,8 @@ export interface UserUsageSummary {
   spacesCount: number;
   filesCount: number;
   storageBytes: number;
+  designsCount?: number;
+  designSystemsCount?: number;
 }
 
 export interface AdminPlanRow {
@@ -58,6 +64,10 @@ export interface AdminPlanRow {
   maxDrawings: number | null;
   maxCommonplace: number | null;
   maxConnections: number | null;
+  maxDesigns?: number | null;
+  maxDesignSystems?: number | null;
+  maxDesignTokens?: number | null;
+  maxLibraryComponents?: number | null;
   aiMessagesPerMonth?: number | null;
   aiChangesPerDay?: number | null;
   aiRecapsPerMonth?: number | null;
@@ -101,6 +111,7 @@ export interface AdminUserRow {
     maxSpaces: number | null;
     maxStorageMb: number | null;
     maxFiles: number | null;
+    maxDesigns?: number | null;
   };
   usage: {
     spacesCount: number;
@@ -109,6 +120,7 @@ export interface AdminUserRow {
     notesCount: number;
     todosCount: number;
     canvasItemsCount: number;
+    designsCount?: number;
   };
   createdAt: number;
 }

@@ -105,6 +105,14 @@ interface PlanFormState {
   unlimitedCommonplace: boolean;
   maxConnections: string;
   unlimitedConnections: boolean;
+  maxDesigns: string;
+  unlimitedDesigns: boolean;
+  maxDesignSystems: string;
+  unlimitedDesignSystems: boolean;
+  maxDesignTokens: string;
+  unlimitedDesignTokens: boolean;
+  maxLibraryComponents: string;
+  unlimitedLibraryComponents: boolean;
   aiMessagesPerMonth: string;
   unlimitedAiMessages: boolean;
   aiChangesPerDay: string;
@@ -153,6 +161,14 @@ function emptyPlanForm(): PlanFormState {
     unlimitedCommonplace: false,
     maxConnections: '1000',
     unlimitedConnections: false,
+    maxDesigns: '100',
+    unlimitedDesigns: false,
+    maxDesignSystems: '5',
+    unlimitedDesignSystems: false,
+    maxDesignTokens: '200',
+    unlimitedDesignTokens: false,
+    maxLibraryComponents: '50',
+    unlimitedLibraryComponents: false,
     aiMessagesPerMonth: '200',
     unlimitedAiMessages: false,
     aiChangesPerDay: '100',
@@ -203,6 +219,24 @@ function planToForm(plan: AdminPlanRow, duplicate = false): PlanFormState {
     unlimitedCommonplace: plan.maxCommonplace === null,
     maxConnections: plan.maxConnections === null ? '1000' : String(plan.maxConnections),
     unlimitedConnections: plan.maxConnections === null,
+    maxDesigns:
+      plan.maxDesigns === null || plan.maxDesigns === undefined ? '100' : String(plan.maxDesigns),
+    unlimitedDesigns: plan.maxDesigns === null,
+    maxDesignSystems:
+      plan.maxDesignSystems === null || plan.maxDesignSystems === undefined
+        ? '5'
+        : String(plan.maxDesignSystems),
+    unlimitedDesignSystems: plan.maxDesignSystems === null,
+    maxDesignTokens:
+      plan.maxDesignTokens === null || plan.maxDesignTokens === undefined
+        ? '200'
+        : String(plan.maxDesignTokens),
+    unlimitedDesignTokens: plan.maxDesignTokens === null,
+    maxLibraryComponents:
+      plan.maxLibraryComponents === null || plan.maxLibraryComponents === undefined
+        ? '50'
+        : String(plan.maxLibraryComponents),
+    unlimitedLibraryComponents: plan.maxLibraryComponents === null,
     aiMessagesPerMonth:
       plan.aiMessagesPerMonth === null || plan.aiMessagesPerMonth === undefined
         ? '200'
@@ -329,6 +363,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
           hasOverride?: boolean;
           overrideMessages?: number | null;
           overrideDaily?: number | null;
+          overrideMaxDesigns?: number | null;
+          overrideMaxDesignSystems?: number | null;
+          overrideMaxDesignTokens?: number | null;
+          overrideMaxLibraryComponents?: number | null;
+          designLimit?: number | null;
           monthCalls: number;
           monthTokens: number;
           allTimeCalls: number;
@@ -381,6 +420,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
     unlimitedMessages: boolean;
     daily: string;
     unlimitedDaily: boolean;
+    maxDesigns: string;
+    unlimitedDesigns: boolean;
     hasOverride: boolean;
   } | null>(null);
   const [savingOverride, setSavingOverride] = useState(false);
@@ -626,6 +667,30 @@ export const AdminView: React.FC<AdminViewProps> = ({
           editorForm.maxConnections,
           editorForm.unlimitedConnections,
           'Max connections'
+        ),
+        maxDesigns: parseLimitField(
+          editorForm.maxDesigns,
+          editorForm.unlimitedDesigns,
+          'Max designs',
+          0
+        ),
+        maxDesignSystems: parseLimitField(
+          editorForm.maxDesignSystems,
+          editorForm.unlimitedDesignSystems,
+          'Max design systems',
+          0
+        ),
+        maxDesignTokens: parseLimitField(
+          editorForm.maxDesignTokens,
+          editorForm.unlimitedDesignTokens,
+          'Max design tokens / space',
+          0
+        ),
+        maxLibraryComponents: parseLimitField(
+          editorForm.maxLibraryComponents,
+          editorForm.unlimitedLibraryComponents,
+          'Max library components / space',
+          0
         ),
         aiMessagesPerMonth: parseLimitField(
           editorForm.aiMessagesPerMonth,
@@ -1223,6 +1288,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             <dd>{plan.maxFileSizeKb} KB</dd>
                           </div>
                           <div>
+                            <dt>Designs</dt>
+                            <dd>{formatCountCap(plan.maxDesigns ?? 25)}</dd>
+                          </div>
+                          <div>
+                            <dt>Design systems</dt>
+                            <dd>{formatCountCap(plan.maxDesignSystems ?? 1)}</dd>
+                          </div>
+                          <div>
                             <dt>Bear AI / mo</dt>
                             <dd>{formatCountCap(plan.aiMessagesPerMonth ?? 40)}</dd>
                           </div>
@@ -1671,6 +1744,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                                     ? '100'
                                                     : String(u.dailyLimit),
                                               unlimitedDaily: u.overrideDaily === null || (u.overrideDaily === undefined && u.dailyLimit === null),
+                                              maxDesigns:
+                                                u.overrideMaxDesigns !== undefined
+                                                  ? u.overrideMaxDesigns === null
+                                                    ? '100'
+                                                    : String(u.overrideMaxDesigns)
+                                                  : u.designLimit === null || u.designLimit === undefined
+                                                    ? '100'
+                                                    : String(u.designLimit),
+                                              unlimitedDesigns: u.overrideMaxDesigns === null || (u.overrideMaxDesigns === undefined && u.designLimit === null),
                                               hasOverride: Boolean(u.hasOverride),
                                             })
                                           }
@@ -1830,13 +1912,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   'Daily Bear changes',
                   0
                 );
+                const designCap = parseLimitField(
+                  overrideModal.maxDesigns,
+                  overrideModal.unlimitedDesigns,
+                  'Max designs',
+                  0
+                );
                 await setUserAiOverrideMut({
                   sessionToken,
                   targetUserId: overrideModal.userId,
                   aiMessagesPerMonth: msgCap,
                   aiChangesPerDay: dailyCap,
+                  maxDesigns: designCap,
                 });
-                onToast(`Saved custom AI limits for ${overrideModal.name}.`);
+                onToast(`Saved custom limits for ${overrideModal.name}.`);
                 setOverrideModal(null);
               } catch (err) {
                 onToast(friendlyError(err, 'Could not save override.'));
@@ -1907,6 +1996,30 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     disabled={overrideModal.unlimitedDaily}
                     value={overrideModal.daily}
                     onChange={(e) => setOverrideModal({ ...overrideModal, daily: e.target.value })}
+                  />
+                </div>
+                <div className="plan-limit-box">
+                  <div className="plan-limit-box__head">
+                    <label htmlFor="ov-max-designs">Max designs</label>
+                    <label className="plan-unlimited-check">
+                      <input
+                        type="checkbox"
+                        checked={overrideModal.unlimitedDesigns}
+                        onChange={(e) =>
+                          setOverrideModal({ ...overrideModal, unlimitedDesigns: e.target.checked })
+                        }
+                      />
+                      <span>Unlimited</span>
+                    </label>
+                  </div>
+                  <input
+                    id="ov-max-designs"
+                    type="number"
+                    min="0"
+                    max="100000"
+                    disabled={overrideModal.unlimitedDesigns}
+                    value={overrideModal.maxDesigns}
+                    onChange={(e) => setOverrideModal({ ...overrideModal, maxDesigns: e.target.value })}
                   />
                 </div>
               </div>
@@ -2299,6 +2412,48 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     ))}
                   </div>
                 )}
+              </div>
+
+              {/* Design Editor & Design System Limits */}
+              <div className="plan-editor__section">
+                <h3>Design Editor &amp; Design System limits</h3>
+                <div className="plan-limit-inputs">
+                  {(
+                    [
+                      ['Max designs', 'maxDesigns', 'unlimitedDesigns', 0, 100000],
+                      ['Design systems', 'maxDesignSystems', 'unlimitedDesignSystems', 0, 10000],
+                      ['Tokens / space', 'maxDesignTokens', 'unlimitedDesignTokens', 0, 100000],
+                      ['Library components / space', 'maxLibraryComponents', 'unlimitedLibraryComponents', 0, 100000],
+                    ] as const
+                  ).map(([label, valKey, unlimKey, minVal, maxVal]) => (
+                    <div key={valKey} className="plan-limit-box">
+                      <div className="plan-limit-box__head">
+                        <label htmlFor={`limit-${valKey}`}>{label}</label>
+                        <label className="plan-unlimited-check">
+                          <input
+                            type="checkbox"
+                            checked={editorForm[unlimKey]}
+                            onChange={(e) =>
+                              setEditorForm({ ...editorForm, [unlimKey]: e.target.checked })
+                            }
+                          />
+                          <span>Unlimited</span>
+                        </label>
+                      </div>
+                      <input
+                        id={`limit-${valKey}`}
+                        type="number"
+                        min={minVal}
+                        max={maxVal}
+                        disabled={editorForm[unlimKey]}
+                        value={editorForm[valKey]}
+                        onChange={(e) =>
+                          setEditorForm({ ...editorForm, [valKey]: e.target.value })
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
 
               {/* Bear AI & Recall Limits */}

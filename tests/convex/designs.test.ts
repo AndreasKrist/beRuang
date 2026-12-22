@@ -690,4 +690,107 @@ describe('designs', () => {
     expect(await t.query(api.designs.getPublicSharedDesign, { token: oldShare.token })).toBeNull();
     expect((await t.query(api.designs.getPublicSharedDesign, { token: newShare!.token }))?.name).toBe('Brand Deck');
   });
+
+  test('enforces plan-backed maxDesigns, design systems, tokens, library components, and supports per-user admin overrides', async () => {
+    const t = convexTest(schema, modules);
+    const ana = await makeUser(t, 'ana');
+
+    // Create a tight custom plan (2 designs, 1 design system, 2 tokens, 1 library component) and assign to Ana
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      const planId = await ctx.db.insert('plans', {
+        slug: 'starter-tight',
+        name: 'Starter',
+        accent: 'cobalt',
+        priceMonthly: 0,
+        currency: 'USD',
+        billingPeriod: 'free',
+        maxSpaces: 5,
+        maxStorageMb: 16,
+        maxFiles: 50,
+        maxFileSizeKb: 2048,
+        maxDesigns: 2,
+        maxDesignSystems: 1,
+        maxDesignTokens: 2,
+        maxLibraryComponents: 1,
+        features: [],
+        addons: [],
+        showOnLanding: false,
+        isDefault: false,
+        sortOrder: 9,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await ctx.db.patch(ana.userId as Id<'users'>, { planId });
+      await ctx.db.insert('spaces', {
+        ownerId: ana.userId,
+        clientId: 'space-ana-2',
+        name: 'Second',
+        accent: 'mint',
+        motif: 'circle',
+        createdAt: now,
+      });
+    });
+
+    // Save 2 designs -> succeeds; 3rd -> rejected with plan limit error; editing existing 1st -> still succeeds
+    expect(await save(t, ana, { id: 'q1' })).toMatchObject({ ok: true, revision: 1 });
+    expect(await save(t, ana, { id: 'q2' })).toMatchObject({ ok: true, revision: 1 });
+    await expect(save(t, ana, { id: 'q3' })).rejects.toThrow(/plan limit of 2 designs/i);
+    expect(await save(t, ana, { id: 'q1', base: 1, saveId: 's2', parts: ['{"edited":true}'] })).toMatchObject({ ok: true, revision: 2 });
+
+    // Session status reflects live designsCount + maxDesigns
+    const sessionBefore = await t.query(api.auth.getAuthStatus, { sessionToken: ana.sessionToken });
+    expect(sessionBefore.user?.usage?.designsCount).toBe(2);
+    expect(sessionBefore.user?.plan?.limits?.maxDesigns).toBe(2);
+
+    // Token cap (2 tokens allowed, 3rd blocked)
+    const twoTokens = JSON.stringify({
+      modes: { base: { id: 'base', name: 'Light', order: 'V' } },
+      colors: {
+        c1: { id: 'c1', name: 'Primary', order: 'A', values: { base: '#2653F5' } },
+        c2: { id: 'c2', name: 'Surface', order: 'B', values: { base: '#FAF7F0' } },
+      },
+      texts: {},
+    });
+    const threeTokens = JSON.stringify({
+      modes: { base: { id: 'base', name: 'Light', order: 'V' } },
+      colors: {
+        c1: { id: 'c1', name: 'Primary', order: 'A', values: { base: '#2653F5' } },
+        c2: { id: 'c2', name: 'Surface', order: 'B', values: { base: '#FAF7F0' } },
+        c3: { id: 'c3', name: 'Ink', order: 'C', values: { base: '#16161A' } },
+      },
+      texts: {},
+    });
+    await t.mutation(api.designs.saveSpaceTokens, { sessionToken: ana.sessionToken, spaceId: ana.spaceId, tokensJson: twoTokens });
+    await expect(
+      t.mutation(api.designs.saveSpaceTokens, { sessionToken: ana.sessionToken, spaceId: ana.spaceId, tokensJson: threeTokens }),
+    ).rejects.toThrow(/plan limit of 2 design tokens/i);
+
+    // Design system count cap (1 allowed -> 2nd space rejected)
+    await expect(
+      t.mutation(api.designs.saveSpaceTokens, { sessionToken: ana.sessionToken, spaceId: 'space-ana-2', tokensJson: twoTokens }),
+    ).rejects.toThrow(/plan limit of 1 design systems/i);
+
+    // Library component cap (1 allowed, 2nd blocked)
+    const oneComp = JSON.stringify({ version: 1, sourceDesignId: 'q1', sourceDesignName: 'P', updatedAt: 1, items: [{ id: 'b1', name: 'Btn', nodes: [] }] });
+    const twoComps = JSON.stringify({ version: 1, sourceDesignId: 'q1', sourceDesignName: 'P', updatedAt: 1, items: [{ id: 'b1', name: 'Btn', nodes: [] }, { id: 'b2', name: 'Card', nodes: [] }] });
+    await t.mutation(api.designs.saveSpaceLibrary, { sessionToken: ana.sessionToken, spaceId: ana.spaceId, libraryJson: oneComp });
+    await expect(
+      t.mutation(api.designs.saveSpaceLibrary, { sessionToken: ana.sessionToken, spaceId: ana.spaceId, libraryJson: twoComps }),
+    ).rejects.toThrow(/plan limit of 1 library components/i);
+
+    // Admin sets per-user override raising maxDesigns to 4 -> Ana can now create q3!
+    const adminUser = await makeUser(t, 'boss');
+    await t.run(async (ctx) => {
+      await ctx.db.patch(adminUser.userId as Id<'users'>, { role: 'admin', emailVerified: true });
+    });
+    await t.mutation(api.aiRecap.setUserAiOverride, {
+      sessionToken: adminUser.sessionToken,
+      targetUserId: ana.userId as Id<'users'>,
+      maxDesigns: 4,
+    });
+    const sessionAfter = await t.query(api.auth.getAuthStatus, { sessionToken: ana.sessionToken });
+    expect(sessionAfter.user?.plan?.limits?.maxDesigns).toBe(4);
+    expect(await save(t, ana, { id: 'q3' })).toMatchObject({ ok: true, revision: 1 });
+  });
 });

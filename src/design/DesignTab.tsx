@@ -1,7 +1,9 @@
 import React, { useMemo } from 'react';
+import { useLanguage } from '../i18n/translations';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { Space } from '../types/workspace';
 import { freeSpot } from '../utils/canvasGeometry';
+import { formatPlanDisplayName } from '../utils/planLimits';
 import { connectCloud } from './cloud';
 import DesignView from './DesignView';
 import { DesignFiles } from './files';
@@ -25,9 +27,20 @@ function cardSize(width: number, height: number): { width: number; height: numbe
 /** Connects the design files to the signed-in account and the current space (including shared spaces). */
 export default function DesignTab({ space, open, onOpen }: Props) {
   const { auth, syncMode, state, addCanvasItem, uploadMoodboardImage } = useWorkspace();
+  const [lang] = useLanguage();
   const owner = auth.user?.id ?? 'local';
   const token = syncMode === 'convex' ? auth.sessionToken : null;
   const files = useMemo(() => new DesignFiles(owner, token ? connectCloud(token) : null), [owner, token]);
+  const quota = useMemo(() => {
+    if (syncMode !== 'convex' || !auth.user?.plan) return null;
+    const limit = auth.user.plan.limits.maxDesigns;
+    return {
+      used: auth.user.usage?.designsCount ?? 0,
+      limit: limit === undefined ? 25 : limit,
+      planName: formatPlanDisplayName(auth.user.plan, lang),
+      isSharedSpace: Boolean(space.isShared),
+    };
+  }, [syncMode, auth.user, lang, space.isShared]);
 
   const liveNodes = (designId: string) => [...new Set(state.canvasItems.flatMap((c) => {
     const link = c.kind === 'design' ? readDesignLink(c.metaJson) : null;
@@ -48,7 +61,7 @@ export default function DesignTab({ space, open, onOpen }: Props) {
 
   return (
     <DesignView
-      files={files} spaceId={space.id} spaceName={space.name} references={references} openId={open?.id ?? null} focusNode={open?.node ?? null}
+      files={files} spaceId={space.id} spaceName={space.name} references={references} quota={quota} openId={open?.id ?? null} focusNode={open?.node ?? null}
       onOpen={(id) => onOpen(id ? { id, node: null } : null)} liveNodes={liveNodes}
       toCanvas={async (designId, kind, nodeId, name, picture, width, height) => {
         const size = cardSize(width, height);

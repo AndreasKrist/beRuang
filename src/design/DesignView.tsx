@@ -22,11 +22,19 @@ import type { SpaceReferences } from './ui/AssetsAndRefsPanel';
 import { EditableName, IconButton, Menu } from './ui/controls';
 import { DesignEditor, type DesignHost } from './ui/DesignEditor';
 
+export interface DesignQuotaInfo {
+  used: number;
+  limit: number | null;
+  planName: string;
+  isSharedSpace?: boolean;
+}
+
 interface Props {
   files: DesignFiles;
   spaceId: string;
   spaceName?: string;
   references?: SpaceReferences;
+  quota?: DesignQuotaInfo | null;
   /** Design to show in the editor, and the layer to jump to. */
   openId: string | null;
   focusNode: string | null;
@@ -38,7 +46,7 @@ interface Props {
 
 type Listed = DesignSummary & { onlyHere: boolean };
 
-export default function DesignView({ files, spaceId, spaceName, references, openId, focusNode, onOpen, liveNodes, toCanvas }: Props) {
+export default function DesignView({ files, spaceId, spaceName, references, quota, openId, focusNode, onOpen, liveNodes, toCanvas }: Props) {
   const say = useSay();
   const [lang] = useLanguage();
   const [designs, setDesigns] = useState<Listed[] | null>(null);
@@ -173,14 +181,42 @@ export default function DesignView({ files, spaceId, spaceName, references, open
     return new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short', year: 'numeric' }).format(time);
   };
 
-  const create = () => act(async () => onOpen((await files.create(spaceId, say('untitled'), `${say('page')} 1`)).id));
+  const atDesignLimit = Boolean(quota && !quota.isSharedSpace && quota.limit !== null && quota.used >= quota.limit);
+  const quotaLabel = quota
+    ? quota.limit === null
+      ? say('designQuotaUnlimited', { used: String(quota.used) })
+      : say('designQuotaUsed', { used: String(quota.used), limit: String(quota.limit) })
+    : null;
+  const quotaLimitMessage = quota && quota.limit !== null
+    ? say('designQuotaFull', { plan: quota.planName, used: String(quota.used), limit: String(quota.limit) })
+    : null;
+
+  const create = () => {
+    if (atDesignLimit && quotaLimitMessage) {
+      setNotice(quotaLimitMessage);
+      return;
+    }
+    void act(async () => onOpen((await files.create(spaceId, say('untitled'), `${say('page')} 1`)).id));
+  };
 
   return (
     <div className="designs">
       {designs && designs.length > 0 && (
         <div className="designs__head">
-          <h2>{say('designs')}</h2>
-          <button type="button" className="btn btn--primary btn--sm" disabled={busy} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
+          <div className="designs__head-left">
+            <h2>{say('designs')}</h2>
+            {quotaLabel && (
+              <span className={`designs__quota${atDesignLimit ? ' is-full' : ''}`} title={quotaLimitMessage ?? quotaLabel}>
+                {quotaLabel}
+              </span>
+            )}
+          </div>
+          <button type="button" className="btn btn--primary btn--sm" disabled={busy || atDesignLimit} title={atDesignLimit ? (quotaLimitMessage ?? undefined) : undefined} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
+        </div>
+      )}
+      {!openId && atDesignLimit && quotaLimitMessage && (
+        <div className="designs__limit-banner" role="status">
+          {quotaLimitMessage}
         </div>
       )}
       {!openId && (failed || (designs === null && loadTimedOut)) && (
@@ -193,7 +229,10 @@ export default function DesignView({ files, spaceId, spaceName, references, open
         <div className="designs__empty">
           <h2>{say('emptyTitle')}</h2>
           <p>{say('emptyHint')}</p>
-          <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
+          {quotaLabel && (
+            <span className={`designs__quota${atDesignLimit ? ' is-full' : ''}`}>{quotaLabel}</span>
+          )}
+          <button type="button" className="btn btn--primary" disabled={busy || atDesignLimit} title={atDesignLimit ? (quotaLimitMessage ?? undefined) : undefined} onClick={() => void create()}><Plus size={16} /><span>{say('newDesign')}</span></button>
         </div>
       )}
       {!openId && !designs && !failed && !loadTimedOut && <div className="loading-skeleton" aria-busy="true"><div className="skeleton-card" /><div className="skeleton-card" /></div>}

@@ -14,7 +14,7 @@ import { canUsePhoto } from './sharingRules';
  * designs in that space; non-members cannot read or modify them.
  */
 
-const MAX_DESIGNS = 500;
+const MAX_LIST_SCAN = 2000;
 export const MAX_PART_CHARS = 250_000;
 export const MAX_DESIGN_CHARS = 6_000_000;
 const MAX_PICTURE_CHARS = 400_000;
@@ -102,6 +102,57 @@ async function findAccessibleDesign(
   return null;
 }
 
+async function resolvePlanForOwner(
+  ctx: QueryCtx | MutationCtx,
+  ownerId: string,
+  caller: SessionUser,
+) {
+  if (ownerId === caller.userId) {
+    return resolveEffectivePlanForUser(ctx, {
+      userDocId: caller.userDocId,
+      planId: caller.planId,
+      email: caller.email,
+      isTestAccount: caller.isTestAccount,
+    });
+  }
+  const ownerDoc = await ctx.db.get(ownerId as Id<'users'>);
+  return resolveEffectivePlanForUser(ctx, ownerDoc);
+}
+
+function countTokensInParsed(parsed: Record<string, unknown>): number {
+  const countObj = (val: unknown) =>
+    val && typeof val === 'object' && !Array.isArray(val) ? Object.keys(val as Record<string, unknown>).length : 0;
+  return (
+    countObj(parsed.colors)
+    + countObj(parsed.texts)
+    + countObj(parsed.numbers)
+    + countObj(parsed.shadows)
+    + countObj(parsed.booleans)
+  );
+}
+
+function countTokensInJson(raw: string | undefined): number {
+  if (!raw) return 0;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? countTokensInParsed(parsed as Record<string, unknown>)
+      : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function countLibraryItemsInJson(raw: string | undefined): number {
+  if (!raw) return 0;
+  try {
+    const parsed = JSON.parse(raw) as { items?: unknown };
+    return Array.isArray(parsed?.items) ? parsed.items.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export const list = query({
   args: { sessionToken: v.string(), spaceId: v.string() },
   handler: async (ctx, { sessionToken, spaceId }) => {
@@ -111,7 +162,7 @@ export const list = query({
     const rows = await ctx.db
       .query('designs')
       .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
-      .take(MAX_DESIGNS);
+      .take(MAX_LIST_SCAN);
     return rows.map((d) => ({
       id: d.clientId, spaceId: d.spaceId, name: d.name, updatedAt: d.updatedAt, revision: d.revision, preview: d.preview ?? null,
     }));
@@ -206,7 +257,7 @@ async function claimImages(
   if (!fresh.length) return missing;
 
   const [plan, files] = await Promise.all([
-    resolveEffectivePlanForUser(ctx, { planId: user.planId, email: user.email, isTestAccount: user.isTestAccount }),
+    resolveEffectivePlanForUser(ctx, { userDocId: user.userDocId, planId: user.planId, email: user.email, isTestAccount: user.isTestAccount }),
     ctx.db.query('userFiles').withIndex('by_ownerId', (q) => q.eq('ownerId', user.userId)).collect(),
   ]);
   const { maxFileSizeKb, maxFiles, maxStorageMb } = plan.limits;
@@ -303,8 +354,19 @@ export const save = mutation({
       await ctx.db.patch(existing._id, fields);
       await releaseImages(ctx, targetOwnerId, existing.imageStorageIds.filter((i) => !imageStorageIds.includes(i)), args.id);
     } else {
-      const own = await ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId)).take(MAX_DESIGNS);
-      if (own.length >= MAX_DESIGNS) throw new ConvexError(`You can keep up to ${MAX_DESIGNS} designs. Delete some to make room.`);
+      const ownerPlan = await resolvePlanForOwner(ctx, targetOwnerId, user);
+      const maxDesigns = ownerPlan.limits.maxDesigns;
+      if (maxDesigns !== null) {
+        const own = await ctx.db
+          .query('designs')
+          .withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId))
+          .take(maxDesigns + 1);
+        if (own.length >= maxDesigns) {
+          throw new ConvexError(
+            `You’ve reached your ${ownerPlan.name} plan limit of ${maxDesigns} designs. Delete some designs or upgrade your plan.`,
+          );
+        }
+      }
       await ctx.db.insert('designs', { ownerId: targetOwnerId, clientId: args.id, spaceId, createdAt: Date.now(), ...fields });
     }
 
@@ -369,7 +431,7 @@ export const uploadUrl = mutation({
     const user = await requireSessionUser(ctx, sessionToken);
     await enforceRateLimit(ctx, `design-upload:${user.userId}`, user.isTestAccount ? 10 : 100, 60 * 60 * 1000, 'You’ve added a lot of images this hour.');
     const [plan, files] = await Promise.all([
-      resolveEffectivePlanForUser(ctx, { planId: user.planId, email: user.email, isTestAccount: user.isTestAccount }),
+      resolveEffectivePlanForUser(ctx, { userDocId: user.userDocId, planId: user.planId, email: user.email, isTestAccount: user.isTestAccount }),
       ctx.db.query('userFiles').withIndex('by_ownerId', (q) => q.eq('ownerId', user.userId)).collect(),
     ]);
     const { maxFiles, maxStorageMb } = plan.limits;
@@ -511,6 +573,27 @@ export const saveSpaceTokens = mutation({
       .query('spaceDesignSystems')
       .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
       .unique();
+    const ownerPlan = await resolvePlanForOwner(ctx, access.spaceOwnerId, user);
+    if (!existing && ownerPlan.limits.maxDesignSystems !== null) {
+      const allSystems = await ctx.db
+        .query('spaceDesignSystems')
+        .withIndex('by_ownerId', (q) => q.eq('ownerId', access.spaceOwnerId))
+        .take(ownerPlan.limits.maxDesignSystems + 1);
+      if (allSystems.length >= ownerPlan.limits.maxDesignSystems) {
+        throw new ConvexError(
+          `You’ve reached your ${ownerPlan.name} plan limit of ${ownerPlan.limits.maxDesignSystems} design systems. Upgrade your plan to add more.`,
+        );
+      }
+    }
+    if (ownerPlan.limits.maxDesignTokens !== null) {
+      const nextTokenCount = countTokensInParsed(parsed as Record<string, unknown>);
+      const prevTokenCount = countTokensInJson(existing?.tokensJson);
+      if (nextTokenCount > ownerPlan.limits.maxDesignTokens && nextTokenCount > prevTokenCount) {
+        throw new ConvexError(
+          `You’ve reached your ${ownerPlan.name} plan limit of ${ownerPlan.limits.maxDesignTokens} design tokens per space. Remove unused tokens or upgrade your plan.`,
+        );
+      }
+    }
     const updatedAt = Date.now();
     const revision = (existing?.revision ?? 0) + 1;
     if (existing) {
@@ -567,6 +650,27 @@ export const saveSpaceLibrary = mutation({
       .query('spaceDesignSystems')
       .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
       .unique();
+    const ownerPlan = await resolvePlanForOwner(ctx, access.spaceOwnerId, user);
+    if (!existing && ownerPlan.limits.maxDesignSystems !== null) {
+      const allSystems = await ctx.db
+        .query('spaceDesignSystems')
+        .withIndex('by_ownerId', (q) => q.eq('ownerId', access.spaceOwnerId))
+        .take(ownerPlan.limits.maxDesignSystems + 1);
+      if (allSystems.length >= ownerPlan.limits.maxDesignSystems) {
+        throw new ConvexError(
+          `You’ve reached your ${ownerPlan.name} plan limit of ${ownerPlan.limits.maxDesignSystems} design systems. Upgrade your plan to add more.`,
+        );
+      }
+    }
+    if (ownerPlan.limits.maxLibraryComponents !== null) {
+      const nextCount = (parsed as { items: unknown[] }).items.length;
+      const prevCount = countLibraryItemsInJson(existing?.libraryJson);
+      if (nextCount > ownerPlan.limits.maxLibraryComponents && nextCount > prevCount) {
+        throw new ConvexError(
+          `You’ve reached your ${ownerPlan.name} plan limit of ${ownerPlan.limits.maxLibraryComponents} library components per space. Remove unused components or upgrade your plan.`,
+        );
+      }
+    }
     const updatedAt = Date.now();
     const libraryRevision = (existing?.libraryRevision ?? 0) + 1;
     if (existing) {
@@ -880,7 +984,7 @@ export const listOwnedForBackup = query({
   handler: async (ctx, { sessionToken }) => {
     const { userId } = await requireSessionUser(ctx, sessionToken);
     const [designs, systems] = await Promise.all([
-      ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).take(MAX_DESIGNS),
+      ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).take(MAX_LIST_SCAN),
       ctx.db.query('spaceDesignSystems').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
     ]);
     return {
@@ -1047,8 +1151,19 @@ export const restoreDesignFromBackup = mutation({
       await ctx.db.patch(existing._id, fields);
       await releaseImages(ctx, userId, existing.imageStorageIds.filter((i) => !imageStorageIds.includes(i)), args.id);
     } else {
-      const own = await ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).take(MAX_DESIGNS);
-      if (own.length >= MAX_DESIGNS) throw new ConvexError(`You can keep up to ${MAX_DESIGNS} designs. Delete some to make room.`);
+      const ownerPlan = await resolvePlanForOwner(ctx, userId, user);
+      const maxDesigns = ownerPlan.limits.maxDesigns;
+      if (maxDesigns !== null) {
+        const own = await ctx.db
+          .query('designs')
+          .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
+          .take(maxDesigns + 1);
+        if (own.length >= maxDesigns) {
+          throw new ConvexError(
+            `You’ve reached your ${ownerPlan.name} plan limit of ${maxDesigns} designs. Delete some designs or upgrade your plan.`,
+          );
+        }
+      }
       await ctx.db.insert('designs', {
         ownerId: userId,
         clientId: args.id,

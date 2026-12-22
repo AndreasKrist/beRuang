@@ -101,7 +101,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 1.34 Export PNG/JPG per frame atau layer, dengan pilihan skala
 - ✅ 1.35 Taruh hasil export sebagai gambar di canvas space
 - ✅ 1.36 Kartu desain live di canvas space: preview ikut berubah, klik untuk membuka
-- 🟡 1.37 Kuota storage dan batas plan: _gambar sudah masuk kuota; jumlah desain per plan belum diatur (sementara maksimal 500 per akun)_
+- ✅ 1.37 Kuota storage dan batas plan (`maxDesigns`, `maxDesignSystems`, `maxDesignTokens`, `maxLibraryComponents` di tabel `plans` Convex + penegakan server-side, tampilan pemakaian di daftar Desain & Pengaturan, pesan batas jelas, serta dukungan override per-user di Admin Console)
 
 ### Kualitas
 - ✅ 1.38 Tetap lancar dengan ratusan sampai ribuan layer

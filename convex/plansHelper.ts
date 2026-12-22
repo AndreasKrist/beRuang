@@ -31,6 +31,10 @@ export const TEST_ACCOUNT_HARD_CAPS: EffectivePlanLimits = {
   maxDrawings: 50,
   maxCommonplace: 40,
   maxConnections: 50,
+  maxDesigns: 10,
+  maxDesignSystems: 1,
+  maxDesignTokens: 30,
+  maxLibraryComponents: 5,
   aiMessagesPerMonth: 20,
   aiChangesPerDay: 10,
   aiRecapsPerMonth: 4,
@@ -56,6 +60,10 @@ export interface EffectivePlanLimits {
   maxDrawings: number | null;
   maxCommonplace: number | null;
   maxConnections: number | null;
+  maxDesigns: number | null;
+  maxDesignSystems: number | null;
+  maxDesignTokens: number | null;
+  maxLibraryComponents: number | null;
   aiMessagesPerMonth: number | null;
   aiChangesPerDay: number | null;
   aiRecapsPerMonth: number | null;
@@ -81,6 +89,8 @@ export interface UserUsage {
   spacesCount: number;
   filesCount: number;
   storageBytes: number;
+  designsCount: number;
+  designSystemsCount: number;
 }
 
 export const FALLBACK_LIMITS: EffectivePlanLimits = {
@@ -94,6 +104,10 @@ export const FALLBACK_LIMITS: EffectivePlanLimits = {
   maxDrawings: 600,
   maxCommonplace: 300,
   maxConnections: 600,
+  maxDesigns: 25,
+  maxDesignSystems: 1,
+  maxDesignTokens: 50,
+  maxLibraryComponents: 10,
   aiMessagesPerMonth: 40,
   aiChangesPerDay: 20,
   aiRecapsPerMonth: 8,
@@ -101,6 +115,47 @@ export const FALLBACK_LIMITS: EffectivePlanLimits = {
   recallGenPerDay: 2,
   recallGenPerMonth: 30,
 };
+
+export interface DesignTierDefaults {
+  maxDesigns: number | null;
+  maxDesignSystems: number | null;
+  maxDesignTokens: number | null;
+  maxLibraryComponents: number | null;
+}
+
+export function defaultDesignLimitsForSlug(slug: string): DesignTierDefaults {
+  const s = (slug || '').trim().toLowerCase();
+  if (s === 'bronze') {
+    return {
+      maxDesigns: 100,
+      maxDesignSystems: 5,
+      maxDesignTokens: 200,
+      maxLibraryComponents: 50,
+    };
+  }
+  if (s === 'silver') {
+    return {
+      maxDesigns: 500,
+      maxDesignSystems: null,
+      maxDesignTokens: null,
+      maxLibraryComponents: null,
+    };
+  }
+  if (s === 'gold') {
+    return {
+      maxDesigns: null,
+      maxDesignSystems: null,
+      maxDesignTokens: null,
+      maxLibraryComponents: null,
+    };
+  }
+  return {
+    maxDesigns: FALLBACK_LIMITS.maxDesigns,
+    maxDesignSystems: FALLBACK_LIMITS.maxDesignSystems,
+    maxDesignTokens: FALLBACK_LIMITS.maxDesignTokens,
+    maxLibraryComponents: FALLBACK_LIMITS.maxLibraryComponents,
+  };
+}
 
 export interface AiTierDefaults {
   aiMessagesPerMonth: number | null;
@@ -189,6 +244,7 @@ export function starterPlansSeed(now: number) {
       maxDrawings: 600,
       maxCommonplace: 300,
       maxConnections: 600,
+      ...defaultDesignLimitsForSlug('free'),
       ...defaultAiLimitsForSlug('free'),
       features: [
         'Up to 5 studio spaces',
@@ -222,6 +278,7 @@ export function starterPlansSeed(now: number) {
       maxDrawings: 1500,
       maxCommonplace: 800,
       maxConnections: 1500,
+      ...defaultDesignLimitsForSlug('bronze'),
       ...defaultAiLimitsForSlug('bronze'),
       features: [
         'Up to 15 studio spaces',
@@ -255,6 +312,7 @@ export function starterPlansSeed(now: number) {
       maxDrawings: 4000,
       maxCommonplace: 2500,
       maxConnections: 4000,
+      ...defaultDesignLimitsForSlug('silver'),
       ...defaultAiLimitsForSlug('silver'),
       features: [
         'Up to 40 studio spaces',
@@ -288,6 +346,7 @@ export function starterPlansSeed(now: number) {
       maxDrawings: null,
       maxCommonplace: null,
       maxConnections: null,
+      ...defaultDesignLimitsForSlug('gold'),
       ...defaultAiLimitsForSlug('gold'),
       features: [
         'Unlimited studio spaces',
@@ -341,6 +400,10 @@ export function applyTestAccountHardCaps(limits: EffectivePlanLimits): Effective
     maxDrawings: clampCap(limits.maxDrawings, TEST_ACCOUNT_HARD_CAPS.maxDrawings),
     maxCommonplace: clampCap(limits.maxCommonplace, TEST_ACCOUNT_HARD_CAPS.maxCommonplace),
     maxConnections: clampCap(limits.maxConnections, TEST_ACCOUNT_HARD_CAPS.maxConnections),
+    maxDesigns: clampCap(limits.maxDesigns, TEST_ACCOUNT_HARD_CAPS.maxDesigns),
+    maxDesignSystems: clampCap(limits.maxDesignSystems, TEST_ACCOUNT_HARD_CAPS.maxDesignSystems),
+    maxDesignTokens: clampCap(limits.maxDesignTokens, TEST_ACCOUNT_HARD_CAPS.maxDesignTokens),
+    maxLibraryComponents: clampCap(limits.maxLibraryComponents, TEST_ACCOUNT_HARD_CAPS.maxLibraryComponents),
     aiMessagesPerMonth: clampCap(limits.aiMessagesPerMonth, TEST_ACCOUNT_HARD_CAPS.aiMessagesPerMonth),
     aiChangesPerDay: clampCap(limits.aiChangesPerDay, TEST_ACCOUNT_HARD_CAPS.aiChangesPerDay),
     aiRecapsPerMonth: clampCap(limits.aiRecapsPerMonth, TEST_ACCOUNT_HARD_CAPS.aiRecapsPerMonth),
@@ -384,6 +447,7 @@ export function resolveUserRole(user: {
 
 export function planDocToEffective(plan: Doc<'plans'>): EffectivePlan {
   const aiDef = defaultAiLimitsForSlug(plan.slug);
+  const designDef = defaultDesignLimitsForSlug(plan.slug);
   return {
     id: plan._id,
     slug: plan.slug,
@@ -404,6 +468,15 @@ export function planDocToEffective(plan: Doc<'plans'>): EffectivePlan {
         plan.maxCommonplace === undefined ? FALLBACK_LIMITS.maxCommonplace : plan.maxCommonplace,
       maxConnections:
         plan.maxConnections === undefined ? FALLBACK_LIMITS.maxConnections : plan.maxConnections,
+      maxDesigns: plan.maxDesigns === undefined ? designDef.maxDesigns : plan.maxDesigns,
+      maxDesignSystems:
+        plan.maxDesignSystems === undefined ? designDef.maxDesignSystems : plan.maxDesignSystems,
+      maxDesignTokens:
+        plan.maxDesignTokens === undefined ? designDef.maxDesignTokens : plan.maxDesignTokens,
+      maxLibraryComponents:
+        plan.maxLibraryComponents === undefined
+          ? designDef.maxLibraryComponents
+          : plan.maxLibraryComponents,
       aiMessagesPerMonth:
         plan.aiMessagesPerMonth === undefined ? aiDef.aiMessagesPerMonth : plan.aiMessagesPerMonth,
       aiChangesPerDay:
@@ -480,6 +553,22 @@ export async function resolveEffectivePlanForUser(
         limits.aiRecapsPerMonth = override.aiRecapsPerMonth;
         hasAiOverride = true;
       }
+      if (override.maxDesigns !== undefined) {
+        limits.maxDesigns = override.maxDesigns;
+        hasAiOverride = true;
+      }
+      if (override.maxDesignSystems !== undefined) {
+        limits.maxDesignSystems = override.maxDesignSystems;
+        hasAiOverride = true;
+      }
+      if (override.maxDesignTokens !== undefined) {
+        limits.maxDesignTokens = override.maxDesignTokens;
+        hasAiOverride = true;
+      }
+      if (override.maxLibraryComponents !== undefined) {
+        limits.maxLibraryComponents = override.maxLibraryComponents;
+        hasAiOverride = true;
+      }
       if (
         override.bonusMonthKey === monthKey &&
         typeof override.bonusMessages === 'number' &&
@@ -512,7 +601,7 @@ export async function resolveUserUsage(
   ctx: { db: any },
   userId: string
 ): Promise<UserUsage> {
-  const [spaces, userFiles] = await Promise.all([
+  const [spaces, userFiles, designs, designSystems] = await Promise.all([
     ctx.db
       .query('spaces')
       .withIndex('by_ownerId', (q: { eq: (f: string, val: string) => unknown }) =>
@@ -521,6 +610,18 @@ export async function resolveUserUsage(
       .collect(),
     ctx.db
       .query('userFiles')
+      .withIndex('by_ownerId', (q: { eq: (f: string, val: string) => unknown }) =>
+        q.eq('ownerId', userId)
+      )
+      .collect(),
+    ctx.db
+      .query('designs')
+      .withIndex('by_ownerId', (q: { eq: (f: string, val: string) => unknown }) =>
+        q.eq('ownerId', userId)
+      )
+      .collect(),
+    ctx.db
+      .query('spaceDesignSystems')
       .withIndex('by_ownerId', (q: { eq: (f: string, val: string) => unknown }) =>
         q.eq('ownerId', userId)
       )
@@ -534,6 +635,8 @@ export async function resolveUserUsage(
     spacesCount: spaces.length,
     filesCount: userFiles.length,
     storageBytes,
+    designsCount: designs.length,
+    designSystemsCount: designSystems.length,
   };
 }
 

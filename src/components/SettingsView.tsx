@@ -674,6 +674,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const maxMb = auth.user?.plan?.limits.maxStorageMb ?? 16;
   const maxBytes = maxMb !== null ? maxMb * 1024 * 1024 : null;
   const pct = Math.round(usageRatio(usedBytes, maxBytes) * 100);
+  const designsUsed = auth.user?.usage?.designsCount ?? 0;
+  const maxDesigns = auth.user?.plan?.limits.maxDesigns === undefined ? 25 : auth.user.plan.limits.maxDesigns;
+  const designsPct = Math.round(usageRatio(designsUsed, maxDesigns) * 100);
+  const designSystemsUsed = auth.user?.usage?.designSystemsCount ?? 0;
+  const maxDesignSystems = auth.user?.plan?.limits.maxDesignSystems === undefined ? 1 : auth.user.plan.limits.maxDesignSystems;
+  const maxDesignTokens = auth.user?.plan?.limits.maxDesignTokens === undefined ? 50 : auth.user.plan.limits.maxDesignTokens;
+  const maxLibraryComponents = auth.user?.plan?.limits.maxLibraryComponents === undefined ? 10 : auth.user.plan.limits.maxLibraryComponents;
 
   const handleQualityChange = (preset: ImageQualityPreset) => {
     setQuality(preset);
@@ -871,6 +878,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="settings-storage-bar__fill" style={{ width: `${Math.min(100, pct)}%` }} />
             </div>
           </div>
+
+          {syncMode === 'convex' && auth.user?.plan && (
+            <div className="settings-storage-meter" style={{ marginTop: 14 }}>
+              <div className="settings-storage-meter__head">
+                <strong>
+                  {maxDesigns === null
+                    ? tr('settings.designsUnlimited', { used: designsUsed })
+                    : tr('settings.designsUsed', { used: designsUsed, max: maxDesigns })}
+                </strong>
+                {maxDesigns !== null && <span>{designsPct}%</span>}
+              </div>
+              {maxDesigns !== null && (
+                <div className="settings-storage-bar" role="progressbar" aria-valuenow={designsPct} aria-valuemin={0} aria-valuemax={100}>
+                  <div className="settings-storage-bar__fill" style={{ width: `${Math.min(100, designsPct)}%` }} />
+                </div>
+              )}
+              <p className="muted-hint" style={{ margin: '6px 0 0' }}>
+                {tr('settings.designSystemsSummary', {
+                  used: designSystemsUsed,
+                  max: maxDesignSystems === null ? tr('settings.unlimitedLabel') : maxDesignSystems,
+                  tokens: maxDesignTokens === null ? tr('settings.unlimitedLabel') : maxDesignTokens,
+                  components: maxLibraryComponents === null ? tr('settings.unlimitedLabel') : maxLibraryComponents,
+                })}
+              </p>
+            </div>
+          )}
 
           <div className="settings-quality-group">
             <h4 className="settings-subheading">{tr('settings.imageQuality')}</h4>

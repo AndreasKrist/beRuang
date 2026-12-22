@@ -354,6 +354,11 @@ export const getAdminAiUsage = query({
         hasOverride: boolean;
         overrideMessages: number | null | undefined;
         overrideDaily: number | null | undefined;
+        overrideMaxDesigns: number | null | undefined;
+        overrideMaxDesignSystems: number | null | undefined;
+        overrideMaxDesignTokens: number | null | undefined;
+        overrideMaxLibraryComponents: number | null | undefined;
+        designLimit: number | null;
         monthCalls: number;
         monthTokens: number;
         allTimeCalls: number;
@@ -388,6 +393,11 @@ export const getAdminAiUsage = query({
         hasOverride: Boolean(eff.hasAiOverride),
         overrideMessages: ov?.aiMessagesPerMonth,
         overrideDaily: ov?.aiChangesPerDay,
+        overrideMaxDesigns: ov?.maxDesigns,
+        overrideMaxDesignSystems: ov?.maxDesignSystems,
+        overrideMaxDesignTokens: ov?.maxDesignTokens,
+        overrideMaxLibraryComponents: ov?.maxLibraryComponents,
+        designLimit: eff.limits.maxDesigns,
         monthCalls: 0,
         monthTokens: 0,
         allTimeCalls: 0,
@@ -606,6 +616,10 @@ export const setUserAiOverride = mutation({
     targetUserId: v.id('users'),
     aiMessagesPerMonth: v.optional(v.union(v.number(), v.null())),
     aiChangesPerDay: v.optional(v.union(v.number(), v.null())),
+    maxDesigns: v.optional(v.union(v.number(), v.null())),
+    maxDesignSystems: v.optional(v.union(v.number(), v.null())),
+    maxDesignTokens: v.optional(v.union(v.number(), v.null())),
+    maxLibraryComponents: v.optional(v.union(v.number(), v.null())),
     addBonusMessages: v.optional(v.number()),
     clear: v.optional(v.boolean()),
   },
@@ -655,6 +669,22 @@ export const setUserAiOverride = mutation({
       args.aiChangesPerDay !== undefined
         ? sanitizeOpt(args.aiChangesPerDay, 10_000, 'Custom changes/day')
         : existing?.aiChangesPerDay;
+    const nextMaxDesigns =
+      args.maxDesigns !== undefined
+        ? sanitizeOpt(args.maxDesigns, 100_000, 'Custom max designs')
+        : existing?.maxDesigns;
+    const nextMaxDesignSystems =
+      args.maxDesignSystems !== undefined
+        ? sanitizeOpt(args.maxDesignSystems, 10_000, 'Custom max design systems')
+        : existing?.maxDesignSystems;
+    const nextMaxDesignTokens =
+      args.maxDesignTokens !== undefined
+        ? sanitizeOpt(args.maxDesignTokens, 100_000, 'Custom max design tokens')
+        : existing?.maxDesignTokens;
+    const nextMaxLibraryComponents =
+      args.maxLibraryComponents !== undefined
+        ? sanitizeOpt(args.maxLibraryComponents, 100_000, 'Custom max library components')
+        : existing?.maxLibraryComponents;
 
     const currentBonus =
       existing && existing.bonusMonthKey === monthKey ? existing.bonusMessages ?? 0 : 0;
@@ -673,6 +703,10 @@ export const setUserAiOverride = mutation({
       userId: target._id,
       aiMessagesPerMonth: nextMessages,
       aiChangesPerDay: nextDaily,
+      maxDesigns: nextMaxDesigns,
+      maxDesignSystems: nextMaxDesignSystems,
+      maxDesignTokens: nextMaxDesignTokens,
+      maxLibraryComponents: nextMaxLibraryComponents,
       bonusMonthKey: nextBonus > 0 ? nextBonusMonth : undefined,
       bonusMessages: nextBonus > 0 ? nextBonus : undefined,
       updatedBy: admin.userDocId,
@@ -692,6 +726,18 @@ export const setUserAiOverride = mutation({
     }
     if (args.aiChangesPerDay !== undefined) {
       parts.push(`daily=${args.aiChangesPerDay === null ? 'Unlimited' : args.aiChangesPerDay}/day`);
+    }
+    if (args.maxDesigns !== undefined) {
+      parts.push(`designs=${args.maxDesigns === null ? 'Unlimited' : args.maxDesigns}`);
+    }
+    if (args.maxDesignSystems !== undefined) {
+      parts.push(`systems=${args.maxDesignSystems === null ? 'Unlimited' : args.maxDesignSystems}`);
+    }
+    if (args.maxDesignTokens !== undefined) {
+      parts.push(`tokens=${args.maxDesignTokens === null ? 'Unlimited' : args.maxDesignTokens}`);
+    }
+    if (args.maxLibraryComponents !== undefined) {
+      parts.push(`components=${args.maxLibraryComponents === null ? 'Unlimited' : args.maxLibraryComponents}`);
     }
     await ctx.db.insert('adminAuditLogs', {
       actorUserId: admin.userDocId,

@@ -183,6 +183,9 @@ const en = {
   shareFailed: 'Could not update share link. Try again.', shareDefaultView: 'Default view', shareViewDesign: 'Design & Inspect', shareViewProto: 'Prototype player',
   shareOpenLink: 'Open preview', shareChecking: 'Loading share settings…', shareLoading: 'Loading shared design…', shareNotFound: 'Shared design not found',
   shareNotFoundHint: 'This link may have been revoked or the design was deleted.', shareReadOnlyBadge: 'Shared view · read-only', shareOpenInBeruang: 'Open beRuang',
+  designQuotaUsed: '{used} / {limit} designs',
+  designQuotaUnlimited: '{used} designs · Unlimited',
+  designQuotaFull: 'You’ve reached your {plan} plan limit of {limit} designs ({used} / {limit}). Delete a design or upgrade your plan.',
 };
 
 export type StringKey = keyof typeof en;
@@ -360,6 +363,9 @@ const id: Record<StringKey, string> = {
   shareFailed: 'Gagal memperbarui link bagikan. Coba lagi.', shareDefaultView: 'Tampilan awal', shareViewDesign: 'Desain & Inspect', shareViewProto: 'Pemutar prototipe',
   shareOpenLink: 'Buka pratinjau', shareChecking: 'Memuat pengaturan bagikan…', shareLoading: 'Memuat desain yang dibagikan…', shareNotFound: 'Desain tidak ditemukan',
   shareNotFoundHint: 'Link ini mungkin sudah dicabut atau desainnya telah dihapus.', shareReadOnlyBadge: 'Tampilan bersama · hanya baca', shareOpenInBeruang: 'Buka beRuang',
+  designQuotaUsed: '{used} / {limit} desain',
+  designQuotaUnlimited: '{used} desain · Tanpa batas',
+  designQuotaFull: 'Kamu sudah mencapai batas {limit} desain di paket {plan} ({used} / {limit}). Hapus sebagian desain atau upgrade paketmu.',
 };
 
 export const tables = { en, id };
