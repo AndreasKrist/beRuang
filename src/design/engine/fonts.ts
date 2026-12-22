@@ -6,6 +6,8 @@ import {
   type FontFamily,
   type ScriptKind,
 } from '../model/fontCatalog';
+import type { CustomFontRecord } from '../model/customFonts';
+import { localImages } from '../localDb';
 
 export type { FontFamily, ScriptKind };
 
@@ -47,6 +49,23 @@ let catalogCache: FontFamily[] | null = null;
 let catalogPromise: Promise<FontFamily[]> | null = null;
 const byName = new Map<string, FontFamily>(FONTS.map((f) => [f.name.toLowerCase(), f]));
 const bufferCache = new Map<string, Promise<ArrayBuffer>>();
+const customFontsMap = new Map<string, CustomFontRecord>();
+
+/** Registers space-scoped uploaded custom fonts so Skia, FontPicker, and fontkit treat them like native fonts. */
+export function registerCustomFonts(fonts: CustomFontRecord[]): void {
+  customFontsMap.clear();
+  for (const f of fonts) {
+    customFontsMap.set(f.family.toLowerCase(), f);
+  }
+}
+
+export function getCustomFonts(): CustomFontRecord[] {
+  return [...customFontsMap.values()].sort((a, b) => a.family.localeCompare(b.family));
+}
+
+export function findCustomFont(name: string): CustomFontRecord | undefined {
+  return customFontsMap.get(name.toLowerCase());
+}
 
 function mergeIntoIndex(list: FontFamily[]): FontFamily[] {
   const merged = new Map<string, FontFamily>();
@@ -119,8 +138,21 @@ export async function loadGoogleFontsCatalog(): Promise<FontFamily[]> {
   return catalogPromise;
 }
 
-/** Synchronous lookup over the 15 bundled fonts + any cached Google Fonts catalog. */
+/** Synchronous lookup over uploaded custom fonts + 15 bundled fonts + any cached Google Fonts catalog. */
 export const findFont = (name: string): FontFamily | undefined => {
+  const custom = findCustomFont(name);
+  if (custom) {
+    return {
+      name: custom.family,
+      slug: custom.id,
+      min: 100,
+      max: 900,
+      kind: 'sans',
+      variable: true,
+      bundled: false,
+      italic: true,
+    };
+  }
   if (!catalogCache) {
     const stored = readCachedCatalog();
     if (stored) catalogCache = stored;
@@ -131,7 +163,7 @@ export const findFont = (name: string): FontFamily | undefined => {
 const bundledUrl = (slug: string, subset: string, italic: boolean): string | undefined =>
   urls[`../../../node_modules/@fontsource-variable/${slug}/files/${slug}-${subset}-wght-${italic ? 'italic' : 'normal'}.woff2`];
 
-export const isBundledFont = (name: string): boolean => Boolean(FONTS.find((f) => f.name === name));
+export const isBundledFont = (name: string): boolean => Boolean(FONTS.find((f) => f.name === name) || findCustomFont(name));
 
 export const hasItalic = (name: string): boolean => {
   const font = findFont(name);
@@ -212,8 +244,24 @@ async function fetchGoogleCssFaces(
   return loaded.filter((f): f is FetchedFontFace => f !== null);
 }
 
-/** Fetches font files for a bundled font OR any Google Font on demand. Never throws on missing/offline fonts. */
+/** Fetches font files for an uploaded custom font, bundled font, OR any Google Font on demand. Never throws. */
 export async function fetchFontFaces(name: string, italic: boolean, weight = 400): Promise<FetchedFontFace[]> {
+  const custom = findCustomFont(name);
+  if (custom) {
+    try {
+      const localBlob = await localImages.get(`font:${custom.id}`).catch(() => undefined);
+      let bytes: ArrayBuffer | null = localBlob ? await localBlob.arrayBuffer() : null;
+      if (!bytes && custom.url) {
+        bytes = await fetchBinary(custom.url);
+      }
+      if (bytes) {
+        return [{ bytes, weight: '100 900', style: italic ? 'italic' : 'normal' }];
+      }
+    } catch {
+      return [];
+    }
+    return [];
+  }
   const bundled = FONTS.find((f) => f.name === name);
   if (bundled) {
     const files = ['latin', 'latin-ext']

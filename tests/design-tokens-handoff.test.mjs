@@ -20,6 +20,7 @@ import { readFileSync } from 'node:fs';
 import { addPointAfter, deleteVectorPoint, joinPaths, outlineOf, setPointMode, splitPathAt } from '../src/design/model/vector.ts';
 import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace } from '../src/design/model/textPath.ts';
 import { fontFeatureSettingsCss, fontVariationSettingsCss, fontVariationsList, openTypeFeatureList } from '../src/design/model/typography.ts';
+import { deriveFontFamilyName, detectFontFormatFromBytes, validateFontUpload } from '../src/design/model/customFonts.ts';
 import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
 import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
@@ -1824,4 +1825,28 @@ test('B7 advanced typography maps OpenType features and variable font axes to Sk
   const exported = toCode(doc, tid, noopSvgHelp);
   assert.match(exported.css, /font-feature-settings:/);
   assert.match(exported.css, /font-variation-settings:/);
+});
+
+test('B8 custom font upload validates extension, magic bytes, file size, and derives family names', () => {
+  const woff2Hdr = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0, 0, 0, 0]);
+  const ttfHdr = new Uint8Array([0x00, 0x01, 0x00, 0x00, 0, 0, 0, 0]);
+  const otfHdr = new Uint8Array([0x4f, 0x54, 0x54, 0x4f, 0, 0, 0, 0]);
+  const badHdr = new Uint8Array([0x3c, 0x73, 0x76, 0x67]); // "<svg"
+
+  assert.equal(detectFontFormatFromBytes(woff2Hdr), 'woff2');
+  assert.equal(detectFontFormatFromBytes(ttfHdr), 'ttf');
+  assert.equal(detectFontFormatFromBytes(otfHdr), 'otf');
+  assert.equal(detectFontFormatFromBytes(badHdr), null);
+  assert.equal(deriveFontFamilyName('Studio_Display-Regular.woff2'), 'Studio Display Regular');
+
+  const okWoff2 = validateFontUpload('Brand_Sans.woff2', 64_000, woff2Hdr, 2 * 1024 * 1024);
+  assert.equal(okWoff2.ok, true);
+  if (okWoff2.ok) {
+    assert.equal(okWoff2.format, 'woff2');
+    assert.equal(okWoff2.family, 'Brand Sans');
+  }
+
+  assert.deepEqual(validateFontUpload('evil.svg', 1000, badHdr), { ok: false, reason: 'invalid-type' });
+  assert.deepEqual(validateFontUpload('fake.woff2', 1000, badHdr), { ok: false, reason: 'invalid-header' });
+  assert.deepEqual(validateFontUpload('huge.ttf', 10 * 1024 * 1024, ttfHdr, 2 * 1024 * 1024), { ok: false, reason: 'too-large' });
 });

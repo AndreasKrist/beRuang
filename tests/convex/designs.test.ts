@@ -851,4 +851,77 @@ describe('designs', () => {
     await t.mutation(api.designs.deleteTemplate, { sessionToken: ana.sessionToken, id: 'tpl-1' });
     expect((await t.query(api.designs.listTemplates, { sessionToken: ana.sessionToken })).length).toBe(0);
   });
+
+  test('space custom fonts upload, enforce plan limits, appear in backup index, and delete cleanly', async () => {
+    const t = convexTest(schema, modules);
+    const ana = await makeUser(t, 'ana-fonts');
+    await t.run(async (ctx) => {
+      await ctx.db.insert('spaces', {
+        ownerId: ana.userId,
+        clientId: 'sp-fonts',
+        name: 'Brand',
+        accent: '#2653F5',
+        motif: 'paper',
+        createdAt: Date.now(),
+      });
+      const planId = await ctx.db.insert('plans', {
+        slug: 'font-cap',
+        name: 'FontCap',
+        accent: '#2653F5',
+        priceMonthly: 0,
+        currency: 'USD',
+        billingPeriod: 'free',
+        maxSpaces: 5,
+        maxStorageMb: 16,
+        maxFiles: 20,
+        maxFileSizeKb: 512,
+        maxCustomFonts: 1,
+        features: [],
+        addons: [],
+        showOnLanding: false,
+        isDefault: false,
+        sortOrder: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      await ctx.db.patch(ana.userId as Id<'users'>, { planId });
+    });
+
+    const storeBytes = async () =>
+      t.run(async (ctx) => ctx.storage.store(new Blob([new Uint8Array([0x77, 0x4f, 0x46, 0x32, 1, 2, 3, 4])], { type: 'font/woff2' })));
+
+    const st1 = await storeBytes();
+    const saved = await t.mutation(api.designs.registerSpaceFont, {
+      sessionToken: ana.sessionToken,
+      spaceId: 'sp-fonts',
+      id: 'font-1',
+      family: 'Brand Display',
+      format: 'woff2',
+      storageId: st1,
+    });
+    expect(saved.family).toBe('Brand Display');
+
+    const st2 = await storeBytes();
+    await expect(
+      t.mutation(api.designs.registerSpaceFont, {
+        sessionToken: ana.sessionToken,
+        spaceId: 'sp-fonts',
+        id: 'font-2',
+        family: 'Second Font',
+        format: 'woff2',
+        storageId: st2,
+      }),
+    ).rejects.toThrow(/limit of 1 custom fonts/i);
+
+    const list = await t.query(api.designs.listSpaceFonts, { sessionToken: ana.sessionToken, spaceId: 'sp-fonts' });
+    expect(list.length).toBe(1);
+    expect(list[0].family).toBe('Brand Display');
+
+    const backupIdx = await t.query(api.designs.listOwnedForBackup, { sessionToken: ana.sessionToken });
+    expect(backupIdx.customFonts?.length).toBe(1);
+
+    await t.mutation(api.designs.deleteSpaceFont, { sessionToken: ana.sessionToken, spaceId: 'sp-fonts', id: 'font-1' });
+    const after = await t.query(api.designs.listSpaceFonts, { sessionToken: ana.sessionToken, spaceId: 'sp-fonts' });
+    expect(after.length).toBe(0);
+  });
 });

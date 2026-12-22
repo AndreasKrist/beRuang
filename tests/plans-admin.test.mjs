@@ -244,6 +244,7 @@ test('AI tier defaults, monthly UTC reset rollover, and reset time formatter wor
     maxDesignTokens: 50,
     maxLibraryComponents: 10,
     maxTemplates: 10,
+    maxCustomFonts: 3,
   });
   assert.deepEqual(defaultDesignLimitsForSlug('bronze'), {
     maxDesigns: 100,
@@ -251,6 +252,7 @@ test('AI tier defaults, monthly UTC reset rollover, and reset time formatter wor
     maxDesignTokens: 200,
     maxLibraryComponents: 50,
     maxTemplates: 30,
+    maxCustomFonts: 15,
   });
   assert.deepEqual(defaultDesignLimitsForSlug('silver'), {
     maxDesigns: 500,
@@ -258,6 +260,7 @@ test('AI tier defaults, monthly UTC reset rollover, and reset time formatter wor
     maxDesignTokens: null,
     maxLibraryComponents: null,
     maxTemplates: null,
+    maxCustomFonts: null,
   });
   assert.deepEqual(defaultDesignLimitsForSlug('gold'), {
     maxDesigns: null,
@@ -265,5 +268,6 @@ test('AI tier defaults, monthly UTC reset rollover, and reset time formatter wor
     maxDesignTokens: null,
     maxLibraryComponents: null,
     maxTemplates: null,
+    maxCustomFonts: null,
   });
 });

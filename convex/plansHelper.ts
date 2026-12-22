@@ -36,6 +36,7 @@ export const TEST_ACCOUNT_HARD_CAPS: EffectivePlanLimits = {
   maxDesignTokens: 30,
   maxLibraryComponents: 5,
   maxTemplates: 5,
+  maxCustomFonts: 2,
   aiMessagesPerMonth: 20,
   aiChangesPerDay: 10,
   aiRecapsPerMonth: 4,
@@ -66,6 +67,7 @@ export interface EffectivePlanLimits {
   maxDesignTokens: number | null;
   maxLibraryComponents: number | null;
   maxTemplates?: number | null;
+  maxCustomFonts?: number | null;
   aiMessagesPerMonth: number | null;
   aiChangesPerDay: number | null;
   aiRecapsPerMonth: number | null;
@@ -111,6 +113,7 @@ export const FALLBACK_LIMITS: EffectivePlanLimits = {
   maxDesignTokens: 50,
   maxLibraryComponents: 10,
   maxTemplates: 10,
+  maxCustomFonts: 3,
   aiMessagesPerMonth: 40,
   aiChangesPerDay: 20,
   aiRecapsPerMonth: 8,
@@ -125,6 +128,7 @@ export interface DesignTierDefaults {
   maxDesignTokens: number | null;
   maxLibraryComponents: number | null;
   maxTemplates: number | null;
+  maxCustomFonts: number | null;
 }
 
 export function defaultDesignLimitsForSlug(slug: string): DesignTierDefaults {
@@ -136,6 +140,7 @@ export function defaultDesignLimitsForSlug(slug: string): DesignTierDefaults {
       maxDesignTokens: 200,
       maxLibraryComponents: 50,
       maxTemplates: 30,
+      maxCustomFonts: 15,
     };
   }
   if (s === 'silver') {
@@ -145,6 +150,7 @@ export function defaultDesignLimitsForSlug(slug: string): DesignTierDefaults {
       maxDesignTokens: null,
       maxLibraryComponents: null,
       maxTemplates: null,
+      maxCustomFonts: null,
     };
   }
   if (s === 'gold') {
@@ -154,6 +160,7 @@ export function defaultDesignLimitsForSlug(slug: string): DesignTierDefaults {
       maxDesignTokens: null,
       maxLibraryComponents: null,
       maxTemplates: null,
+      maxCustomFonts: null,
     };
   }
   return {
@@ -162,6 +169,7 @@ export function defaultDesignLimitsForSlug(slug: string): DesignTierDefaults {
     maxDesignTokens: FALLBACK_LIMITS.maxDesignTokens,
     maxLibraryComponents: FALLBACK_LIMITS.maxLibraryComponents,
     maxTemplates: FALLBACK_LIMITS.maxTemplates ?? 10,
+    maxCustomFonts: FALLBACK_LIMITS.maxCustomFonts ?? 3,
   };
 }
 
@@ -413,6 +421,7 @@ export function applyTestAccountHardCaps(limits: EffectivePlanLimits): Effective
     maxDesignTokens: clampCap(limits.maxDesignTokens, TEST_ACCOUNT_HARD_CAPS.maxDesignTokens),
     maxLibraryComponents: clampCap(limits.maxLibraryComponents, TEST_ACCOUNT_HARD_CAPS.maxLibraryComponents),
     maxTemplates: clampCap(limits.maxTemplates ?? null, TEST_ACCOUNT_HARD_CAPS.maxTemplates ?? null),
+    maxCustomFonts: clampCap(limits.maxCustomFonts ?? null, TEST_ACCOUNT_HARD_CAPS.maxCustomFonts ?? null),
     aiMessagesPerMonth: clampCap(limits.aiMessagesPerMonth, TEST_ACCOUNT_HARD_CAPS.aiMessagesPerMonth),
     aiChangesPerDay: clampCap(limits.aiChangesPerDay, TEST_ACCOUNT_HARD_CAPS.aiChangesPerDay),
     aiRecapsPerMonth: clampCap(limits.aiRecapsPerMonth, TEST_ACCOUNT_HARD_CAPS.aiRecapsPerMonth),
@@ -488,6 +497,8 @@ export function planDocToEffective(plan: Doc<'plans'>): EffectivePlan {
           : plan.maxLibraryComponents,
       maxTemplates:
         plan.maxTemplates === undefined ? designDef.maxTemplates : plan.maxTemplates,
+      maxCustomFonts:
+        plan.maxCustomFonts === undefined ? designDef.maxCustomFonts : plan.maxCustomFonts,
       aiMessagesPerMonth:
         plan.aiMessagesPerMonth === undefined ? aiDef.aiMessagesPerMonth : plan.aiMessagesPerMonth,
       aiChangesPerDay:
@@ -578,6 +589,14 @@ export async function resolveEffectivePlanForUser(
       }
       if (override.maxLibraryComponents !== undefined) {
         limits.maxLibraryComponents = override.maxLibraryComponents;
+        hasAiOverride = true;
+      }
+      if (override.maxTemplates !== undefined) {
+        limits.maxTemplates = override.maxTemplates;
+        hasAiOverride = true;
+      }
+      if (override.maxCustomFonts !== undefined) {
+        limits.maxCustomFonts = override.maxCustomFonts;
         hasAiOverride = true;
       }
       if (

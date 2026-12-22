@@ -526,6 +526,12 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     remove: (tplId: string) => files.deleteTemplate(tplId),
   }), [files]);
 
+  const customFontsApi = useMemo(() => (opened ? {
+    list: () => files.listSpaceFonts(opened.spaceId),
+    upload: (file: File) => files.uploadSpaceFont(opened.spaceId, file),
+    remove: (fontId: string) => files.deleteSpaceFont(opened.spaceId, fontId),
+  } : undefined), [files, opened]);
+
   const host = useMemo<DesignHost | null>(() => opened && ({
     onChange: (doc) => opened.saver.change(doc),
     onClose: () => void close(),
@@ -543,6 +549,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     comments,
     share,
     templates: templatesApi,
+    customFonts: customFontsApi,
     references,
     onReady: ({ editor, engine }) => {
       const before = editor.state.doc;
@@ -565,7 +572,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
         return engine.exportNode(doc, first.id, scale, 'webp').catch(() => engine.exportNode(doc, first.id, scale, 'jpg'));
       };
     },
-  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, comments, share, templatesApi, references]);
+  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, comments, share, templatesApi, customFontsApi, references]);
 
   if (!opened || !host) {
     return (

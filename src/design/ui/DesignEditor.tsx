@@ -6,6 +6,8 @@ import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
 import { Editor, type Tool } from '../editorStore';
 import { Engine, type ExportFormat } from '../engine/engine';
+import { registerCustomFonts } from '../engine/fonts';
+import type { CustomFontRecord } from '../model/customFonts';
 import { readSvg, resolveSvgImages } from '../engine/svgImport';
 import { drawPicture } from '../engine/picture';
 import type { DesignCommentReply, DesignCommentThread, DesignShareLink, DesignVersionSummary, SpaceTokensSnapshot } from '../files';
@@ -85,6 +87,12 @@ export interface DesignHost {
     rename: (id: string, name: string) => Promise<void>;
     remove: (id: string) => Promise<void>;
   };
+  /** Space-scoped custom uploaded fonts (3.09). */
+  customFonts?: {
+    list: () => Promise<CustomFontRecord[]>;
+    upload: (file: File) => Promise<CustomFontRecord>;
+    remove: (id: string) => Promise<void>;
+  };
 }
 
 interface Props { doc: DesignDocument; status: SaveStatus; host: DesignHost; focusNode?: string | null }
@@ -128,6 +136,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('none');
   const [comments, setComments] = useState<DesignCommentThread[]>([]);
   const [templates, setTemplates] = useState<DesignTemplate[]>([]);
+  const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
   const [commentDraft, setCommentDraft] = useState<Point | null>(null);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [moreToolsMenu, setMoreToolsMenu] = useState<Point | null>(null);
@@ -136,6 +145,48 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const useImage = useRef<((imageId: string) => void) | null>(null);
   const hostRef = useRef(host);
   hostRef.current = host;
+
+  useEffect(() => {
+    let alive = true;
+    host.customFonts?.list().then((list) => {
+      if (!alive) return;
+      registerCustomFonts(list);
+      setCustomFonts(list);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [host.customFonts]);
+
+  const handleUploadCustomFont = useCallback(async (file: File): Promise<string | null> => {
+    if (!host.customFonts) return null;
+    try {
+      const saved = await host.customFonts.upload(file);
+      setCustomFonts((prev) => {
+        const next = [...prev.filter((f) => f.id !== saved.id), saved].sort((a, b) => a.family.localeCompare(b.family));
+        registerCustomFonts(next);
+        return next;
+      });
+      await engine?.ensureFont(saved.family, false, 400);
+      host.onNotice(say('fontUploaded', { name: saved.family }));
+      return saved.family;
+    } catch (err) {
+      host.onNotice(friendlyError(err, say('fontUploadFailed')));
+      return null;
+    }
+  }, [host, engine, say]);
+
+  const handleDeleteCustomFont = useCallback(async (id: string): Promise<void> => {
+    if (!host.customFonts) return;
+    try {
+      await host.customFonts.remove(id);
+      setCustomFonts((prev) => {
+        const next = prev.filter((f) => f.id !== id);
+        registerCustomFonts(next);
+        return next;
+      });
+    } catch (err) {
+      host.onNotice(friendlyError(err, say('fontUploadFailed')));
+    }
+  }, [host, say]);
 
   const tool = useStore(editor.store, (s) => s.tool);
   const zoom = useStore(editor.store, (s) => s.camera.zoom);
@@ -794,7 +845,13 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
           ) : protoMode ? (
             <PrototypePanel actions={actions} device={previewDevice} onDevice={setPreviewDevice} onPlay={() => setPlaying(true)} />
           ) : (
-            <PropertiesPanel actions={actions} onPickImage={pickImage}>
+            <PropertiesPanel
+              actions={actions}
+              onPickImage={pickImage}
+              customFonts={customFonts}
+              onUploadFont={host.customFonts ? handleUploadCustomFont : undefined}
+              onDeleteFont={host.customFonts ? handleDeleteCustomFont : undefined}
+            >
               {engine && <ExportSection actions={actions} engine={engine} host={host} />}
             </PropertiesPanel>
           )}

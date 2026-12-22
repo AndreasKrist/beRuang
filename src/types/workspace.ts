@@ -230,10 +230,21 @@ export interface BackupDesignImage {
   name?: string;
 }
 
+export interface BackupCustomFont {
+  id: string;
+  spaceId: string;
+  family: string;
+  format: 'woff2' | 'ttf' | 'otf';
+  dataUrl: string;
+  sizeBytes: number;
+  createdAt: number;
+}
+
 export interface WorkspaceDesignBackup {
   designs: BackupDesignEntry[];
   designSystems: BackupDesignSystem[];
   designImages: BackupDesignImage[];
+  customFonts?: BackupCustomFont[];
 }
 
 export interface BackupSummary {

@@ -71,6 +71,7 @@ export default defineSchema({
     maxDesignTokens: v.optional(v.union(v.number(), v.null())),
     maxLibraryComponents: v.optional(v.union(v.number(), v.null())),
     maxTemplates: v.optional(v.union(v.number(), v.null())),
+    maxCustomFonts: v.optional(v.union(v.number(), v.null())),
     aiMessagesPerMonth: v.optional(v.union(v.number(), v.null())),
     aiChangesPerDay: v.optional(v.union(v.number(), v.null())),
     aiRecapsPerMonth: v.optional(v.union(v.number(), v.null())),
@@ -317,6 +318,7 @@ export default defineSchema({
     maxDesignTokens: v.optional(v.union(v.number(), v.null())),
     maxLibraryComponents: v.optional(v.union(v.number(), v.null())),
     maxTemplates: v.optional(v.union(v.number(), v.null())),
+    maxCustomFonts: v.optional(v.union(v.number(), v.null())),
     bonusMonthKey: v.optional(v.string()),
     bonusMessages: v.optional(v.number()),
     note: v.optional(v.string()),
@@ -533,6 +535,21 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index('by_ownerId', ['ownerId'])
+    .index('by_owner_clientId', ['ownerId', 'clientId']),
+
+  /** Custom uploaded fonts (.woff2/.ttf/.otf) scoped per space (3.09). */
+  spaceFonts: defineTable({
+    ownerId: v.string(),
+    spaceId: v.string(),
+    clientId: v.string(),
+    family: v.string(),
+    format: v.union(v.literal('woff2'), v.literal('ttf'), v.literal('otf')),
+    storageId: v.id('_storage'),
+    sizeBytes: v.number(),
+    createdAt: v.number(),
+  })
+    .index('by_ownerId', ['ownerId'])
+    .index('by_owner_spaceId', ['ownerId', 'spaceId'])
     .index('by_owner_clientId', ['ownerId', 'clientId']),
 
   connections: defineTable({

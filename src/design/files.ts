@@ -7,6 +7,13 @@ import { pictureKey } from './link';
 import { createDocument, Edit, newId, packDocument, parseDocument } from './model/document';
 import type { SpaceComponentLibrary } from './model/library';
 import { createDocumentFromTemplate, type DesignTemplate } from './model/templates';
+import {
+  FONT_MIME_BY_FORMAT,
+  MAX_CUSTOM_FONT_BYTES,
+  validateFontUpload,
+  type CustomFontFormat,
+  type CustomFontRecord,
+} from './model/customFonts';
 import { insertStarterKitItem, type StarterKitId } from './model/starterKit';
 import { emptyStyles } from './model/styles';
 import type { DesignDocument, DesignImage, DesignStyles } from './model/types';
@@ -92,6 +99,7 @@ export interface DesignCloud {
   listOwnedForBackup?: () => Promise<{
     designs: { id: string; spaceId: string; name: string; preview: string | null; createdAt: number; updatedAt: number; imageStorageIds: string[] }[];
     designSystems: { spaceId: string; tokensJson: string; libraryJson?: string; updatedAt: number }[];
+    customFonts?: CustomFontRecord[];
   }>;
   exportDesignForBackup?: (id: string) => Promise<{
     id: string;
@@ -125,6 +133,9 @@ export interface DesignCloud {
   saveTemplate?: (payload: { id: string; name: string; width: number; height: number; payloadJson: string; preview?: string }) => Promise<{ ok: true; id: string; name: string; updatedAt: number }>;
   renameTemplate?: (id: string, name: string) => Promise<{ ok: true; id: string; name: string; updatedAt: number }>;
   deleteTemplate?: (id: string) => Promise<void>;
+  listSpaceFonts?: (spaceId: string) => Promise<CustomFontRecord[]>;
+  uploadSpaceFont?: (payload: { spaceId: string; id: string; family: string; format: CustomFontFormat; blob: Blob }) => Promise<CustomFontRecord>;
+  deleteSpaceFont?: (spaceId: string, id: string) => Promise<void>;
 }
 
 export interface OpenedDesign { doc: DesignDocument; spaceId: string; revision?: number }
@@ -730,6 +741,87 @@ export class DesignFiles {
       }
     }
     return doc;
+  }
+
+  private localFontsKey(spaceId: string): string {
+    return `beruang:space-fonts:${this.owner}:${spaceId}`;
+  }
+
+  private readLocalFonts(spaceId: string): CustomFontRecord[] {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(this.localFontsKey(spaceId)) : null;
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as CustomFontRecord[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private writeLocalFonts(spaceId: string, fonts: CustomFontRecord[]): void {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(this.localFontsKey(spaceId), JSON.stringify(fonts));
+      }
+    } catch {
+      // Ignore storage quota errors.
+    }
+  }
+
+  async listSpaceFonts(spaceId: string): Promise<CustomFontRecord[]> {
+    const local = this.readLocalFonts(spaceId);
+    if (this.cloud?.listSpaceFonts) {
+      try {
+        const remote = await this.cloud.listSpaceFonts(spaceId);
+        this.writeLocalFonts(spaceId, remote);
+        return remote;
+      } catch {
+        return local;
+      }
+    }
+    return local;
+  }
+
+  async uploadSpaceFont(spaceId: string, file: File, maxBytes = MAX_CUSTOM_FONT_BYTES): Promise<CustomFontRecord> {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const check = validateFontUpload(file.name, bytes.byteLength, bytes.slice(0, 8), maxBytes);
+    if (!check.ok) {
+      if (check.reason === 'too-large') throw new Error('Font file is too large for your plan.');
+      throw new Error('Only valid .woff2, .ttf, or .otf font files are supported.');
+    }
+    const id = newId();
+    const blob = new Blob([buf], { type: FONT_MIME_BY_FORMAT[check.format] });
+    await localImages.put(`font:${id}`, blob).catch(() => {});
+
+    let saved: CustomFontRecord = {
+      id,
+      spaceId,
+      family: check.family,
+      format: check.format,
+      sizeBytes: bytes.byteLength,
+      createdAt: Date.now(),
+    };
+    if (this.cloud?.uploadSpaceFont) {
+      saved = await this.cloud.uploadSpaceFont({
+        spaceId,
+        id,
+        family: check.family,
+        format: check.format,
+        blob,
+      });
+    }
+    const existing = this.readLocalFonts(spaceId).filter((f) => f.id !== saved.id);
+    this.writeLocalFonts(spaceId, [...existing, saved].sort((a, b) => a.family.localeCompare(b.family)));
+    return saved;
+  }
+
+  async deleteSpaceFont(spaceId: string, id: string): Promise<void> {
+    if (this.cloud?.deleteSpaceFont) {
+      await this.cloud.deleteSpaceFont(spaceId, id);
+    }
+    await localImages.remove(`font:${id}`).catch(() => {});
+    this.writeLocalFonts(spaceId, this.readLocalFonts(spaceId).filter((f) => f.id !== id));
   }
 }
 

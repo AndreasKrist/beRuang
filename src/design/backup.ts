@@ -1,4 +1,5 @@
 import type {
+  BackupCustomFont,
   BackupDesignComment,
   BackupDesignEntry,
   BackupDesignImage,
@@ -6,6 +7,7 @@ import type {
   BackupDesignVersion,
   WorkspaceDesignBackup,
 } from '../types/workspace';
+import { FONT_MIME_BY_FORMAT, SAFE_FONT_DATA_URL_RE, type CustomFontFormat } from './model/customFonts';
 import { friendlyError } from '../utils/friendlyError';
 import { connectCloud } from './cloud';
 import { DesignFiles, type DesignCloud } from './files';
@@ -36,6 +38,19 @@ function dataUrlToBlob(dataUrl: string): Blob | null {
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+function fontDataUrlToBlob(dataUrl: string, format: CustomFontFormat): Blob | null {
+  const m = SAFE_FONT_DATA_URL_RE.exec(dataUrl);
+  if (!m) return null;
+  try {
+    const bin = atob(m[1]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: FONT_MIME_BY_FORMAT[format] });
   } catch {
     return null;
   }
@@ -149,6 +164,39 @@ export async function collectDesignBackup(options: {
   const designsMap = new Map<string, BackupDesignEntry>();
   const systemsMap = new Map<string, BackupDesignSystem>();
   const imagesMap = new Map<string, BackupDesignImage>();
+  const fontsMap = new Map<string, BackupCustomFont>();
+
+  const captureFont = async (font: { id: string; spaceId: string; family: string; format: CustomFontFormat; sizeBytes: number; url?: string; createdAt: number }) => {
+    if (fontsMap.has(font.id)) return;
+    if (allowedSpaces.size && !allowedSpaces.has(font.spaceId)) return;
+    let blob: Blob | null = (await localImages.get(`font:${font.id}`).catch(() => undefined)) ?? null;
+    if (!blob && font.url) {
+      try {
+        const res = await fetch(font.url);
+        if (res.ok) blob = await res.blob();
+      } catch {
+        // Offline or expired font URL: skip cleanly.
+      }
+    }
+    if (!blob) return;
+    try {
+      const typed = blob.type ? blob : new Blob([await blob.arrayBuffer()], { type: FONT_MIME_BY_FORMAT[font.format] });
+      const dataUrl = await blobToDataUrl(typed);
+      if (SAFE_FONT_DATA_URL_RE.test(dataUrl)) {
+        fontsMap.set(font.id, {
+          id: font.id,
+          spaceId: font.spaceId,
+          family: font.family,
+          format: font.format,
+          dataUrl,
+          sizeBytes: font.sizeBytes || typed.size,
+          createdAt: font.createdAt,
+        });
+      }
+    } catch {
+      // Ignore unreadable font blob.
+    }
+  };
 
   const captureImage = async (id: string, name: string, storageUrl?: string) => {
     if (imagesMap.has(id)) return;
@@ -184,6 +232,9 @@ export async function collectDesignBackup(options: {
           ...(ds.libraryJson ? { libraryJson: ds.libraryJson } : {}),
           updatedAt: ds.updatedAt,
         });
+      }
+      for (const f of index.customFonts ?? []) {
+        await captureFont(f);
       }
       for (const item of index.designs) {
         if (allowedSpaces.size && !allowedSpaces.has(item.spaceId)) continue;
@@ -249,6 +300,8 @@ export async function collectDesignBackup(options: {
   // Local space tokens & component libraries for spaces not already captured from cloud
   const files = new DesignFiles(ownerId, null);
   for (const spaceId of spaceIds) {
+    const localFonts = await files.listSpaceFonts(spaceId).catch(() => []);
+    for (const f of localFonts) await captureFont(f);
     if (systemsMap.has(spaceId)) continue;
     const [tokensSnap, libSnap] = await Promise.all([
       files.loadSpaceTokens(spaceId).catch(() => null),
@@ -270,6 +323,7 @@ export async function collectDesignBackup(options: {
     designs: [...designsMap.values()],
     designSystems: [...systemsMap.values()],
     designImages: [...imagesMap.values()],
+    ...(fontsMap.size ? { customFonts: [...fontsMap.values()] } : {}),
   };
 }
 
@@ -316,6 +370,40 @@ export async function restoreDesignBackup(options: {
       }
     }
     if (savedAny) restoredSystems += 1;
+  }
+
+  // 2b. Restore uploaded custom fonts (optional in older backups)
+  for (const font of designBackup.customFonts ?? []) {
+    const blob = fontDataUrlToBlob(font.dataUrl, font.format);
+    if (!blob) continue;
+    await localImages.put(`font:${font.id}`, blob).catch(() => {});
+    if (cloud?.uploadSpaceFont) {
+      try {
+        await runWithRateRetry(() =>
+          cloud.uploadSpaceFont!({
+            spaceId: font.spaceId,
+            id: font.id,
+            family: font.family,
+            format: font.format,
+            blob,
+          }),
+        );
+      } catch {
+        // Plan limit or transient upload failure: font remains cached in IndexedDB.
+      }
+    } else {
+      try {
+        const key = `beruang:space-fonts:${ownerId}:${font.spaceId}`;
+        const prev = JSON.parse(localStorage.getItem(key) || '[]') as { id: string }[];
+        const next = [
+          ...(Array.isArray(prev) ? prev.filter((x) => x.id !== font.id) : []),
+          { id: font.id, spaceId: font.spaceId, family: font.family, format: font.format, sizeBytes: font.sizeBytes, createdAt: font.createdAt },
+        ];
+        localStorage.setItem(key, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors.
+      }
+    }
   }
 
   // 3. Upload needed design images to Convex (once per unique image id) if online

@@ -266,6 +266,12 @@ const en = {
   otStylisticSet: 'Stylistic set',
   variableAxes: 'Variable axes',
   resetAxes: 'Reset',
+  uploadedFonts: 'Uploaded fonts',
+  uploadFont: 'Upload font (.woff2, .ttf, .otf)',
+  uploadingFont: 'Uploading font…',
+  deleteFont: 'Remove uploaded font',
+  fontUploaded: 'Font “{name}” uploaded to this space',
+  fontUploadFailed: 'Could not upload font. Check file type, size, and plan limits.',
 };
 
 export type StringKey = keyof typeof en;
@@ -526,6 +532,12 @@ const id: Record<StringKey, string> = {
   otStylisticSet: 'Set gaya',
   variableAxes: 'Sumbu variabel',
   resetAxes: 'Reset',
+  uploadedFonts: 'Font unggahan',
+  uploadFont: 'Unggah font (.woff2, .ttf, .otf)',
+  uploadingFont: 'Mengunggah font…',
+  deleteFont: 'Hapus font unggahan',
+  fontUploaded: 'Font “{name}” berhasil diunggah ke Ruang ini',
+  fontUploadFailed: 'Gagal mengunggah font. Periksa tipe file, ukuran, dan batas paketmu.',
 };
 
 export const tables = { en, id };

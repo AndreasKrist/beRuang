@@ -412,6 +412,16 @@ export async function deleteDesignsForSpace(ctx: MutationCtx, ownerId: string, s
     .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerId).eq('spaceId', spaceId))
     .collect();
   for (const row of spaceSystem) await ctx.db.delete(row._id);
+  const spaceFonts = await ctx.db
+    .query('spaceFonts')
+    .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerId).eq('spaceId', spaceId))
+    .collect();
+  for (const font of spaceFonts) {
+    await ctx.db.delete(font._id);
+    const uf = await fileOf(ctx, font.storageId);
+    if (uf && uf.ownerId === ownerId) await ctx.db.delete(uf._id);
+    await ctx.storage.delete(font.storageId).catch(() => {});
+  }
 }
 
 export const remove = mutation({
@@ -983,10 +993,22 @@ export const listOwnedForBackup = query({
   args: { sessionToken: v.string() },
   handler: async (ctx, { sessionToken }) => {
     const { userId } = await requireSessionUser(ctx, sessionToken);
-    const [designs, systems] = await Promise.all([
+    const [designs, systems, fonts] = await Promise.all([
       ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).take(MAX_LIST_SCAN),
       ctx.db.query('spaceDesignSystems').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
+      ctx.db.query('spaceFonts').withIndex('by_ownerId', (q) => q.eq('ownerId', userId)).collect(),
     ]);
+    const customFonts = await Promise.all(
+      fonts.map(async (f) => ({
+        id: f.clientId,
+        spaceId: f.spaceId,
+        family: f.family,
+        format: f.format,
+        sizeBytes: f.sizeBytes,
+        url: (await ctx.storage.getUrl(f.storageId)) ?? undefined,
+        createdAt: f.createdAt,
+      })),
+    );
     return {
       designs: designs.map((d) => ({
         id: d.clientId,
@@ -1003,6 +1025,7 @@ export const listOwnedForBackup = query({
         ...(s.libraryJson ? { libraryJson: s.libraryJson } : {}),
         updatedAt: s.updatedAt,
       })),
+      customFonts,
     };
   },
 });
@@ -1392,6 +1415,172 @@ export const deleteTemplate = mutation({
       .withIndex('by_owner_clientId', (q) => q.eq('ownerId', user.userId).eq('clientId', id))
       .first();
     if (existing) await ctx.db.delete(existing._id);
+    return { ok: true as const };
+  },
+});
+
+const FONT_MIME: Record<'woff2' | 'ttf' | 'otf', string> = {
+  woff2: 'font/woff2',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+};
+
+/** Lists uploaded custom fonts for a space (owned or shared). */
+export const listSpaceFonts = query({
+  args: { sessionToken: v.string(), spaceId: v.string() },
+  handler: async (ctx, { sessionToken, spaceId }) => {
+    const { userId } = await requireSessionUser(ctx, sessionToken);
+    const access = await resolveSpaceAccess(ctx, userId, spaceId);
+    if (!access) return [];
+    const rows = await ctx.db
+      .query('spaceFonts')
+      .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
+      .collect();
+    return Promise.all(
+      rows
+        .sort((a, b) => a.family.localeCompare(b.family))
+        .map(async (r) => ({
+          id: r.clientId,
+          spaceId: r.spaceId,
+          family: r.family,
+          format: r.format,
+          sizeBytes: r.sizeBytes,
+          url: (await ctx.storage.getUrl(r.storageId)) ?? undefined,
+          createdAt: r.createdAt,
+        })),
+    );
+  },
+});
+
+/** Registers an uploaded custom font (.woff2/.ttf/.otf) for a space, enforcing plan & storage caps. */
+export const registerSpaceFont = mutation({
+  args: {
+    sessionToken: v.string(),
+    spaceId: v.string(),
+    id: v.string(),
+    family: v.string(),
+    format: v.union(v.literal('woff2'), v.literal('ttf'), v.literal('otf')),
+    storageId: v.id('_storage'),
+  },
+  handler: async (ctx, { sessionToken, spaceId, id, family, format, storageId }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    assertId(spaceId);
+    const cleanId = id.trim().slice(0, 64);
+    if (!cleanId) throw new ConvexError('Invalid font id.');
+    const access = await resolveSpaceAccess(ctx, user.userId, spaceId);
+    if (!access) throw new ConvexError('Space not found.');
+
+    const meta = await ctx.db.system.get(storageId);
+    if (!meta) throw new ConvexError('Uploaded font file could not be found.');
+    const actualSize = meta.size;
+
+    const [plan, existingFonts, userFiles] = await Promise.all([
+      resolveEffectivePlanForUser(ctx, {
+        userDocId: user.userDocId,
+        planId: user.planId,
+        email: user.email,
+        isTestAccount: user.isTestAccount,
+      }),
+      ctx.db.query('spaceFonts').withIndex('by_ownerId', (q) => q.eq('ownerId', access.spaceOwnerId)).collect(),
+      ctx.db.query('userFiles').withIndex('by_ownerId', (q) => q.eq('ownerId', user.userId)).collect(),
+    ]);
+
+    const maxFileBytes = Math.min(5 * 1024 * 1024, Math.max(64 * 1024, plan.limits.maxFileSizeKb * 1024));
+    if (actualSize <= 0 || actualSize > maxFileBytes) {
+      await ctx.storage.delete(storageId).catch(() => {});
+      throw new ConvexError(`Font file exceeds your ${plan.name} plan file size limit (${Math.round(maxFileBytes / 1024)} KB).`);
+    }
+
+    const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+    if (
+      (plan.limits.maxFiles !== null && userFiles.length >= plan.limits.maxFiles) ||
+      (plan.limits.maxStorageMb !== null && totalBytes + actualSize > plan.limits.maxStorageMb * 1024 * 1024)
+    ) {
+      await ctx.storage.delete(storageId).catch(() => {});
+      throw new ConvexError(storageLimitError(plan));
+    }
+
+    const cleanFamily = family.trim().slice(0, 60) || 'Custom Font';
+    const existing = existingFonts.find((r) => r.clientId === cleanId && r.spaceId === spaceId);
+    const cap = plan.limits.maxCustomFonts;
+    if (!existing && cap !== null && cap !== undefined && existingFonts.length >= cap) {
+      await ctx.storage.delete(storageId).catch(() => {});
+      throw new ConvexError(
+        `You’ve reached your ${plan.name} plan limit of ${cap} custom fonts. Remove an uploaded font or upgrade your plan.`,
+      );
+    }
+
+    const now = Date.now();
+    await ctx.db.insert('userFiles', {
+      ownerId: user.userId,
+      storageId,
+      sizeBytes: actualSize,
+      fileName: `${cleanFamily}.${format}`,
+      contentType: FONT_MIME[format],
+      createdAt: now,
+    });
+
+    if (existing) {
+      const oldStorage = existing.storageId;
+      await ctx.db.patch(existing._id, {
+        family: cleanFamily,
+        format,
+        storageId,
+        sizeBytes: actualSize,
+      });
+      if (oldStorage !== storageId) {
+        const oldFile = await fileOf(ctx, oldStorage);
+        if (oldFile && oldFile.ownerId === user.userId) await ctx.db.delete(oldFile._id);
+        await ctx.storage.delete(oldStorage).catch(() => {});
+      }
+    } else {
+      await ctx.db.insert('spaceFonts', {
+        ownerId: access.spaceOwnerId,
+        spaceId,
+        clientId: cleanId,
+        family: cleanFamily,
+        format,
+        storageId,
+        sizeBytes: actualSize,
+        createdAt: now,
+      });
+    }
+
+    const url = (await ctx.storage.getUrl(storageId)) ?? undefined;
+    return {
+      id: cleanId,
+      spaceId,
+      family: cleanFamily,
+      format,
+      sizeBytes: actualSize,
+      url,
+      createdAt: existing?.createdAt ?? now,
+    };
+  },
+});
+
+/** Deletes a custom uploaded font from a space and cleans up its Convex storage blob. */
+export const deleteSpaceFont = mutation({
+  args: { sessionToken: v.string(), spaceId: v.string(), id: v.string() },
+  handler: async (ctx, { sessionToken, spaceId, id }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    const access = await resolveSpaceAccess(ctx, user.userId, spaceId);
+    if (!access) return { ok: true as const };
+    const rows = await ctx.db
+      .query('spaceFonts')
+      .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
+      .collect();
+    const target = rows.find((r) => r.clientId === id);
+    if (target) {
+      await ctx.db.delete(target._id);
+      const uf = await fileOf(ctx, target.storageId);
+      if (uf && (uf.ownerId === user.userId || uf.ownerId === access.spaceOwnerId)) {
+        await ctx.db.delete(uf._id);
+      }
+      await ctx.storage.delete(target.storageId).catch(() => {});
+    }
     return { ok: true as const };
   },
 });

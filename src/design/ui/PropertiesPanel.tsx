@@ -8,6 +8,7 @@ import { useStore } from 'zustand';
 import type { Actions } from '../actions';
 import { findFont, hasItalic } from '../engine/fonts';
 import { FontPicker } from './FontPicker';
+import type { CustomFontRecord } from '../model/customFonts';
 import { isInFlow, setSize } from '../model/commands';
 import { canMarkSlot, isInstanceSlot, slotsInInstance } from '../model/components';
 import { newId, pageOf } from '../model/document';
@@ -24,7 +25,14 @@ import { focusCanvas, IconButton, MIXED, NumberField, Popover, readNumber, Secti
 import { ColorStylePicker, FileStyles, LinkedColor, TextStylePicker, VariantSettings } from './StylesPanel';
 import { ColorArea, HexField, newSolid, paintBackground, PaintEditor, useUsedColors } from './PaintEditor';
 
-interface Props { actions: Actions; onPickImage: (use: (imageId: string) => void) => void; children?: React.ReactNode }
+interface Props {
+  actions: Actions;
+  onPickImage: (use: (imageId: string) => void) => void;
+  customFonts?: CustomFontRecord[];
+  onUploadFont?: (file: File) => Promise<string | null>;
+  onDeleteFont?: (id: string) => Promise<void>;
+  children?: React.ReactNode;
+}
 
 const PRESETS: [StringKey, number, number][] = [
   ['presetPhone', 390, 844], ['presetTablet', 834, 1194], ['presetDesktop', 1440, 900],
@@ -32,7 +40,7 @@ const PRESETS: [StringKey, number, number][] = [
   ['presetSlide', 1920, 1080], ['presetA4', 794, 1123], ['presetA3', 1123, 1587],
 ];
 
-export function PropertiesPanel({ actions, onPickImage, children }: Props) {
+export function PropertiesPanel({ actions, onPickImage, customFonts, onUploadFont, onDeleteFont, children }: Props) {
   const say = useSay();
   const { editor } = actions;
   const nodeMap = useStore(editor.store, (s) => s.doc.nodes);
@@ -93,7 +101,9 @@ export function PropertiesPanel({ actions, onPickImage, children }: Props) {
       />
       {all((n) => n.type === 'frame') && <AutoLayoutSettings actions={actions} nodes={nodes} say={say} />}
       {all((n) => n.type === 'frame') && <FrameExtras actions={actions} nodes={nodes} say={say} />}
-      {all((n) => n.type === 'text') && <TextSettings actions={actions} nodes={nodes} say={say} />}
+      {all((n) => n.type === 'text') && (
+        <TextSettings actions={actions} nodes={nodes} say={say} customFonts={customFonts} onUploadFont={onUploadFont} onDeleteFont={onDeleteFont} />
+      )}
       <Appearance actions={actions} nodes={nodes} say={say} />
       {all((n) => (n.type !== 'group' || Boolean(n.booleanOp)) && n.type !== 'line') && (
         <Paints actions={actions} nodes={nodes} field="fills" title={say('fill')} add={say('addFill')} say={say} onPickImage={onPickImage} />
@@ -719,7 +729,13 @@ const CornerIcon = ({ turn }: { turn: number }) => (
 
 const percent = (v: Maybe<number>): Maybe<number> => (v === MIXED ? MIXED : v * 100);
 
-function TextSettings({ actions, nodes, say }: Part) {
+function TextSettings({
+  actions, nodes, say, customFonts, onUploadFont, onDeleteFont,
+}: Part & {
+  customFonts?: CustomFontRecord[];
+  onUploadFont?: (file: File) => Promise<string | null>;
+  onDeleteFont?: (id: string) => Promise<void>;
+}) {
   const mixed = say('mixed');
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const used = useUsedColors(actions.editor);
@@ -801,7 +817,15 @@ function TextSettings({ actions, nodes, say }: Part) {
           )}
         </>
       ) : <TextStylePicker actions={actions} nodes={nodes} />}
-      <FontPicker label={say('font')} value={family} mixedLabel={mixed} onChange={(fontFamily) => set({ fontFamily })} />
+      <FontPicker
+        label={say('font')}
+        value={family}
+        mixedLabel={mixed}
+        customFonts={customFonts}
+        onUploadFont={onUploadFont}
+        onDeleteFont={onDeleteFont}
+        onChange={(fontFamily) => set({ fontFamily })}
+      />
       <div className="de-grid">
         <SelectField label={say('weight')} value={weight === MIXED ? MIXED : String(weight)} mixedLabel={mixed}
           options={weights.map((w) => ({ value: String(w), label: weightLabel(w) }))} onChange={(w) => set({ fontWeight: Number(w) })} />

@@ -55,5 +55,14 @@ export function connectCloud(sessionToken: string): DesignCloud {
     saveTemplate: (payload) => tell('saveTemplate', payload),
     renameTemplate: (id, name) => tell('renameTemplate', { id, name }),
     deleteTemplate: async (id) => { await tell('deleteTemplate', { id }); },
+    listSpaceFonts: (spaceId) => ask('listSpaceFonts', { spaceId }),
+    uploadSpaceFont: async ({ spaceId, id, family, format, blob }) => {
+      const url = await tell<string>('uploadUrl', {});
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': blob.type || 'application/octet-stream' }, body: blob });
+      if (!res.ok) throw new Error('Font upload failed');
+      const { storageId } = (await res.json()) as { storageId: string };
+      return tell('registerSpaceFont', { spaceId, id, family, format, storageId });
+    },
+    deleteSpaceFont: async (spaceId, id) => { await tell('deleteSpaceFont', { spaceId, id }); },
   };
 }

@@ -1,4 +1,5 @@
 import type {
+  BackupCustomFont,
   BackupDesignComment,
   BackupDesignEntry,
   BackupDesignImage,
@@ -14,6 +15,7 @@ import type {
   WorkspaceDesignBackup,
   WorkspaceState,
 } from '../types/workspace';
+import { SAFE_FONT_DATA_URL_RE } from '../design/model/customFonts.ts';
 import { notePreview } from './noteBlocks.ts';
 import { mergeLegacyToThoughts, normalizeSearchTokens, thoughtHeadline } from './thoughtsMigration.ts';
 import { stripWikiBrackets } from './wikiLinks.ts';
@@ -258,7 +260,28 @@ function sanitizeDesignBackup(raw: unknown): WorkspaceDesignBackup | undefined {
     }
   }
 
-  return { designs, designSystems, designImages };
+  const customFonts: BackupCustomFont[] = [];
+  if (Array.isArray(obj.customFonts)) {
+    for (const item of obj.customFonts) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const f = item as Record<string, unknown>;
+      if (typeof f.id !== 'string' || !f.id || typeof f.spaceId !== 'string' || !f.spaceId) continue;
+      if (typeof f.family !== 'string' || !f.family || typeof f.dataUrl !== 'string') continue;
+      if (f.format !== 'woff2' && f.format !== 'ttf' && f.format !== 'otf') continue;
+      if (!SAFE_FONT_DATA_URL_RE.test(f.dataUrl)) continue;
+      customFonts.push({
+        id: f.id.slice(0, 64),
+        spaceId: f.spaceId.slice(0, 64),
+        family: f.family.slice(0, 60),
+        format: f.format,
+        dataUrl: f.dataUrl,
+        sizeBytes: typeof f.sizeBytes === 'number' && Number.isFinite(f.sizeBytes) ? Math.max(0, f.sizeBytes) : 0,
+        createdAt: typeof f.createdAt === 'number' && Number.isFinite(f.createdAt) ? f.createdAt : Date.now(),
+      });
+    }
+  }
+
+  return { designs, designSystems, designImages, ...(customFonts.length ? { customFonts } : {}) };
 }
 
 /** Summarizes counts in a workspace backup (including designs). */
