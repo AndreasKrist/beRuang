@@ -45,6 +45,7 @@ import {
   searchFontCatalog,
 } from '../src/design/model/fontCatalog.ts';
 import { createDocumentFromTemplate, extractFrameTemplate, insertTemplate } from '../src/design/model/templates.ts';
+import { inspectSvgTextAndImages, parseSvgFontFamily, parseSvgFontWeight, parseSvgImageFit, parseSvgTextAlign, sanitizeSvgImageHref } from '../src/design/model/svgImportHelpers.ts';
 
 const noopSvgHelp = {
   lines: () => [],
@@ -1621,4 +1622,51 @@ test('B3 (3.13) Noise and Pattern fills stack cleanly, survive round-trip, and e
   assert.equal(reloaded.nodes[cardId].fills[1].type, 'noise');
   assert.equal(reloaded.nodes[patId].fills[0].type, 'pattern');
   assert.equal(reloaded.nodes[patId].fills[0].sourceFrameId, tileFrameId);
+});
+
+test('B4 (3.10) SVG import helpers preserve editable text styles and embedded/linked images on export round-trip', () => {
+  // Security & attribute parsing
+  assert.equal(sanitizeSvgImageHref('javascript:alert(1)'), null);
+  assert.equal(sanitizeSvgImageHref('data:image/svg+xml;base64,abc'), null);
+  assert.ok(sanitizeSvgImageHref('data:image/png;base64,iVBORw0KGgo='));
+  assert.equal(sanitizeSvgImageHref('https://example.com/photo.png'), 'https://example.com/photo.png');
+  assert.equal(parseSvgFontFamily('"Plus Jakarta Sans", sans-serif'), 'Plus Jakarta Sans');
+  assert.equal(parseSvgFontWeight('bold'), 700);
+  assert.equal(parseSvgTextAlign('middle'), 'center');
+  assert.equal(parseSvgImageFit('xMidYMid slice'), 'fill');
+
+  // Round-trip: export a frame with text + embedded image via toSvg, then parse text & image back
+  let doc = createDocument('SVG Roundtrip');
+  const pageId = Object.keys(doc.pages)[0];
+  doc.images.pic1 = { id: 'pic1', name: 'hero.png', width: 200, height: 120 };
+  let frameId = '';
+  doc = runEdit(doc, (e) => {
+    frameId = e.insert(createNode('frame', { parentId: pageId, order: 'A', name: 'Poster', width: 400, height: 300, fills: [solid('#FAF7F0')] })).id;
+    e.insert(createNode('text', {
+      parentId: frameId, order: 'A', name: 'Title', x: 24, y: 24, width: 240, height: 60, text: 'Hello\nWorld',
+      textStyle: { fontFamily: 'Lora', fontWeight: 700, fontSize: 28, lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top', italic: true, decoration: 'none' },
+      fills: [solid('#16161A')],
+    }));
+    e.insert(createNode('rectangle', {
+      parentId: frameId, order: 'B', name: 'Photo', x: 24, y: 110, width: 200, height: 120,
+      fills: [{ id: 'im1', type: 'image', imageId: 'pic1', fit: 'stretch', zoom: 1, panX: 0, panY: 0, opacity: 1, visible: true }],
+    }));
+  });
+
+  const exported = toSvg(doc, frameId, { x: 0, y: 0, width: 400, height: 300 }, {
+    lines: (n) => (n.text ?? '').split('\n').map((line, i) => ({ text: line, start: i === 0 ? 0 : 6, x: 0, baseline: 28 + i * 34 })),
+    image: (id) => (id === 'pic1' ? { href: 'data:image/png;base64,iVBORw0KGgo=', width: 200, height: 120 } : null),
+    imageBox: (_p, _iw, _ih, w, h) => ({ x: 0, y: 0, width: w, height: h }),
+  });
+
+  const parsed = inspectSvgTextAndImages(exported);
+  assert.equal(parsed.texts.length, 1);
+  assert.equal(parsed.texts[0].content, 'Hello\nWorld');
+  assert.equal(parsed.texts[0].fontFamily, 'Lora');
+  assert.equal(parsed.texts[0].fontWeight, 700);
+  assert.equal(parsed.texts[0].italic, true);
+  assert.equal(parsed.images.length, 1);
+  assert.equal(parsed.images[0].href, 'data:image/png;base64,iVBORw0KGgo=');
+  assert.equal(parsed.images[0].width, 200);
+  assert.equal(parsed.images[0].height, 120);
 });

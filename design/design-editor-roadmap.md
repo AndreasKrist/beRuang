@@ -149,7 +149,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ⬜ 3.07 Teks mengikuti path
 - ⬜ 3.08 Tipografi lanjutan: OpenType dan variable font
 - ⬜ 3.09 Upload font sendiri
-- 🟡 3.10 Import dan export SVG: _teks dan gambar di dalam SVG belum ikut masuk_
+- ✅ 3.10 Import dan export SVG (import menyimpan teks sebagai layer teks editable beserta font/gaya/multi-baris, serta gambar tersemat `data:image/*` maupun tertaut `https://` dengan round-trip export SVG)
 - 🟡 3.11 Export PDF dan WebP: _WebP sudah; PDF masih berisi gambar, belum vector_
 - ✅ 3.12 Penyesuaian gambar: exposure, kontras, saturasi (Skia ColorMatrix + CSS filter)
 - ✅ 3.13 Pattern, texture, dan noise (fill Noise: intensitas, ukuran, mono/berwarna, opasitas; fill Pattern dari gambar atau frame: skala, jarak ubin, offset X/Y; bisa ditumpuk bersama fill lain di kanvas, prototipe, PNG/PDF, dan export CSS/React `backgroundImage`)

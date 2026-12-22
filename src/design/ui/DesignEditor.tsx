@@ -6,7 +6,7 @@ import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
 import { Editor, type Tool } from '../editorStore';
 import { Engine, type ExportFormat } from '../engine/engine';
-import { readSvg } from '../engine/svgImport';
+import { readSvg, resolveSvgImages } from '../engine/svgImport';
 import { drawPicture } from '../engine/picture';
 import type { DesignCommentReply, DesignCommentThread, DesignShareLink, DesignVersionSummary, SpaceTokensSnapshot } from '../files';
 import type { SpaceComponentLibrary } from '../model/library';
@@ -206,8 +206,10 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     for (const file of files) {
       if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
         const drawing = file.size < 5_000_000 ? readSvg(await file.text()) : null;
-        if (drawing) actions.addDrawing(drawing, file.name.replace(/\.svg$/i, '').slice(0, 80) || 'SVG', at);
-        else hostRef.current.onNotice(say('imageFailed', { name: file.name }));
+        if (drawing) {
+          const resolvedImages = await resolveSvgImages(drawing, (f) => hostRef.current.addImage(f));
+          actions.addDrawing(drawing, file.name.replace(/\.svg$/i, '').slice(0, 80) || 'SVG', at, resolvedImages);
+        } else hostRef.current.onNotice(say('imageFailed', { name: file.name }));
         continue;
       }
       const image = await hostRef.current.addImage(file).catch(() => null);

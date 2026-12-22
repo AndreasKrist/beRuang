@@ -414,12 +414,12 @@ export class Actions {
     });
   }
 
-  addDrawing(drawing: SvgDrawing, name: string, at?: Point): void {
+  addDrawing(drawing: SvgDrawing, name: string, at?: Point, resolvedImages?: Map<string, DesignImage>): void {
     const point = at ?? this.center();
     const { doc, pageId } = this.s;
     const parentId = at ? frameAt(doc.nodes, pageId, at) : this.pasteParent();
     const local = applyTo(invert(worldMatrix(doc.nodes, parentId)), point);
-    this.editor.edit((e) => [placeSvg(e, drawing, name, parentId, Math.round(local.x - drawing.width / 2), Math.round(local.y - drawing.height / 2))]);
+    this.editor.edit((e) => [placeSvg(e, drawing, name, parentId, Math.round(local.x - drawing.width / 2), Math.round(local.y - drawing.height / 2), resolvedImages)]);
   }
 
   addFrame(name: string, width: number, height: number): void {

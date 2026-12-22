@@ -1,13 +1,49 @@
 import { createNode, newId, type Edit } from '../model/document';
-import { IDENTITY, multiply, type Matrix } from '../model/geometry';
-import type { DesignNode, Paint, VectorPath } from '../model/types';
+import { applyTo, IDENTITY, multiply, type Matrix } from '../model/geometry';
+import { parseSvgFontFamily, parseSvgFontWeight, parseSvgImageFit, parseSvgTextAlign, sanitizeSvgImageHref } from '../model/svgImportHelpers';
+import type { DesignImage, DesignNode, ImageFit, Paint, VectorPath } from '../model/types';
 import { boundsOfPaths, fromPathText, outlineOf, shapeFrom, transformPaths } from '../model/vector';
 
-/** A drawing read from an SVG file: shapes and nested groups, in the file's own coordinates. */
-interface Item { name: string; opacity: number; paths?: VectorPath[]; evenOdd?: boolean; fill?: Paint; stroke?: Paint; strokeWidth?: number; kids?: Item[] }
+interface SvgTextItem {
+  content: string;
+  x: number;
+  y: number;
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  italic: boolean;
+  letterSpacing: number;
+  align: 'left' | 'center' | 'right';
+  decoration: 'none' | 'underline' | 'line-through';
+  rotation: number;
+}
+
+interface SvgImageItem {
+  href: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fit: ImageFit;
+  rotation: number;
+}
+
+/** A drawing read from an SVG file: shapes, editable text, images, and nested groups, in the file's own coordinates. */
+interface Item {
+  name: string;
+  opacity: number;
+  paths?: VectorPath[];
+  evenOdd?: boolean;
+  text?: SvgTextItem;
+  image?: SvgImageItem;
+  fill?: Paint;
+  stroke?: Paint;
+  strokeWidth?: number;
+  kids?: Item[];
+}
 export interface SvgDrawing { width: number; height: number; items: Item[] }
 
-const SKIP = new Set(['defs', 'clippath', 'mask', 'symbol', 'style', 'script', 'title', 'desc', 'metadata', 'text', 'image', 'filter', 'pattern', 'foreignobject']);
+const SKIP = new Set(['defs', 'clippath', 'mask', 'symbol', 'style', 'script', 'title', 'desc', 'metadata', 'filter', 'pattern', 'foreignobject']);
 const MOST = 3000;
 
 const size = (value: string | null, whole: number): number => {
@@ -47,7 +83,10 @@ function readColor(text: string, current: string): { color: string; alpha: numbe
 }
 
 type Style = Record<string, string>;
-const INHERITED = ['fill', 'stroke', 'stroke-width', 'fill-rule', 'fill-opacity', 'stroke-opacity', 'color'];
+const INHERITED = [
+  'fill', 'stroke', 'stroke-width', 'fill-rule', 'fill-opacity', 'stroke-opacity', 'color',
+  'font-family', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'text-anchor', 'text-decoration',
+];
 
 /** Simple class and tag rules; that covers what drawing programs write. */
 function readSheet(root: Element): { selector: string; style: Style }[] {
@@ -134,6 +173,95 @@ export function readSvg(text: string): SvgDrawing | null {
       return kids.length ? { name: name || 'Group', opacity, kids } : null;
     }
 
+    const scale = Math.sqrt(Math.abs(world[0] * world[3] - world[1] * world[2])) || 1;
+    const rotation = Math.round(((Math.atan2(world[1], world[0]) * 180) / Math.PI) * 100) / 100;
+
+    if (tag === 'text') {
+      const tspans = [...el.querySelectorAll('tspan')];
+      let content = '';
+      let baseX = at('x', view[2]);
+      let baseY = at('y', view[3]);
+      let hasBasePos = el.hasAttribute('x') || el.hasAttribute('y');
+      if (tspans.length) {
+        let lastY: string | null = null;
+        for (const ts of tspans) {
+          const tsX = ts.getAttribute('x');
+          const tsY = ts.getAttribute('y');
+          if (!hasBasePos && (tsX !== null || tsY !== null)) {
+            baseX = size(tsX, view[2]);
+            baseY = size(tsY, view[3]);
+            hasBasePos = true;
+          }
+          const piece = ts.textContent ?? '';
+          if (content && tsY !== null && lastY !== null && tsY !== lastY) content += '\n';
+          content += piece;
+          if (tsY !== null) lastY = tsY;
+        }
+      } else {
+        content = el.textContent ?? '';
+      }
+      content = content.replace(/\r\n?/g, '\n');
+      if (!content.trim()) return null;
+      const fontSize = Math.max(1, (parseFloat(style['font-size'] ?? '16') || 16) * scale);
+      const fontFamily = parseSvgFontFamily(style['font-family']);
+      const fontWeight = parseSvgFontWeight(style['font-weight']);
+      const italic = /italic|oblique/i.test(style['font-style'] ?? '');
+      const letterSpacing = (parseFloat(style['letter-spacing'] ?? '0') || 0) * scale;
+      const align = parseSvgTextAlign(style['text-anchor']);
+      const decRaw = (style['text-decoration'] ?? '').toLowerCase();
+      const decoration = decRaw.includes('underline') ? 'underline' : decRaw.includes('line-through') ? 'line-through' : 'none';
+      const fill = paint(style.fill ?? '#000', style['fill-opacity'], style);
+      const stroke = paint(style.stroke, style['stroke-opacity'], style);
+      const pos = applyTo(world, { x: baseX, y: baseY - (parseFloat(style['font-size'] ?? '16') || 16) * 0.85 });
+      count++;
+      return {
+        name: name || content.trim().split('\n')[0].slice(0, 60) || 'Text',
+        opacity,
+        fill,
+        stroke,
+        strokeWidth: (parseFloat(style['stroke-width'] ?? '1') || 1) * scale,
+        text: {
+          content,
+          x: Math.round(pos.x * 100) / 100,
+          y: Math.round(pos.y * 100) / 100,
+          fontFamily,
+          fontSize: Math.round(fontSize * 100) / 100,
+          fontWeight,
+          italic,
+          letterSpacing: Math.round(letterSpacing * 100) / 100,
+          align,
+          decoration,
+          rotation,
+        },
+      };
+    }
+
+    if (tag === 'image') {
+      const href = sanitizeSvgImageHref(el.getAttribute('href') ?? el.getAttribute('xlink:href'));
+      const iw = at('width', view[2]);
+      const ih = at('height', view[3]);
+      if (!href || iw <= 0 || ih <= 0) return null;
+      const ix = at('x', view[2]);
+      const iy = at('y', view[3]);
+      const topLeft = applyTo(world, { x: ix, y: iy });
+      const sx = Math.hypot(world[0], world[1]) || 1;
+      const sy = Math.hypot(world[2], world[3]) || 1;
+      count++;
+      return {
+        name: name || 'Image',
+        opacity,
+        image: {
+          href,
+          x: Math.round(topLeft.x * 100) / 100,
+          y: Math.round(topLeft.y * 100) / 100,
+          width: Math.max(1, Math.round(iw * sx * 100) / 100),
+          height: Math.max(1, Math.round(ih * sy * 100) / 100),
+          fit: parseSvgImageFit(el.getAttribute('preserveAspectRatio')),
+          rotation,
+        },
+      };
+    }
+
     const box = (type: 'rectangle' | 'ellipse', x: number, y: number, w: number, h: number, r = 0): VectorPath[] => {
       if (w <= 0 || h <= 0) return [];
       const n = createNode(type, { parentId: '', order: '', width: w, height: h, radius: [r, r, r, r] });
@@ -155,7 +283,6 @@ export function readSvg(text: string): SvgDrawing | null {
     const stroke = paint(style.stroke, style['stroke-opacity'], style);
     if (!fill && !stroke) return null;
     count++;
-    const scale = Math.sqrt(Math.abs(world[0] * world[3] - world[1] * world[2]));
     return {
       name: name || { path: 'Vector', rect: 'Rectangle', circle: 'Ellipse', ellipse: 'Ellipse', line: 'Line' }[tag] || 'Vector', opacity,
       paths: transformPaths(paths, world), evenOdd: style['fill-rule'] === 'evenodd', fill, stroke, strokeWidth: (parseFloat(style['stroke-width'] ?? '1') || 1) * scale,
@@ -165,14 +292,113 @@ export function readSvg(text: string): SvgDrawing | null {
   return items.length ? { width, height, items } : null;
 }
 
+/** Collects and stores embedded (`data:image/...`) or linked (`https://...`) images inside an imported SVG. */
+export async function resolveSvgImages(
+  drawing: SvgDrawing,
+  addImage: (file: File) => Promise<DesignImage | null>,
+): Promise<Map<string, DesignImage>> {
+  const hrefs = new Set<string>();
+  const walk = (list: Item[]) => {
+    for (const it of list) {
+      if (it.image?.href) hrefs.add(it.image.href);
+      if (it.kids) walk(it.kids);
+    }
+  };
+  walk(drawing.items);
+  const resolved = new Map<string, DesignImage>();
+  let idx = 0;
+  for (const href of hrefs) {
+    if (resolved.size >= 24) break;
+    try {
+      const res = await fetch(href);
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      if (!blob.type.startsWith('image/')) continue;
+      const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : blob.type.includes('gif') ? 'gif' : 'jpg';
+      const file = new File([blob], `svg-image-${++idx}.${ext}`, { type: blob.type });
+      const stored = await addImage(file);
+      if (stored) resolved.set(href, stored);
+    } catch {
+      // Skip unreachable or CORS-blocked external images cleanly so the rest of the SVG still imports.
+    }
+  }
+  return resolved;
+}
+
 /** Adds a drawing as one group (or a single shape) with its top-left corner at x, y in the parent. */
-export function placeSvg(edit: Edit, drawing: SvgDrawing, name: string, parentId: string, x: number, y: number): string {
+export function placeSvg(
+  edit: Edit,
+  drawing: SvgDrawing,
+  name: string,
+  parentId: string,
+  x: number,
+  y: number,
+  resolvedImages?: Map<string, DesignImage>,
+): string {
+  if (resolvedImages) {
+    for (const img of resolvedImages.values()) {
+      if (!edit.images[img.id]) edit.images = { ...edit.images, [img.id]: img };
+    }
+  }
   const put = (item: Item, parent: string): DesignNode | null => {
     const order = edit.topOrder(parent);
     if (item.kids) {
       const group = edit.insert(createNode('group', { parentId: parent, order, name: item.name, opacity: item.opacity, x: 0, y: 0, width: 1, height: 1 }));
       item.kids.forEach((k) => put(k, group.id));
       return group;
+    }
+    if (item.text) {
+      const t = item.text;
+      const lines = t.content.split('\n');
+      const maxLen = Math.max(1, ...lines.map((l) => l.length));
+      const estW = Math.max(16, Math.round(maxLen * t.fontSize * 0.6));
+      const estH = Math.max(16, Math.round(lines.length * t.fontSize * 1.25));
+      const tx = t.align === 'center' ? t.x - estW / 2 : t.align === 'right' ? t.x - estW : t.x;
+      return edit.insert(createNode('text', {
+        parentId: parent,
+        order,
+        name: item.name,
+        opacity: item.opacity,
+        x: Math.round(tx),
+        y: Math.round(t.y),
+        width: estW,
+        height: estH,
+        rotation: t.rotation,
+        text: t.content,
+        textResize: 'auto-width',
+        textStyle: {
+          fontFamily: t.fontFamily,
+          fontWeight: t.fontWeight,
+          fontSize: t.fontSize,
+          lineHeight: 1.25,
+          letterSpacing: t.letterSpacing,
+          align: t.align,
+          verticalAlign: 'top',
+          italic: t.italic,
+          decoration: t.decoration,
+        },
+        fills: item.fill ? [item.fill] : [{ id: newId(), type: 'solid', color: '#16161A', opacity: 1, visible: true }],
+        strokes: item.stroke ? [item.stroke] : [],
+        strokeWidth: item.strokeWidth ?? 1,
+      }));
+    }
+    if (item.image) {
+      const im = item.image;
+      const stored = resolvedImages?.get(im.href);
+      return edit.insert(createNode('rectangle', {
+        parentId: parent,
+        order,
+        name: item.name,
+        opacity: item.opacity,
+        x: Math.round(im.x),
+        y: Math.round(im.y),
+        width: im.width,
+        height: im.height,
+        rotation: im.rotation,
+        fills: stored
+          ? [{ id: newId(), type: 'image', imageId: stored.id, fit: im.fit, zoom: 1, panX: 0, panY: 0, opacity: 1, visible: true }]
+          : [{ id: newId(), type: 'solid', color: '#D5CEBE', opacity: 1, visible: true }],
+      }));
     }
     if (!item.paths || !Number.isFinite(boundsOfPaths(item.paths).width)) return null;
     const { shape, box } = shapeFrom(item.paths, item.evenOdd);
