@@ -78,7 +78,7 @@ export const AiRecapCard: React.FC<AiRecapCardProps> = ({
         onToast(lang === 'id' ? 'Ringkasan mingguan siap!' : 'Weekly recap updated!');
       }
     } catch (err) {
-      onToast(friendlyError(err, 'Could not generate recap right now.'));
+      onToast(friendlyError(err, lang === 'id' ? 'Belum bisa membuat ringkasan sekarang.' : 'Could not generate recap right now.'));
     } finally {
       setBusy(false);
     }

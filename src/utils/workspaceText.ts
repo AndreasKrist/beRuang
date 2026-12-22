@@ -1,3 +1,4 @@
+import { plainTitle } from './plainTitle.ts';
 import type {
   BackupCustomFont,
   BackupDesignComment,
@@ -31,7 +32,7 @@ export const quoteLabel = (entry: CommonplaceEntry) =>
   entry.sourceTitle || shorten(entry.content, 60) || 'Quote';
 
 export const cardLabel = (card: CanvasItem, photoFallback = 'Photo', untitledFallback = 'Untitled card') =>
-  card.title || shorten(captionOf(card), 60) || (card.kind === 'image' ? photoFallback : untitledFallback);
+  plainTitle(card.title) || shorten(plainTitle(captionOf(card)), 60) || (card.kind === 'image' ? photoFallback : untitledFallback);
 
 // Earlier versions wrote file details into the caption. Never show those.
 const AUTO_CAPTION = /^(Compressed WebP \(\d+ KB\)|External image link \(0 KB stored\)|Saved image URL)$/;
@@ -116,7 +117,7 @@ function everything(state: WorkspaceState): (Found & { text: string })[] {
     ...thoughtEntries,
     ...state.todos.map((t) => ({
       id: t.id, kind: 'todo' as const, spaceId: t.spaceId, time: t.createdAt,
-      title: t.title, detail: '', done: t.done, text: '',
+      title: plainTitle(t.title), detail: '', done: t.done, text: '',
     })),
     // Note and task cards only mirror items that are already listed.
     ...state.canvasItems.filter((c) => c.kind !== 'note_ref' && c.kind !== 'todo_list').map((c) => ({

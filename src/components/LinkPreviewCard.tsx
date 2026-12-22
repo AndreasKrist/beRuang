@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ExternalLink, Eye, EyeOff, Link2, Play } from 'lucide-react';
 import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
 import { safeHttpUrl } from '../utils/safeUrl';
-import { useT } from '../i18n/translations';
+import { useT, type TranslationKey } from '../i18n/translations';
 
 interface LinkPreviewCardProps {
   url: string;
@@ -21,6 +21,10 @@ interface LinkPreviewCardProps {
  * - For Instagram Reels/Posts, YouTube, and TikTok, lets the user tap "Show embed preview"
  *   to view the official embedded card/player without loading third-party frames upfront.
  */
+const KIND_KEYS: Record<string, TranslationKey> = {
+  'X post': 'preview.xPost', 'Instagram post': 'preview.igPost', 'Instagram Reel': 'preview.igReel', 'YouTube Short': 'preview.ytShort', 'YouTube video': 'preview.ytVideo',
+};
+
 export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({
   url,
   title,
@@ -44,7 +48,7 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({
 
   const canEmbed = Boolean(allowEmbed && parsed.embedUrl);
   const localizedPlatformLabel =
-    parsed.label === 'X post' ? tr('preview.xPost') : parsed.label;
+    KIND_KEYS[parsed.label] ? tr(KIND_KEYS[parsed.label]) : parsed.label;
   const rawTitle = title?.trim() || '';
   const displayTitle =
     !rawTitle || rawTitle.toLowerCase() === 'x post' ? localizedPlatformLabel : rawTitle;
@@ -70,7 +74,7 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({
             <button
               type="button"
               className="link-preview-card__play"
-              aria-label={`Preview ${parsed.label}`}
+              aria-label={tr('aria.previewLink', { name: localizedPlatformLabel })}
               onClick={(e) => {
                 e.stopPropagation();
                 setEmbedOpen(true);

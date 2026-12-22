@@ -145,7 +145,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           id: `implicit-todo-${t.id}`,
           fromId: t.id,
           toId: t.linkedNoteId,
-          label: 'task link',
+          label: tr('map.taskLink'),
           removable: false,
         });
       }
@@ -159,7 +159,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
           id: `implicit-cp-${cp.id}`,
           fromId: cp.id,
           toId: cp.linkedNoteId,
-          label: 'source quote',
+          label: tr('map.sourceQuote'),
           removable: false,
         });
       }
@@ -177,14 +177,14 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       (edge.fromId === fromKey && edge.toId === toKey) ||
       (edge.fromId === toKey && edge.toId === fromKey)
     )) {
-      onToast('These are already linked');
+      onToast(tr('toast.alreadyLinked'));
       return;
     }
     addConnection(spaceId, fromNode.id, fromNode.type, toNode.id, toNode.type, label.trim() || 'linked');
     setFromKey('');
     setToKey('');
     setLabel('');
-    onToast('Linked');
+    onToast(tr('toast.linked'));
   };
 
   const handleNodeClick = (node: GraphNode) => onOpenItem(node.type, node.id);
@@ -306,7 +306,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                   className={`graph-node graph-node--${node.type} ${node.tone ? `graph-node--tone-${node.tone}` : ''}`}
                   onClick={() => handleNodeClick(node)}
                 >
-                  <span>{node.title || 'Untitled'}</span>
+                  <span>{node.title || tr('common.untitled')}</span>
                 </button>
               ))}
             </div>
@@ -366,7 +366,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                         type="button"
                         className="icon-btn icon-btn--danger"
                         aria-label={tr('aria.removeLink')}
-                        onClick={() => onToast('Link removed', deleteConnection(edge.id))}
+                        onClick={() => onToast(tr('toast.linkRemoved'), deleteConnection(edge.id))}
                       >
                         <Trash2 size={14} />
                       </button>

@@ -49,7 +49,7 @@ export function ColorPicker({ value, 'aria-label': label, onChange }: Props) {
             })}
             <input type="text" className="field-input" aria-label={tr('aria.hexColor')} value={draft}
               autoComplete="off" spellCheck={false} aria-invalid={!valid} onChange={e => setDraft(e.target.value)} />
-            {!valid && <p role="status">Enter six hex digits, like #2653F5.</p>}
+            {!valid && <p role="status">{tr('color.hexHint')}</p>}
             <div className="confirm-actions">
               <button type="button" className="btn btn--secondary" onClick={close}>{tr('common.cancel')}</button>
               <button type="button" className="btn btn--primary" disabled={!valid}

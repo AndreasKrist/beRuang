@@ -1,3 +1,5 @@
+import { TitleField } from './TitleField';
+import { friendlyError } from '../utils/friendlyError';
 import { StudioDialog } from './StudioDialog';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -27,7 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ShowToast, Thought, ThoughtAttachment } from '../types/workspace';
-import { useLanguage, useT } from '../i18n/translations';
+import { pluralKey, useLanguage, useT } from '../i18n/translations';
 import { AutoField } from './AutoField';
 import { BearPrompt } from './BearMascot';
 import { LinkPreviewCard } from './LinkPreviewCard';
@@ -35,7 +37,7 @@ import { useWorkspace } from '../store/WorkspaceContext';
 import { editBlock, moveCheck, newBlock, noteBody, parseNote, toggleCheck } from '../utils/noteBlocks';
 import type { NoteBlock } from '../utils/noteBlocks';
 import { safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
-import { thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
+import { isThoughtNamed, thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
 import {
   detectWikiTrigger,
   extractInlineTags,
@@ -199,7 +201,7 @@ export function ThoughtEditor({
 
   const change = (patch: Partial<Thought>, field = '', target?: Focus) => {
     if (patch.body && patch.body.length > 50000) {
-      onToast('This thought is full. Start another thought to keep writing.');
+      onToast(tr('thoughts.full'));
       return;
     }
     const h = history.current;
@@ -281,7 +283,7 @@ export function ThoughtEditor({
           ...cur,
           attachments: (cur.attachments ?? []).filter((a) => a.id !== attId),
         });
-        onToast(err instanceof Error ? err.message : 'Image could not be saved.');
+        onToast(friendlyError(err, tr('toast.imageFailed')));
       }
     }
   };
@@ -394,7 +396,7 @@ export function ThoughtEditor({
       const match = allThoughts.find(
         (t) =>
           t.id !== cur.id &&
-          (t.title?.trim().toLowerCase() === needle || thoughtHeadline(t).toLowerCase() === needle)
+          isThoughtNamed(t, needle)
       );
       if (match) {
         onLinkThought(match.id, 'linked');
@@ -486,8 +488,8 @@ export function ThoughtEditor({
             <button
               type="button"
               className="item-grip"
-              aria-label={'Move ' + name}
-              title="Drag to reorder"
+              aria-label={tr('aria.moveNamed', { name })}
+              title={tr('aria.dragReorder')}
               disabled={group.length < 2}
               onPointerDown={(e) => {
                 if (e.button !== 0 || !e.isPrimary) return;
@@ -536,11 +538,11 @@ export function ThoughtEditor({
           </>
         )}
         <AutoField
-          aria-label={row.done ? 'Checked ' + label : label}
+          aria-label={row.done ? tr('aria.checkedNamed', { name: label }) : label}
           className="note-row-field"
           placeholder={
             row.kind === 'check'
-              ? 'List item'
+              ? tr('thoughts.listItem')
               : row.kind === 'quote'
                 ? tr('thoughts.passagePlaceholder')
                 : tr('thoughts.bodyPlaceholder')
@@ -562,7 +564,7 @@ export function ThoughtEditor({
           <button
             type="button"
             className="row-remove"
-            aria-label={'Remove ' + name}
+            aria-label={tr('aria.removeNamed', { name })}
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => remove(index)}
           >
@@ -684,9 +686,7 @@ export function ThoughtEditor({
           <BearPrompt mood="curious" size={40} line={tr('bear.afterShare')} className="bear-prompt--compact" />
         )}
 
-        <input
-          type="text"
-          autoComplete="off"
+        <TitleField
           className="note-title-input"
           placeholder={tr('thoughts.titlePlaceholder')}
           aria-label={tr('aria.thoughtTitle')}
@@ -708,7 +708,7 @@ export function ThoughtEditor({
                 key={tagName}
                 type="button"
                 className="tag-pill"
-                title={`Filter by #${tagName}`}
+                title={tr('thoughts.filterByTag', { tag: tagName })}
                 onClick={() => onFilterByTag(tagName)}
               >
                 #{tagName}
@@ -745,17 +745,17 @@ export function ThoughtEditor({
                   }}
                 >
                   <Plus size={13} />
-                  <span>Create “{wikiState.trigger.query.trim()}”</span>
+                  <span>{tr('thoughts.createNamed', { name: wikiState.trigger.query.trim() })}</span>
                 </button>
               )}
               {wikiCandidates.length === 0 && !wikiState.trigger.query.trim() && (
-                <span className="wiki-popover__empty">Type a thought name to link or create it…</span>
+                <span className="wiki-popover__empty">{tr('thoughts.linkHint')}</span>
               )}
             </div>
           )}
           {total > 0 && (
             <button type="button" className="add-list-item" onClick={() => insert('check')}>
-              <Plus size={20} /> List item
+              <Plus size={20} /> {tr('thoughts.listItem')}
             </button>
           )}
           {checked.length > 0 && (
@@ -767,7 +767,7 @@ export function ThoughtEditor({
                 onClick={() => setExpanded(!expanded)}
               >
                 <ChevronDown size={18} />
-                {checked.length} checked {checked.length === 1 ? 'item' : 'items'}
+                {tr(pluralKey('thoughts.checkedItems', checked.length), { count: checked.length })}
               </button>
               {expanded && checked.map(renderRow)}
             </>
@@ -784,7 +784,7 @@ export function ThoughtEditor({
                   {src ? (
                     <img src={src} alt={att.caption || ''} loading="lazy" decoding="async" />
                   ) : (
-                    <div className="thought-attachment__placeholder">Image unavailable</div>
+                    <div className="thought-attachment__placeholder">{tr('thoughts.imageGone')}</div>
                   )}
                   {att.uploading && <span className="thought-attachment__badge">{tr('thoughts.savingStatus')}</span>}
                   {!att.uploading && (
@@ -1011,8 +1011,8 @@ export function ThoughtEditor({
         <button type="button" onClick={() => setPanel('tags')}>
           <Tag size={17} /> {tr('thoughts.tags')}
         </button>
-        <button type="button" onClick={triggerWikiFromButton} title="Link a thought while writing ([[)">
-          <Link2 size={17} /> [[ Link
+        <button type="button" onClick={triggerWikiFromButton} title={tr('thoughts.linkWhileWriting')}>
+          <Link2 size={17} /> [[ {tr('link.action')}
         </button>
         <button type="button" onClick={() => setPanel('links')}>
           <Link2 size={18} /> {linkCount ? `${tr('thoughts.links')} (${linkCount})` : tr('thoughts.links')}
@@ -1072,7 +1072,7 @@ export function ThoughtEditor({
                   }}
                 >
                   <ListChecks size={18} />
-                  {total ? 'Remove checkboxes' : 'Turn text into checklist'}
+                  {total ? tr('thoughts.removeChecks') : tr('thoughts.makeChecklist')}
                 </button>
                 {checked.length > 0 && (
                   <>
@@ -1084,7 +1084,7 @@ export function ThoughtEditor({
                       }}
                     >
                       <CheckCheck size={18} />
-                      Uncheck all
+                      {tr('thoughts.uncheckAll')}
                     </button>
                     <button
                       type="button"
@@ -1094,7 +1094,7 @@ export function ThoughtEditor({
                       }}
                     >
                       <X size={18} />
-                      Remove checked items
+                      {tr('thoughts.removeChecked')}
                     </button>
                   </>
                 )}
@@ -1136,7 +1136,7 @@ export function ThoughtEditor({
                       key={tagName}
                       type="button"
                       className="tag-pill"
-                      aria-label={'Remove tag ' + tagName}
+                      aria-label={tr('aria.removeTag', { tag: tagName })}
                       onClick={() => change({ tags: thought.tags.filter((v) => v !== tagName) })}
                     >
                       #{tagName}

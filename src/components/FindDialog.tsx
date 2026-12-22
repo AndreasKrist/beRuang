@@ -7,7 +7,7 @@ import { localDesigns } from '../design/localDb';
 import { readUrl } from '../utils/safeUrl';
 import { searchWorkspace } from '../utils/workspaceText';
 import type { Found } from '../utils/workspaceText';
-import { useT } from '../i18n/translations';
+import { useT, type TranslationKey } from '../i18n/translations';
 import { FindAiSection } from './FindAiSection';
 
 export type SaveKind = 'thought' | 'todo' | 'card' | 'link';
@@ -37,11 +37,11 @@ function iconForFound(item: Found): typeof FileText {
   return ICONS[item.kind];
 }
 
-const SAVES: { kind: SaveKind; label: string; Icon: typeof FileText }[] = [
-  { kind: 'thought', label: 'Thought', Icon: MessageSquareText },
-  { kind: 'todo', label: 'Task', Icon: CheckSquare },
-  { kind: 'card', label: 'Sticky', Icon: StickyNote },
-  { kind: 'link', label: 'Link', Icon: Link2 },
+const SAVES: { kind: SaveKind; label: TranslationKey; Icon: typeof FileText }[] = [
+  { kind: 'thought', label: 'find.kindThought', Icon: MessageSquareText },
+  { kind: 'todo', label: 'find.kindTask', Icon: CheckSquare },
+  { kind: 'card', label: 'canvas.sticky', Icon: StickyNote },
+  { kind: 'link', label: 'board.link', Icon: Link2 },
 ];
 
 interface DesignSearchEntry {

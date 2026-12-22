@@ -1,4 +1,6 @@
-import { useLanguage } from '../i18n/translations';
+import { fill } from '../i18n/fill';
+import { getLanguage, useLanguage } from '../i18n/translations';
+import type { StarterKitId } from './model/starterKit';
 import { tables, type StringKey } from './words';
 
 export type { StringKey };
@@ -7,5 +9,30 @@ export type Say = (key: StringKey, vars?: Record<string, string | number>) => st
 export function useSay(): Say {
   const [lang] = useLanguage();
   const table = tables[lang];
-  return (key, vars) => table[key].replace(/\{(\w+)\}/g, (all, name: string) => String(vars?.[name] ?? all));
+  return (key, vars) => fill(table[key], vars);
 }
+
+/** Names that beRuang gives by itself. They are stored in English, so a shared design has the same names for everyone. */
+const GIVEN_NAMES: Record<string, StringKey> = {
+  Frame: 'frame', Group: 'group', Rectangle: 'rectangle', Ellipse: 'ellipse', Polygon: 'polygon', Star: 'star',
+  Line: 'line', Arrow: 'arrow', Text: 'text', Image: 'image', Vector: 'vector', Pencil: 'pencil', Brush: 'brush',
+  Component: 'component', Mask: 'maskName', Light: 'modeLight', Dark: 'modeDark', Label: 'propLabel',
+  Radius: 'radiusName', Space: 'spaceName', Shadow: 'shadowName', Visible: 'visibleName', Snapshot: 'snapshotName',
+};
+
+/** A layer, mode or token name as people read it: translated while it is still the one we gave it. */
+export function shownName(name: string): string {
+  if (getLanguage() === 'en') return name;
+  const table = tables[getLanguage()];
+  const own = /^(.+?)( \d+)?$/.exec(name);
+  const key = own ? GIVEN_NAMES[own[1]] : undefined;
+  if (key) return table[key] + (own![2] ?? '');
+  const show = /^Show (.+)$/.exec(name);
+  if (show) return fill(table.showNamed, { name: shownName(show[1]) });
+  const stroke = /^(.+) \(Stroke\)$/.exec(name);
+  return stroke ? `${shownName(stroke[1])} (${table.stroke})` : name;
+}
+
+export const KIT_NAMES: Record<StarterKitId, StringKey> = {
+  'button-set': 'kitButton', 'input-field': 'kitInput', badge: 'kitBadge', card: 'kitCard', navbar: 'kitNavbar', 'tab-bar': 'kitTabBar', dialog: 'kitDialog',
+};

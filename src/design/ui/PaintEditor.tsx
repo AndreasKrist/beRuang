@@ -7,7 +7,7 @@ import {
 import { newId, patternSources } from '../model/document';
 import { round } from '../model/geometry';
 import type { GradientPaint, Paint } from '../model/types';
-import { useSay } from '../strings';
+import { useSay, shownName } from '../strings';
 import { IconButton, NumberField, SelectField } from './controls';
 
 type Hsv = { h: number; s: number; v: number };
@@ -398,7 +398,7 @@ export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange,
             <SelectField
               label={say('patternFrame')}
               value={paint.sourceFrameId ?? '-'}
-              options={[{ value: '-', label: say('patternUseImage') }, ...frames.map((f) => ({ value: f.id, label: f.name }))]}
+              options={[{ value: '-', label: say('patternUseImage') }, ...frames.map((f) => ({ value: f.id, label: shownName(f.name) }))]}
               onChange={(fid) => onChange({ ...paint, sourceFrameId: fid === '-' ? undefined : fid, ...(fid === '-' ? {} : { imageId: undefined }) })}
             />
           )}

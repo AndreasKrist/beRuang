@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { History, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import type { DesignVersionSummary } from '../files';
 import type { DesignDocument } from '../model/types';
-import { useSay } from '../strings';
+import { useSay, shownName } from '../strings';
 import { IconButton } from './controls';
 
 interface Props {
@@ -125,7 +125,7 @@ export function VersionHistoryModal({
               {versions.map((v) => (
                 <li key={v.id} className="de-version-row">
                   <div className="de-version-row__meta">
-                    <strong>{v.name}</strong>
+                    <strong>{shownName(v.name)}</strong>
                     <small>{formatTime(v.createdAt)}{v.createdByName ? ` · ${v.createdByName}` : ''}</small>
                   </div>
                   <div className="de-version-row__actions">

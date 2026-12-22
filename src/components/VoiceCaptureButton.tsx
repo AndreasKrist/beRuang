@@ -218,12 +218,12 @@ export const VoiceCaptureButton: React.FC<VoiceCaptureButtonProps> = ({
               setSpeechLang(next);
               stopListening();
             }}
-            title="Switch voice language"
+            title={appLang === 'id' ? 'Ganti bahasa suara' : 'Switch voice language'}
           >
             {speechLang === 'id-ID' ? 'ID' : 'EN'}
           </button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={stopListening}>
-            {appLang === 'id' ? 'Stop' : 'Stop'}
+            {appLang === 'id' ? 'Berhenti' : 'Stop'}
           </button>
           {interim && <span className="voice-interim">“{interim}”</span>}
         </div>
@@ -232,7 +232,7 @@ export const VoiceCaptureButton: React.FC<VoiceCaptureButtonProps> = ({
       {errorHint && <span className="voice-error-hint">{errorHint}</span>}
 
       {showConsent && (
-        <div className="voice-consent-box" role="dialog" aria-label="Voice disclosure">
+        <div className="voice-consent-box" role="dialog" aria-label={appLang === 'id' ? 'Info perekaman suara' : 'Voice disclosure'}>
           <p>
             {appLang === 'id'
               ? 'Browser-mu bisa mengirim suaramu ke layanan pengenal suara bawaannya untuk diubah jadi teks. beRuang tidak menyimpan rekaman suara.'

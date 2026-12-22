@@ -13,7 +13,7 @@ import {
 } from '../model/styles';
 import { effectsToBoxShadow, exportCssVariables, exportTailwindV4, exportTokensJson } from '../model/tokenExport';
 import type { DesignStyles } from '../model/types';
-import { useSay } from '../strings';
+import { useSay, shownName } from '../strings';
 import { EditableName, IconButton, Menu, NumberField, Popover, Section } from './controls';
 import { ColorArea, useUsedColors } from './PaintEditor';
 
@@ -121,8 +121,8 @@ export function TokensPanel({ actions, spaceTokens, onSaveSpaceTokens, onNotice,
 
   const editable = (id: string, value: string, save: (next: string) => void) => (
     readOnly
-      ? <span className="de-name" title={value}>{value}</span>
-      : <EditableName value={value} label={say('rename')} editing={renaming === id} onEditing={(on) => setRenaming(on ? id : null)} onSave={save} />
+      ? <span className="de-name" title={shownName(value)}>{shownName(value)}</span>
+      : <EditableName value={shownName(value)} label={say('rename')} editing={renaming === id} onEditing={(on) => setRenaming(on ? id : null)} onSave={save} />
   );
 
   const currentColor = openColor && styles.colors[openColor.id];
@@ -238,14 +238,14 @@ export function TokensPanel({ actions, spaceTokens, onSaveSpaceTokens, onNotice,
               {modes.map((m) => {
                 const res = resolveColor(styles, c, m.id);
                 const tip = res.directAliasId
-                  ? `${c.name}, ${m.name} → ${res.primitive.name} (${res.value})`
-                  : `${c.name}, ${m.name}: ${res.value}`;
+                  ? `${c.name}, ${shownName(m.name)} → ${res.primitive.name} (${res.value})`
+                  : `${c.name}, ${shownName(m.name)}: ${res.value}`;
                 return (
                   <button
                     key={m.id}
                     type="button"
                     className={`de-chip${res.directAliasId ? ' is-alias' : ''}`}
-                    aria-label={`${c.name}, ${m.name}`}
+                    aria-label={`${c.name}, ${shownName(m.name)}`}
                     title={tip}
                     aria-expanded={openColor?.id === c.id && openColor.mode === m.id}
                     style={{ background: res.value }}
@@ -500,10 +500,10 @@ export function TokensPanel({ actions, spaceTokens, onSaveSpaceTokens, onNotice,
                         className={`de-bool-toggle${on ? ' is-on' : ''}`}
                         disabled={readOnly}
                         aria-pressed={on}
-                        title={`${b.name}, ${m.name}: ${on ? say('boolOn') : say('boolOff')}`}
+                        title={`${b.name}, ${shownName(m.name)}: ${on ? say('boolOn') : say('boolOff')}`}
                         onClick={() => editor.edit((e) => { patchBooleanToken(e, b.id, { mode: m.id, value: !on }); })}
                       >
-                        {modes.length > 1 ? `${m.name.slice(0, 1)}: ` : ''}{on ? say('boolOn') : say('boolOff')}
+                        {modes.length > 1 ? `${shownName(m.name).slice(0, 1)}: ` : ''}{on ? say('boolOn') : say('boolOff')}
                       </button>
                     );
                   })}

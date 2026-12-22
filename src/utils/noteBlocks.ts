@@ -1,3 +1,4 @@
+import { plainTitle } from './plainTitle.ts';
 // Keep notes interoperable with existing backups and synced plain-text bodies.
 // Prefixes are kept verbatim so opening or editing one row never rewrites its neighbors.
 export type NoteBlock = {
@@ -71,6 +72,6 @@ export function notePreview(body: string) {
   const rows = parseNote(body);
   const items = rows.filter((row) => row.kind === 'check' && row.text.trim().length > 0);
   const done = items.filter((row) => row.done).length;
-  const text = rows.map((row) => row.text.trim()).filter(Boolean).join(' · ');
+  const text = rows.map((row) => row.text.trim().split('\n').map(plainTitle).join('\n')).filter(Boolean).join(' · ');
   return { text, done, total: items.length };
 }

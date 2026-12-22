@@ -1,3 +1,4 @@
+import { plainTitle } from '../utils/plainTitle';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowUpRight,
@@ -21,7 +22,7 @@ import {
   pickWaitingThought,
 } from '../utils/homeResurface';
 import { notePreview } from '../utils/noteBlocks';
-import { thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
+import { isThoughtNamed, thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
 import { extractInlineTags, extractWikiLinkTitles, stripWikiBrackets } from '../utils/wikiLinks';
 import { BearPrompt } from './BearMascot';
 import { AiRecapCard } from './AiRecapCard';
@@ -206,7 +207,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       let target = allThoughts.find(
         (t) =>
           t.id !== waitingThought.id &&
-          (t.title?.trim().toLowerCase() === needle || thoughtHeadline(t).toLowerCase() === needle)
+          isThoughtNamed(t, needle)
       );
       if (!target) {
         target = addThought(waitingThought.spaceId, { title, body: '' });
@@ -228,7 +229,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
               <div className="home-hero-thought">
                 {heroThought.title?.trim() && (
-                  <h2 className="home-hero-thought__title">{heroThought.title}</h2>
+                  <h2 className="home-hero-thought__title">{plainTitle(heroThought.title)}</h2>
                 )}
                 <p className="home-hero-thought__words">
                   {stripWikiBrackets(notePreview(heroThought.body).text || heroThought.body)}
@@ -448,10 +449,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     role="checkbox"
                     aria-checked={todo.done}
                     className="todo-check"
-                    aria-label={todo.title}
+                    aria-label={plainTitle(todo.title)}
                     onClick={() => {
                       updateTodo({ ...todo, done: true });
-                      onToast('Done. Nice work!', () => updateTodo({ ...todo, done: false }));
+                      onToast(tr('toast.done'), () => updateTodo({ ...todo, done: false }));
                     }}
                   >
                     {todo.done && <Check size={14} strokeWidth={3} />}
@@ -461,7 +462,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     className="home-task-row__text"
                     onClick={() => onOpenItem('todo', todo.id, todo.spaceId)}
                   >
-                    <span>{todo.title}</span>
+                    <span>{plainTitle(todo.title)}</span>
                     <small>
                       {todo.dueDate ? dueLabel(todo.dueDate, new Date(), lang) : ''}
                       {state.spaces.length > 1 ? ` · ${spaceName(todo.spaceId)}` : ''}

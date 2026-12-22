@@ -1,3 +1,5 @@
+import { TitleField } from './TitleField';
+import { plainTitle } from '../utils/plainTitle';
 import { spaceCards } from '../utils/spaceItems';
 import { copyText } from '../utils/clipboard';
 import { ColorPicker } from './ColorPicker';
@@ -38,7 +40,7 @@ import {
   type UiSnippetMeta,
 } from '../utils/boardMeta';
 import { notePreview } from '../utils/noteBlocks';
-import { thoughtHeadline } from '../utils/thoughtsMigration';
+import { isThoughtNamed, thoughtHeadline } from '../utils/thoughtsMigration';
 import { extractInlineTags, extractWikiLinkTitles, stripWikiBrackets } from '../utils/wikiLinks';
 import { useWorkspace } from '../store/WorkspaceContext';
 import { clampZoom, compactStroke, dragBox, linkWire, pinchView, spotNear, worldCoordinate } from '../utils/canvasGeometry';
@@ -46,7 +48,7 @@ import { groupTodos } from '../utils/dueDates';
 import { readUrl, safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
 import { useAddThings, usePaste } from '../utils/useAddThings';
 import { captionOf, cardLabel } from '../utils/workspaceText';
-import { useT } from '../i18n/translations';
+import { useT, type TranslationKey } from '../i18n/translations';
 import { BearPrompt } from './BearMascot';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { ConnectionsView } from './ConnectionsView';
@@ -77,22 +79,22 @@ interface DragOverride {
   height: number;
 }
 
-const TONES: { id: CardTone; label: string }[] = [
-  { id: 'paper', label: 'White' },
-  { id: 'marigold', label: 'Yellow' },
-  { id: 'vermilion', label: 'Orange' },
-  { id: 'cobalt', label: 'Blue' },
-  { id: 'mint', label: 'Green' },
-  { id: 'orchid', label: 'Pink' },
+const TONES: { id: CardTone; label: TranslationKey }[] = [
+  { id: 'paper', label: 'color.white' },
+  { id: 'marigold', label: 'color.marigold' },
+  { id: 'vermilion', label: 'color.vermilion' },
+  { id: 'cobalt', label: 'color.cobalt' },
+  { id: 'mint', label: 'color.mint' },
+  { id: 'orchid', label: 'color.orchid' },
 ];
 
-const INK_COLORS = [
-  { id: 'ink', label: 'Ink', hex: '#16161A' },
-  { id: 'cobalt', label: 'Blue', hex: '#2653F5' },
-  { id: 'vermilion', label: 'Orange', hex: '#FF5626' },
-  { id: 'marigold', label: 'Yellow', hex: '#FFC928' },
-  { id: 'mint', label: 'Green', hex: '#14B87A' },
-  { id: 'orchid', label: 'Pink', hex: '#EC3D96' },
+const INK_COLORS: { id: string; label: TranslationKey; hex: string }[] = [
+  { id: 'ink', label: 'color.ink', hex: '#16161A' },
+  { id: 'cobalt', label: 'color.cobalt', hex: '#2653F5' },
+  { id: 'vermilion', label: 'color.vermilion', hex: '#FF5626' },
+  { id: 'marigold', label: 'color.marigold', hex: '#FFC928' },
+  { id: 'mint', label: 'color.mint', hex: '#14B87A' },
+  { id: 'orchid', label: 'color.orchid', hex: '#EC3D96' },
 ];
 
 const STROKE_SIZES = [
@@ -749,7 +751,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const handleDeleteCard = (item: CanvasItem) => {
     setConnectingFromId(null);
     setSelectedId(null);
-    onToast(`Deleted “${liveCardLabel(item)}”`, deleteCanvasItem(item.id));
+    onToast(tr('toast.deletedNamed', { name: liveCardLabel(item) }), deleteCanvasItem(item.id));
   };
 
   const deleteSelected = useRef(() => {});
@@ -779,7 +781,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       width: 332,
       height: 196,
       tone: 'paper',
-      title: 'My colors',
+      title: tr('board.myColors'),
       content: '',
       swatches: ['#2653F5', '#FF5626', '#FFC928', '#14B87A', '#EC3D96'],
       tags: [],
@@ -799,7 +801,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       width: 296,
       height: 210,
       tone: 'mint',
-      title: 'Tasks',
+      title: tr('tasks.title'),
       content: '',
     });
     setSelectedId(item.id);
@@ -820,7 +822,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       width: 300,
       height: 196,
       tone: 'cobalt',
-      title: thought.title || thoughtHeadline(thought),
+      title: thoughtHeadline(thought),
       content: '',
       refNoteId: thought.id,
     });
@@ -849,11 +851,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       y: safeY,
       kind: 'note_ref',
       refNoteId: created.id,
-      title: created.title || thoughtHeadline(created),
+      title: thoughtHeadline(created),
       content: '',
       tone: item.tone === 'marigold' ? 'cobalt' : item.tone,
     });
-    onToast('Turned sticky into a Thought', () => onOpenNote(created.id), 'Open');
+    onToast(tr('toast.stickyToThought'), () => onOpenNote(created.id), tr('settings.openImage'));
   };
 
   const handleCardConnectClick = (item: CanvasItem) => {
@@ -872,13 +874,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       (c.toId === connectingFromId && c.fromId === item.id)
     )) {
       setConnectingFromId(null);
-      onToast('These cards are already linked');
+      onToast(tr('toast.alreadyLinked'));
       return;
     }
     addConnection(spaceId, connectingFromId, 'canvas_item', item.id, 'canvas_item', 'linked');
     setConnectingFromId(null);
     setConnectSearch('');
-    onToast('Cards linked');
+    onToast(tr('toast.linked'));
   };
 
   const handleSwatchEdit = (item: CanvasItem, idx: number, color: string) => {
@@ -1087,17 +1089,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   <button
                     type="button"
                     className="card-connect-target"
-                    aria-label={`Link to ${liveCardLabel(item)}`}
+                    aria-label={tr('aria.linkTo', { name: liveCardLabel(item) })}
                     onClick={() => handleCardConnectClick(item)}
                   />
                 )}
                 <header className="canvas-card__head">
-                  <span className="card-grip" title="Drag to move this card" aria-hidden="true">
+                  <span className="card-grip" title={tr('aria.dragCard')} aria-hidden="true">
                     <GripVertical size={18} />
                   </span>
-                  <input
-                    type="text"
-                    autoComplete="off"
+                  <TitleField
                     className="canvas-card__title"
                     maxLength={200}
                     value={linkedThought ? linkedThought.title ?? '' : item.title}
@@ -1111,7 +1111,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     title={
                       linkedThought
                         ? thoughtHeadline(linkedThought)
-                        : item.title || (item.kind === 'image' ? tr('board.photoTitle') : '')
+                        : plainTitle(item.title) || (item.kind === 'image' ? tr('board.photoTitle') : '')
                     }
                     aria-label={tr('aria.cardTitle')}
                     onChange={(e) => {
@@ -1190,7 +1190,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                           draggable={false}
                         />
                       ) : (
-                        <div className="canvas-image-block__empty">This photo is no longer available</div>
+                        <div className="canvas-image-block__empty">{tr('canvas.photoGone')}</div>
                       )}
                       <input
                         type="text"
@@ -1268,8 +1268,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                                 let target = (state.thoughts ?? []).find(
                                   (t) =>
                                     t.id !== linkedThought.id &&
-                                    (t.title?.trim().toLowerCase() === needle ||
-                                      thoughtHeadline(t).toLowerCase() === needle)
+                                    isThoughtNamed(t, needle)
                                 );
                                 if (!target) {
                                   target = addThought(spaceId, { title: targetTitle, body: '' });
@@ -1282,7 +1281,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                             <p className="canvas-thought-passage">“{linkedThought.passage.slice(0, 90)}”</p>
                           )}
                           {preview && preview.total > 0 && (
-                            <span className="note-progress">{preview.done} of {preview.total} checked</span>
+                            <span className="note-progress">{tr('canvas.checkedOf', { done: preview.done, total: preview.total })}</span>
                           )}
                           <button
                             type="button"
@@ -1294,7 +1293,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                           </button>
                         </>
                       ) : (
-                        <p className="canvas-noteref-excerpt">The linked thought is no longer available.</p>
+                        <p className="canvas-noteref-excerpt">{tr('canvas.thoughtGone')}</p>
                       )}
                     </div>
                   )}
@@ -1313,10 +1312,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                                   checked={false}
                                   onChange={() => {
                                     updateTodo({ ...todo, done: true });
-                                    onToast('Done. Nice work!', () => updateTodo({ ...todo, done: false }));
+                                    onToast(tr('toast.done'), () => updateTodo({ ...todo, done: false }));
                                   }}
                                 />
-                                <span>{todo.title}</span>
+                                <span>{plainTitle(todo.title)}</span>
                               </label>
                             </li>
                           ))}
@@ -1394,19 +1393,19 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     return (
                       <div className="board-font-card">
                         <span className="board-kind-pill">
-                          <Type size={12} /> {meta?.headingFont || 'Heading'} + {meta?.bodyFont || 'Body'}
+                          <Type size={12} /> {meta?.headingFont || tr('thoughts.heading')} + {meta?.bodyFont || tr('board.body')}
                         </span>
                         <p
                           className="board-font-card__heading"
                           style={{ fontFamily: resolvePreviewFontFamily(meta?.headingFont, 'heading') }}
                         >
-                          {meta?.sampleHeading || 'Good design is quiet'}
+                          {meta?.sampleHeading || tr('board.sampleHeading')}
                         </p>
                         <p
                           className="board-font-card__body"
                           style={{ fontFamily: resolvePreviewFontFamily(meta?.bodyFont, 'body') }}
                         >
-                          {meta?.sampleBody || 'Clear hierarchy lets ideas breathe.'}
+                          {meta?.sampleBody || tr('board.sampleBody')}
                         </p>
                       </div>
                     );
@@ -1418,7 +1417,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     return (
                       <div className="canvas-board-preview">
                         {src && <img src={src} alt={item.title} className="canvas-image-block__img" draggable={false} />}
-                        <span className="board-kind-pill"><Sparkles size={12} /> UI snippet</span>
+                        <span className="board-kind-pill"><Sparkles size={12} /> {tr('board.uiSnippet')}</span>
                         {meta?.whyItWorks && <p className="canvas-noteref-excerpt">{meta.whyItWorks}</p>}
                       </div>
                     );
@@ -1429,17 +1428,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     return (
                       <div className="board-compare-card">
                         <div className="board-compare-slot">
-                          <span className="board-compare-label">{meta?.beforeLabel || 'Before'}</span>
+                          <span className="board-compare-label">{meta?.beforeLabel || tr('board.before')}</span>
                           {safeImageUrl(meta?.beforeUrl) ? (
-                            <img src={safeImageUrl(meta?.beforeUrl)} alt="Before" draggable={false} />
+                            <img src={safeImageUrl(meta?.beforeUrl)} alt={tr('board.before')} draggable={false} />
                           ) : (
                             <div className="board-compare-empty">—</div>
                           )}
                         </div>
                         <div className="board-compare-slot">
-                          <span className="board-compare-label">{meta?.afterLabel || 'After'}</span>
+                          <span className="board-compare-label">{meta?.afterLabel || tr('board.after')}</span>
                           {safeImageUrl(meta?.afterUrl) ? (
-                            <img src={safeImageUrl(meta?.afterUrl)} alt="After" draggable={false} />
+                            <img src={safeImageUrl(meta?.afterUrl)} alt={tr('board.after')} draggable={false} />
                           ) : (
                             <div className="board-compare-empty">—</div>
                           )}
@@ -1452,7 +1451,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     const meta = parseBoardMeta<IconMeta>(item.metaJson);
                     return (
                       <div className="canvas-board-preview">
-                        <span className="board-kind-pill"><Shapes size={12} /> {meta?.library || 'Icon'}</span>
+                        <span className="board-kind-pill"><Shapes size={12} /> {meta?.library || tr('board.icon')}</span>
                         <strong>{meta?.iconName || item.title}</strong>
                       </div>
                     );
@@ -1463,7 +1462,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                       {safeImageUrl(item.imageUrl) ? (
                         <img src={safeImageUrl(item.imageUrl)} alt={item.title} className="canvas-image-block__img" draggable={false} />
                       ) : (
-                        <span className="board-kind-pill"><Film size={12} /> Motion</span>
+                        <span className="board-kind-pill"><Film size={12} /> {tr('board.motion')}</span>
                       )}
                     </div>
                   )}
@@ -1476,7 +1475,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         key={t.id}
                         type="button"
                         className={`tone-dot tone-dot--${t.id} ${item.tone === t.id ? 'is-current' : ''}`}
-                        aria-label={t.label}
+                        aria-label={tr(t.label)}
                         aria-pressed={item.tone === t.id}
                         onClick={() => updateCanvasItem({ ...item, tone: t.id })}
                       />
@@ -1530,7 +1529,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                       aria-label={tr('aria.removeLink')}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onToast('Link removed', deleteConnection(conn.id));
+                        onToast(tr('toast.linkRemoved'), deleteConnection(conn.id));
                       }}
                     >
                       <X size={11} />
@@ -1624,7 +1623,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     className={`ink-dot ${inkColor === c.hex ? 'is-current' : ''}`}
                     style={{ backgroundColor: c.id === 'ink' ? 'var(--color-ink)' : c.hex }}
                     aria-pressed={inkColor === c.hex}
-                    aria-label={c.label}
+                    aria-label={tr(c.label)}
                     onClick={() => setInkColor(c.hex)}
                   />
                 ))}
@@ -1646,10 +1645,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   type="button"
                   className="btn btn--ghost btn--sm btn--danger"
                   onClick={() => {
-                    onToast('Drawing cleared', clearSpaceDrawings(spaceId));
+                    onToast(tr('toast.drawingCleared'), clearSpaceDrawings(spaceId));
                   }}
                 >
-                  Clear all
+                  {tr('canvas.clearAll')}
                 </button>
               )}
             </div>
@@ -1671,7 +1670,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         {/* Connect banner with phone-friendly searchable card picker for off-screen cards */}
         {connectingFromId && (
           <div className="canvas-connect-banner canvas-hud-stop" role="status">
-            <span>Tap a card, pan to reach one, or pick:</span>
+            <span>{tr('canvas.connectHint')}</span>
             <StudioSelect
               className="field-select canvas-connect-select"
               aria-label={tr('aria.pickCardToLink')}
@@ -1681,7 +1680,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 if (chosen) handleCardConnectClick(chosen);
               }}
               options={[
-                { value: '', label: 'Choose card…' },
+                { value: '', label: tr('canvas.chooseCard') },
                 ...spaceItems
                   .filter(c => c.id !== connectingFromId)
                   .map(c => ({ value: c.id, label: liveCardLabel(c) })),
@@ -1692,7 +1691,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               className="btn btn--ghost btn--sm"
               onClick={() => setConnectingFromId(null)}
             >
-              Cancel
+              {tr('common.cancel')}
             </button>
           </div>
         )}
@@ -1711,7 +1710,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             type="button"
             className="zoom-readout"
             title="100%"
-            aria-label={`Zoom ${Math.round(zoom * 100)}%`}
+            aria-label={tr('aria.zoomLevel', { percent: Math.round(zoom * 100) })}
             onClick={() => applyGentleZoom(1, undefined, undefined, true)}
           >
             {Math.round(zoom * 100)}%
@@ -1822,7 +1821,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 onClick={() => handleAddNoteCard()}
               >
                 <Plus size={14} />
-                <span>New thought</span>
+                <span>{tr('thoughts.newThought')}</span>
               </button>
             </div>
           </div>

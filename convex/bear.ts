@@ -35,6 +35,7 @@ import {
   detectMultiplicity,
   extractFallbackTopicFromMessage,
   extractQuotedTitles,
+  findTaskToSchedule,
   formatClarifyingQuestion,
   formatNotFoundMessage,
   isExplicitWildcardRequest,
@@ -47,6 +48,7 @@ import {
 } from './bearMatching';
 import { markRecallSourceEdited } from './recall';
 import { parseNote } from '../src/utils/noteBlocks';
+import { plainTitle } from '../src/utils/plainTitle';
 import { freeSpot } from '../src/utils/canvasGeometry';
 
 const DAY = 86400000;
@@ -79,8 +81,8 @@ const body = (row: Row) => 'body' in row ? row.body : 'content' in row ? row.con
 const label = (row: Row) =>
   stripWikiLinks(
     stripInternalIdsFromText(
-      row.title?.trim() ||
-      body(row).trim().split('\n')[0] ||
+      plainTitle(row.title) ||
+      plainTitle(body(row).trim().split('\n')[0]) ||
       ('passage' in row && row.passage) ||
       ('sourceAuthor' in row && row.sourceAuthor) ||
       ''
@@ -219,6 +221,7 @@ export const resolve = internalMutation({
         limit?: number;
         entity: 'item' | 'note' | 'checklist' | 'task';
         fallbackAllSpaces?: boolean;
+        openFirst?: boolean;
       }
     ):
       | { ok: true; items: Row[] }
@@ -248,7 +251,9 @@ export const resolve = internalMutation({
             });
 
       let pool = filterPool(place, opts.kind);
-      let resolved = runMatch(pool);
+      // A finished task with the same name is rarely the one that gets a new date.
+      let resolved = runMatch(opts.openFirst ? pool.filter(i => 'done' in i.row && !i.row.done) : pool);
+      if (opts.openFirst && resolved.status === 'none') resolved = runMatch(pool);
 
       // For checklists (or named single items), if nothing matched in current space, search all accessible spaces
       if (resolved.status === 'none' && opts.fallbackAllSpaces && place) {
@@ -365,6 +370,23 @@ export const resolve = internalMutation({
               source: { owner: note.ownerId, spaceId: note.spaceId, id: note.clientId, hash: await fingerprint(note) },
             });
           } else {
+            if (call.dueDate) {
+              const planned = new Set(steps.map(s => s.id));
+              const open = filterPool(call.space ? dest : null, 'task', true)
+                .filter(i => 'done' in i.row && !i.row.done && !planned.has(i.id));
+              const match = findTaskToSchedule(open, call.title!, message, { selectedId: selected, preferredSpaceId: current });
+              if (match.status === 'ambiguous') {
+                return emptyReturn({
+                  clarify: formatClarifyingQuestion(
+                    'task', match.candidates.map(c => ({ label: label(c.item.row), space: c.item.spaceName })), lang
+                  ),
+                });
+              }
+              if (match.status === 'ok') {
+                steps.push({ ...await existing('update_task', match.items[0].row), dueDate: call.dueDate });
+                break;
+              }
+            }
             steps.push({ ...base(name, dest, 'todo', call.title!), dueDate: call.dueDate });
           }
           break;
@@ -372,6 +394,7 @@ export const resolve = internalMutation({
         case 'update_task': {
           const found = selectRows(call.task, {
             source: call.space, kind: 'task', mode: 'one', entity: 'task', fallbackAllSpaces: !call.space,
+            openFirst: call.done !== false,
           });
           if (!found.ok) return emptyReturn(found);
           steps.push({ ...await existing(name, found.items[0]), title: call.title, done: call.done, dueDate: call.dueDate });

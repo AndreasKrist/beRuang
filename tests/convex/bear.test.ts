@@ -661,3 +661,65 @@ test('each counted Ask Bear message decrements remaining by exactly 1; Undo refu
   const afterCrossWindowUndo = await f.t.query(api.aiRecap.getUserAiUsage, { sessionToken: f.alice.token });
   expect(afterCrossWindowUndo?.dailyChanges.used).toBe(5);
 });
+
+test('scheduling something that is already a task changes its date instead of adding a second one', async () => {
+  const add = (title: string, extra: Record<string, unknown> = {}) => f.t.run(ctx => ctx.db.insert('todos', {
+    ownerId: f.alice.id, clientId: 'todo-' + title.replace(/\W/g, ''), spaceId: 'work', title, done: false,
+    priority: 'medium', createdAt: 1, ...extra,
+  } as never));
+  await add('Finish the report');
+  await add('Dentist appointment');
+  await add('Call mom', { done: true });
+  const due = '2030-12-20';
+  const first = async (title: string, message: string, extra: Record<string, unknown> = {}) =>
+    ask([{ name: 'create_task', title, dueDate: due, ...extra } as Tool], f.alice.token, message);
+
+  for (const [title, message] of [
+    ['Finish report', 'Schedule finish report for Friday'],
+    ['finish the report', 'Add finish the report to my tasks for Friday'],
+    ['Finish the report', 'Jadwalkan “Finish the report” hari Jumat'],
+  ]) {
+    const { batch } = await first(title, message);
+    expect(batch?.steps, message).toHaveLength(1);
+    expect(batch!.steps[0]).toMatchObject({ tool: 'update_task', id: 'todo-Finishthereport', label: 'Finish the report', dueDate: due });
+  }
+  // A shorter name is enough when nothing says to add a task.
+  expect((await first('Dentist', 'Schedule dentist for Friday')).batch!.steps[0].tool).toBe('update_task');
+  expect((await first('Dentist', 'Create a task Dentist for Friday')).batch!.steps[0].tool).toBe('create_task');
+  // Asked for a new one, finished before, unknown, or without a date: a new task.
+  expect((await first('Finish the report', 'Add a new task finish the report for Friday')).batch!.steps[0].tool).toBe('create_task');
+  expect((await first('Call mom', 'Schedule call mom for Friday')).batch!.steps[0].tool).toBe('create_task');
+  expect((await first('Water plants', 'Schedule water plants for Friday')).batch!.steps[0].tool).toBe('create_task');
+  expect((await ask([{ name: 'create_task', title: 'Finish the report' }], f.alice.token, 'Add finish the report')).batch!.steps[0].tool).toBe('create_task');
+
+  const { batch } = await first('Finish the report', 'Schedule finish the report for Friday');
+  await decide(batch!.id, 'confirm');
+  const todos = (await f.read())!.todos;
+  expect(todos).toHaveLength(3);
+  expect(todos.find(r => r.title === 'Finish the report')?.dueDate).toBe(due);
+
+  // Two tasks with that name: ask which one.
+  await add('Book venue', { spaceId: 'ideas', clientId: 'todo-venue1' });
+  await add('Book venue', { spaceId: 'ideas', clientId: 'todo-venue2' });
+  const which = await first('Book venue', 'Schedule book venue for Friday');
+  expect(which.batch).toBeUndefined();
+  expect(which.reply).toContain('Book venue');
+});
+
+test('scheduling never touches a task the person can’t open', async () => {
+  await f.t.run(ctx => ctx.db.insert('todos', {
+    ownerId: f.alice.id, clientId: 'todo-private', spaceId: 'work', title: 'Dentist', done: false, priority: 'medium', createdAt: 1,
+  } as never));
+  const res = await ask([{ name: 'create_task', space: 'Team', title: 'Dentist', dueDate: '2030-12-20' }], f.bob.token, 'Schedule dentist for Friday');
+  expect(res.batch!.steps[0]).toMatchObject({ tool: 'create_task', space: 'Team' });
+});
+
+test('a finished task with the same name does not get in the way of rescheduling the open one', async () => {
+  for (const [clientId, done] of [['todo-old', true], ['todo-now', false]] as const) {
+    await f.t.run(ctx => ctx.db.insert('todos', {
+      ownerId: f.alice.id, clientId, spaceId: 'work', title: 'Pay rent', done, priority: 'medium', createdAt: 1,
+    } as never));
+  }
+  const batch = await plan([{ name: 'update_task', task: 'Pay rent', dueDate: '2030-12-20' }]);
+  expect(batch.steps[0]).toMatchObject({ id: 'todo-now', tool: 'update_task' });
+});

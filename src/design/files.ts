@@ -1,5 +1,5 @@
 import { createStore } from 'zustand/vanilla';
-import { friendlyError } from '../utils/friendlyError';
+import { serverMessage } from '../utils/friendlyError';
 import { compressImageToWebP } from '../utils/imageCompress';
 import { isPlanLimitMessage } from '../utils/planLimits';
 import { localDesigns, localImages, type LocalDesign } from './localDb';
@@ -229,7 +229,7 @@ export class DesignFiles {
         });
         if (res.ok) await this.keep(doc, spaceId, res.revision, false);
       } catch (err) {
-        if (isPlanLimitMessage(friendlyError(err))) {
+        if (isPlanLimitMessage(serverMessage(err))) {
           await localDesigns.remove(doc.id).catch(() => {});
           throw err;
         }

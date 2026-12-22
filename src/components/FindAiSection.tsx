@@ -72,7 +72,7 @@ export const FindAiSection: React.FC<FindAiSectionProps> = ({
         setNotice(res.message || (lang === 'id' ? 'Beruang belum bisa menjawab sekarang.' : 'Could not ask the bear right now.'));
       }
     } catch (err) {
-      setNotice(friendlyError(err, 'Could not reach Bear AI right now.'));
+      setNotice(friendlyError(err, lang === 'id' ? 'Belum bisa terhubung ke AI Beruang sekarang.' : 'Could not reach Bear AI right now.'));
     } finally {
       setBusy(false);
     }
@@ -86,7 +86,7 @@ export const FindAiSection: React.FC<FindAiSectionProps> = ({
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      setNotice('Copy unavailable. Select the answer and copy it manually.');
+      setNotice(lang === 'id' ? 'Tidak bisa menyalin otomatis. Pilih jawabannya lalu salin sendiri.' : 'Copy unavailable. Select the answer and copy it manually.');
     }
   };
 

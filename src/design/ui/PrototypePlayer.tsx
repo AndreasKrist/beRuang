@@ -3,7 +3,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, RotateCcw, Smartphone, X } from '
 import type { Engine } from '../engine/engine';
 import { hotspotsInFrame, screenFramesOf, stepPrototype, type PlayerState } from '../model/prototype';
 import type { DesignDocument, Interaction } from '../model/types';
-import { useSay } from '../strings';
+import { useSay, shownName } from '../strings';
 import { IconButton } from './controls';
 import type { PreviewDevice } from './PrototypePanel';
 
@@ -115,7 +115,7 @@ export function PrototypePlayer({ doc, pageId, engine, initialFrameId, device, o
         <div className="de-player__left">
           <IconButton label={say('close')} onClick={onClose}><X size={18} /></IconButton>
           <strong>{doc.name}</strong>
-          {currentFrame && <span className="de-player__frame-name">{currentFrame.name}</span>}
+          {currentFrame && <span className="de-player__frame-name">{shownName(currentFrame.name)}</span>}
         </div>
         <div className="de-player__controls">
           <IconButton
@@ -132,9 +132,9 @@ export function PrototypePlayer({ doc, pageId, engine, initialFrameId, device, o
             <RotateCcw size={15} />
           </IconButton>
           <span className="de-player__sep" />
-          <IconButton label="Previous" disabled={screens.length < 2} onClick={() => goSlide(-1)}><ChevronLeft size={16} /></IconButton>
+          <IconButton label={say('previousScreen')} disabled={screens.length < 2} onClick={() => goSlide(-1)}><ChevronLeft size={16} /></IconButton>
           <span className="de-player__count">{screens.length ? `${Math.max(1, currentIndex + 1)} / ${screens.length}` : '0 / 0'}</span>
-          <IconButton label="Next" disabled={screens.length < 2} onClick={() => goSlide(1)}><ChevronRight size={16} /></IconButton>
+          <IconButton label={say('nextScreen')} disabled={screens.length < 2} onClick={() => goSlide(1)}><ChevronRight size={16} /></IconButton>
           <span className="de-player__sep" />
           <IconButton label={say('protoDevice')} on={device !== 'none'} onClick={cycleDevice}><Smartphone size={16} /></IconButton>
         </div>

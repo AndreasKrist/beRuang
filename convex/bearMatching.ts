@@ -591,6 +591,43 @@ export function resolveCandidates<T extends MatchableItem>(
   return { status: 'ok', items: limited.map((c) => c.item), scored: limited };
 }
 
+/** The words that carry a title's meaning, in a fixed order: "Finish the report" and "finish report" are the same. */
+function titleKey(title: string): string {
+  return extractQueryTokens(title).sort().join(' ');
+}
+
+/** "a new task", "another one", "tugas baru": the user wants a second task even if one has the same name. */
+const WANTS_NEW = /\b(new|another|baru|lagi)\b/i;
+/** "add a task", "buat tugas", but not "add a due date to ...". */
+const ADDS_TASK = /\b(?:add|create|make|buat(?:kan|in)?|tambah(?:kan|in)?|bikin(?:kan|in)?)\b(?!\s+(?:an?\s+|the\s+)?(?:due|deadline|date|tenggat|tanggal|batas))/i;
+/** Below this a task only shares a few words with the request. */
+const SAME_TASK_SCORE = 70;
+
+/**
+ * Finds the open task that a "schedule X for Friday" request is about, so the
+ * Bear proposes a new date for it and doesn't make a second one.
+ *
+ * When the user asks to add a task, only the same title counts as the same task.
+ */
+export function findTaskToSchedule<T extends MatchableItem>(
+  openTasks: T[],
+  title: string,
+  message: string | undefined,
+  opts: { selectedId?: string; preferredSpaceId?: string } = {}
+): CandidateResolution<T> {
+  const text = message ?? '';
+  const key = titleKey(title);
+  // A quoted title can hold any word, so it doesn't count as a wish for a new task.
+  const wish = text.replace(/["“][^"”\r\n]*["”]/g, ' ');
+  const wishWords = tokenize(title).reduce((rest, word) => rest.replace(new RegExp('\\b' + word + '\\b', 'i'), ' '), wish);
+  if (!key || WANTS_NEW.test(wishWords)) return { status: 'none' };
+  const same = openTasks.filter((task) => titleKey(task.title ?? '') === key);
+  const pool = same.length || ADDS_TASK.test(wishWords)
+    ? same
+    : openTasks.filter((task) => scoreItem(task, title).titleScore >= SAME_TASK_SCORE);
+  return resolveCandidates(pool, title, { ...opts, mode: 'one' });
+}
+
 /**
  * Common EN + ID concept clusters for loose checklist descriptions
  * (e.g. "packing checklist" -> checklist "Passport · Charger" tagged #travel).

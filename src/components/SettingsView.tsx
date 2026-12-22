@@ -379,32 +379,32 @@ const AiRecapSettingsPanel: React.FC<{
             [
               {
                 key: 'master' as const,
-                title: 'Master AI switch (Admin — all users)',
-                desc: 'Turn ALL AI features off or on across the entire app instantly.',
+                title: tr('settings.adminAi'),
+                desc: tr('settings.adminAiHint'),
                 on: data.globalEnabled,
               },
               {
                 key: 'recap' as const,
-                title: 'Admin: Weekly AI Recap (Home)',
-                desc: 'Show or hide the weekly recap card for all users.',
+                title: tr('settings.adminRecap'),
+                desc: tr('settings.adminRecapHint'),
                 on: features.recap,
               },
               {
                 key: 'find' as const,
-                title: 'Admin: AI in Find or Add (Ctrl+K)',
-                desc: 'Show or hide Ask Bear inside Quick Find.',
+                title: tr('settings.adminFind'),
+                desc: tr('settings.adminFindHint'),
                 on: features.find,
               },
               {
                 key: 'chat' as const,
-                title: 'Admin: Ask the Bear chatbot',
-                desc: 'Show or hide the Ask the Bear chat button.',
+                title: tr('settings.adminChat'),
+                desc: tr('settings.adminChatHint'),
                 on: features.chat,
               },
               {
                 key: 'recall' as const,
-                title: 'Admin: Recall questions (Home)',
-                desc: 'Allow or stop making new Recall questions for all users.',
+                title: tr('settings.adminRecall'),
+                desc: tr('settings.adminRecallHint'),
                 on: features.recall,
               },
             ] as const
@@ -428,7 +428,7 @@ const AiRecapSettingsPanel: React.FC<{
             </div>
           ))}
           <p className="muted-hint" style={{ margin: '6px 0 0' }}>
-            See whole-app &amp; per-person token usage in <strong>Admin Console → AI &amp; Usage</strong>.
+            {tr('settings.adminUsageHint')} <strong>{tr('settings.adminUsagePlace')}</strong>.
           </p>
         </div>
       )}
@@ -911,7 +911,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <strong>
                 {tr('settings.storageUsed', {
                   used: formatBytes(usedBytes),
-                  max: formatStorageCap(maxMb),
+                  max: formatStorageCap(maxMb, lang),
                 })}
               </strong>
               <span>{pct}%</span>

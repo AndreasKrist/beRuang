@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useLanguage, useT } from '../i18n/translations';
 
 declare global {
   interface Window {
@@ -19,7 +20,7 @@ declare global {
   }
 }
 
-const SCRIPT = 'https://accounts.google.com/gsi/client?hl=en';
+const SCRIPT = 'https://accounts.google.com/gsi/client';
 /** Google draws a 40px button. Ours matches the taller text fields. */
 const SCALE = 1.2;
 
@@ -36,6 +37,8 @@ interface GoogleButtonProps {
  * matching cover hides all of that and fades once the final one is there.
  */
 export function GoogleButton({ clientId, onCredential, onUnavailable }: GoogleButtonProps) {
+  const [lang] = useLanguage();
+  const tr = useT();
   const slot = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const handlers = useRef({ onCredential, onUnavailable });
@@ -43,6 +46,7 @@ export function GoogleButton({ clientId, onCredential, onUnavailable }: GoogleBu
 
   useEffect(() => {
     const el = slot.current!;
+    el.textContent = '';
     let stopped = false;
     let settle = 0;
     let resize: ResizeObserver | undefined;
@@ -102,7 +106,7 @@ export function GoogleButton({ clientId, onCredential, onUnavailable }: GoogleBu
         el.textContent = '';
         try {
           id.renderButton(el, {
-            theme: 'outline', size: 'large', shape: 'rectangular', text: 'continue_with', locale: 'en', width,
+            theme: 'outline', size: 'large', shape: 'rectangular', text: 'continue_with', locale: lang, width,
           });
         } catch {
           handlers.current.onUnavailable();
@@ -141,7 +145,7 @@ export function GoogleButton({ clientId, onCredential, onUnavailable }: GoogleBu
       script?.removeEventListener('load', start);
       script?.removeEventListener('error', failed);
     };
-  }, [clientId]);
+  }, [clientId, lang]);
 
   return (
     <div className="google-button" data-ready={ready || undefined}>
@@ -156,7 +160,7 @@ export function GoogleButton({ clientId, onCredential, onUnavailable }: GoogleBu
           <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
           <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
         </svg>
-        <span>Continue with Google</span>
+        <span>{tr('auth.google')}</span>
       </div>
     </div>
   );

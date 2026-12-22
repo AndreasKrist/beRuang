@@ -177,14 +177,14 @@ export function formatSavings(before: number, after: number): { before: string; 
   return { before: format(before), after: format(after) };
 }
 
-export function formatStorageCap(mb: number | null): string {
-  if (mb === null) return 'Unlimited';
+export function formatStorageCap(mb: number | null, lang: Language = 'en'): string {
+  if (mb === null) return lang === 'id' ? 'Tanpa batas' : 'Unlimited';
   if (mb >= 1024 && mb % 1024 === 0) return `${mb / 1024} GB`;
   return `${mb} MB`;
 }
 
-export function formatCountCap(value: number | null): string {
-  return value === null ? 'Unlimited' : String(value);
+export function formatCountCap(value: number | null, lang: Language = 'en'): string {
+  return value !== null ? String(value) : lang === 'id' ? 'Tanpa batas' : 'Unlimited';
 }
 
 export function formatAmount(price: number, currency: string): string {
@@ -333,7 +333,7 @@ export function formatResetTime(resetAtMs: number, lang: Language = 'en'): strin
   }
 }
 
-/** True for the server's "you've run out of room on this plan" errors. */
+/** True for the server's "you've run out of room on this plan" errors, in both languages. */
 export function isPlanLimitMessage(message: string): boolean {
-  return /plan limit of \d|plan photo space is full/.test(message);
+  return /plan limit of \d|plan photo space is full|batas paket .+: \d|^Tempat foto paket .+ penuh/.test(message);
 }

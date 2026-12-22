@@ -4,7 +4,7 @@ import { useStore } from 'zustand';
 import type { Actions } from '../actions';
 import { addInteraction, patchInteraction, removeInteraction, screenFramesOf } from '../model/prototype';
 import type { InteractionAction, InteractionTrigger, TransitionKind } from '../model/types';
-import { useSay } from '../strings';
+import { useSay, shownName } from '../strings';
 import { IconButton, Section, SelectField } from './controls';
 
 export type PreviewDevice = 'none' | 'phone' | 'tablet' | 'desktop';
@@ -102,7 +102,7 @@ export function PrototypePanel({ actions, device, onDevice, onPlay }: Props) {
                   onChange={(targetFrameId) => editor.edit((e) => patchInteraction(e, node.id, item.id, { targetFrameId: targetFrameId || undefined }))}
                   options={[
                     { value: '', label: '—' },
-                    ...screens.map((s) => ({ value: s.id, label: s.name })),
+                    ...screens.map((s) => ({ value: s.id, label: shownName(s.name) })),
                   ]}
                 />
               )}

@@ -42,7 +42,7 @@ import { BearChatLauncher } from './components/BearChatLauncher';
 import { ShareCaptureScreen } from './components/ShareCaptureScreen';
 import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
-import { getLanguage, useT } from './i18n/translations';
+import { pluralKey, useLanguage, useT } from './i18n/translations';
 import {
   clearOfflineThoughts,
   clearPendingShare,
@@ -257,6 +257,7 @@ function readPlace(surface: AppSurface): Place {
 
 export const App: React.FC = () => {
   const tr = useT();
+  const [lang] = useLanguage();
   const {
     state,
     isLoading,
@@ -361,9 +362,7 @@ export const App: React.FC = () => {
     if (skippedCount > 0 && skippedCount !== skippedNotifiedRef.current) {
       skippedNotifiedRef.current = skippedCount;
       showToast(
-        skippedCount === 1
-          ? '1 item couldn’t be opened, so it was skipped. Everything else is safe.'
-          : `${skippedCount} items couldn’t be opened, so they were skipped. Everything else is safe.`
+        tr(pluralKey('toast.skipped', skippedCount), { count: skippedCount })
       );
     }
   }, [skippedCount]);
@@ -560,11 +559,9 @@ export const App: React.FC = () => {
     setUpgradeFor(need);
   };
 
-  const showToast: ShowToast = (message, action, label = 'Undo', onDismiss) => {
+  const showToast: ShowToast = (message, action, label = tr('common.undo'), onDismiss) => {
     // Running out of room always comes with a way to ask for more.
     if (!action && isPlanLimitMessage(message)) {
-      // The server only writes these in English.
-      if (getLanguage() !== 'en') message = tr('upgrade.limitToast');
       action = () => openUpgrade('anything');
       label = tr('upgrade.action');
     }
@@ -599,7 +596,7 @@ export const App: React.FC = () => {
     const onOffline = () => setIsOffline(true);
     const onOnline = () => {
       setIsOffline(false);
-      showToast('Back online');
+      showToast(tr('toast.online'));
     };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
@@ -665,7 +662,7 @@ export const App: React.FC = () => {
         .catch((err) => {
           URL.revokeObjectURL(previewUrl);
           updateThought({ ...created, attachments: undefined });
-          showToast(friendlyError(err, 'Image could not be saved.'));
+          showToast(friendlyError(err, tr('toast.imageFailed')));
         });
     };
     window.addEventListener('paste', onPaste);
@@ -690,9 +687,7 @@ export const App: React.FC = () => {
       });
     }
     showToast(
-      queued.length === 1
-        ? 'Synced 1 thought saved offline.'
-        : `Synced ${queued.length} thoughts saved offline.`
+      tr(pluralKey('toast.syncedOffline', queued.length), { count: queued.length })
     );
   }, [auth.authenticated, isLoading, isOffline, state.spaces, addThought]);
 
@@ -996,7 +991,7 @@ export const App: React.FC = () => {
     setSelectedNoteId(null);
     setCreatingSpace(false);
     setSidebarOpen(false);
-    showToast(`“${created.name}” is ready`);
+    showToast(tr('toast.spaceReady', { name: created.name }));
   };
 
   const handleDeleteSpace = (space: Space) => {
@@ -1143,22 +1138,22 @@ export const App: React.FC = () => {
       const th = addThought(spaceId, { body: text });
       saved = ['thought', th.id, tr('bear.saved')];
     } else if (kind === 'todo') {
-      saved = ['todo', addTodo(spaceId, text.slice(0, 240), 'medium').id, 'Task added'];
+      saved = ['todo', addTodo(spaceId, text.slice(0, 240), 'medium').id, tr('toast.taskAdded')];
     } else if (kind === 'link') {
       const url = readUrl(text) ?? text;
       const card = addCanvasItem({
         spaceId, kind: 'link', ...place(268, 156), tone: 'orchid',
         title: new URL(url).hostname.replace(/^www\./, ''), content: url, linkUrl: url, tags: [],
       });
-      saved = ['canvas_item', card.id, 'Link saved to your canvas'];
+      saved = ['canvas_item', card.id, tr('toast.linkToCanvas')];
     } else {
       const card = addCanvasItem({
         spaceId, kind: 'sticky', ...place(260, 185), tone: 'marigold', title: '', content: text,
       });
-      saved = ['canvas_item', card.id, 'Sticky added to your canvas'];
+      saved = ['canvas_item', card.id, tr('toast.stickyToCanvas')];
     }
     setFindOpen(false);
-    showToast(saved[2], () => openItem(saved[0], saved[1], spaceId), 'Open');
+    showToast(saved[2], () => openItem(saved[0], saved[1], spaceId), tr('settings.openImage'));
   };
 
   const handleRequestRestore = (file: File) => {
@@ -1512,7 +1507,7 @@ export const App: React.FC = () => {
                     <SpaceMotifIcon motif={space.motif} accent={space.accent} size={22} />
                     <span className="space-nav-btn__name">
                       {space.name}
-                      {space.isShared && <span className="shared-space-badge">Shared</span>}
+                      {space.isShared && <span className="shared-space-badge">{tr('sidebar.shared')}</span>}
                     </span>
                     <span
                       className="space-nav-btn__count"
@@ -1563,8 +1558,8 @@ export const App: React.FC = () => {
                   <span className={`plan-usage-pill plan-usage-pill--${auth.user.plan.accent}`}>
                     {auth.user.plan.slug === 'free' ? tr('sidebar.planFree') : auth.user.plan.name}
                   </span>
-                  {auth.user.role === 'admin' && <span className="admin-chip">Admin</span>}
-                  {auth.user.isTestAccount && <span className="admin-chip admin-chip--test">Test cap</span>}
+                  {auth.user.role === 'admin' && <span className="admin-chip">{tr('sidebar.admin')}</span>}
+                  {auth.user.isTestAccount && <span className="admin-chip admin-chip--test">{tr('sidebar.testCap')}</span>}
                   {!isAdmin && (
                     <button type="button" className="plan-upgrade-btn" aria-haspopup="dialog" onClick={() => openUpgrade('anything')}>
                       {tr('upgrade.action')}
@@ -1578,14 +1573,14 @@ export const App: React.FC = () => {
                       {(isLoading && state.spaces.length === 0
                         ? auth.user.usage?.spacesCount ?? 0
                         : Math.max(ownSpacesCount, isLoading ? auth.user.usage?.spacesCount ?? 0 : 0))}{' '}
-                      / {formatCountCap(auth.user.plan.limits.maxSpaces)}
+                      / {formatCountCap(auth.user.plan.limits.maxSpaces, lang)}
                     </strong>
                   </div>
                   <div className="plan-usage-row">
                     <span>{tr('sidebar.storage')}</span>
                     <strong>
                       {formatBytes(auth.user.usage?.storageBytes ?? 0)} /{' '}
-                      {formatStorageCap(auth.user.plan.limits.maxStorageMb)}
+                      {formatStorageCap(auth.user.plan.limits.maxStorageMb, lang)}
                     </strong>
                   </div>
                 </div>
@@ -1596,8 +1591,8 @@ export const App: React.FC = () => {
             <button
               type="button"
               className={`admin-nav-btn ${adminOpen ? 'is-active' : ''}`}
-              title="Admin Console"
-              aria-label="Admin Console"
+              title={tr('nav.admin')}
+              aria-label={tr('nav.admin')}
               aria-current={adminOpen ? 'page' : undefined}
               onClick={() => {
                 const adminTarget = surfaceUrl('admin', '/');
@@ -1610,7 +1605,7 @@ export const App: React.FC = () => {
               }}
             >
               <Shield size={17} />
-              <span>Admin Console</span>
+              <span>{tr('nav.admin')}</span>
             </button>
           )}
           {auth.user && (
@@ -1716,13 +1711,13 @@ export const App: React.FC = () => {
                 ref={menuRef}
                 type="button"
                 className="mobile-menu-btn"
-                aria-label={`Open spaces menu, ${activeSpace?.name ?? 'Spaces'}`}
+                aria-label={tr('aria.openSpacesMenu', { name: activeSpace?.name ?? tr('nav.spaces') })}
                 aria-expanded={drawerOpen}
                 aria-controls="spaces"
                 onClick={() => setSidebarOpen(true)}
               >
                 <BrandMark compact />
-                <span className="active-space-title">{activeSpace?.name ?? 'Spaces'}</span>
+                <span className="active-space-title">{activeSpace?.name ?? tr('nav.spaces')}</span>
                 <ChevronDown size={17} />
               </button>
             ) : homeOpen ? (
@@ -1843,10 +1838,10 @@ export const App: React.FC = () => {
                 ? tr('load.offlineBanner')
                 : unsavedCount > 0
                   ? tr('load.unsavedBanner', { count: unsavedCount })
-                  : reconnectFailed
-                    ? tr('load.reconnectFailedBanner')
-                    : connectionHealth === 'cached'
-                      ? tr('load.cachedBanner')
+                  : connectionHealth === 'cached'
+                    ? tr('load.cachedBanner')
+                    : reconnectFailed
+                      ? tr('load.reconnectFailedBanner')
                       : tr('load.httpBanner')}
             </span>
             {!isOffline && unsavedCount > 0 && (
@@ -1914,18 +1909,18 @@ export const App: React.FC = () => {
             )
           ) : !activeSpace ? (
             <div className="empty-panel empty-panel--center">
-              <h2>Create your first space</h2>
-              <p>A space keeps everything about one thing together, like work, a trip or a hobby.</p>
+              <h2>{tr('space.firstTitle')}</h2>
+              <p>{tr('space.firstHint')}</p>
               <button
                 type="button"
                 className="btn btn--primary"
                 onClick={() => {
-                  const s = addSpace('My space', 'cobalt', 'arch');
+                  const s = addSpace(tr('space.defaultName'), 'cobalt', 'arch');
                   setActiveSpaceId(s.id);
                 }}
               >
                 <Plus size={16} />
-                <span>Create space</span>
+                <span>{tr('space.create')}</span>
               </button>
             </div>
           ) : homeOpen ? (

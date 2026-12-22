@@ -19,7 +19,7 @@ import { STARTER_KIT_ITEMS, type StarterKitId } from './model/starterKit';
 import type { DesignTemplate } from './model/templates';
 import type { DesignStyles } from './model/types';
 import { drawPicture } from './engine/picture';
-import { useSay } from './strings';
+import { useSay, KIT_NAMES } from './strings';
 import type { SpaceReferences } from './ui/AssetsAndRefsPanel';
 import { EditableName, IconButton, Menu } from './ui/controls';
 import { DesignEditor, type DesignHost } from './ui/DesignEditor';
@@ -351,12 +351,12 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
                     type="button"
                     className="designs__tpl-btn"
                     disabled={busy || atDesignLimit}
-                    title={atDesignLimit ? (quotaLimitMessage ?? undefined) : kit.name}
-                    onClick={() => createFromStarter(kit.id, kit.name)}
+                    title={atDesignLimit ? (quotaLimitMessage ?? undefined) : say(KIT_NAMES[kit.id])}
+                    onClick={() => createFromStarter(kit.id, say(KIT_NAMES[kit.id]))}
                   >
                     <span className="designs__tpl-art designs__tpl-art--kit"><Sparkles size={16} /></span>
                     <span className="designs__tpl-meta">
-                      <strong>{kit.name}</strong>
+                      <strong>{say(KIT_NAMES[kit.id])}</strong>
                       <small>{kit.sizeLabel}</small>
                     </span>
                   </button>

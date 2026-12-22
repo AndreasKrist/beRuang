@@ -37,10 +37,7 @@ export const InviteJoinBanner: React.FC<{
       onToast(lang === 'id' ? 'Berhasil bergabung ke ruang bersama!' : 'Joined shared space!');
       await onJoined(res.spaceId);
     } catch (err) {
-      const deadLink = tr('share.deadLink');
-      const raw = friendlyError(err, deadLink);
-      // The server only speaks English; this is the one answer people are likely to meet here.
-      const msg = raw.includes('expired or has been turned off') ? deadLink : raw;
+      const msg = friendlyError(err, tr('share.deadLink'));
       setJoinError(msg);
       onToast(msg);
     } finally {
@@ -66,8 +63,8 @@ export const InviteJoinBanner: React.FC<{
         ) : (
           <p className="muted-hint" style={{ margin: 0 }}>
             {lang === 'id'
-              ? 'Bergabung memungkinkanmu melihat dan menambahkan pikiran, kartu, dan tugas di dalam satu ruang bersama ini. Ruang pribadimu dan Beranda tetap sepenuhnya pribadi.'
-              : 'Joining lets you view and add thoughts, cards, and tasks inside this one shared space. Your own spaces and Home stay completely private.'}
+              ? 'Bergabung memungkinkanmu melihat dan mengubah pikiran, kartu, tugas, dan desain di dalam satu ruang bersama ini. Ruang pribadimu dan Beranda tetap sepenuhnya pribadi.'
+              : 'Joining lets you view and change the thoughts, cards, tasks and designs inside this one shared space. Your own spaces and Home stay completely private.'}
           </p>
         )}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
@@ -200,7 +197,7 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
     <>
       <StudioDialog
         className="note-sheet"
-        aria-label={`Share ${space.name}`}
+        aria-label={tr('aria.shareSpace', { name: space.name })}
         onCancel={onClose}
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
@@ -222,13 +219,13 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
             <div>
               {lang === 'id' ? (
                 <>
-                  <strong>Yang bisa dilihat teman:</strong> semua isi <em>{space.name}</em> (pikiran, kanvas, papan, dan tugas), dan mereka bisa ikut menambah.
+                  <strong>Yang bisa dilihat teman:</strong> semua isi <em>{space.name}</em>: pikiran, kanvas, papan, tugas, dan <strong>desain</strong>. Mereka juga bisa menambah, mengubah, dan menghapus isinya, termasuk desain.
                   <br />
                   <strong>Yang tetap pribadi:</strong> semua ruang lain dan Berandamu tetap 100% pribadi.
                 </>
               ) : (
                 <>
-                  <strong>What friends can see:</strong> everything inside <em>{space.name}</em> (its thoughts, canvas, board, and tasks), and they can add items to it.
+                  <strong>What friends can see:</strong> everything inside <em>{space.name}</em>: its thoughts, canvas, board, tasks and <strong>designs</strong>. They can also add, change and delete what’s in it, designs included.
                   <br />
                   <strong>What stays private:</strong> all your other spaces and your Home stay 100% private.
                 </>
@@ -303,7 +300,7 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
 
           {info && info.members.length > 0 && (
             <div className="share-members-block">
-              <h4 className="settings-subheading">People in this space ({info.members.length})</h4>
+              <h4 className="settings-subheading">{tr('share.people', { count: info.members.length })}</h4>
               <ul className="share-members-list">
                 {info.members.map((m) => (
                   <li key={m.id} className="share-member-row">
@@ -317,7 +314,7 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
                       disabled={busy}
                       onClick={() => setPending(m)}
                     >
-                      <Trash2 size={13} /> Remove
+                      <Trash2 size={13} /> {tr('share.remove')}
                     </button>
                   </li>
                 ))}
@@ -328,7 +325,7 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
                 disabled={busy}
                 onClick={() => setPending('all')}
               >
-                Stop sharing completely
+                {tr('share.stopAll')}
               </button>
             </div>
           )}
@@ -336,8 +333,8 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
       </StudioDialog>
       {pending && (
         <ConfirmDialog
-          title={pending === 'all' ? 'Stop sharing this space?' : 'Remove ' + pending.name + '?'}
-          action={pending === 'all' ? 'Stop sharing' : 'Remove'}
+          title={pending === 'all' ? tr('share.stopTitle') : tr('share.removeTitle', { name: pending.name })}
+          action={pending === 'all' ? tr('share.stop') : tr('share.remove')}
           onClose={() => setPending(null)}
           onConfirm={() => {
             setPending(null);
@@ -346,8 +343,8 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
           }}
         >
           {pending === 'all'
-            ? 'Everyone else will lose access to ' + space.name + '.'
-            : pending.email + ' will lose access to ' + space.name + '.'}
+            ? tr('share.stopBody', { space: space.name })
+            : tr('share.removeBody', { email: pending.email, space: space.name })}
         </ConfirmDialog>
       )}
     </>

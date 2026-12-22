@@ -1,3 +1,4 @@
+import { useT } from '../i18n/translations';
 import { usePaperTheme } from '../utils/theme';
 import React, { useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, RotateCcw } from 'lucide-react';
@@ -35,6 +36,7 @@ export const StudioStatusPage: React.FC<StudioStatusPageProps> = ({
   onSecondaryAction,
 }) => {
   usePaperTheme();
+  const tr = useT();
   const [offsets, setOffsets] = useState<Record<ScrapKey, Offset>>({
     card: { x: 0, y: 0 },
     note: { x: 0, y: 0 },
@@ -83,49 +85,49 @@ export const StudioStatusPage: React.FC<StudioStatusPageProps> = ({
   const isForbidden = kind === '403';
 
   const badgeText = isError
-    ? 'Unexpected hiccup'
+    ? tr('status.badgeError')
     : isForbidden
-      ? '403 · Admin only'
-      : '404 · Page not found';
+      ? tr('status.badge403')
+      : tr('status.badge404');
 
   const headingLead = isError
-    ? 'Something'
+    ? tr('status.leadError')
     : isForbidden
-      ? 'This door is'
-      : 'This room is';
+      ? tr('status.lead403')
+      : tr('status.lead404');
 
   const headingAccent = isError
-    ? 'tripped.'
+    ? tr('status.accentError')
     : isForbidden
-      ? 'locked.'
-      : 'empty.';
+      ? tr('status.accent403')
+      : tr('status.accent404');
 
   const subtitle = isError
-    ? 'Everything you saved is safe. Reload the page to pick up right where you left off.'
+    ? tr('status.textError')
     : isForbidden
-      ? 'Only admin accounts can open this console. Head back to your studio to keep creating.'
-      : 'We couldn’t find that page. It may have moved, or the link has a small typo.';
+      ? tr('status.text403')
+      : tr('status.text404');
 
   const primaryLabel = isError
-    ? 'Reload beRuang'
+    ? tr('status.reload')
     : authenticated
-      ? 'Back to your studio'
-      : 'Back to beRuang';
+      ? tr('status.toStudio')
+      : tr('auth.back');
 
-  const secondaryLabel = isError ? 'Go home' : 'Go back';
+  const secondaryLabel = isError ? tr('status.home') : tr('status.goBack');
 
   const stickyNoteLines = isError
-    ? ['Your work', 'is safe!']
+    ? [tr('status.note1'), tr('status.note2')]
     : isForbidden
-      ? ['Private', 'studio room']
-      : ['Oops!', 'Wrong door?'];
+      ? [tr('status.note3'), tr('status.note4')]
+      : [tr('status.note5'), tr('status.note6')];
 
   const polaroidCode = isError ? 'ERR' : isForbidden ? '403' : '404';
   const polaroidCaption = isError
-    ? 'take a breath'
+    ? tr('status.capError')
     : isForbidden
-      ? 'members only'
-      : 'nothing pinned here';
+      ? tr('status.cap403')
+      : tr('status.cap404');
 
   return (
     <div className="landing-page status-page" data-status-kind={kind}>
@@ -133,7 +135,7 @@ export const StudioStatusPage: React.FC<StudioStatusPageProps> = ({
       <header className="status-nav">
         <a
           href="/"
-          aria-label="beRuang home"
+          aria-label={tr('status.homeAria')}
           onClick={(e) => {
             e.preventDefault();
             onPrimaryAction();
@@ -146,7 +148,7 @@ export const StudioStatusPage: React.FC<StudioStatusPageProps> = ({
           className="landing-button landing-button--dark"
           onClick={onPrimaryAction}
         >
-          {authenticated ? 'Open studio' : 'Go home'}
+          {authenticated ? tr('status.open') : tr('status.home')}
           <ArrowRight size={16} />
         </button>
       </header>
@@ -200,7 +202,7 @@ export const StudioStatusPage: React.FC<StudioStatusPageProps> = ({
                 </svg>
               </div>
               <span className="status-drag-hint">
-                Drag me!
+                {tr('status.drag')}
                 <svg viewBox="0 0 80 54" fill="none" stroke="#16161a" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M74 44C46 46 24 33 13 10" />
                   <path d="M6 20L12 8L24 14" />
@@ -337,8 +339,8 @@ export const StudioStatusPage: React.FC<StudioStatusPageProps> = ({
             <p className="status-subtitle">{subtitle}</p>
 
             {kind === '404' && pathname && (
-              <div className="status-path-chip" aria-label="Requested path">
-                <span>Requested path</span>
+              <div className="status-path-chip" aria-label={tr('status.path')}>
+                <span>{tr('status.path')}</span>
                 <code>{pathname}</code>
               </div>
             )}
@@ -379,8 +381,8 @@ export const StudioStatusPage: React.FC<StudioStatusPageProps> = ({
       <footer className="status-footer">
         <span>beRuang studio</span>
         <div className="status-footer__links">
-          <a href="/privacy">Privacy Policy</a>
-          <a href="/terms">Terms of Service</a>
+          <a href="/privacy">{tr('auth.privacy')}</a>
+          <a href="/terms">{tr('auth.terms')}</a>
         </div>
       </footer>
     </div>

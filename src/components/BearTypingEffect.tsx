@@ -1,3 +1,4 @@
+import { t } from '../i18n/translations';
 import React, { useEffect, useRef, useState } from 'react';
 
 import { plainBearText, type BearNoteRef } from '../utils/bearText';
@@ -103,7 +104,7 @@ export const BearStreamText: React.FC<BearStreamTextProps> = ({
           }
         }
       }}
-      title={isTyping ? 'Tap to show full reply' : undefined}
+      title={isTyping ? t('bear.showAll') : undefined}
     >
       {isTyping ? (
         <>

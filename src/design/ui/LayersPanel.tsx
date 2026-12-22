@@ -10,7 +10,7 @@ import { addPage, removePage, reparent } from '../model/commands';
 import { instanceRoot } from '../model/components';
 import { ancestorsOf, childrenOf, hasChildren, pageOf, sortedPages } from '../model/document';
 import type { DesignNode } from '../model/types';
-import { useSay } from '../strings';
+import { useSay, shownName } from '../strings';
 import { EditableName, focusCanvas, IconButton, Menu } from './controls';
 
 const ROW = 28;
@@ -298,7 +298,7 @@ function Components({ actions }: { actions: Actions }) {
         {all.map((n) => (
           <li key={n.id} className="de-page">
             <button type="button" title={say('insertComponent', { name: n.name })} onClick={() => { actions.insertInstance(n.variantSet ? childrenOf(nodes, n.id)[0].id : n.id); focusCanvas(); }}>
-              <Component size={13} aria-hidden="true" /><span>{n.name}</span>
+              <Component size={13} aria-hidden="true" /><span>{shownName(n.name)}</span>
             </button>
           </li>
         ))}
@@ -350,7 +350,7 @@ function Find({ actions, onClose }: { actions: Actions; onClose: () => void }) {
   const [toFont, setToFont] = useState(FONTS[0]?.name ?? 'Inter');
 
   const words = query.trim().toLowerCase();
-  const found = useMemo(() => (words ? Object.values(nodes).filter((n) => n.name.toLowerCase().includes(words) || n.text?.toLowerCase().includes(words)) : []), [nodes, words]);
+  const found = useMemo(() => (words ? Object.values(nodes).filter((n) => n.name.toLowerCase().includes(words) || layerName(n).toLowerCase().includes(words) || n.text?.toLowerCase().includes(words)) : []), [nodes, words]);
   const inText = found.some((n) => n.text?.toLowerCase().includes(words));
 
   return (

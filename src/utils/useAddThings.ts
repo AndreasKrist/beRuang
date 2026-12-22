@@ -60,11 +60,11 @@ export function useAddThings(spaceId: string, place: Place, onToast: ShowToast) 
           tags: [],
         }));
       } catch (err) {
-        problem = friendlyError(err, `“${file.name}” couldn’t be added. Please try again.`);
+        problem = friendlyError(err, tr('board.addFailed', { name: file.name }));
       }
     }
     setBusy(false);
-    if (problem) onToast(added.length ? `Added ${added.length} of ${photos.length}. ${problem}` : problem);
+    if (problem) onToast(added.length ? `${tr('board.addedOf', { count: added.length, total: photos.length })} ${problem}` : problem);
     else onToast(added.length === 1 ? tr('board.photoAdded') : tr('board.photosAdded', { count: added.length }));
     return added;
   };

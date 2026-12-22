@@ -1,21 +1,21 @@
 import React, { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { AccentColor, Space, SpaceMotif } from '../types/workspace';
-import { useT } from '../i18n/translations';
+import { useT, type TranslationKey } from '../i18n/translations';
 import { SpaceMotifIcon } from './SpaceMotifIcon';
 
-const ACCENTS: { id: AccentColor; label: string }[] = [
-  { id: 'cobalt', label: 'Blue' },
-  { id: 'vermilion', label: 'Orange' },
-  { id: 'marigold', label: 'Yellow' },
-  { id: 'mint', label: 'Green' },
-  { id: 'orchid', label: 'Pink' },
+const ACCENTS: { id: AccentColor; label: TranslationKey }[] = [
+  { id: 'cobalt', label: 'color.cobalt' },
+  { id: 'vermilion', label: 'color.vermilion' },
+  { id: 'marigold', label: 'color.marigold' },
+  { id: 'mint', label: 'color.mint' },
+  { id: 'orchid', label: 'color.orchid' },
 ];
-const MOTIFS: { id: SpaceMotif; label: string }[] = [
-  { id: 'arch', label: 'Arch icon' },
-  { id: 'circle', label: 'Circle icon' },
-  { id: 'blocks', label: 'Blocks icon' },
-  { id: 'wave', label: 'Wave icon' },
+const MOTIFS: { id: SpaceMotif; label: TranslationKey }[] = [
+  { id: 'arch', label: 'motif.arch' },
+  { id: 'circle', label: 'motif.circle' },
+  { id: 'blocks', label: 'motif.blocks' },
+  { id: 'wave', label: 'motif.wave' },
 ];
 
 type Look = Pick<Space, 'name' | 'accent' | 'motif'>;
@@ -36,7 +36,7 @@ export function SpaceForm({ space, onSave, onCancel, onDelete }: SpaceFormProps)
   return (
     <form
       className="new-space-card"
-      aria-label={space ? `Edit ${space.name}` : 'New space'}
+      aria-label={space ? tr('aria.editSpace', { name: space.name }) : tr('nav.newSpace')}
       onSubmit={(e) => {
         e.preventDefault();
         if (name.trim()) onSave({ name: name.trim(), accent, motif });
@@ -50,7 +50,7 @@ export function SpaceForm({ space, onSave, onCancel, onDelete }: SpaceFormProps)
       <input
         type="text"
         className="field-input"
-        placeholder="Name, like Work or Holiday"
+        placeholder={tr('space.namePlaceholder')}
         maxLength={80}
         aria-label={tr('aria.spaceName')}
         value={name}
@@ -63,7 +63,7 @@ export function SpaceForm({ space, onSave, onCancel, onDelete }: SpaceFormProps)
             key={c.id}
             type="button"
             className={`tone-dot tone-dot--${c.id} ${accent === c.id ? 'is-current' : ''}`}
-            aria-label={c.label}
+            aria-label={tr(c.label)}
             aria-pressed={accent === c.id}
             onClick={() => setAccent(c.id)}
           />
@@ -75,7 +75,7 @@ export function SpaceForm({ space, onSave, onCancel, onDelete }: SpaceFormProps)
             key={m.id}
             type="button"
             className={`motif-choice ${motif === m.id ? 'is-current' : ''}`}
-            aria-label={m.label}
+            aria-label={tr(m.label)}
             aria-pressed={motif === m.id}
             onClick={() => setMotif(m.id)}
           >

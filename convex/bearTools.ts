@@ -29,8 +29,8 @@ export const BATCH_LIMIT = 20;
 
 const descriptions: Record<Tool['name'], string> = {
   search_notes: 'Find or answer about saved notes, checklists or board cards. Use * for recent notes.',
-  create_task: 'One task by title OR fromToday=true for one task per note created today.',
-  update_task: 'Identify an existing task by its old title in task. Include only requested changes.',
+  create_task: 'Add one NEW task by title OR fromToday=true for one task per note created today. Never for a task the user already has.',
+  update_task: 'Change, schedule, reschedule or postpone a task the user already has ("schedule my dentist task for Friday", "jadwalkan tugas laporan besok"). Identify it by its old title in task. Include only requested changes.',
   create_thought: 'Save a new text thought.',
   add_checklist_items: 'Append to checklist by title OR create using newTitle.',
   create_board_card: 'board is an OPTIONAL destination space name (omit for current space; NEVER put the checklist title in board). Supply title and optional note OR checklist title (use * for this checklist) to convert all rows OR summarize with a topic to answer and save a summary.',

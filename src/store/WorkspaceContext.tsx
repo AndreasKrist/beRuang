@@ -26,6 +26,8 @@ import {
   queryConvexOverHttp,
 } from '../utils/convexHttpFallback';
 import {
+  autoRetryMs,
+  PULL_EVERY_MS,
   RETRY_ATTEMPTS,
   RETRY_WINDOW_MS,
   isSyncInTrouble,
@@ -33,7 +35,7 @@ import {
   syncMonitor,
 } from '../utils/syncMonitor';
 import { friendlyError } from '../utils/friendlyError';
-import { mergeLegacyToThoughts, thoughtHeadline } from '../utils/thoughtsMigration';
+import { mergeLegacyToThoughts, isThoughtNamed, thoughtHeadline } from '../utils/thoughtsMigration';
 import { extractInlineTags, extractWikiLinkTitles } from '../utils/wikiLinks';
 import { parseSocialEmbed, type LinkPreviewMetadata } from '../utils/linkPreview';
 import { fitToWorkspace, skip } from '../utils/backupClean';
@@ -63,7 +65,7 @@ import type {
 
 import { SESSION_STORAGE_KEY, clearSessionToken, readSessionToken, writeSessionToken } from '../utils/sessionStorage';
 import { markSignedOut, purgeAfterSignOut, signOutRound, signedOutSinceCleaning } from '../utils/deviceData';
-import { applyLanguage, getLanguage, onLanguageChosen, savedLanguage, type Language } from '../i18n/translations';
+import { applyLanguage, getLanguage, onLanguageChosen, savedLanguage, t, type Language } from '../i18n/translations';
 
 const LOCAL_DB_NAME = 'beruang_workspace_v3';
 const LOCAL_STORE_NAME = 'snapshot';
@@ -727,7 +729,7 @@ export const LocalWorkspaceProvider: React.FC<{
       resendVerification: async () => 'unavailable',
       authenticated: true,
       sessionToken: '',
-      user: { name: 'This device', email: 'Not signed in', avatarUrl: '', role: 'user' },
+      user: { name: t('auth.thisDevice'), email: t('auth.notSignedIn'), avatarUrl: '', role: 'user' },
       registerWithEmail: async () => {},
       loginWithEmail: async () => {},
       loginWithGoogle: async () => {},
@@ -803,8 +805,7 @@ export const LocalWorkspaceProvider: React.FC<{
           let target = nextThoughts.find(
             (t) =>
               t.id !== thought.id &&
-              ((t.title?.trim().toLowerCase() === needle) ||
-                thoughtHeadline(t).toLowerCase() === needle)
+              isThoughtNamed(t, needle)
           );
           if (!target) {
             target = {
@@ -880,8 +881,7 @@ export const LocalWorkspaceProvider: React.FC<{
         let target = nextThoughts.find(
           (t) =>
             t.id !== thoughtId &&
-            ((t.title?.trim().toLowerCase() === needle) ||
-              thoughtHeadline(t).toLowerCase() === needle)
+            isThoughtNamed(t, needle)
         );
         if (!target) {
           target = {
@@ -1460,21 +1460,26 @@ export const ConvexWorkspaceProvider: React.FC<{
     setReconnectFailed(!isLiveRef.current);
   }, []);
 
-  const retryFailuresRef = useRef(0);
-  const refreshWorkspace = useCallback(() => {
-    syncMonitor.record('retry', 'Retry now pressed');
-    setIsReconnecting(true);
-    setReconnectFailed(false);
-    retryFailuresRef.current = syncMonitor.getFailures();
+  /** Starts over with a new connection, and gets the newest data over HTTPS meanwhile. */
+  const startOver = useCallback((why: string) => {
+    syncMonitor.record('retry', why);
     onReconnectClient?.();
     setRefreshTick((n) => n + 1);
     if (sessionToken) {
       void fetchAuthOverHttp(sessionToken);
       void fetchWorkspaceOverHttp(sessionToken);
     }
+  }, [onReconnectClient, sessionToken, fetchAuthOverHttp, fetchWorkspaceOverHttp]);
+
+  const retryFailuresRef = useRef(0);
+  const refreshWorkspace = useCallback(() => {
+    setIsReconnecting(true);
+    setReconnectFailed(false);
+    retryFailuresRef.current = syncMonitor.getFailures();
+    startOver('Retry now pressed');
     if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
     reconnectTimerRef.current = window.setTimeout(endRetry, RETRY_WINDOW_MS);
-  }, [onReconnectClient, sessionToken, fetchAuthOverHttp, fetchWorkspaceOverHttp, endRetry]);
+  }, [startOver, endRetry]);
 
   const pullIfNotLive = useCallback(async () => {
     if (!isLiveRef.current) await fetchWorkspaceOverHttp(sessionToken);
@@ -1484,6 +1489,49 @@ export const ConvexWorkspaceProvider: React.FC<{
   useEffect(() => {
     if (isReconnecting && socketFailures - retryFailuresRef.current >= RETRY_ATTEMPTS) endRetry();
   }, [isReconnecting, socketFailures, endRetry]);
+
+  // A connection can be stuck in a way Convex doesn't notice: the socket is open but nothing
+  // comes. So while there's trouble we start over by ourselves, and right away when the person
+  // comes back to the tab, because browsers slow down timers in the background.
+  const startOverRef = useRef(startOver);
+  startOverRef.current = startOver;
+  const isReconnectingRef = useRef(isReconnecting);
+  isReconnectingRef.current = isReconnecting;
+  useEffect(() => {
+    if (!syncTrouble || !isAuthenticated) return;
+    let attempt = 0;
+    let lastTry = Date.now();
+    let timer = 0;
+    const waitForNext = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(tryAgain, autoRetryMs(attempt), 'automatic retry');
+    };
+    const tryAgain = (why: string) => {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false && !isReconnectingRef.current) {
+        lastTry = Date.now();
+        attempt += 1;
+        startOverRef.current(why);
+      }
+      waitForNext();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastTry > 10_000) tryAgain('back in the tab');
+    };
+    const pull = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void fetchWorkspaceOverHttp(sessionToken);
+    }, PULL_EVERY_MS);
+    waitForNext();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(pull);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [syncTrouble, isAuthenticated, sessionToken, fetchWorkspaceOverHttp]);
+  // Attempts that are refused one after the other mean something is in the way. Say so.
+  useEffect(() => {
+    if (syncTrouble && !isReconnecting && socketFailures >= RETRY_ATTEMPTS) setReconnectFailed(true);
+  }, [syncTrouble, isReconnecting, socketFailures]);
 
   const registerWithEmailMut = useMutation(mRegisterWithEmail);
   const loginWithEmailMut = useMutation(mLoginWithEmail);
@@ -2094,7 +2142,7 @@ export const ConvexWorkspaceProvider: React.FC<{
         let target = existingThoughts.find(
           (t) =>
             t.id !== sourceThoughtId &&
-            (t.title?.trim().toLowerCase() === needle || thoughtHeadline(t).toLowerCase() === needle)
+            isThoughtNamed(t, needle)
         );
         if (!target) {
           target = {

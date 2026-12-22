@@ -1,3 +1,4 @@
+import { t } from '../i18n/translations';
 import React from 'react';
 import { StudioStatusPage } from './StudioStatusPage';
 
@@ -18,7 +19,7 @@ export class ErrorBoundary extends React.Component<
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
-      message: error?.message || 'An unexpected error occurred.',
+      message: error?.message || t('status.unknown'),
     };
   }
 

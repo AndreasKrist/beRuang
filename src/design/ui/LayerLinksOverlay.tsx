@@ -4,7 +4,7 @@ import { useStore } from 'zustand';
 import type { Editor } from '../editorStore';
 import { pageOf, worldBounds } from '../model/document';
 import type { DesignLayerLink } from '../model/workspaceLinks';
-import { useSay } from '../strings';
+import { useSay, shownName } from '../strings';
 
 export interface WorkspaceLinksApi {
   notes: { id: string; title: string }[];
@@ -90,7 +90,7 @@ export function LayerLinksOverlay({ editor, workspaceLinks }: Props) {
               gap: 3,
               fontSize: 11,
             }}
-            title={`${docNodes[nodeId]?.name ?? ''}: ${links.length} ${say('linkedItems').toLowerCase()}`}
+            title={`${shownName(docNodes[nodeId]?.name ?? '')}: ${links.length} ${say('linkedItems').toLowerCase()}`}
             onClick={(e) => {
               e.stopPropagation();
               editor.select([nodeId]);
@@ -116,7 +116,7 @@ export function LayerLinksOverlay({ editor, workspaceLinks }: Props) {
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <strong style={{ fontSize: 12 }}>{docNodes[nodeId]?.name || say('linkedItems')}</strong>
+              <strong style={{ fontSize: 12 }}>{shownName(docNodes[nodeId]?.name ?? '') || say('linkedItems')}</strong>
               <button type="button" className="de-icon-btn" aria-label={say('close')} onClick={() => setOpenNodeId(null)}>
                 <X size={13} />
               </button>

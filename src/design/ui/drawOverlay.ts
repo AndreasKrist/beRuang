@@ -1,3 +1,4 @@
+import { shownName } from '../strings';
 import type { Editor } from '../editorStore';
 import { instanceRoot } from '../model/components';
 import { columnsOf } from '../model/snap';
@@ -74,7 +75,7 @@ export function drawOverlay(
       if (n.type !== 'frame' || !n.visible) continue;
       const b = screen(worldBounds(nodes, n.id));
       if (b.width < 24 || b.x > viewport.width || b.y - 20 > viewport.height || b.x + b.width < 0 || b.y + b.height < 0) continue;
-      let name = n.name;
+      let name = shownName(n.name);
       while (name.length > 1 && c.measureText(name).width > b.width) name = name.slice(0, -2).trimEnd() + '…';
       const on = selection.includes(n.id) || hover === n.id;
       c.fillStyle = on ? (bright ? ACCENT : '#9DB4FF') : bright ? 'rgba(22,22,26,0.62)' : 'rgba(255,255,255,0.7)';

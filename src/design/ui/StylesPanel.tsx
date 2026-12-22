@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Minus, Plus, Unlink } from 'lucide-react';
 import { useStore } from 'zustand';
-import type { Actions } from '../actions';
+import { layerName, type Actions } from '../actions';
 import { addComponentProp, componentAbove, instanceTargetForProp, removeComponentProp, setInstanceProp } from '../model/components';
 import { childrenOf } from '../model/document';
 import {
@@ -11,7 +11,7 @@ import type { DesignNode, SolidPaint } from '../model/types';
 import {
   addProperty, findVariant, propertiesOf, removeProperty, renameProperty, setOf, setVariantValue, swapInstance,
 } from '../model/variants';
-import { useSay } from '../strings';
+import { useSay, shownName } from '../strings';
 import { EditableName, IconButton, Menu, MIXED, Popover, Section, SelectField, shared } from './controls';
 import { ColorArea, useUsedColors } from './PaintEditor';
 
@@ -35,7 +35,7 @@ export function FileStyles({ actions }: { actions: Actions }) {
   const colors = sorted(styles.colors);
   const texts = sorted(styles.texts);
   const name = (id: string, value: string, save: (name: string) => void) => (
-    <EditableName value={value} label={say('rename')} editing={renaming === id} onEditing={(on) => setRenaming(on ? id : null)} onSave={save} />
+    <EditableName value={shownName(value)} label={say('rename')} editing={renaming === id} onEditing={(on) => setRenaming(on ? id : null)} onSave={save} />
   );
   const current = open && styles.colors[open.id];
   return (
@@ -279,7 +279,7 @@ function ComponentPropsEditor({ actions, main }: { actions: Actions; main: Desig
     <Section title={say('componentProps')}>
       {defs.map((d) => (
         <div key={d.id} className="de-style-row">
-          <span className="de-name" title={d.name}>{d.name}</span>
+          <span className="de-name" title={shownName(d.name)}>{shownName(d.name)}</span>
           <small>{d.kind === 'text' ? 'Aa' : '✓'}</small>
           <IconButton label={say('removeNamed', { name: d.name })} onClick={() => editor.edit((e) => removeComponentProp(e, main.id, d.id))}>
             <Minus size={14} />
@@ -291,7 +291,7 @@ function ComponentPropsEditor({ actions, main }: { actions: Actions; main: Desig
           <SelectField
             label={say('exposeTextProp')}
             value=""
-            options={[{ value: '', label: `+ ${say('exposeTextProp')}` }, ...textKids.map((k) => ({ value: k.id, label: k.name }))]}
+            options={[{ value: '', label: `+ ${say('exposeTextProp')}` }, ...textKids.map((k) => ({ value: k.id, label: layerName(k) }))]}
             onChange={(id) => {
               if (!id || !nodes[id]) return;
               editor.edit((e) => { addComponentProp(e, main.id, nodes[id].name, 'text', id); });
@@ -302,7 +302,7 @@ function ComponentPropsEditor({ actions, main }: { actions: Actions; main: Desig
           <SelectField
             label={say('exposeBoolProp')}
             value=""
-            options={[{ value: '', label: `+ ${say('exposeBoolProp')}` }, ...boolKids.map((k) => ({ value: k.id, label: `Show ${k.name}` }))]}
+            options={[{ value: '', label: `+ ${say('exposeBoolProp')}` }, ...boolKids.map((k) => ({ value: k.id, label: shownName(`Show ${k.name}`) }))]}
             onChange={(id) => {
               if (!id || !nodes[id]) return;
               editor.edit((e) => { addComponentProp(e, main.id, `Show ${nodes[id].name}`, 'boolean', id); });

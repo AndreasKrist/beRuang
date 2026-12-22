@@ -7,7 +7,7 @@ import { extractSpaceLibrary, insertLibraryComponent, type LibraryComponentEntry
 import { insertStarterKitItem, STARTER_KIT_ITEMS, type StarterKitId } from '../model/starterKit';
 import { insertTemplate, type DesignTemplate } from '../model/templates';
 import { importPaletteColors } from '../model/styles';
-import { useSay } from '../strings';
+import { useSay, KIT_NAMES, shownName } from '../strings';
 import { EditableName, focusCanvas, IconButton, Section } from './controls';
 
 export interface SpaceRefImage {
@@ -75,7 +75,7 @@ export function AssetsPanel({
   );
 
   const starterItems = useMemo(
-    () => STARTER_KIT_ITEMS.filter((it) => !q || `${it.name} ${it.category}`.toLowerCase().includes(q)),
+    () => STARTER_KIT_ITEMS.filter((it) => !q || `${it.name} ${say(KIT_NAMES[it.id])} ${it.category}`.toLowerCase().includes(q)),
     [q],
   );
 
@@ -182,7 +182,7 @@ export function AssetsPanel({
                     onClick={() => { actions.insertInstance(targetId); focusCanvas(); }}
                   >
                     <span className="de-asset-card__icon"><Component size={15} /></span>
-                    <strong className="de-asset-card__name">{n.name}</strong>
+                    <strong className="de-asset-card__name">{shownName(n.name)}</strong>
                     <small className="de-asset-card__meta">
                       {n.variantSet ? say('variantsCount', { count: kids.length }) : `${Math.round(sample.width)} × ${Math.round(sample.height)}`}
                     </small>
@@ -285,7 +285,7 @@ export function AssetsPanel({
                 onClick={() => handleInsertStarter(kit.id)}
               >
                 <span className="de-asset-card__icon de-asset-card__icon--accent"><Sparkles size={14} /></span>
-                <strong className="de-asset-card__name">{kit.name}</strong>
+                <strong className="de-asset-card__name">{say(KIT_NAMES[kit.id])}</strong>
                 <small className="de-asset-card__meta">{kit.sizeLabel}</small>
               </button>
             </li>
@@ -327,7 +327,7 @@ export function RefsPanel({
     if (!img.swatches?.length || readOnly) return;
     let added = 0;
     actions.editor.edit((e) => {
-      added = importPaletteColors(e, img.swatches!, img.title.slice(0, 18) || 'Palette').length;
+      added = importPaletteColors(e, img.swatches!, img.title.slice(0, 18) || say('paletteName')).length;
     });
     onNotice(added > 0 ? say('paletteImported', { count: added }) : say('paletteNoNew'));
   };
@@ -364,7 +364,7 @@ export function RefsPanel({
                     <span className="de-ref-card__overlay"><Plus size={14} />{say('insertImage')}</span>
                   </button>
                 ) : (
-                  <div className="de-ref-card__title"><ImageIcon size={13} /><span>{img.title || 'Palette'}</span></div>
+                  <div className="de-ref-card__title"><ImageIcon size={13} /><span>{img.title || say('paletteName')}</span></div>
                 )}
                 {img.swatches && img.swatches.length > 0 && (
                   <div className="de-ref-palette">

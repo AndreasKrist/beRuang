@@ -1,3 +1,5 @@
+import { TitleField } from './TitleField';
+import { plainTitle } from '../utils/plainTitle';
 import { spaceTasks } from '../utils/spaceItems';
 import { DatePicker } from './DatePicker';
 import { StudioSelect } from './StudioSelect';
@@ -10,9 +12,9 @@ import { dayKey, dueLabel, groupTodos, nextMonday } from '../utils/dueDates';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
 import { useSpotlight } from '../utils/useSpotlight';
 import type { Spotlight } from '../utils/useSpotlight';
-import { AutoField } from './AutoField';
+
 import { BearPrompt } from './BearMascot';
-import { useLanguage, useT } from '../i18n/translations';
+import { pluralKey, useLanguage, useT } from '../i18n/translations';
 
 interface TodosViewProps {
   spaceId: string;
@@ -92,17 +94,17 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
 
   const toggle = (todo: TodoItem) => {
     updateTodo({ ...todo, done: !todo.done });
-    if (!todo.done) onToast('Done. Nice work!', () => updateTodo({ ...todo, done: false }));
+    if (!todo.done) onToast(tr('toast.done'), () => updateTodo({ ...todo, done: false }));
   };
 
   const remove = (todo: TodoItem) => {
     setEditingId(null);
-    onToast('Task deleted', deleteTodo(todo.id));
+    onToast(tr('toast.taskDeleted'), deleteTodo(todo.id));
   };
 
   const clearDone = () => {
     const undos = groups.done.map((t) => deleteTodo(t.id));
-    onToast(`Deleted ${undos.length} finished ${undos.length === 1 ? 'task' : 'tasks'}`,
+    onToast(tr(pluralKey('toast.doneDeleted', undos.length), { count: undos.length }),
       () => undos.forEach((undo) => undo()));
   };
 
@@ -117,14 +119,15 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
           role="checkbox"
           aria-checked={todo.done}
           className={`todo-check ${todo.done ? 'is-checked' : ''}`}
-          aria-label={todo.title || 'Task'}
+          aria-label={plainTitle(todo.title) || tr('tasks.title')}
           onClick={() => toggle(todo)}
         >
           {todo.done && <Check size={14} strokeWidth={3} />}
         </button>
 
         <div className="todo-row__main">
-          <AutoField
+          <TitleField
+            grows
             className="todo-row__title"
             maxLength={240}
             aria-label={tr('aria.taskTitle')}
@@ -176,7 +179,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
         <button
           type="button"
           className="icon-btn"
-          aria-label={`${tr('aria.optionsFor')} ${todo.title || tr('tasks.title').toLowerCase()}`}
+          aria-label={`${tr('aria.optionsFor')} ${plainTitle(todo.title) || tr('tasks.title').toLowerCase()}`}
           title={tr('aria.options')}
           aria-expanded={editing}
           onClick={() => setEditingId(editing ? null : todo.id)}

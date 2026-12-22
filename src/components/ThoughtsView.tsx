@@ -1,3 +1,4 @@
+import { plainTitle } from '../utils/plainTitle';
 import { spaceThoughts as thoughtsIn } from '../utils/spaceItems';
 import { StudioSelect } from './StudioSelect';
 import React, { useMemo, useRef, useState } from 'react';
@@ -20,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { EntityKind, ShowToast, Thought } from '../types/workspace';
-import { useT } from '../i18n/translations';
+import { useLanguage, useT } from '../i18n/translations';
 import { freeSpot } from '../utils/canvasGeometry';
 import { notePreview } from '../utils/noteBlocks';
 import { safeImageUrl } from '../utils/safeUrl';
@@ -66,6 +67,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
     deleteConnection,
   } = useWorkspace();
   const tr = useT();
+  const [lang] = useLanguage();
 
   const [quickDraft, setQuickDraft] = useState('');
   const [filter, setFilter] = useState<ThoughtFilter>('all');
@@ -197,11 +199,11 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
       width: 300,
       height: 196,
       tone: 'cobalt',
-      title: thought.title || thoughtHeadline(thought),
+      title: thoughtHeadline(thought),
       content: '',
       refNoteId: thought.id,
     });
-    onToast('Put on canvas', () => onOpenItem('canvas_item', created.id, spaceId), 'Open');
+    onToast(tr('thoughts.putOnCanvas'), () => onOpenItem('canvas_item', created.id, spaceId), tr('settings.openImage'));
   };
 
   const handleDelete = (thought: Thought) => {
@@ -210,7 +212,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
       return;
     }
     onSelectThought(null);
-    onToast(`Deleted “${thoughtHeadline(thought)}”`, deleteThought(thought.id));
+    onToast(tr('toast.deletedNamed', { name: thoughtHeadline(thought) }), deleteThought(thought.id));
   };
 
   // Linked items (connections + tasks referencing this thought)
@@ -229,7 +231,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
       if (c.fromId === activeThought.id || c.toId === activeThought.id) {
         const otherId = c.fromId === activeThought.id ? c.toId : c.fromId;
         const otherType = c.fromId === activeThought.id ? c.toType : c.fromType;
-        let label = 'Item';
+        let label = '';
         if (otherType === 'thought' || otherType === 'note' || otherType === 'commonplace') {
           const th = (state.thoughts ?? []).find((x) => x.id === otherId);
           if (!th) continue;
@@ -237,7 +239,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
         } else if (otherType === 'todo') {
           const td = state.todos.find((x) => x.id === otherId);
           if (!td) continue;
-          label = td.title;
+          label = plainTitle(td.title);
         } else if (otherType === 'design') {
           const parsed = parseDesignLinkLabel(c.label);
           results.push({
@@ -246,13 +248,13 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
             kind: 'design',
             id: encodeDesignTarget(otherId, parsed.nodeId),
             label: parsed.display,
-            reason: parsed.nodeId ? 'layer' : 'design',
+            reason: parsed.nodeId ? tr('map.layer') : tr('map.design'),
           });
           continue;
         } else {
           const ci = state.canvasItems.find((x) => x.id === otherId);
           if (!ci) continue;
-          label = cardLabel(ci);
+          label = cardLabel(ci, tr('board.photoTitle'), tr('board.untitledCard'));
         }
         results.push({
           key: c.id,
@@ -271,13 +273,13 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
           key: `todo-${td.id}`,
           kind: 'todo',
           id: td.id,
-          label: td.title,
-          reason: 'task',
+          label: plainTitle(td.title),
+          reason: tr('map.task'),
         });
       }
     }
     return results;
-  }, [activeThought, state.connections, state.thoughts, state.todos, state.canvasItems]);
+  }, [activeThought, state.connections, state.thoughts, state.todos, state.canvasItems, lang]);
 
   const linkCandidates = useMemo(() => {
     if (!activeThought) return [];
@@ -286,17 +288,17 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
     const others: Array<{ id: string; kind: EntityKind; label: string }> = [];
     for (const t of state.thoughts ?? []) {
       if (!linkedSet.has(t.id)) {
-        others.push({ id: t.id, kind: 'thought', label: `Thought: ${thoughtHeadline(t)}` });
+        others.push({ id: t.id, kind: 'thought', label: tr('link.thought', { name: thoughtHeadline(t) }) });
       }
     }
     for (const td of state.todos) {
       if (!td.done && !linkedSet.has(td.id)) {
-        others.push({ id: td.id, kind: 'todo', label: `Task: ${td.title}` });
+        others.push({ id: td.id, kind: 'todo', label: tr('link.task', { name: plainTitle(td.title) }) });
       }
     }
     for (const ci of state.canvasItems) {
       if (ci.kind !== 'note_ref' && ci.kind !== 'todo_list' && !linkedSet.has(ci.id)) {
-        others.push({ id: ci.id, kind: 'canvas_item', label: `Board/Canvas: ${cardLabel(ci)}` });
+        others.push({ id: ci.id, kind: 'canvas_item', label: tr('link.card', { name: cardLabel(ci, tr('board.photoTitle'), tr('board.untitledCard')) }) });
       }
     }
     return others;
@@ -473,7 +475,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
 
                   <div className="thought-card__meta">
                     {th.addedByName && th.isFromSharedSpace && (
-                      <span className="thought-card__author">by {th.addedByName}</span>
+                      <span className="thought-card__author">{tr('thoughts.addedBy', { name: th.addedByName })}</span>
                     )}
                     {sourceLine && <span className="thought-card__source">{sourceLine}</span>}
                     {preview.total > 0 && (
@@ -597,7 +599,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                           <FileText size={14} />
                         )}
                         <span>{item.label}</span>
-                        {item.reason && <em className="linked-reason">{item.reason}</em>}
+                        {item.reason && item.reason !== 'linked' && <em className="linked-reason">{item.reason}</em>}
                         <ExternalLink size={12} />
                       </button>
                       {item.connectionId && (
@@ -605,7 +607,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                           type="button"
                           className="icon-btn icon-btn--danger"
                           aria-label={tr('aria.removeLink')}
-                          onClick={() => onToast('Link removed', deleteConnection(item.connectionId!))}
+                          onClick={() => onToast(tr('toast.linkRemoved'), deleteConnection(item.connectionId!))}
                         >
                           <X size={14} />
                         </button>
@@ -623,7 +625,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                     if (!picked) return;
                     addConnection(spaceId, activeThought.id, 'thought', picked.id, picked.kind, 'linked');
                     setLinkTargetId('');
-                    onToast('Linked');
+                    onToast(tr('toast.linked'));
                   }}
                 >
                   <StudioSelect
@@ -632,13 +634,13 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                     value={linkTargetId}
                     onChange={setLinkTargetId}
                     options={[
-                      { value: '', label: 'Choose an item' },
+                      { value: '', label: tr('link.choose') },
                       ...linkCandidates.map(c => ({ value: c.id, label: c.label })),
                     ]}
                   />
                   <button type="submit" className="btn btn--primary" disabled={!linkTargetId}>
                     <Link2 size={15} />
-                    <span>Link</span>
+                    <span>{tr('link.action')}</span>
                   </button>
                 </form>
               )}

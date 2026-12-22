@@ -1,4 +1,5 @@
 import type { Editor, Tool } from './editorStore';
+import { shownName } from './strings';
 import {
   addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setPaths, setText, tidyUpSelection, toVector, arrange, distribute, duplicate, isInFlow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
@@ -17,7 +18,7 @@ const CLIP_PREFIX = 'beruang-design:';
 
 /** The name shown for a layer: untouched text layers show their words. */
 export const layerName = (n: DesignNode): string =>
-  (n.type === 'text' && n.name === 'Text' && n.text?.trim().split('\n')[0].slice(0, 60)) || n.name;
+  (n.type === 'text' && n.name === 'Text' && n.text?.trim().split('\n')[0].slice(0, 60)) || shownName(n.name);
 
 /** Menu, shortcut and button actions. Each one is a single undo step. */
 export class Actions {

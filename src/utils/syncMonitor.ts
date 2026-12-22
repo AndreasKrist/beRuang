@@ -33,6 +33,15 @@ export const FAILED_ATTEMPTS = 2;
 export const RETRY_WINDOW_MS = 20_000;
 export const RETRY_ATTEMPTS = 3;
 
+/** While the banner shows, start over with a fresh connection after these waits. The last one repeats. */
+export const AUTO_RETRY_MS = [30_000, 60_000, 120_000];
+/** Without live sync, changes from other devices are fetched this often. */
+export const PULL_EVERY_MS = 30_000;
+
+export function autoRetryMs(attempt: number): number {
+  return AUTO_RETRY_MS[Math.min(attempt, AUTO_RETRY_MS.length - 1)];
+}
+
 export function syncGraceMs(failures: number): number {
   return failures >= FAILED_ATTEMPTS ? FAILED_GRACE_MS : SLOW_GRACE_MS;
 }

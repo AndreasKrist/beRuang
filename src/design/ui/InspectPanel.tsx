@@ -3,7 +3,7 @@ import { Check, Component, Copy } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
 import { inspectNode, toHandoffJson, toNodeCss, toReactComponent, toTailwindClasses } from '../model/tokenExport';
-import { useSay } from '../strings';
+import { useSay, shownName, type StringKey } from '../strings';
 import { Section } from './controls';
 
 interface Props {
@@ -14,6 +14,11 @@ interface Props {
 }
 
 type CodeTab = 'css' | 'tailwind' | 'react' | 'ai';
+
+const ROLES: Record<string, StringKey> = {
+  typography: 'roleTypography', radius: 'roleRadius', gap: 'roleGap', shadow: 'roleShadow', visibility: 'roleVisibility', fill: 'roleFill', stroke: 'roleStroke',
+  'padding-top': 'rolePadding', 'padding-right': 'rolePadding', 'padding-bottom': 'rolePadding', 'padding-left': 'rolePadding',
+};
 
 export function InspectPanel({ actions, spaceName, onNotice, children }: Props) {
   const say = useSay();
@@ -61,14 +66,14 @@ export function InspectPanel({ actions, spaceName, onNotice, children }: Props) 
   return (
     <div className="de-props de-inspect">
       <div className="de-inspect__head">
-        <h2 className="de-props__title">{info.name}</h2>
+        <h2 className="de-props__title">{shownName(info.name)}</h2>
         <span className="de-inspect__badge">{info.type}</span>
       </div>
 
       {info.component && (
         <div className="de-inspect__component">
           <Component size={13} aria-hidden="true" />
-          <strong>{info.component.name}</strong>
+          <strong>{shownName(info.component.name)}</strong>
           {info.component.variant && (
             <div className="de-inspect__variants">
               {Object.entries(info.component.variant).map(([k, v]) => (
@@ -85,14 +90,14 @@ export function InspectPanel({ actions, spaceName, onNotice, children }: Props) 
           <div><dt>H</dt><dd>{info.height}px</dd></div>
           <div><dt>X</dt><dd>{info.x}px</dd></div>
           <div><dt>Y</dt><dd>{info.y}px</dd></div>
-          {info.rotation !== 0 && <div><dt>Rot</dt><dd>{info.rotation}°</dd></div>}
-          {info.opacity < 1 && <div><dt>Opacity</dt><dd>{Math.round(info.opacity * 100)}%</dd></div>}
-          {info.radius.some((r) => r > 0) && <div><dt>Radius</dt><dd>{radText}</dd></div>}
+          {info.rotation !== 0 && <div><dt>{say('boxRotation')}</dt><dd>{info.rotation}°</dd></div>}
+          {info.opacity < 1 && <div><dt>{say('opacity')}</dt><dd>{Math.round(info.opacity * 100)}%</dd></div>}
+          {info.radius.some((r) => r > 0) && <div><dt>{say('radiusName')}</dt><dd>{radText}</dd></div>}
           {info.layout && (
             <>
-              <div><dt>Flex</dt><dd>{info.layout.direction}{info.layout.wrap ? ' wrap' : ''}</dd></div>
-              <div><dt>Gap</dt><dd>{Math.round(info.layout.gap)}px</dd></div>
-              {padText && <div><dt>Padding</dt><dd>{padText}</dd></div>}
+              <div><dt>{say('boxLayout')}</dt><dd>{say(info.layout.direction === 'row' ? 'boxRow' : 'boxColumn')}{info.layout.wrap ? `, ${say('boxWrap')}` : ''}</dd></div>
+              <div><dt>{say('boxGap')}</dt><dd>{Math.round(info.layout.gap)}px</dd></div>
+              {padText && <div><dt>{say('boxPadding')}</dt><dd>{padText}</dd></div>}
             </>
           )}
         </dl>
@@ -104,7 +109,7 @@ export function InspectPanel({ actions, spaceName, onNotice, children }: Props) 
         ) : (
           <ul className="de-inspect__tokens">
             {info.tokens.map((tok, i) => (
-              <li key={`${tok.role}-${tok.cssVar}-${i}`}>
+              <li key={`${ROLES[tok.role] ? say(ROLES[tok.role]) : tok.role}-${tok.cssVar}-${i}`}>
                 <button
                   type="button"
                   className="de-inspect__token-row"
@@ -115,7 +120,7 @@ export function InspectPanel({ actions, spaceName, onNotice, children }: Props) 
                   <div className="de-inspect__token-meta">
                     <strong>{tok.cssVar}</strong>
                     <small>
-                      {tok.role}
+                      {ROLES[tok.role] ? say(ROLES[tok.role]) : tok.role}
                       {tok.primitive ? ` · → ${tok.primitive}` : ''}
                       {` · ${tok.value}`}
                     </small>
@@ -138,11 +143,11 @@ export function InspectPanel({ actions, spaceName, onNotice, children }: Props) 
           ) : undefined}
         >
           <dl className="de-inspect__grid">
-            <div><dt>Font</dt><dd>{info.typography.fontFamily}</dd></div>
-            <div><dt>Weight</dt><dd>{info.typography.fontWeight}</dd></div>
-            <div><dt>Size</dt><dd>{info.typography.fontSize}px</dd></div>
-            <div><dt>Line</dt><dd>{info.typography.lineHeight}</dd></div>
-            {info.typography.letterSpacing !== 0 && <div><dt>Track</dt><dd>{info.typography.letterSpacing}px</dd></div>}
+            <div><dt>{say('font')}</dt><dd>{info.typography.fontFamily}</dd></div>
+            <div><dt>{say('weight')}</dt><dd>{info.typography.fontWeight}</dd></div>
+            <div><dt>{say('size')}</dt><dd>{info.typography.fontSize}px</dd></div>
+            <div><dt>{say('boxLine')}</dt><dd>{info.typography.lineHeight}</dd></div>
+            {info.typography.letterSpacing !== 0 && <div><dt>{say('boxTrack')}</dt><dd>{info.typography.letterSpacing}px</dd></div>}
             {info.contrast && (
               <div>
                 <dt>{say('contrastLabel')}</dt>

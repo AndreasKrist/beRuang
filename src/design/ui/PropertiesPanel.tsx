@@ -5,7 +5,7 @@ import {
   Italic, LayoutGrid, Minus, MoveHorizontal, MoveVertical, Plus, Proportions, RotateCw, RotateCwSquare, Scan, Spline, Square, SquareDashed, Strikethrough, Trash2, Triangle, Type, Underline, WrapText,
 } from 'lucide-react';
 import { useStore } from 'zustand';
-import type { Actions } from '../actions';
+import { layerName, type Actions } from '../actions';
 import { findFont, hasItalic } from '../engine/fonts';
 import { FontPicker } from './FontPicker';
 import type { CustomFontRecord } from '../model/customFonts';
@@ -21,7 +21,7 @@ import { addShadowToken, booleanIn, booleanTokens, firstMode, numberTokens, reso
 import { applyLook, pickedRange } from './TextBox';
 import { inspectNode } from '../model/tokenExport';
 import type { AutoLayout, BlendMode, BooleanOp, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, SolidPaint, StrokeAlign, StrokeCap, StrokeJoin, TextCase, TextStyle, VConstraint } from '../model/types';
-import { useSay, type Say, type StringKey } from '../strings';
+import { useSay, type Say, type StringKey, shownName } from '../strings';
 import { focusCanvas, IconButton, MIXED, NumberField, Popover, readNumber, Section, SelectField, shared, type Maybe } from './controls';
 import { ColorStylePicker, FileStyles, LinkedColor, TextStylePicker, VariantSettings } from './StylesPanel';
 import { ColorArea, HexField, newSolid, paintBackground, PaintEditor, useUsedColors } from './PaintEditor';
@@ -548,7 +548,7 @@ function FrameExtras({ actions, nodes, say }: Part) {
       {modes.length > 1 && (
         <Section title={say('mode')}>
           <SelectField label={say('mode')} value={shared(nodes, (n) => n.mode ?? '-')} mixedLabel={mixed}
-            options={[{ value: '-', label: say('modeAuto') }, ...modes.map((m) => ({ value: m.id, label: m.name }))]}
+            options={[{ value: '-', label: say('modeAuto') }, ...modes.map((m) => ({ value: m.id, label: shownName(m.name) }))]}
             onChange={(mode) => actions.patch({ mode: mode === '-' ? undefined : mode })} />
         </Section>
       )}
@@ -677,7 +677,7 @@ function AutoLayoutSettings({ actions, nodes, say }: Part) {
             label={`${say('padX')} ${say('bindToken')}`}
             value={padTok}
             mixedLabel={mixed}
-            options={[{ value: '-', label: `Pad: ${say('tokenNone')}` }, ...spacings.map((t) => ({ value: t.id, label: `${t.name} (${resolveNumberToken(styles, t).value}px)` }))]}
+            options={[{ value: '-', label: `${say('boxPadding')}: ${say('tokenNone')}` }, ...spacings.map((t) => ({ value: t.id, label: `${t.name} (${resolveNumberToken(styles, t).value}px)` }))]}
             onChange={bindPadToken}
           />
         </div>
@@ -1107,7 +1107,7 @@ function TextPathControls({ actions, node, say }: { actions: Actions; node: Desi
         value={cfg?.targetId ?? '-'}
         options={[
           { value: '-', label: say('pathNone') },
-          ...targets.map((t) => ({ value: t.id, label: `${t.name} (${t.type})` })),
+          ...targets.map((t) => ({ value: t.id, label: layerName(t) })),
         ]}
         onChange={(targetId) => actions.patch({
           textPath: targetId === '-' ? undefined : {

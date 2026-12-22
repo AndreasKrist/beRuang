@@ -321,7 +321,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
                     onClick={() => boardPhotoRef.current?.click()}
                   >
                     <ImagePlus size={14} />
-                    <span>{boardBusy ? 'Saving…' : 'Photo to Board'}</span>
+                    <span>{boardBusy ? tr('thoughts.savingStatus') : tr('capture.photoToBoard')}</span>
                   </button>
                   <input
                     ref={boardPhotoRef}

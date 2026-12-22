@@ -1,6 +1,7 @@
+import { t } from '../i18n/translations.ts';
+import { plainTitle } from './plainTitle.ts';
 import type { CommonplaceEntry, Connection, Note, Thought } from '../types/workspace';
 import { notePreview } from './noteBlocks.ts';
-import { stripWikiBrackets } from './wikiLinks.ts';
 
 export interface MigrationResult {
   thoughts: Thought[];
@@ -107,20 +108,24 @@ export function mergeLegacyToThoughts(
   };
 }
 
-/** First visible line of a thought (title if given, otherwise first line of thought or passage). */
+const shortLine = (text: string): string => (text.length > 90 ? text.slice(0, 89).trimEnd() + '…' : text);
+
+/** First visible line of a thought (title if given, otherwise first line of thought or passage), without markdown marks. */
 export function thoughtHeadline(thought: Pick<Thought, 'title' | 'body' | 'passage' | 'sourceTitle'>): string {
-  if (thought.title?.trim()) return stripWikiBrackets(thought.title.trim());
-  const bodyPreview = stripWikiBrackets(notePreview(thought.body || '').text);
-  if (bodyPreview) {
-    const first = bodyPreview.split(/\r?\n/)[0].trim();
-    return first.length > 90 ? first.slice(0, 89).trimEnd() + '…' : first;
-  }
-  if (thought.passage?.trim()) {
-    const first = stripWikiBrackets(thought.passage.replace(/\s+/g, ' ').trim());
-    return first.length > 90 ? first.slice(0, 89).trimEnd() + '…' : first;
-  }
-  if (thought.sourceTitle?.trim()) return stripWikiBrackets(thought.sourceTitle.trim());
-  return 'Untitled thought';
+  return (
+    plainTitle(thought.title) ||
+    shortLine(notePreview(thought.body || '').text.trim().split(/\r?\n/)[0].trim()) ||
+    shortLine(plainTitle(thought.passage?.replace(/\s+/g, ' '))) ||
+    plainTitle(thought.sourceTitle) ||
+    t('thoughts.untitled')
+  );
+}
+
+/** Whether `[[name]]` means this thought. The name may still have the markdown marks its title was written with. */
+export function isThoughtNamed(thought: Pick<Thought, 'title' | 'body' | 'passage' | 'sourceTitle'>, name: string): boolean {
+  const needle = name.trim().toLowerCase();
+  const headline = thoughtHeadline(thought).toLowerCase();
+  return thought.title?.trim().toLowerCase() === needle || headline === needle || headline === plainTitle(needle);
 }
 
 export function thoughtHasSource(t: Pick<Thought, 'sourceTitle' | 'sourceAuthor' | 'sourceUrl' | 'passage'>): boolean {
