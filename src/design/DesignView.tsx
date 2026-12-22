@@ -19,7 +19,7 @@ import { STARTER_KIT_ITEMS, type StarterKitId } from './model/starterKit';
 import type { DesignTemplate } from './model/templates';
 import type { DesignStyles } from './model/types';
 import { drawPicture } from './engine/picture';
-import { useSay, KIT_NAMES } from './strings';
+import { useSay, kitSize, KIT_NAMES } from './strings';
 import type { SpaceReferences } from './ui/AssetsAndRefsPanel';
 import { EditableName, IconButton, Menu } from './ui/controls';
 import { DesignEditor, type DesignHost } from './ui/DesignEditor';
@@ -301,7 +301,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
             <span className="designs__tpl-art designs__tpl-art--kit"><Sparkles size={16} /></span>
             <span className="designs__tpl-meta">
               <strong>{say(KIT_NAMES[kit.id])}</strong>
-              <small>{kit.sizeLabel}</small>
+              <small>{kitSize(kit.sizeLabel, say)}</small>
             </span>
           </button>
         </li>

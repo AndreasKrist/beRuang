@@ -8,7 +8,7 @@ import { extractSpaceLibrary, insertLibraryComponent, type LibraryComponentEntry
 import { insertStarterKitItem, STARTER_KIT_ITEMS, type StarterKitId } from '../model/starterKit';
 import { insertTemplate, type DesignTemplate } from '../model/templates';
 import { importPaletteColors } from '../model/styles';
-import { useSay, KIT_NAMES, shownName } from '../strings';
+import { useSay, kitSize, KIT_NAMES, shownName } from '../strings';
 import { EditableName, focusCanvas, IconButton, Section } from './controls';
 import type { BrandInUse, LibraryPart } from './Library';
 
@@ -301,7 +301,7 @@ export function AssetsPanel({
               >
                 <span className="de-asset-card__icon de-asset-card__icon--accent"><Sparkles size={14} /></span>
                 <strong className="de-asset-card__name">{say(KIT_NAMES[kit.id])}</strong>
-                <small className="de-asset-card__meta">{kit.sizeLabel}</small>
+                <small className="de-asset-card__meta">{kitSize(kit.sizeLabel, say)}</small>
               </button>
             </li>
           ))}

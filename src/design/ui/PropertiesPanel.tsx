@@ -23,7 +23,7 @@ import { MaskSettings, TransformSettings } from './MaskAndTransform';
 import { TypeFeatures } from './TypeFeatures';
 import type { CustomFontRecord } from '../model/customFonts';
 import type { WorkspaceLinksApi } from './LayerLinksOverlay';
-import { isInFlow, setSize } from '../model/commands';
+import { isInFlow, setSize, setBooleanOp } from '../model/commands';
 import { canMarkSlot, isInstanceSlot, slotsInInstance, isInsideInstance } from '../model/components';
 import { newId, pageOf } from '../model/document';
 import { isTextPathTarget } from '../model/textPath';
@@ -290,7 +290,7 @@ function BooleanSettings({ actions, nodes, say }: Part) {
             { value: 'intersect', label: say('intersect') },
             { value: 'exclude', label: say('exclude') },
           ]}
-          onChange={(booleanOp) => actions.patch({ booleanOp })}
+          onChange={(op) => actions.editor.edit((e) => setBooleanOp(e, n.id, op))}
         />
         <button type="button" className="btn btn--secondary btn--sm" onClick={actions.flatten}>
           {say('flatten')}

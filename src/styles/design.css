@@ -547,6 +547,7 @@
 .design-card__meta .de-name-input { height: 28px; font-size: var(--text-sm); }
 .designs__empty { display: grid; justify-items: center; gap: 10px; padding: 56px 20px; text-align: center; }
 .designs__empty h2 { font-size: var(--text-xl); }
+.designs__empty .de-link { justify-self: center; }
 .designs__empty p { max-width: 46ch; color: var(--color-ink-muted); }
 .de-notice { z-index: 90; max-width: min(560px, calc(100% - 24px)); white-space: normal; }
 

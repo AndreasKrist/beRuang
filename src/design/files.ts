@@ -748,14 +748,16 @@ export class DesignFiles {
     const local = this.readLocalFonts(spaceId);
     if (this.cloud?.listSpaceFonts) {
       try {
-        const remote = await this.cloud.listSpaceFonts(spaceId);
+        const remote = (await this.cloud.listSpaceFonts(spaceId)).filter((f) => f.url);
         this.writeLocalFonts(spaceId, remote);
         return remote;
       } catch {
         return local;
       }
     }
-    return local;
+    // Kept on this device only: the list never offers a font whose file is gone.
+    const kept = await Promise.all(local.map(async (f) => !!f.url || !!(await localImages.get(`font:${f.id}`).catch(() => undefined))));
+    return local.filter((_, i) => kept[i]);
   }
 
   async uploadSpaceFont(spaceId: string, file: File, maxBytes = MAX_CUSTOM_FONT_BYTES): Promise<CustomFontRecord> {

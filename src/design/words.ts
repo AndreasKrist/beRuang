@@ -678,6 +678,8 @@ const en = {
   allTools: 'All tools',
   allToolsHint: 'Search tools, effects and libraries',
   addEffectNamed: 'Add {name}',
+  kitVariants: 'Variants',
+  kitHug: 'Auto hug',
 };
 
 export type StringKey = keyof typeof en;
@@ -744,8 +746,8 @@ const id: Record<StringKey, string> = {
   radius: 'Sudut membulat', radiusEach: 'Atur tiap sudut', radiusTL: 'Kiri atas', radiusTR: 'Kanan atas', radiusBR: 'Kanan bawah', radiusBL: 'Kiri bawah',
   clip: 'Potong isi', sides: 'Jumlah sisi', starRatio: 'Ukuran dalam',
   layer: 'Layer', opacity: 'Opasitas', blend: 'Mode campur',
-  bNormal: 'Normal', bMultiply: 'Multiply', bScreen: 'Screen', bOverlay: 'Overlay', bDarken: 'Darken', bLighten: 'Lighten',
-  bColorDodge: 'Color dodge', bColorBurn: 'Color burn', bHardLight: 'Hard light', bSoftLight: 'Soft light', bDifference: 'Difference', bExclusion: 'Exclusion',
+  bNormal: 'Normal', bMultiply: 'Kalikan', bScreen: 'Saring terang', bOverlay: 'Tumpuk', bDarken: 'Gelapkan', bLighten: 'Terangkan',
+  bColorDodge: 'Cerahkan warna', bColorBurn: 'Pekatkan warna', bHardLight: 'Cahaya keras', bSoftLight: 'Cahaya lembut', bDifference: 'Selisih', bExclusion: 'Selisih lembut',
   font: 'Font', weight: 'Ketebalan', fontSize: 'Ukuran font', lineHeight: 'Tinggi baris', letterSpacing: 'Jarak huruf',
   italic: 'Miring', underline: 'Garis bawah', strike: 'Coret',
   textLeft: 'Teks rata kiri', textCenter: 'Teks di tengah', textRight: 'Teks rata kanan',
@@ -766,7 +768,7 @@ const id: Record<StringKey, string> = {
   angle: 'Sudut', stop: 'Titik warna {n}', addStop: 'Tambah titik warna', removeStop: 'Hapus titik warna',
   fit: 'Tampilan gambar', fitFill: 'Penuhi', fitFit: 'Muat semua', fitStretch: 'Tarik', cropZoom: 'Zoom', cropX: 'Kiri kanan', cropY: 'Atas bawah', replaceImage: 'Ganti gambar', chooseImage: 'Pilih gambar',
   editColor: 'Ubah {name}', close: 'Tutup',
-  export: 'Export', exportScale: 'Skala', exportFormat: 'Format', download: 'Unduh {name}', downloadMany: 'Unduh {count} gambar',
+  export: 'Ekspor', exportScale: 'Skala', exportFormat: 'Format', download: 'Unduh {name}', downloadMany: 'Unduh {count} gambar',
   exportTooLarge: 'Lebih besar dari 8192 piksel. Pilih skala yang lebih kecil.', exportFailed: 'Gambar gagal dibuat. Coba lagi.',
   toCanvas: 'Taruh di kanvas', toCanvasLive: 'Kartu live', toCanvasImage: 'Gambar', toCanvasDone: 'Ditambahkan ke kanvasmu', toCanvasFailed: 'Gagal ditambahkan ke kanvas. Coba lagi.',
   copy: 'Salin', cut: 'Potong', paste: 'Tempel', duplicate: 'Duplikat', delete: 'Hapus', rename: 'Ganti nama', selectAll: 'Pilih semua',
@@ -1030,7 +1032,7 @@ const id: Record<StringKey, string> = {
   warpBy: 'Lengkungkan {n} × {n}',
   resetTransform: 'Atur ulang transformasi',
   transformHint: 'Tarik titiknya. Tahan Ctrl di sudut untuk mengubah bentuk, Ctrl+Shift untuk perspektif, Ctrl di sisi untuk memiringkan.',
-  bHue: 'Hue',
+  bHue: 'Rona',
   bSaturation: 'Saturasi',
   bColor: 'Warna',
   bLuminosity: 'Luminositas',
@@ -1350,6 +1352,8 @@ const id: Record<StringKey, string> = {
   allTools: 'Semua alat',
   allToolsHint: 'Cari alat, efek, dan pustaka',
   addEffectNamed: 'Tambah {name}',
+  kitVariants: 'Varian',
+  kitHug: 'Ukuran otomatis',
 };
 
 export const tables = { en, id };

@@ -920,6 +920,13 @@ describe('designs', () => {
     const backupIdx = await t.query(api.designs.listOwnedForBackup, { sessionToken: ana.sessionToken });
     expect(backupIdx.customFonts?.length).toBe(1);
 
+    // A font whose file is gone isn't offered, and gives its place in the plan back.
+    await t.run(async (ctx) => { await ctx.storage.delete(st1); });
+    expect(await t.query(api.designs.listSpaceFonts, { sessionToken: ana.sessionToken, spaceId: 'sp-fonts' })).toEqual([]);
+    const st3 = await storeBytes();
+    await t.mutation(api.designs.registerSpaceFont, { sessionToken: ana.sessionToken, spaceId: 'sp-fonts', id: 'font-1', family: 'Brand Display', format: 'woff2', storageId: st3 });
+    expect((await t.run(async (ctx) => ctx.db.query('spaceFonts').collect())).length).toBe(1);
+
     await t.mutation(api.designs.deleteSpaceFont, { sessionToken: ana.sessionToken, spaceId: 'sp-fonts', id: 'font-1' });
     const after = await t.query(api.designs.listSpaceFonts, { sessionToken: ana.sessionToken, spaceId: 'sp-fonts' });
     expect(after.length).toBe(0);

@@ -224,7 +224,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
             <p className="muted-hint">{tr(intro[mode], { email: pendingEmail ?? '' })}</p>
           </div>
 
-          <Reveal open={!googleOff && choosing}>
+          {choosing && <Reveal open={!googleOff}>
             <div className="vault-google-wrap">
               {GOOGLE_CLIENT_ID && (
                 <GoogleButton
@@ -237,7 +237,7 @@ export const VaultLockScreen: React.FC<VaultLockScreenProps> = ({
                 <span>{tr('auth.orEmail')}</span>
               </div>
             </div>
-          </Reveal>
+          </Reveal>}
 
           {choosing && !adminOnly && (
             <div className="auth-mode-tabs glass" role="group" aria-label={tr('auth.mode')} data-mode={mode}>

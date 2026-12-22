@@ -94,7 +94,9 @@ export const sweepSpace = internalMutation({
 
     const now = Date.now();
     for (const font of fonts) {
-      if (used.has(font.family)) {
+      // Without its file it can't be loaded, used or not.
+      if (!(await ctx.db.system.get(font.storageId))) await deleteFont(ctx, font);
+      else if (used.has(font.family)) {
         if (font.unusedSince) await ctx.db.patch(font._id, { unusedSince: undefined });
       } else if (freed.includes(font.family) || (font.unusedSince && now - font.unusedSince >= UNUSED_FONT_GRACE_MS)) {
         await deleteFont(ctx, font);

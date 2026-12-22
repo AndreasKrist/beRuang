@@ -621,6 +621,17 @@ function resolvedOutline(nodes: Nodes, id: string, combine: CombineShapes): { pa
   return { paths: transformPaths(o.paths, worldMatrix(nodes, id)), evenOdd: o.evenOdd };
 }
 
+const BOOLEAN_NAMES: Record<BooleanOp, string> = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
+const GIVEN_BOOLEAN = new RegExp(`^(${Object.values(BOOLEAN_NAMES).join('|')})( \\d+)?$`);
+
+/** Combines the same shapes another way. The name follows, unless somebody gave the group a name of its own. */
+export function setBooleanOp(edit: Edit, id: string, op: BooleanOp): void {
+  const n = edit.nodes[id];
+  if (!n?.booleanOp || n.booleanOp === op) return;
+  const given = GIVEN_BOOLEAN.exec(n.name);
+  edit.patch(id, { booleanOp: op, ...(given ? { name: BOOLEAN_NAMES[op] + (given[2] ?? '') } : {}) });
+}
+
 /** Creates a non-destructive boolean group keeping source shapes editable as children. */
 export function createBooleanGroup(edit: Edit, ids: string[], op: BooleanOp): string | null {
   const items = topLevel(edit.nodes, ids);
@@ -628,9 +639,8 @@ export function createBooleanGroup(edit: Edit, ids: string[], op: BooleanOp): st
   const back = edit.nodes[items[0]];
   const groupId = wrap(edit, items, 'group');
   if (!groupId) return null;
-  const names = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
   edit.patch(groupId, {
-    name: names[op],
+    name: BOOLEAN_NAMES[op],
     booleanOp: op,
     fills: back.fills.map((p) => ({ ...p, id: newId() })),
     strokes: back.strokes.map((p) => ({ ...p, id: newId() })),
@@ -674,8 +684,7 @@ export function combineShapes(edit: Edit, ids: string[], op: BooleanOp, combine:
   const { parentId } = back;
   const { radius: _r, sides: _s, starRatio: _q, vector: _v, id: _i, type: _t, source: _f, overrides: _o, ...look } = back;
   const order = front.parentId === parentId ? front.order : back.order;
-  const names = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
-  const made = edit.insert(createNode('vector', { ...look, parentId, order, name: names[op], x: 0, y: 0, width: 1, height: 1, rotation: 0, textStyle: undefined }));
+  const made = edit.insert(createNode('vector', { ...look, parentId, order, name: BOOLEAN_NAMES[op], x: 0, y: 0, width: 1, height: 1, rotation: 0, textStyle: undefined }));
   setPaths(edit, made.id, transformPaths(result.paths, invert(worldMatrix(edit.nodes, parentId))), result.evenOdd);
   items.forEach((id) => edit.remove(id));
   return made.id;

@@ -187,7 +187,7 @@ test('backups fill in missing lists and reject other files', () => {
   assert.deepEqual(legacy.notes, []);
   assert.equal(legacy.designBackup, undefined);
   assert.equal(summarizeBackup(legacy).designs, 0);
-  for (const bad of ['', 'hi', '[]', '{}', 'null', '{"spaces":[]}']) assert.throws(() => parseBackup(bad), /isn’t a beRuang backup/);
+  for (const bad of ['', 'hi', '[]', '{}', 'null', '{"spaces":[]}', '{"spaces":[{}]}', '{"spaces":[5,null]}']) assert.throws(() => parseBackup(bad), /isn’t a beRuang backup/);
 });
 
 test('backups preserve designs, design systems, and safe images while stripping share tokens', () => {

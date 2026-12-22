@@ -604,10 +604,11 @@ export class Actions {
   }
 
   addDrawing(drawing: SvgDrawing, name: string, at?: Point, resolvedImages?: Map<string, DesignImage>): void {
-    const point = at ?? this.center();
     const { doc, pageId } = this.s;
-    const parentId = at ? frameAt(doc.nodes, pageId, at) : this.pasteParent();
-    const local = applyTo(invert(worldMatrix(doc.nodes, parentId)), point);
+    // Several in a row step aside, so none of them hides another.
+    const free = at ? null : this.spot();
+    const parentId = free?.parentId ?? frameAt(doc.nodes, pageId, at!);
+    const local = free ?? applyTo(invert(worldMatrix(doc.nodes, parentId)), at!);
     this.editor.edit((e) => [placeSvg(e, drawing, name, parentId, Math.round(local.x - drawing.width / 2), Math.round(local.y - drawing.height / 2), resolvedImages)]);
   }
 

@@ -1,5 +1,5 @@
 import { canCombine, combineShapes, type CombineShapes } from './commands.ts';
-import { childrenOf, worldBounds, worldMatrix, type Edit } from './document.ts';
+import { childrenOf, newId, worldBounds, worldMatrix, type Edit } from './document.ts';
 import { buildPathPolyline } from './textPath.ts';
 import type { DesignNode, Point } from './types.ts';
 import { outlineOf, transformPaths } from './vector.ts';
@@ -89,7 +89,11 @@ export function shapeBuilderApply(
   const touched = shapesHitByTrail(e.nodes, pageId, selection, trail);
   if (mode === 'merge') {
     if (touched.length < 2 || !canCombine(e.nodes, touched)) return null;
-    return combineShapes(e, touched, 'union', combine);
+    const picture = touched.map((id) => e.nodes[id]).filter((n) => n.fills.some((p) => p.type === 'image' && p.visible)).at(-1);
+    const made = combineShapes(e, touched, 'union', combine);
+    // The merged shape looks like the one at the back. A photo further up would be lost, so it becomes the fill.
+    if (made && picture && !e.nodes[made].fills.some((p) => p.type === 'image' && p.visible)) e.patch(made, { fills: picture.fills.map((p) => ({ ...p, id: newId() })) });
+    return made;
   }
   // Subtract mode (Alt+Click / Alt+Drag)
   if (touched.length >= 2 && canCombine(e.nodes, touched)) {
