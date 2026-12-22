@@ -74,6 +74,15 @@ export interface Interaction {
 }
 
 export type TextCase = 'none' | 'upper' | 'lower' | 'title';
+export interface TextPathConfig {
+  /** Target vector or ellipse layer id whose outline this text follows. */
+  targetId: string;
+  /** Starting offset fraction (0..1) along the path. */
+  offset: number;
+  align: 'start' | 'center' | 'end';
+  /** Reverses path direction to flip text onto the opposite side. */
+  flip: boolean;
+}
 export interface TextStyle {
   fontFamily: string;
   fontWeight: number;
@@ -267,6 +276,8 @@ export interface DesignNode {
   /** Named text style this layer follows. */
   textStyleId?: string;
   textResize?: 'auto-width' | 'auto-height' | 'fixed';
+  /** Optional curved path attachment (text follows a vector or ellipse outline). */
+  textPath?: TextPathConfig;
   /** Optional token bindings (spacing, radius, shadow). Resolved values stay on the node. */
   tokenRefs?: NodeTokenRefs;
   /** Optional prototype interactions (click/hover navigate, back, overlay). */

@@ -1,0 +1,158 @@
+import { worldMatrix, type Nodes } from './document.ts';
+import { invert, multiply } from './geometry.ts';
+import type { DesignNode, Point, TextPathConfig, VectorPath } from './types.ts';
+import { outlineOf, segmentsOf, transformPaths } from './vector.ts';
+
+export interface PathPolyline {
+  pts: Point[];
+  cumLen: number[];
+  totalLength: number;
+  closed: boolean;
+}
+
+export interface PathSample {
+  x: number;
+  y: number;
+  /** Tangent angle in radians. */
+  angle: number;
+}
+
+export interface PlacedGlyph extends PathSample {
+  visible: boolean;
+}
+
+/** True for layer types that can serve as a Text-on-Path guide (vector path or ellipse). */
+export function isTextPathTarget(node: DesignNode | undefined): boolean {
+  return !!node && (node.type === 'vector' || node.type === 'ellipse');
+}
+
+/** Reverses a vector path's direction (swapping each point's in/out handles). */
+export function reverseVectorPath(path: VectorPath): VectorPath {
+  const reversed = [...path.points].reverse().map((p) => ({
+    x: p.x,
+    y: p.y,
+    ...(p.out ? { in: { ...p.out } } : {}),
+    ...(p.in ? { out: { ...p.in } } : {}),
+  }));
+  return { closed: path.closed, points: reversed };
+}
+
+/** Resolves the target layer's primary path in the text layer's own local coordinate space. */
+export function resolveTextPathInLocalSpace(nodes: Nodes, textNode: DesignNode): VectorPath | null {
+  const cfg = textNode.textPath;
+  if (!cfg?.targetId || cfg.targetId === textNode.id) return null;
+  const target = nodes[cfg.targetId];
+  if (!isTextPathTarget(target)) return null;
+  const outline = outlineOf(target);
+  if (!outline?.paths.length) return null;
+  const toTextLocal = multiply(invert(worldMatrix(nodes, textNode.id)), worldMatrix(nodes, target.id));
+  const [first] = transformPaths([outline.paths[0]], toTextLocal);
+  if (!first || first.points.length < 2) return null;
+  return cfg.flip ? reverseVectorPath(first) : first;
+}
+
+const cubicAt = (p0: Point, c1: Point, c2: Point, p3: Point, t: number): Point => {
+  const u = 1 - t;
+  return {
+    x: u * u * u * p0.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * p3.x,
+    y: u * u * u * p0.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * p3.y,
+  };
+};
+
+/** Flattens a cubic Bézier VectorPath into a cumulative arc-length polyline. */
+export function buildPathPolyline(path: VectorPath, stepsPerSegment = 24): PathPolyline {
+  const segs = segmentsOf(path);
+  const pts: Point[] = [];
+  if (segs.length === 0) {
+    return { pts: [], cumLen: [], totalLength: 0, closed: path.closed };
+  }
+  pts.push({ x: segs[0][0].x, y: segs[0][0].y });
+  for (const [p0, c1, c2, p3] of segs) {
+    for (let i = 1; i <= stepsPerSegment; i++) {
+      pts.push(cubicAt(p0, c1, c2, p3, i / stepsPerSegment));
+    }
+  }
+  const cumLen: number[] = [0];
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    cumLen.push(total);
+  }
+  return { pts, cumLen, totalLength: total, closed: path.closed };
+}
+
+/** Samples position and tangent angle at arc-length distance `dist` along the polyline. */
+export function samplePolyline(poly: PathPolyline, dist: number): PathSample {
+  const { pts, cumLen, totalLength, closed } = poly;
+  if (pts.length === 0) return { x: 0, y: 0, angle: 0 };
+  if (pts.length === 1 || totalLength <= 1e-6) return { x: pts[0].x, y: pts[0].y, angle: 0 };
+
+  let d = dist;
+  if (closed) {
+    d = ((d % totalLength) + totalLength) % totalLength;
+  } else {
+    d = Math.max(0, Math.min(totalLength, d));
+  }
+
+  // Binary search for segment containing d.
+  let lo = 0;
+  let hi = cumLen.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (cumLen[mid] <= d) lo = mid;
+    else hi = mid;
+  }
+
+  const segLen = cumLen[hi] - cumLen[lo];
+  const t = segLen > 1e-6 ? (d - cumLen[lo]) / segLen : 0;
+  const a = pts[lo];
+  const b = pts[hi];
+  const x = a.x + (b.x - a.x) * t;
+  const y = a.y + (b.y - a.y) * t;
+
+  // Use a slightly wider chord for smoother tangent angles on tight curves.
+  const prev = pts[Math.max(0, lo - 1)];
+  const next = pts[Math.min(pts.length - 1, hi + 1)];
+  const dx = Math.hypot(b.x - a.x, b.y - a.y) > 1e-4 ? b.x - a.x : next.x - prev.x;
+  const dy = Math.hypot(b.x - a.x, b.y - a.y) > 1e-4 ? b.y - a.y : next.y - prev.y;
+  return { x, y, angle: Math.atan2(dy, dx) };
+}
+
+/** Splits text into user-perceived graphemes so emoji and combining marks stay intact on paths. */
+export function splitGraphemes(text: string): string[] {
+  if (!text) return [];
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    return [...seg.segment(text)].map((s) => s.segment);
+  }
+  return Array.from(text);
+}
+
+/** Computes center-anchored positions and tangent rotations for each grapheme along a path. */
+export function layoutCharsOnPath(
+  poly: PathPolyline,
+  widths: number[],
+  letterSpacing: number,
+  config: Pick<TextPathConfig, 'offset' | 'align'>,
+): PlacedGlyph[] {
+  if (!widths.length || poly.totalLength <= 1e-6) return [];
+  const totalAdvance = widths.reduce((sum, w) => sum + w, 0) + Math.max(0, widths.length - 1) * letterSpacing;
+  const base = Math.max(0, Math.min(1, config.offset || 0)) * poly.totalLength;
+  const start = config.align === 'center'
+    ? base + (poly.totalLength - totalAdvance) / 2
+    : config.align === 'end'
+      ? base + poly.totalLength - totalAdvance
+      : base;
+
+  const placed: PlacedGlyph[] = [];
+  let cursor = start;
+  for (let i = 0; i < widths.length; i++) {
+    const w = widths[i];
+    const center = cursor + w / 2;
+    const visible = poly.closed || (center >= -w * 0.5 && center <= poly.totalLength + w * 0.5);
+    const sample = samplePolyline(poly, center);
+    placed.push({ ...sample, visible });
+    cursor += w + letterSpacing;
+  }
+  return placed;
+}

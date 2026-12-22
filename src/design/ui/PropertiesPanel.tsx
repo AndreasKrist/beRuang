@@ -10,7 +10,8 @@ import { findFont, hasItalic } from '../engine/fonts';
 import { FontPicker } from './FontPicker';
 import { isInFlow, setSize } from '../model/commands';
 import { canMarkSlot, isInstanceSlot, slotsInInstance } from '../model/components';
-import { newId } from '../model/document';
+import { newId, pageOf } from '../model/document';
+import { isTextPathTarget } from '../model/textPath';
 import { normalizeAngle } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
 import { addShadowToken, booleanIn, booleanTokens, firstMode, numberTokens, resolveNumberToken, shadowTokens, sorted } from '../model/styles';
@@ -838,7 +839,70 @@ function TextSettings({ actions, nodes, say }: Part) {
           onChange={(next) => set({ textCase: next === 'none' ? undefined : next })}
         />
       )}
+      {!picked && nodes.length === 1 && <TextPathControls actions={actions} node={nodes[0]} say={say} />}
     </Section>
+  );
+}
+
+function TextPathControls({ actions, node, say }: { actions: Actions; node: DesignNode; say: Say }) {
+  const docNodes = useStore(actions.editor.store, (s) => s.doc.nodes);
+  const page = pageOf(docNodes, node.id);
+  const targets = useMemo(
+    () => Object.values(docNodes).filter((m) => m.id !== node.id && isTextPathTarget(m) && pageOf(docNodes, m.id) === page),
+    [docNodes, node.id, page],
+  );
+  if (!targets.length && !node.textPath?.targetId) return null;
+  const cfg = node.textPath;
+  const setCfg = (patch: Partial<NonNullable<DesignNode['textPath']>>, key?: string) => {
+    if (!cfg) return;
+    actions.patch({ textPath: { ...cfg, ...patch } }, key);
+  };
+  return (
+    <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
+      <SelectField
+        label={say('textOnPath')}
+        value={cfg?.targetId ?? '-'}
+        options={[
+          { value: '-', label: say('pathNone') },
+          ...targets.map((t) => ({ value: t.id, label: `${t.name} (${t.type})` })),
+        ]}
+        onChange={(targetId) => actions.patch({
+          textPath: targetId === '-' ? undefined : {
+            targetId,
+            offset: cfg?.offset ?? 0,
+            align: cfg?.align ?? 'start',
+            flip: cfg?.flip ?? false,
+          },
+        })}
+      />
+      {cfg?.targetId && (
+        <>
+          <div className="de-with-button">
+            <NumberField
+              label={say('pathOffset')}
+              icon={<Spline size={13} />}
+              unit="%"
+              min={0}
+              max={100}
+              places={0}
+              value={Math.round((cfg.offset ?? 0) * 100)}
+              mixedLabel=""
+              onChange={(v) => setCfg({ offset: Math.max(0, Math.min(1, v / 100)) }, 'pathOffset')}
+            />
+            <IconButton label={say('pathFlip')} on={!!cfg.flip} onClick={() => setCfg({ flip: !cfg.flip })}>
+              <FlipVertical2 size={14} />
+            </IconButton>
+          </div>
+          <div className="de-buttons">
+            <div role="group" aria-label={say('textOnPath')}>
+              <IconButton label={say('pathStart')} on={cfg.align === 'start'} onClick={() => setCfg({ align: 'start' })}><AlignLeft size={14} /></IconButton>
+              <IconButton label={say('pathCenter')} on={cfg.align === 'center'} onClick={() => setCfg({ align: 'center' })}><AlignCenter size={14} /></IconButton>
+              <IconButton label={say('pathEnd')} on={cfg.align === 'end'} onClick={() => setCfg({ align: 'end' })}><AlignRight size={14} /></IconButton>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

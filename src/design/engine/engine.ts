@@ -10,6 +10,7 @@ import { imageBox, imageOf } from '../model/crop';
 import { piecesOf, styleWith } from '../model/richText';
 import { applyTextCase } from '../model/contrast';
 import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
+import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
 import type { CombineShapes, OutlineStroke } from '../model/commands';
 import { writePdf, type PdfPage } from '../model/pdf';
 import { toBrief, toCode, toPage } from '../model/codeExport';
@@ -821,7 +822,14 @@ export class Engine {
     c.restore();
   }
 
-  private drawText(c: Canvas, n: DesignNode): void {
+  private drawText(c: Canvas, doc: DesignDocument, n: DesignNode): void {
+    if (n.textPath?.targetId) {
+      const path = resolveTextPathInLocalSpace(doc.nodes, n);
+      if (path) {
+        this.drawTextOnPath(c, n, path);
+        return;
+      }
+    }
     const { ck } = this;
     const paragraph = this.textFor(n);
     const top = this.textTop(n, paragraph);
@@ -856,6 +864,90 @@ export class Engine {
         c.drawParagraph(outline, 0, top);
         outline.delete();
       });
+    }
+  }
+
+  private drawTextOnPath(c: Canvas, n: DesignNode, path: VectorPath): void {
+    const cfg = n.textPath;
+    if (!cfg || !n.textStyle) return;
+    const text = applyTextCase(n.text ?? '', n.textStyle.textCase).replace(/\r?\n/g, ' ');
+    const chars = splitGraphemes(text);
+    if (!chars.length) return;
+
+    const poly = buildPathPolyline(path);
+    if (poly.totalLength <= 1e-3) return;
+
+    const { ck } = this;
+    const fills = visiblePaints(n.fills);
+    const spaceFallback = n.textStyle.fontSize * 0.28;
+    const paras: { p: Paragraph; w: number; base: number }[] = [];
+    for (const ch of chars) {
+      const glyphNode: DesignNode = { ...n, text: ch, runs: undefined, textResize: 'auto-width' };
+      const p = this.buildParagraph(glyphNode);
+      p.layout(100_000);
+      const rawW = p.getMaxIntrinsicWidth();
+      const w = ch.trim() === '' ? Math.max(rawW, spaceFallback) : Math.max(0.5, rawW);
+      const base = p.getAlphabeticBaseline();
+      paras.push({ p, w, base });
+    }
+    const placed = layoutCharsOnPath(poly, paras.map((g) => g.w), n.textStyle.letterSpacing, cfg);
+
+    const drawGlyphs = (list: { p: Paragraph; w: number; base: number }[]) => {
+      for (let i = 0; i < list.length; i++) {
+        const pt = placed[i];
+        if (!pt?.visible) continue;
+        const g = list[i];
+        c.save();
+        c.translate(pt.x, pt.y);
+        c.rotate((pt.angle * 180) / Math.PI, 0, 0);
+        c.drawParagraph(g.p, -g.w / 2, -g.base);
+        c.restore();
+      }
+    };
+
+    try {
+      if (fills.length === 1 && fills[0].type === 'solid') {
+        drawGlyphs(paras);
+      } else {
+        for (const paintDef of fills) {
+          c.saveLayer();
+          drawGlyphs(paras);
+          const mask = new ck.Paint();
+          mask.setBlendMode(ck.BlendMode.SrcIn);
+          c.saveLayer(mask);
+          if (paintDef.type === 'image') this.drawImage(c, paintDef, n);
+          else {
+            const reach = Math.max(poly.totalLength, n.textStyle.fontSize * 4);
+            this.withPaint(paintDef, n, (paint) => c.drawRect(ck.LTRBRect(-reach, -reach, n.width + reach, n.height + reach), paint));
+          }
+          c.restore();
+          c.restore();
+          mask.delete();
+        }
+      }
+
+      for (const strokeDef of visiblePaints(n.strokes)) {
+        if (strokeDef.type === 'image' || strokeDef.type === 'noise' || strokeDef.type === 'pattern' || n.strokeWidth <= 0) continue;
+        this.withPaint(strokeDef, n, (paint) => {
+          paint.setStyle(ck.PaintStyle.Stroke);
+          paint.setStrokeWidth(n.strokeWidth);
+          paint.setStrokeJoin(ck.StrokeJoin.Round);
+          const strokeParas: { p: Paragraph; w: number; base: number }[] = [];
+          try {
+            for (let i = 0; i < chars.length; i++) {
+              const glyphNode: DesignNode = { ...n, text: chars[i], runs: undefined, textResize: 'auto-width' };
+              const p = this.buildParagraph(glyphNode, paint);
+              p.layout(100_000);
+              strokeParas.push({ p, w: paras[i].w, base: paras[i].base });
+            }
+            drawGlyphs(strokeParas);
+          } finally {
+            for (const g of strokeParas) g.p.delete();
+          }
+        });
+      }
+    } finally {
+      for (const g of paras) g.p.delete();
     }
   }
 
@@ -925,7 +1017,7 @@ export class Engine {
     const world = multiply(parent, local);
     const isBoolGroup = n.type === 'group' && Boolean(n.booleanOp);
     const kids = hasChildren(n) ? childrenOf(doc.nodes, n.id) : [];
-    const selfContained = n.type !== 'group' && (!kids.length || n.clip);
+    const selfContained = n.type !== 'group' && (!kids.length || n.clip) && !n.textPath?.targetId;
     if (view && selfContained) {
       const o = overflowOf(n) + (n.type === 'text' ? n.textStyle!.fontSize * 0.5 : 0);
       if (!intersects(transformRect(world, { x: -o, y: -o, width: n.width + o * 2, height: n.height + o * 2 }), view)) return;
@@ -977,7 +1069,7 @@ export class Engine {
       }
       this.drawFills(c, doc, n, path);
       if (n.type !== 'line') for (const e of effects) if (e.type === 'inner-shadow') this.drawBoxShadow(c, n, path, e);
-    } else if (n.type === 'text') this.drawText(c, n);
+    } else if (n.type === 'text') this.drawText(c, doc, n);
 
     if (kids.length && !isBoolGroup) {
       c.save();

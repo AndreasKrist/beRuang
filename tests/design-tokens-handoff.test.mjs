@@ -18,6 +18,7 @@ import {
 } from '../src/utils/lazyRetry.ts';
 import { readFileSync } from 'node:fs';
 import { addPointAfter, deleteVectorPoint, joinPaths, outlineOf, setPointMode, splitPathAt } from '../src/design/model/vector.ts';
+import { buildPathPolyline, layoutCharsOnPath, resolveTextPathInLocalSpace } from '../src/design/model/textPath.ts';
 import { addInteraction, hotspotsInFrame, patchInteraction, prototypeLinksOf, removeInteraction, screenFramesOf, stepPrototype } from '../src/design/model/prototype.ts';
 import { insertStarterKitItem, STARTER_KIT_ITEMS } from '../src/design/model/starterKit.ts';
 import { extractSpaceLibrary, insertLibraryComponent } from '../src/design/model/library.ts';
@@ -1743,4 +1744,45 @@ test('B5: Non-destructive boolean groups preserve editable children + Flatten, a
   // Delete point
   const trimmed = deleteVectorPoint([square], 0, 1);
   assert.equal(trimmed[0].points.length, 3);
+});
+
+test('B6 text on path lays out graphemes along vector/ellipse with offset, align, flip and SVG <textPath>', () => {
+  let doc = createDocument('TextPath');
+  const pageId = Object.keys(doc.pages)[0];
+  let ellipseId = '';
+  let textId = '';
+
+  doc = runEdit(doc, (e) => {
+    const circle = e.insert(createNode('ellipse', {
+      parentId: pageId, order: 'V', name: 'Ring', x: 100, y: 100, width: 200, height: 200,
+    }));
+    ellipseId = circle.id;
+    const label = e.insert(createNode('text', {
+      parentId: pageId, order: 'W', name: 'Curved Title', x: 100, y: 100, width: 200, height: 40,
+      text: 'BERUANG',
+      textPath: { targetId: ellipseId, offset: 0.1, align: 'center', flip: false },
+    }));
+    textId = label.id;
+  });
+
+  const localNormal = resolveTextPathInLocalSpace(doc.nodes, doc.nodes[textId]);
+  assert.ok(localNormal && localNormal.closed);
+  const polyNormal = buildPathPolyline(localNormal);
+  assert.ok(polyNormal.totalLength > 600 && polyNormal.totalLength < 650); // ~2*pi*100 = 628
+
+  const glyphs = layoutCharsOnPath(polyNormal, [12, 12, 12, 12, 12, 12, 12], 2, { offset: 0.1, align: 'center' });
+  assert.equal(glyphs.length, 7);
+  assert.ok(glyphs.every((g) => g.visible));
+  assert.notEqual(Math.round(glyphs[0].angle * 100), Math.round(glyphs[6].angle * 100));
+
+  doc = runEdit(doc, (e) => e.patch(textId, { textPath: { targetId: ellipseId, offset: 0.1, align: 'center', flip: true } }));
+  const localFlipped = resolveTextPathInLocalSpace(doc.nodes, doc.nodes[textId]);
+  assert.ok(localFlipped);
+  const polyFlipped = buildPathPolyline(localFlipped);
+  const glyphsFlipped = layoutCharsOnPath(polyFlipped, [12, 12], 0, { offset: 0, align: 'start' });
+  assert.notEqual(Math.round(glyphsFlipped[0].angle * 10), Math.round(glyphs[0].angle * 10));
+
+  const svg = toSvg(doc, textId, { x: 0, y: 0, width: 400, height: 400 }, noopSvgHelp);
+  assert.match(svg, /<textPath href="#d\d+"/);
+  assert.match(svg, /BERUANG/);
 });

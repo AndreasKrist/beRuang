@@ -251,6 +251,13 @@ const en = {
   pointSmooth: 'Smooth',
   splitPath: 'Split path',
   joinPath: 'Join / Close',
+  textOnPath: 'Text on path',
+  pathNone: 'None (straight)',
+  pathOffset: 'Offset',
+  pathStart: 'Start',
+  pathCenter: 'Center',
+  pathEnd: 'End',
+  pathFlip: 'Flip side',
 };
 
 export type StringKey = keyof typeof en;
@@ -496,6 +503,13 @@ const id: Record<StringKey, string> = {
   pointSmooth: 'Halus',
   splitPath: 'Potong path',
   joinPath: 'Sambung / Tutup',
+  textOnPath: 'Teks di atas path',
+  pathNone: 'Tidak ada (lurus)',
+  pathOffset: 'Geser awal',
+  pathStart: 'Awal',
+  pathCenter: 'Tengah',
+  pathEnd: 'Akhir',
+  pathFlip: 'Balik sisi',
 };
 
 export const tables = { en, id };

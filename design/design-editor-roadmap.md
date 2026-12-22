@@ -146,7 +146,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 3.04 Masking
 - 🧪 3.05 Blend mode: _12 mode tersedia, baru Multiply yang dicek_
 - ✅ 3.06 Outline stroke (`Ctrl+Shift+O` via Skia path stroking), flatten (`Ctrl+E`), ubah teks jadi path, dan **Tidy Up** otomatis
-- ⬜ 3.07 Teks mengikuti path
+- ✅ 3.07 Teks mengikuti path (teks bisa ditempel ke path vektor atau elips mana pun, dengan pengaturan offset awal, perataan awal/tengah/akhir, balik sisi, tetap editable, serta export SVG `<textPath>`)
 - ⬜ 3.08 Tipografi lanjutan: OpenType dan variable font
 - ⬜ 3.09 Upload font sendiri
 - ✅ 3.10 Import dan export SVG (import menyimpan teks sebagai layer teks editable beserta font/gaya/multi-baris, serta gambar tersemat `data:image/*` maupun tertaut `https://` dengan round-trip export SVG)

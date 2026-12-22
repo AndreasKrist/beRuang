@@ -4,6 +4,7 @@ import { localMatrix, multiply, type Matrix } from './geometry.ts';
 import { piecesOf } from './richText.ts';
 import type { DesignDocument, DesignNode, GradientPaint, Paint, Rect, TextRunLook } from './types.ts';
 import { outlineOf, toPathText } from './vector.ts';
+import { resolveTextPathInLocalSpace } from './textPath.ts';
 
 /** What only the drawing engine knows about a text layer: where each line ended up. */
 export interface TextLine { text: string; /** Where it begins in the layer's text. */ start: number; x: number; baseline: number }
@@ -84,6 +85,18 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
     const font = ` font-family="${esc(s.fontFamily)}, sans-serif" font-size="${num(s.fontSize)}" font-weight="${s.fontWeight}"`
       + (s.italic ? ' font-style="italic"' : '') + (s.letterSpacing ? ` letter-spacing="${num(s.letterSpacing)}"` : '')
       + (s.decoration !== 'none' ? ` text-decoration="${s.decoration}"` : '');
+    if (n.textPath?.targetId) {
+      const pathOnCurve = resolveTextPathInLocalSpace(nodes, n);
+      if (pathOnCurve) {
+        const pathDef = define((name) => `<path id="${name}" d="${toPathText([pathOnCurve])}"/>`);
+        const raw = applyTextCase((n.text ?? '').replace(/\r?\n/g, ' '), s.textCase);
+        const anchor = n.textPath.align === 'center' ? 'middle' : n.textPath.align === 'end' ? 'end' : 'start';
+        const basePct = Math.round((n.textPath.offset || 0) * 1000) / 10;
+        const startOffset = n.textPath.align === 'center' ? `${num(Math.min(100, basePct + 50))}%`
+          : n.textPath.align === 'end' ? `${num(Math.min(100, basePct + 100))}%` : `${num(basePct)}%`;
+        return `<text xml:space="preserve"${font}${paint} text-anchor="${anchor}"><textPath href="#${pathDef}" startOffset="${startOffset}">${esc(raw)}</textPath></text>`;
+      }
+    }
     const pieces = piecesOf(n);
     const own = (look: TextRunLook): string => (look.fontFamily ? ` font-family="${esc(look.fontFamily)}, sans-serif"` : '') + (look.fontSize ? ` font-size="${num(look.fontSize)}"` : '')
       + (look.fontWeight ? ` font-weight="${look.fontWeight}"` : '') + (look.italic !== undefined ? ` font-style="${look.italic ? 'italic' : 'normal'}"` : '')
