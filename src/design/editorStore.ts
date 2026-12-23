@@ -46,6 +46,8 @@ export interface EditorState {
   editingGradient: { nodeId: string; fillIndex: number } | null;
   /** Toggleable Figma-style top & left pixel rulers with draggable guides. */
   showRulers: boolean;
+  /** Shows the page in the colors that print can make (CMYK). */
+  proof: boolean;
   /** Brush stroke thickness in px when using the Brush tool (3.15). */
   brushWidth: number;
   canUndo: boolean;
@@ -77,7 +79,7 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, showPivot: false, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, brushWidth: 14, canUndo: false, canRedo: false, userChangeVersion: 0,
+      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, showPivot: false, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, proof: false, brushWidth: 14, canUndo: false, canRedo: false, userChangeVersion: 0,
     }));
   }
 

@@ -220,6 +220,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const devMode = useStore(editor.store, (s) => s.devMode);
   const protoMode = useStore(editor.store, (s) => s.protoMode);
   const showRulers = useStore(editor.store, (s) => s.showRulers);
+  const proof = useStore(editor.store, (s) => s.proof);
   const hasGuides = useStore(editor.store, (s) => (s.doc.pages[s.pageId]?.guides?.length ?? 0) > 0);
   const canUndo = useStore(editor.store, (s) => s.canUndo);
   const canRedo = useStore(editor.store, (s) => s.canRedo);
@@ -443,6 +444,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'share-design', label: say('shareLinkTitle'), group: say('fileName'), disabled: !host.share, run: () => setShareOpen(true) },
       { id: 'dev', label: say('devModeTitle'), group: say('inspectTitle'), keys: 'Shift+D', run: () => editor.setDevMode(!editor.state.devMode) },
       { id: 'rulers', label: say('rulers'), group: say('canvas'), keys: 'Shift+R', run: () => editor.set({ showRulers: !editor.state.showRulers }) },
+      { id: 'proof', label: say('proof'), group: say('canvas'), run: () => editor.set({ proof: !editor.state.proof }) },
       { id: 'clear-guides', label: say('clearGuides'), group: say('canvas'), disabled: !hasGuides || devMode, run: actions.clearGuides },
       { id: 'tab-tokens', label: say('tokens'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('tokens'); } },
       ...([['templates', 'templates'], ['text', 'fontPairs'], ['elements', 'partElements'], ['icons', 'partIcons'], ['emoji', 'partEmoji'], ['photos', 'partPhotos'], ['people', 'partPeople'], ['textures', 'partTextures'], ['mockups', 'partMockups'], ['data', 'partData']] as const).map(([part, key]) => ({ id: `library-${part}`, label: say(key), group: say('tabAssets'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); setAssetsPart(part); if (window.innerWidth < 900) setMobileSheet('layers'); } })),
@@ -882,6 +884,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
                 </IconButton>
               )}
             </div>
+            {proof && <button type="button" className="de-proof" aria-label={say('proofOff')} title={say('proofOff')} onClick={() => editor.set({ proof: false })}>CMYK</button>}
             <button type="button" aria-haspopup="menu" aria-label={`${say('zoom')} ${Math.round(zoom * 100)}%`} onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               setZoomMenu({ x: r.left, y: r.bottom + 4 });
@@ -1015,6 +1018,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
           { label: say('zoomSelection'), keys: 'Shift+2', disabled: !actions.has, run: () => editor.zoomToSelection() },
           'line',
           { label: `${showRulers ? '✓ ' : ''}${say('rulers')}`, keys: 'Shift+R', run: () => editor.set({ showRulers: !showRulers }) },
+          { label: `${proof ? '✓ ' : ''}${say('proof')}`, run: () => editor.set({ proof: !proof }) },
           ...(hasGuides && !devMode ? [{ label: say('clearGuides'), run: actions.clearGuides }] : []),
           { label: say('quickActions'), keys: 'Ctrl+/', run: () => setPaletteOpen(true) },
           { label: say('hidePanels'), keys: 'Ctrl+\\', run: () => editor.set({ panelsHidden: true }) },
@@ -1051,6 +1055,7 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
   const [pdfBleed, setPdfBleed] = useState<'0' | '3' | '5'>('0');
   const [pdfCropMarks, setPdfCropMarks] = useState(false);
   const [pdfCmyk, setPdfCmyk] = useState(false);
+  const proof = useStore(editor.store, (s) => s.proof);
   const [svgShapes, setSvgShapes] = useState(false);
   const [busy, setBusy] = useState(false);
   // A frame with a size on paper can go out at what a printer wants.
@@ -1078,7 +1083,7 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
     let live = true;
     const timer = setTimeout(() => {
       const { doc } = editor.state;
-      const made = format === 'pdf' ? engine.exportPdf(doc, [only.id], { mode: pdfMode, bleedMm: bleedFor(only), cropMarks: pdfCropMarks, colorSpace: pdfMode === 'vector' && pdfCmyk ? 'cmyk' : 'rgb' })
+      const made = format === 'pdf' ? engine.exportPdf(doc, [only.id], { mode: pdfMode, bleedMm: bleedFor(only), cropMarks: pdfCropMarks, colorSpace: pdfCmyk ? 'cmyk' : 'rgb' })
         : format === 'svg' ? engine.exportSvg(doc, only.id, svgShapes) : engine.exportNode(doc, only.id, Number(scale), format);
       made.then((b) => { if (live) setSize(b.size); }, () => {});
     }, 900);
@@ -1097,7 +1102,7 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
           mode: pdfMode,
           bleedMm: Math.max(...selection.map((id) => bleedFor(doc.nodes[id]))),
           cropMarks: pdfCropMarks,
-          colorSpace: pdfMode === 'vector' && pdfCmyk ? 'cmyk' : 'rgb',
+          colorSpace: pdfCmyk ? 'cmyk' : 'rgb',
         }),
         `${fileName(selection.length > 1 ? doc.name : layerName(doc.nodes[selection[0]]))}.pdf`,
       );
@@ -1163,11 +1168,12 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
               <input type="checkbox" checked={pdfCropMarks} onChange={(e) => setPdfCropMarks(e.target.checked)} />
               <span>{say('pdfCropMarks')}</span>
             </label>
-            {pdfMode === 'vector' && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                <input type="checkbox" checked={pdfCmyk} onChange={(e) => setPdfCmyk(e.target.checked)} />
-                <span>{say('pdfCmyk')}</span>
-              </label>
+            <label className="de-check"><input type="checkbox" checked={pdfCmyk} onChange={(e) => setPdfCmyk(e.target.checked)} /><span>{say('pdfCmyk')}</span></label>
+            {pdfCmyk && (
+              <>
+                <p className="de-hint">{say('pdfCmykHint')}</p>
+                <label className="de-check"><input type="checkbox" checked={proof} onChange={(e) => editor.set({ proof: e.target.checked })} /><span>{say('proof')}</span></label>
+              </>
             )}
           </div>
         )}

@@ -1,6 +1,6 @@
 # Third-party assets and packages in the Design Editor
 
-Everything here is free to use in a commercial product. Allowed: MIT, ISC, Apache 2.0, BSD, Unlicense, OFL fonts, and CC0 or public-domain media. Read the license file itself before adding a row.
+Everything here is free to use in a commercial product. Allowed: MIT, ISC, Apache 2.0, BSD, zlib, Unlicense, OFL fonts, and CC0 or public-domain media. Tools that only run in tests may also be MPL 2.0. Read the license file itself before adding a row.
 
 ## Pictures and textures
 
@@ -48,6 +48,18 @@ License texts: `src/design/assets/icons/LICENSES.txt`.
 ## Emoji
 
 780 drawings from Noto Emoji **v2.034**, https://github.com/googlefonts/noto-emoji, Apache License 2.0, made smaller by `design/templates/build-emoji.mjs`. License text: `src/design/assets/emoji/LICENSE.txt`. Later releases carry the Open Font License in the same file, so don't update without checking. Names come from emojibase-data (MIT).
+
+## People
+
+Open Peeps by Pablo Stanley, https://www.openpeeps.com, **CC0 1.0**. 172 drawings (heads, faces, hair, bodies) in `src/design/assets/peeps/`, made by `design/templates/build-peeps.mjs` from the path data in the npm package react-peeps 0.1.10 (MIT, (c) Emre Çakır), which is not a dependency. License text: `src/design/assets/peeps/LICENSE.txt`.
+
+## Print profile
+
+`src/design/assets/icc/FOGRA39L_coated.icc`, unchanged from the CTAN package colorprofiles 20181105, https://ctan.org/pkg/colorprofiles. **zlib/libpng license**, (c) Kai-Uwe Behrmann, Marti Maria, Photogamut, Graeme Gill, ColorSolutions. It may be redistributed and embedded in files. License text: `src/design/assets/icc/LICENSE.txt`. The conversion itself (`src/design/model/icc.ts`) is our own and gives the same numbers as Little CMS.
+
+## Photos people look up
+
+The Photos panel searches Wikimedia Commons (`convex/stockPhotos.ts`), with no key and no cost. Only **CC0** and **CC BY** come through, checked on every result. The photo is saved in the person's own storage, with its title, maker, license and source next to it (`DesignImage.credit`). Credits show up by the export, in exported HTML and SVG, and as `CREDITS.txt` in the ZIP. Openverse was looked at first, but it allows only 10 searches a day without a registered key.
 
 ## Our own work
 

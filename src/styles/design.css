@@ -782,3 +782,5 @@
 .de-peeps__part { display: flex; align-items: center; gap: 2px; font-size: 0.74rem; }
 .de-peeps__part span { flex: 1; min-width: 62px; text-align: center; }
 .de-peeps .de-mockup svg { height: 90px; width: 100%; }
+
+.de-proof { padding: 3px 7px; border-radius: 6px; background: var(--color-ink); color: var(--color-paper); font-size: 0.66rem; font-weight: 700; letter-spacing: 0.03em; }

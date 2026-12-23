@@ -1,3 +1,4 @@
+import { inkOf, type Cmyk, type PrintProfile } from './icc.ts';
 import { ptPerPx } from './units.ts';
 import { hasWidths, widthOutline } from './widths.ts';
 import { SMALL_CAP_SCALE, smallCapsRuns } from './typography.ts';
@@ -15,6 +16,8 @@ import { isStraight, outlineOf, segmentsOf, transformPaths } from './vector.ts';
 /** One raster page: a JPEG that fills a page of this many points (1/72 inch). */
 export interface PdfPage {
   jpeg: Uint8Array;
+  /** Ink amounts instead of the JPEG, for a CMYK file. */
+  inks?: Uint8Array;
   pixelWidth: number;
   pixelHeight: number;
   /** Trim width & height in PDF points (1/72 inch). */
@@ -27,8 +30,9 @@ export interface PdfPrintOptions {
   bleedMm?: number;
   /** Draw corner hairline crop marks outside TrimBox. */
   cropMarks?: boolean;
-  /** 'cmyk' emits naive DeviceCMYK (k/K) operators for vector fills/strokes (unprofiled). */
+  /** 'cmyk' writes ink amounts. With a `profile` they are the real ones and the profile goes into the file; without, a plain guess. */
   colorSpace?: 'rgb' | 'cmyk';
+  profile?: PrintProfile;
 }
 
 export const MM_TO_PT = 72 / 25.4;
@@ -112,10 +116,19 @@ export interface VectorPdfImage {
   jpeg: Uint8Array;
   pixelWidth: number;
   pixelHeight: number;
+  /** Used instead of the JPEG in a CMYK file. */
+  inks?: Uint8Array;
+  alpha?: Uint8Array;
 }
 
+/** How packed ink amounts are written: every pixel as the difference to the one before it. */
+const INKS = (width: number, height: number, size: number): string => `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceCMYK /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << /Predictor 2 /Colors 4 /BitsPerComponent 8 /Columns ${width} >> /Length ${size}`;
+
+/** Says what the ink amounts are meant for, and brings the profile along. */
+const intentOf = (p: PrintProfile, id: number): string => `/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (FOGRA39) /RegistryName (http://www.color.org) /Info (${p.name.replace(/[()\\]/g, '')}) /DestOutputProfile ${id} 0 R >>]`;
+
 /** A picture with see-through parts: colors and how solid each pixel is, both packed with zlib. */
-export interface PdfPicture { rgb: Uint8Array; alpha: Uint8Array; pixelWidth: number; pixelHeight: number; box: Rect }
+export interface PdfPicture { rgb: Uint8Array; /** `rgb` holds ink amounts instead. */ inks?: boolean; alpha: Uint8Array; pixelWidth: number; pixelHeight: number; box: Rect }
 
 export interface VectorPdfHelp {
   /** Layers PDF has no words for, drawn by the engine. See `fallback.ts`. */
@@ -333,7 +346,10 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
     if (!data) return null;
     const pdfName = `Im${imgRegistry.size + 1}`;
     const objId = alloc();
-    deferredObjs.push({
+    const maskId = data.inks && data.alpha ? alloc() : 0;
+    if (maskId) deferredObjs.push({ id: maskId, body: [`<< /Type /XObject /Subtype /Image /Width ${data.pixelWidth} /Height ${data.pixelHeight} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${data.alpha!.length} >>\nstream\n`, data.alpha!, '\nendstream'] });
+    if (data.inks) deferredObjs.push({ id: objId, body: [`${INKS(data.pixelWidth, data.pixelHeight, data.inks.length)}${maskId ? ` /SMask ${maskId} 0 R` : ''} >>\nstream\n`, data.inks, '\nendstream'] });
+    else deferredObjs.push({
       id: objId,
       body: [
         `<< /Type /XObject /Subtype /Image /Width ${data.pixelWidth} /Height ${data.pixelHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${data.jpeg.length} >>\nstream\n`,
@@ -361,7 +377,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
     const maskId = alloc();
     const head = (space: string, size: number) => `<< /Type /XObject /Subtype /Image /Width ${data.pixelWidth} /Height ${data.pixelHeight} /ColorSpace /${space} /BitsPerComponent 8 /Filter /FlateDecode /Length ${size}`;
     deferredObjs.push({ id: maskId, body: [`${head('DeviceGray', data.alpha.length)} >>\nstream\n`, data.alpha, '\nendstream'] });
-    deferredObjs.push({ id: objId, body: [`${head('DeviceRGB', data.rgb.length)} /SMask ${maskId} 0 R >>\nstream\n`, data.rgb, '\nendstream'] });
+    deferredObjs.push({ id: objId, body: [`${data.inks ? INKS(data.pixelWidth, data.pixelHeight, data.rgb.length) : head('DeviceRGB', data.rgb.length)} /SMask ${maskId} 0 R >>\nstream\n`, data.rgb, '\nendstream'] });
     pictures.set(`${pageKey} ${key}`, pdfName);
     forms.push({ pdfName, objId });
     return { pdfName, box: data.box };
@@ -374,10 +390,12 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
     const trimH = Math.max(1, bounds.height * pt);
     const boxes = computePrintBoxes(trimW, trimH, printOpts);
     const useCmyk = printOpts?.colorSpace === 'cmyk';
+    const profile = printOpts?.profile;
+    const inks = (r: number, g: number, b: number): Cmyk => (profile ? inkOf(profile, r, g, b) : rgbToCmyk(r, g, b));
     const fillColorOp = (hex: string): string => {
       const [r, g, b] = hexToRgb01(hex);
       if (useCmyk) {
-        const [c, m, y, k] = rgbToCmyk(r, g, b);
+        const [c, m, y, k] = inks(r, g, b);
         return `${num(c)} ${num(m)} ${num(y)} ${num(k)} k`;
       }
       return `${num(r)} ${num(g)} ${num(b)} rg`;
@@ -385,7 +403,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
     const strokeColorOp = (hex: string): string => {
       const [r, g, b] = hexToRgb01(hex);
       if (useCmyk) {
-        const [c, m, y, k] = rgbToCmyk(r, g, b);
+        const [c, m, y, k] = inks(r, g, b);
         return `${num(c)} ${num(m)} ${num(y)} ${num(k)} K`;
       }
       return `${num(r)} ${num(g)} ${num(b)} RG`;
@@ -403,7 +421,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
       forms.push({ pdfName, objId });
       deferredObjs.push({
         id: objId,
-        body: [`<< /Type /XObject /Subtype /Form /BBox [${[box.x, box.y, box.x + box.width, box.y + box.height].map(num).join(' ')}] /Group << /S /Transparency /I true >> /Resources ${resId} 0 R /Length ${bytes.length} >>\nstream\n`, bytes, '\nendstream'],
+        body: [`<< /Type /XObject /Subtype /Form /BBox [${[box.x, box.y, box.x + box.width, box.y + box.height].map(num).join(' ')}] /Group << /S /Transparency /I true${useCmyk ? ' /CS /DeviceCMYK' : ''} >> /Resources ${resId} 0 R /Length ${bytes.length} >>\nstream\n`, bytes, '\nendstream'],
       });
       ops.push('q', `/${getGs(alpha, blend)} gs`, `/${pdfName} Do`, 'Q');
     };
@@ -417,8 +435,8 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
 
     const addLinearShading = (p: GradientPaint, w: number, h: number): string => {
       const stops = [...p.stops].sort((a, b) => a.offset - b.offset);
-      const c0 = hexToRgb01(stops[0]?.color ?? '#000000');
-      const c1 = hexToRgb01(stops[stops.length - 1]?.color ?? '#ffffff');
+      const ends = [hexToRgb01(stops[0]?.color ?? '#000000'), hexToRgb01(stops[stops.length - 1]?.color ?? '#ffffff')];
+      const [c0, c1]: number[][] = useCmyk ? ends.map((c) => inks(c[0], c[1], c[2])) : ends;
       const a = (p.angle * Math.PI) / 180;
       const half = (Math.abs(w * Math.sin(a)) + Math.abs(h * Math.cos(a))) / 2;
       const dx = Math.sin(a) * half;
@@ -433,7 +451,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
       deferredObjs.push({
         id: shId,
         body: [
-          `<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [${num(w / 2 - dx)} ${num(h / 2 - dy)} ${num(w / 2 + dx)} ${num(h / 2 + dy)}] /Function ${fnId} 0 R /Extend [true true] >>`,
+          `<< /ShadingType 2 /ColorSpace /${useCmyk ? 'DeviceCMYK' : 'DeviceRGB'} /Coords [${num(w / 2 - dx)} ${num(h / 2 - dy)} ${num(w / 2 + dx)} ${num(h / 2 + dy)}] /Function ${fnId} 0 R /Extend [true true] >>`,
         ],
       });
       shadings.push({ pdfName, objId: shId });
@@ -696,7 +714,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
     deferredObjs.push({
       id: pageId,
       body: [
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(boxes.mediaW)} ${num(boxes.mediaH)}]${boxesStr} /Resources ${resId} 0 R /Contents ${contentId} 0 R >>`,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(boxes.mediaW)} ${num(boxes.mediaH)}]${boxesStr}${useCmyk ? ' /Group << /S /Transparency /CS /DeviceCMYK >>' : ''} /Resources ${resId} 0 R /Contents ${contentId} 0 R >>`,
       ],
     });
   }
@@ -716,7 +734,10 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
   const resources = `<< ${[fontDict, gsDict, xobjDict, shDict].filter(Boolean).join(' ')} >>`;
   deferredObjs.push({ id: resId, body: [resources] });
 
-  writeObj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  const target = printOpts?.colorSpace === 'cmyk' ? printOpts.profile : undefined;
+  const profileId = target ? alloc() : 0;
+  if (target) deferredObjs.push({ id: profileId, body: [`<< /N 4 /Alternate /DeviceCMYK /Length ${target.bytes.length} >>\nstream\n`, target.bytes, '\nendstream'] });
+  writeObj(1, `<< /Type /Catalog /Pages 2 0 R${target ? ` ${intentOf(target, profileId)}` : ''} >>`);
   writeObj(2, `<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] >>`);
 
   deferredObjs.sort((a, b) => a.id - b.id);
@@ -761,7 +782,9 @@ export function writePdf(pages: PdfPage[], printOpts?: PdfPrintOptions): Uint8Ar
   const n = (v: number) => String(Math.round(v * 100) / 100);
   add('%PDF-1.4\n');
   add(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a])); // Marks the file as binary.
-  object(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  const target = printOpts?.colorSpace === 'cmyk' ? printOpts.profile : undefined;
+  const total = 3 + pages.length * 3 + (target ? 1 : 0);
+  object(1, `<< /Type /Catalog /Pages 2 0 R${target ? ` ${intentOf(target, total - 1)}` : ''} >>`);
   object(2, `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] >>`);
   pages.forEach((p, i) => {
     const id = 3 + i * 3;
@@ -775,10 +798,11 @@ export function writePdf(pages: PdfPage[], printOpts?: PdfPrintOptions): Uint8Ar
       : '';
     object(id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(boxes.mediaW)} ${n(boxes.mediaH)}]${boxesStr} /Resources << /XObject << /Im ${id + 2} 0 R >> >> /Contents ${id + 1} 0 R >>`);
     object(id + 1, `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`);
-    object(id + 2, `<< /Type /XObject /Subtype /Image /Width ${p.pixelWidth} /Height ${p.pixelHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>\nstream\n`, p.jpeg, '\nendstream');
+    if (p.inks) object(id + 2, `${INKS(p.pixelWidth, p.pixelHeight, p.inks.length)} >>\nstream\n`, p.inks, '\nendstream');
+    else object(id + 2, `<< /Type /XObject /Subtype /Image /Width ${p.pixelWidth} /Height ${p.pixelHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>\nstream\n`, p.jpeg, '\nendstream');
   });
+  if (target) object(total - 1, `<< /N 4 /Alternate /DeviceCMYK /Length ${target.bytes.length} >>\nstream\n`, target.bytes, '\nendstream');
   const start = length;
-  const total = 3 + pages.length * 3;
   add(`xref\n0 ${total}\n0000000000 65535 f \n`);
   for (let id = 1; id < total; id++) add(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
   add(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`);

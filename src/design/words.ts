@@ -288,7 +288,7 @@ const en = {
   pdfBleed: 'Bleed',
   pdfBleedNone: 'No bleed',
   pdfCropMarks: 'Include crop marks',
-  pdfCmyk: 'DeviceCMYK colors (unprofiled)',
+  pdfCmyk: 'CMYK colors for print (FOGRA39)',
   linkedItems: 'Linked notes & tasks',
   linkedNote: 'Note',
   linkedTask: 'Task',
@@ -806,6 +806,9 @@ const en = {
   peepHint: 'Open Peeps by Pablo Stanley, free for anything (CC0). They land as vectors: double-click a part to recolor it.',
   previous: 'Previous',
   next: 'Next',
+  pdfCmykHint: 'Every color, photo and gradient is converted to real ink amounts for coated paper, and the FOGRA39 profile goes into the file. Gray and black shapes and text print in black ink only. It isn’t a certified PDF/X file, so ask your print shop if FOGRA39 is what they want.',
+  proof: 'Preview print colors (CMYK)',
+  proofOff: 'Showing print colors. Click to turn it off.',
 };
 
 export type StringKey = keyof typeof en;
@@ -1088,7 +1091,7 @@ const id: Record<StringKey, string> = {
   pdfBleed: 'Bleed cetak',
   pdfBleedNone: 'Tanpa bleed',
   pdfCropMarks: 'Sertakan tanda potong (crop marks)',
-  pdfCmyk: 'Warna DeviceCMYK (tanpa profil ICC)',
+  pdfCmyk: 'Warna CMYK untuk cetak (FOGRA39)',
   linkedItems: 'Catatan & tugas tertaut',
   linkedNote: 'Catatan',
   linkedTask: 'Tugas',
@@ -1606,6 +1609,9 @@ const id: Record<StringKey, string> = {
   peepHint: 'Open Peeps karya Pablo Stanley, bebas dipakai (CC0). Hasilnya vektor: klik dua kali sebuah bagian untuk mengganti warnanya.',
   previous: 'Sebelumnya',
   next: 'Berikutnya',
+  pdfCmykHint: 'Semua warna, foto, dan gradien diubah jadi takaran tinta asli untuk kertas coated, dan profil FOGRA39 disertakan di file. Bentuk dan teks abu-abu dan hitam dicetak dengan tinta hitam saja. Ini bukan file PDF/X bersertifikat, jadi tanyakan ke percetakanmu apakah mereka memakai FOGRA39.',
+  proof: 'Pratinjau warna cetak (CMYK)',
+  proofOff: 'Menampilkan warna cetak. Klik untuk mematikan.',
 };
 
 export const tables = { en, id };

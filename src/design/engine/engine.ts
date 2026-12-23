@@ -10,10 +10,12 @@ import { imageBox, imageOf } from '../model/crop';
 import { piecesOf, styleWith } from '../model/richText';
 import { applyTextCase } from '../model/contrast';
 import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
+import { printProfile } from './print';
 import { hasParagraphs, markNode, paraNode, parasOf, plainStyle } from '../model/paragraphs';
 import { buildPathPolyline, isOnPath, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
 import { fontVariationsList, openTypeFeatureList, SMALL_CAP_SCALE, smallCapsRuns } from '../model/typography';
 import { isAdvanced } from '../model/adjust';
+import { pixelsToCmyk, PROOF_STEPS, proofTable, type PrintProfile } from '../model/icc';
 import { toneTable } from '../model/tone';
 import { isVertical, layoutVertical } from '../model/verticalText';
 import { ptPerPx } from '../model/units';
@@ -1621,6 +1623,35 @@ export class Engine {
     }
   }
 
+  private proof: { effect: NonNullable<ReturnType<CanvasKit['RuntimeEffect']['Make']>>; table: SkImage } | null | undefined;
+  /** Swaps every color that was drawn for what the printed one looks like. Until the profile is here, nothing happens. */
+  drawProof(surface: Surface): void {
+    const { ck } = this;
+    if (this.proof === undefined) {
+      this.proof = null;
+      void printProfile().then((profile) => {
+        const effect = ck.RuntimeEffect.Make(PROOF_SHADER);
+        const n = PROOF_STEPS;
+        const table = effect && ck.MakeImage({ width: n * n, height: n, alphaType: ck.AlphaType.Opaque, colorType: ck.ColorType.RGBA_8888, colorSpace: ck.ColorSpace.SRGB }, proofTable(profile), n * n * 4);
+        if (effect && table) { this.proof = { effect, table }; this.onAssets('image'); }
+      }).catch(() => { this.proof = undefined; });
+    }
+    if (!this.proof) return;
+    const image = surface.makeImageSnapshot();
+    const { Clamp } = ck.TileMode;
+    const source = image.makeShaderOptions(Clamp, Clamp, ck.FilterMode.Nearest, ck.MipmapMode.None);
+    const table = this.proof.table.makeShaderOptions(Clamp, Clamp, ck.FilterMode.Linear, ck.MipmapMode.None);
+    const shader = this.proof.effect.makeShaderWithChildren([], [source, table]);
+    const paint = new ck.Paint();
+    paint.setShader(shader);
+    paint.setBlendMode(ck.BlendMode.Src);
+    const c = surface.getCanvas();
+    c.save();
+    c.drawRect(ck.LTRBRect(0, 0, image.width(), image.height()), paint);
+    c.restore();
+    for (const x of [paint, shader, table, source, image]) x.delete();
+  }
+
   drawPage(c: Canvas, doc: DesignDocument, pageId: string, camera: Camera, width: number, height: number, dpr: number, skip: string | null, crop: string | null = null): void {
     const page = doc.pages[pageId];
     c.clear(this.ck.Color4f(...rgb(page?.background ?? '#E7E5E1'), 1));
@@ -1856,7 +1887,9 @@ export class Engine {
       bleedMm: opts?.bleedMm ?? 0,
       cropMarks: Boolean(opts?.cropMarks),
       colorSpace: opts?.colorSpace ?? 'rgb',
+      profile: opts?.colorSpace === 'cmyk' ? await printProfile() : undefined,
     };
+    const { profile } = printOpts;
     if (opts?.mode === 'raster') {
       const pages: PdfPage[] = [];
       for (const id of ids) {
@@ -1866,9 +1899,10 @@ export class Engine {
         const capW = b.width + bleedPx * 2;
         const capH = b.height + bleedPx * 2;
         const scale = Math.min(3, MAX_EXPORT_SIDE / Math.max(capW, capH));
-        const jpeg = await this.exportNode(doc, id, scale, 'jpg', bleedPx);
+        const picture = await this.exportNode(doc, id, scale, profile ? 'png' : 'jpg', bleedPx);
+        const inks = profile && await inksOf(picture, profile);
         pages.push({
-          jpeg: new Uint8Array(await jpeg.arrayBuffer()), width: b.width * pt, height: b.height * pt,
+          jpeg: inks ? new Uint8Array() : new Uint8Array(await picture.arrayBuffer()), ...(inks ? { inks: inks.inks } : {}), width: b.width * pt, height: b.height * pt,
           pixelWidth: Math.max(1, Math.round(capW * scale)), pixelHeight: Math.max(1, Math.round(capH * scale)),
         });
       }
@@ -1882,6 +1916,8 @@ export class Engine {
       const blob = await this.loadImage(image.id).catch(() => null);
       if (!blob) continue;
       try {
+        const inks = profile && await inksOf(blob, profile, 3000);
+        if (inks) { imageMap.set(image.id, { jpeg: new Uint8Array(), ...inks }); continue; }
         const jpg = blob.type === 'image/jpeg' ? blob : await reencode(blob, 'jpg');
         imageMap.set(image.id, {
           jpeg: new Uint8Array(await jpg.arrayBuffer()),
@@ -1903,12 +1939,12 @@ export class Engine {
           c.concat(toMat3(parent));
           this.drawNode(c, doc, { ...doc.nodes[id], visible: true }, parent, null, null);
         });
-        const picture = image && await packPicture(this.ck, image, box);
+        const picture = image && await packPicture(this.ck, image, box, profile);
         if (picture) drawn.set(`${id} page`, picture);
         continue;
       }
       for (const [key, { image, box }] of this.pictures(doc, pictureJobs(doc, id, 'pdf'))) {
-        const picture = await packPicture(this.ck, image, box);
+        const picture = await packPicture(this.ck, image, box, profile);
         if (picture) drawn.set(`${id} ${key}`, picture);
       }
       for (const n of [doc.nodes[id], ...descendantsOf(doc, id)]) {
@@ -2006,7 +2042,34 @@ const descendantsOf = (doc: DesignDocument, id: string): DesignNode[] =>
   childrenOf(doc.nodes, id).flatMap((k) => [k, ...descendantsOf(doc, k.id)]);
 
 /** A picture as PDF wants it: colors and see-through apart, both packed. Frees the picture. */
-async function packPicture(ck: CanvasKit, image: SkImage, box: Rect): Promise<PdfPicture | null> {
+const deflate = async (bytes: Uint8Array<ArrayBuffer>) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+
+/** Ink amounts, each pixel as the difference to the one left of it, which packs far smaller. */
+async function packInks(px: Uint8Array, width: number, profile: PrintProfile): Promise<Uint8Array> {
+  const inks = pixelsToCmyk(profile, px, 1);
+  for (let row = 0; row < inks.length; row += width * 4) for (let i = row + width * 4 - 1; i >= row + 4; i--) inks[i] = (inks[i] - inks[i - 4]) & 255;
+  return await deflate(inks);
+}
+
+/** A picture file in ink amounts, no longer than `most` on its longest side. See-through parts are kept apart. */
+async function inksOf(blob: Blob, profile: PrintProfile, most = Infinity): Promise<{ inks: Uint8Array; alpha?: Uint8Array; pixelWidth: number; pixelHeight: number } | null> {
+  const bitmap = await createImageBitmap(blob);
+  const k = Math.min(1, most / Math.max(bitmap.width, bitmap.height));
+  const [width, height] = [Math.max(1, Math.round(bitmap.width * k)), Math.max(1, Math.round(bitmap.height * k))];
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const c = canvas.getContext('2d', { willReadFrequently: true })!;
+  c.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  const px = new Uint8Array(c.getImageData(0, 0, width, height).data.buffer);
+  const alpha = new Uint8Array(width * height);
+  let clear = false;
+  for (let i = 0; i < alpha.length; i++) { alpha[i] = px[i * 4 + 3]; if (alpha[i] < 255) clear = true; }
+  return { inks: await packInks(px, width, profile), ...(clear ? { alpha: await deflate(alpha) } : {}), pixelWidth: width, pixelHeight: height };
+}
+
+async function packPicture(ck: CanvasKit, image: SkImage, box: Rect, profile?: PrintProfile): Promise<PdfPicture | null> {
   const width = image.width();
   const height = image.height();
   const px = image.readPixels(0, 0, { width, height, colorType: ck.ColorType.RGBA_8888, alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB }) as Uint8Array | null;
@@ -2020,8 +2083,8 @@ async function packPicture(ck: CanvasKit, image: SkImage, box: Rect): Promise<Pd
     rgb[j++] = px[i * 4 + 2];
     alpha[i] = px[i * 4 + 3];
   }
-  const pack = async (bytes: Uint8Array<ArrayBuffer>) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
-  return { rgb: await pack(rgb), alpha: await pack(alpha), pixelWidth: width, pixelHeight: height, box };
+  if (profile) return { rgb: await packInks(px, width, profile), inks: true, alpha: await deflate(alpha), pixelWidth: width, pixelHeight: height, box };
+  return { rgb: await deflate(rgb), alpha: await deflate(alpha), pixelWidth: width, pixelHeight: height, box };
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -2036,6 +2099,19 @@ const toDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject)
   reader.onerror = () => reject(reader.error);
   reader.readAsDataURL(blob);
 });
+
+/** Looks a color up in the strip of squares that `proofTable` makes, between the two nearest squares. */
+const PROOF_SHADER = `
+uniform shader img;
+uniform shader table;
+half4 main(float2 p) {
+  half4 c = img.eval(p);
+  float3 v = clamp(float3(c.rgb), float3(0.0), float3(1.0)) * 31.0;
+  float b = min(floor(v.b), 30.0);
+  half3 near = table.eval(float2(b * 32.0 + v.r + 0.5, v.g + 0.5)).rgb;
+  half3 far = table.eval(float2((b + 1.0) * 32.0 + v.r + 0.5, v.g + 0.5)).rgb;
+  return half4(mix(near, far, half(v.b - b)), c.a);
+}`;
 
 /** Photo filters, in the order a photo editor does them: light, then color, then the edges. */
 const PHOTO_SHADER = `
@@ -2239,7 +2315,8 @@ export class Screen {
     this.surface = null;
   }
 
-  draw(paint: (c: Canvas) => void): void {
+  /** With `proof` the picture is shown in the colors that print can make. */
+  draw(paint: (c: Canvas) => void, proof = false): void {
     if (this.lost) return;
     const { ck } = this.engine;
     if (!this.surface) {
@@ -2252,6 +2329,7 @@ export class Screen {
     }
     if (!this.surface) return;
     paint(this.surface.getCanvas());
+    if (proof) this.engine.drawProof(this.surface);
     this.surface.flush();
   }
 

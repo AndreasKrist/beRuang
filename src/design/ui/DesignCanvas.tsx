@@ -55,7 +55,7 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
       const dpr = window.devicePixelRatio || 1;
       if (sceneDirty) {
         sceneDirty = false;
-        screen.draw((c) => engine.drawPage(c, s.doc, s.pageId, s.camera, s.viewport.width, s.viewport.height, dpr, s.editingText, s.editingCrop));
+        screen.draw((c) => engine.drawPage(c, s.doc, s.pageId, s.camera, s.viewport.width, s.viewport.height, dpr, s.editingText, s.editingCrop), s.proof);
       }
       drawOverlay(pen, editor, tools.overlay, dpr, tools.active, tools.pen.view(), tools.crop.view(), measureToolbar());
     };
@@ -87,7 +87,7 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
     const stop = editor.store.subscribe((s, old) => {
       // Picking another tool leaves the path as it is.
       if (old.tool === 'pen' && s.tool !== 'pen' && tools.pen.drawing) tools.pen.leave();
-      if (s.doc !== old.doc || s.camera !== old.camera || s.pageId !== old.pageId || s.editingText !== old.editingText || s.editingCrop !== old.editingCrop) sceneDirty = true;
+      if (s.doc !== old.doc || s.camera !== old.camera || s.pageId !== old.pageId || s.editingText !== old.editingText || s.editingCrop !== old.editingCrop || s.proof !== old.proof) sceneDirty = true;
       if (s.doc.nodes !== swept.nodes && !s.busy) { engine.sweep(s.doc); swept = s.doc; }
       schedule();
     });
