@@ -217,3 +217,14 @@ function lettersBox(path: VectorPath, advance: number, fontSize: number, cfg: Te
   const round = (v: number) => Math.round(v * 100) / 100;
   return { x: round(x1), y: round(y1), width: Math.max(1, round(x2 - x1)), height: Math.max(1, round(y2 - y1)) };
 }
+
+/** Names for a list of paths to choose from. Copies are often called the same, so the frame each one is in comes with it. */
+export function pathNames(nodes: Record<string, DesignNode>, targets: DesignNode[], nameOf: (n: DesignNode) => string): Map<string, string> {
+  const above = (n: DesignNode): DesignNode[] => { const out: DesignNode[] = []; for (let p: DesignNode | undefined = nodes[n.parentId]; p; p = nodes[p.parentId]) out.push(p); return out; };
+  const names = targets.map((t) => { const frame = above(t).filter((p) => p.type === 'frame').at(-1); return frame ? `${nameOf(t)} · ${nameOf(frame)}` : nameOf(t); });
+  const twice = (list: string[], name: string) => list.indexOf(name) !== list.lastIndexOf(name);
+  // Two of them in one frame: what they are part of tells them apart, or else a number.
+  const closer = names.map((name, i) => { const [near, ...rest] = above(targets[i]); return twice(names, name) && near && rest.some((p) => p.type === 'frame') ? name.replace(' · ', ` · ${nameOf(near)} · `) : name; });
+  const seen = new Map<string, number>();
+  return new Map(closer.map((name, i) => { const n = (seen.get(name) ?? 0) + 1; seen.set(name, n); return [targets[i].id, twice(closer, name) ? `${name} ${n}` : name]; }));
+}

@@ -153,6 +153,8 @@ Hal yang tidak dikejar tool lain, jadi nilainya paling besar untuk produk ini:
 | Simpan lokal dan cloud | `src/design/files.ts`, `localDb.ts`, `cloud.ts`, `convex/designs.ts` |
 | Edit bareng | `src/design/live.ts`, `src/design/model/patch.ts`, `convex/designLive.ts`; lihat [realtime-editing.md](./realtime-editing.md) |
 | Izin desain dan link | `convex/designAccess.ts` |
+| Efek foto yang berat | `src/design/engine/lenses.ts` + `lensWorker.ts` (bokeh dihitung di worker), `inBites` di `engine.ts` (tanpa kartu grafis dan saat ekspor: beberapa baris sekali jalan). Jangan tambah hitungan berat langsung di `PHOTO_SHADER`: itu diulang untuk tiap titik halftone |
+| Antrean foto Wikimedia | `src/design/ui/photoQueue.ts`: paling banyak dua sekaligus, sesuai aturan mereka |
 | Warna cetak | `src/design/model/icc.ts`, `src/design/engine/print.ts` |
 | Tes | `tests/design-*.test.mjs`, `tests/convex/designs.test.ts` |
 

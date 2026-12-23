@@ -575,6 +575,13 @@
 .de-public__title span { font-size: 0.7rem; color: var(--color-ink-muted); }
 .de-public__pages { height: 30px; padding: 0 8px; border: 1px solid var(--color-line); border-radius: 6px; background: var(--color-panel); color: var(--color-ink); font: inherit; font-size: 0.78rem; }
 .de-public__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.de-public__modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.de-comment-list { display: grid; margin: 0; padding: 0 8px 12px; list-style: none; }
+.de-comment-list button { display: grid; gap: 2px; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--color-ink); font: inherit; font-size: 0.78rem; text-align: left; overflow-wrap: anywhere; }
+.de-comment-list button:hover, .de-comment-list button[aria-current] { background: var(--color-panel); }
+.de-comment-list [data-resolved] span { color: var(--color-ink-muted); text-decoration: line-through; }
+.de-comment-list small { color: var(--color-ink-muted); }
+.de-public__inspect > div > .de-hint { padding: 0 14px; }
 .de-public__body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; position: relative; }
 .de-public__body[data-inspect] { grid-template-columns: minmax(0, 1fr) 288px; }
 .de-public__inspect { position: static; width: auto; height: 100%; border-left: 1.5px solid var(--color-line); }
@@ -770,7 +777,10 @@
 .de-photos li { min-width: 0; margin-bottom: 8px; }
 .de-photos button { display: block; width: 100%; padding: 0; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-panel); overflow: hidden; }
 .de-photos button:hover { border-color: var(--color-accent); }
-.de-photos img { display: block; width: 100%; height: auto; }
+.de-thumb { position: relative; display: block; width: 100%; background: var(--color-panel); }
+.de-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.de-thumb[data-stage=loading] img { opacity: 0; }
+.de-thumb__empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 4px; color: var(--color-ink-muted); }
 .de-photos [data-busy] img { opacity: 0.4; }
 .de-photos a { display: block; margin-top: 2px; color: var(--color-ink-muted); font-size: 0.66rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .de-credits { display: grid; gap: 6px; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--color-line); border-radius: 8px; font-size: 0.74rem; }

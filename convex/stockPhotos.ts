@@ -100,9 +100,9 @@ export const search = action({
       gsrsearch: `${words} filetype:bitmap filew:>1000 haswbstatement:${LICENSES}`,
       prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '330', iiextmetadatafilter: 'License|Artist|ObjectName',
     });
-    for (let tries = 0; tries < 3; tries++) {
+    for (let tries = 0; tries < 5; tries++) {
       // Commons says "too busy" to several searches at once and is fine a moment later.
-      if (tries) await new Promise((r) => setTimeout(r, 700 * tries));
+      if (tries) await new Promise((r) => setTimeout(r, 800 * tries));
       try {
         const res = await fetch(`${API}?${params}`, { headers: { 'User-Agent': 'beRuang/1.0 (https://getberuang.com)' }, signal: AbortSignal.timeout(8000) });
         const answer = res.ok ? await res.json() as { error?: unknown; continue?: unknown } : null;

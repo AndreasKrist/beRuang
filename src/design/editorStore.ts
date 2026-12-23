@@ -124,6 +124,9 @@ export class Editor {
   get state(): EditorState { return this.store.getState(); }
   set(patch: Partial<EditorState>): void {
     const one = patch.selectedVectorPoint;
+    const { selection, showPivot } = this.state;
+    // The turning point belongs to the layer it was switched on for.
+    if (showPivot && patch.showPivot === undefined && patch.selection && (patch.selection.length !== selection.length || patch.selection.some((id, i) => id !== selection[i]))) patch = { ...patch, showPivot: false };
     this.store.setState(one !== undefined && !patch.vectorPoints ? { ...patch, vectorPoints: one ? [one] : [] } : patch);
   }
 
@@ -367,7 +370,12 @@ export class Editor {
     const { doc, pageId } = this.state;
     const top = Object.values(doc.nodes).filter((n) => n.parentId === pageId && n.visible);
     this.showRect(unionRects(top.map((n) => shownBounds(doc.nodes, n.id))));
+    this.fitted = this.state.camera;
   }
+
+  /** Still showing the whole page, just as `zoomToFit` left it. */
+  get isFitted(): boolean { return this.state.camera === this.fitted; }
+  private fitted: Camera | null = null;
 
   zoomToSelection(): void {
     const { doc, selection } = this.state;

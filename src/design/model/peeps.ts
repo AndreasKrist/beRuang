@@ -59,6 +59,9 @@ export function somePeep(set: PeepSet, seed: number, body = -1): Peep {
 
 const NAMES: Record<PeepPart, string> = { body: 'Body', hair: 'Hair', face: 'Face', beard: 'Beard', glasses: 'Glasses' };
 
+/** How tall a person can be with some air around it, whether it is wide or tall. */
+export const peepHeight = (box: { width: number; height: number }, space: { width: number; height: number }): number => Math.max(1, Math.round(0.75 * Math.min(space.height, (space.width * box.height) / box.width)));
+
 /** Puts a person into the design as groups of vectors: one group per part, so hair or clothes can be recolored or swapped by hand. */
 export function insertPeep(edit: Edit, set: PeepSet, peep: Peep, colors: PeepColors, parentId: string, x: number, y: number, height: number): string {
   const box = peepBox(set, peep);

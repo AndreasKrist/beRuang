@@ -26,7 +26,8 @@ import type { WorkspaceLinksApi } from './LayerLinksOverlay';
 import { isInFlow, setSize, setBooleanOp } from '../model/commands';
 import { canMarkSlot, isInstanceSlot, slotsInInstance, isInsideInstance } from '../model/components';
 import { newId, pageOf } from '../model/document';
-import { isTextPathTarget } from '../model/textPath';
+import { imageOf } from '../model/crop';
+import { isTextPathTarget, pathNames } from '../model/textPath';
 import { normalizeAngle } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
 import { addShadowToken, booleanIn, booleanTokens, firstMode, numberTokens, resolveNumberToken, shadowTokens, sorted } from '../model/styles';
@@ -258,8 +259,10 @@ function LayerLinksSection({ node, workspaceLinks, say }: { node: DesignNode; wo
   );
 }
 
+/** A picture that was put on the page, not a shape or frame that happens to have one. */
+const isPhoto = (n: DesignNode): boolean => n.type === 'rectangle' && !!imageOf(n);
 const nodeKind = (n: DesignNode): StringKey =>
-  (n.variantSet ? 'variantSet' : n.component ? 'component' : n.instanceOf ? 'instance' : n.slot && n.type === 'frame' ? 'slot' : n.type === 'polygon' && (n.starRatio ?? 1) < 1 ? 'star' : n.type === 'line' && (n.arrowEnd || n.arrowStart) ? 'arrow' : n.type);
+  (n.variantSet ? 'variantSet' : n.component ? 'component' : n.instanceOf ? 'instance' : n.slot && n.type === 'frame' ? 'slot' : n.type === 'polygon' && (n.starRatio ?? 1) < 1 ? 'star' : isPhoto(n) ? 'image' : n.type === 'line' && (n.arrowEnd || n.arrowStart) ? 'arrow' : n.type);
 
 function ComponentRow({ actions, say }: { actions: Actions; say: Say }) {
   const { main, changed, instances, isMain, canCombine } = actions.components;
@@ -1036,6 +1039,7 @@ function TextPathControls({ actions, node, say }: { actions: Actions; node: Desi
     () => Object.values(docNodes).filter((m) => m.id !== node.id && isTextPathTarget(m) && pageOf(docNodes, m.id) === page),
     [docNodes, node.id, page],
   );
+  const names = useMemo(() => pathNames(docNodes, targets, layerName), [docNodes, targets]);
   if (!targets.length && !node.textPath?.targetId) return null;
   const cfg = node.textPath;
   const setCfg = (patch: Partial<NonNullable<DesignNode['textPath']>>, key?: string) => {
@@ -1049,7 +1053,7 @@ function TextPathControls({ actions, node, say }: { actions: Actions; node: Desi
         value={cfg?.targetId ?? '-'}
         options={[
           { value: '-', label: say('pathNone') },
-          ...targets.map((t) => ({ value: t.id, label: layerName(t) })),
+          ...targets.map((t) => ({ value: t.id, label: names.get(t.id)! })),
         ]}
         onChange={(targetId) => actions.patch({
           textPath: targetId === '-' ? undefined : {

@@ -62,7 +62,6 @@ export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDro
       drawOverlay(pen, editor, tools.overlay, dpr, tools.active, tools.pen.view(), tools.crop.view(), measureToolbar());
     };
 
-    let userMovedCamera = false;
     const resize = () => {
       const { width, height } = el.getBoundingClientRect();
       if (!width || !height) return;
@@ -72,7 +71,8 @@ export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDro
       overlayEl.width = Math.round(width * dpr);
       overlayEl.height = Math.round(height * dpr);
       editor.set({ viewport: { width, height } });
-      if (first || !userMovedCamera) editor.zoomToFit();
+      // Whoever chose a zoom keeps it, whatever happens around the canvas.
+      if (first || editor.isFitted) editor.zoomToFit();
       sceneDirty = true;
       // Paint now: resizing just blanked the canvas, and waiting a frame would flash.
       if (frame) cancelAnimationFrame(frame);
@@ -134,7 +134,6 @@ export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDro
         }
       }
       if (tools.active) return;
-      userMovedCamera = true;
       const doubleTol = e.pointerType === 'touch' ? 20 : 6;
       const double = e.button === 0 && e.timeStamp - lastDown.time < 400 && Math.hypot(p.x - lastDown.x, p.y - lastDown.y) < doubleTol;
       lastDown = { time: double ? 0 : e.timeStamp, x: p.x, y: p.y };
@@ -189,7 +188,6 @@ export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDro
     const onLeave = () => { tools.over = false; editor.pointer = null; if (!tools.active) editor.set({ hover: null }); };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      userMovedCamera = true;
       const unit = e.deltaMode === 1 ? 16 : 1;
       if (e.ctrlKey || e.metaKey) {
         const p = at(e);

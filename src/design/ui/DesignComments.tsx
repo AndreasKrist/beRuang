@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useStore } from 'zustand';
 import type { Editor } from '../editorStore';
 import type { DesignCommentReply, DesignCommentThread } from '../files';
 import type { Point } from '../model/types';
@@ -15,9 +17,9 @@ export interface CommentsApi {
   remove: (commentId: string) => Promise<void>;
 }
 
-interface Props { editor: Editor; api: CommentsApi; draftAt: Point | null; onDraftDone: () => void; onNotice: (text: string) => void }
+interface Props { editor: Editor; api: CommentsApi; draftAt: Point | null; onDraftDone: () => void; onNotice: (text: string) => void; /** Where to also list them all, next to the canvas. */ list?: HTMLElement | null }
 
-export function DesignComments({ editor, api, draftAt, onDraftDone, onNotice }: Props) {
+export function DesignComments({ editor, api, draftAt, onDraftDone, onNotice, list }: Props) {
   const say = useSay();
   const [comments, setComments] = useState<DesignCommentThread[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -29,7 +31,29 @@ export function DesignComments({ editor, api, draftAt, onDraftDone, onNotice }: 
   useEffect(() => { if (draftAt) setActiveId(null); }, [draftAt]);
   const attempt = async (work: () => Promise<void>) => { try { await work(); } catch (e) { onNotice(friendlyError(e, say('commentFailed'))); } };
   const change = (id: string, next: (c: DesignCommentThread) => DesignCommentThread) => setComments((all) => all.map((c) => (c.id === id ? next(c) : c)));
+  const pageId = useStore(editor.store, (s) => s.pageId);
+  const here = comments.filter((c) => c.pageId === pageId);
+  const show = (c: DesignCommentThread) => {
+    onDraftDone();
+    setActiveId(c.id);
+    const { camera: { zoom }, viewport: v } = editor.state;
+    editor.set({ camera: { x: c.x - v.width / 2 / zoom, y: c.y - v.height / 2 / zoom, zoom } });
+  };
   return (
+    <>
+    {list && createPortal(here.length ? (
+      <ol className="de-comment-list">
+        {here.map((c, i) => (
+          <li key={c.id}>
+            <button type="button" aria-current={activeId === c.id || undefined} data-resolved={c.resolved || undefined} onClick={() => show(c)}>
+              <strong>{i + 1}. {c.authorName}</strong>
+              <span>{c.text}</span>
+              {c.replies.length > 0 && <small>{say('commentReplies', { count: c.replies.length })}</small>}
+            </button>
+          </li>
+        ))}
+      </ol>
+    ) : <p className="de-hint">{say('commentsEmpty')}</p>, list)}
     <CommentsOverlay
       editor={editor} comments={comments} draftAt={draftAt} activeId={activeId} onSelect={setActiveId} onCancelDraft={onDraftDone}
       onCreate={(page, x, y, text) => attempt(async () => {
@@ -42,5 +66,6 @@ export function DesignComments({ editor, api, draftAt, onDraftDone, onNotice }: 
       onResolve={(id, resolved) => attempt(async () => { await api.resolve(id, resolved); change(id, (c) => ({ ...c, resolved })); })}
       onDelete={(id) => attempt(async () => { await api.remove(id); setComments((all) => all.filter((c) => c.id !== id)); setActiveId(null); })}
     />
+    </>
   );
 }

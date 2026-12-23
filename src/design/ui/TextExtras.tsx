@@ -4,6 +4,7 @@ import type { Actions } from '../actions';
 import { setList, parasOf, type ListKind } from '../model/paragraphs';
 import { TEXT_EFFECTS, textEffect, type TextEffect } from '../model/textEffects';
 import type { DesignNode } from '../model/types';
+import { turnText } from '../model/verticalText';
 import { presetPicture, presetWarp, WARP_PRESETS, type WarpPreset } from '../model/warpPresets';
 import type { StringKey } from '../strings';
 import { IconButton, NumberField, SelectField, shared } from './controls';
@@ -24,11 +25,7 @@ export function ParagraphControls({ actions, nodes, say, range }: Part & { range
   const listed = (kind: ListKind) => nodes.every((n) => isListed(n, range ?? { start: 0, end: n.text?.length ?? 0 }, kind));
   const set = (change: Partial<NonNullable<DesignNode['textStyle']>>, key: string) => actions.patch((n) => ({ textStyle: { ...n.textStyle!, ...change } }), key);
   const upright = nodes.some((n) => n.textStyle!.vertical);
-  const direct = (to: 'across' | 'rl' | 'lr') => actions.patch((n) => ({
-    textStyle: { ...n.textStyle!, vertical: to === 'across' ? undefined : to },
-    // The box was made for the other direction.
-    ...(!!n.textStyle!.vertical !== (to !== 'across') ? { textPath: undefined, textResize: 'auto-width' as const } : {}),
-  }));
+  const direct = (to: 'across' | 'rl' | 'lr') => actions.editor.edit((e) => { for (const n of nodes) turnText(e, n.id, to); });
   return (
     <>
       <SelectField<'across' | 'rl' | 'lr'> label={say('textDirection')} value={shared(nodes, (n) => n.textStyle!.vertical ?? 'across')} mixedLabel={say('mixed')}

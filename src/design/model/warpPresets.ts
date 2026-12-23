@@ -26,7 +26,12 @@ const BENDS: Record<WarpPreset, Bend> = {
   rise: (u, v, a) => ({ x: u, y: v - a * 1.1 * (u * u * (3 - 2 * u) - 0.5) }),
   taper: (u, v, a) => ({ x: u, y: 0.5 + (v - 0.5) * (1 + a * 1.4 * (u - 0.5)) }),
   squeeze: (u, v, a) => ({ x: 0.5 + (u - 0.5) * (1 - a * 0.55 * hump(v)), y: v }),
-  twist: (u, v, a) => ({ x: u + a * 0.12 * (v - 0.5) * hump(u), y: v + a * 0.9 * (u - 0.5) * (2 * v - 1) }),
+  // The middle turns, less and less towards the ends, which stay where they are.
+  twist: (u, v, a, w, h) => {
+    const [x, y] = [(u - 0.5) * w, (v - 0.5) * h];
+    const t = a * 1.35 * (1 - Math.min(1, Math.hypot(x, y) / (Math.hypot(w, h) / 2)));
+    return { x: 0.5 + (x * Math.cos(t) - y * Math.sin(t)) / w, y: 0.5 + (x * Math.sin(t) + y * Math.cos(t)) / h };
+  },
 };
 export const WARP_PRESETS = Object.keys(BENDS) as WarpPreset[];
 

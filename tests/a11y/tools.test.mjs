@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, test } from 'node:test';
+import { openBrowser, openEditor, serve } from './browser.mjs';
+
+/* Things that only show in a real browser: tools used with keys and mouse, and whether the page keeps answering. */
+
+describe('design tools in Chrome', { concurrency: 3 }, () => {
+let browser; let slow; let server;
+before(async () => { [browser, slow, server] = await Promise.all([openBrowser(), openBrowser(['--disable-gpu', '--disable-3d-apis']), serve()]); });
+after(async () => { await Promise.all([browser?.close(), slow?.close()]); await server?.close(); });
+const inChrome = (name, fn) => test(name, async (t) => (browser && slow ? fn(t) : t.skip('needs Chrome or Edge')));
+
+const add = (page, list) => page.evaluate(async (list) => {
+  const { createNode, solid } = await import('/src/design/model/document.ts');
+  const ids = [];
+  ed.edit((e) => { for (const { color, ...n } of list) ids.push(e.insert(createNode(n.type, { parentId: ed.state.pageId, order: e.topOrder(ed.state.pageId), ...(color ? { fills: [solid(color)] } : {}), ...n })).id); return []; });
+  ed.showRect({ x: 0, y: 0, width: 600, height: 400 });
+  return ids;
+}, list);
+/** Where a spot on the page is on the screen. */
+const at = async (page, x, y) => { const r = await page.locator('.de-canvas').boundingBox(); const c = await page.evaluate(() => ed.state.camera); return [r.x + (x - c.x) * c.zoom, r.y + (y - c.y) * c.zoom]; };
+const node = (page, id) => page.evaluate((id) => ed.state.doc.nodes[id], id);
+
+inChrome('scissors: Shift+C, then a click on an edge or a line, and Ctrl+Z', async () => {
+  const page = await openEditor(browser, server.url);
+  const [box, line] = await add(page, [{ type: 'rectangle', x: 100, y: 50, width: 200, height: 100, color: '#2653F5' }, { type: 'line', x: 100, y: 300, width: 300, height: 0 }]);
+  await page.locator('.de-canvas').focus();
+  await page.keyboard.press('Shift+C');
+  assert.equal(await page.evaluate(() => ed.state.tool), 'scissors');
+  await page.mouse.click(...await at(page, 150, 50));
+  const cut = await node(page, box);
+  assert.deepEqual([cut.type, cut.vector.paths[0].closed, cut.vector.paths[0].points.length], ['vector', false, 6]);
+  assert.equal(await page.evaluate(() => ed.state.tool), 'scissors', 'ready for the next cut');
+  await page.mouse.click(...await at(page, 200, 300));
+  const lines = await page.evaluate(() => Object.values(ed.state.doc.nodes).filter((n) => n.type === 'line').map((n) => Math.round(n.width)));
+  assert.deepEqual(lines.sort(), [100, 200], 'cut where it was clicked');
+  const before = await page.evaluate(() => Object.keys(ed.state.doc.nodes).length);
+  await page.mouse.click(...await at(page, 500, 200));
+  assert.equal(await page.evaluate(() => Object.keys(ed.state.doc.nodes).length), before, 'a click next to everything does nothing');
+  await page.keyboard.press('Control+z');
+  assert.equal(Math.round((await node(page, line)).width), 300);
+  await page.keyboard.press('Control+z');
+  assert.equal((await node(page, box)).type, 'rectangle');
+  await page.context().close();
+});
+
+inChrome('a photo is called an image, and the turning point goes off with another layer', async () => {
+  const page = await openEditor(browser, server.url);
+  const fills = [{ id: 'f', type: 'image', imageId: 'x', fit: 'fill', zoom: 1, panX: 0, panY: 0, opacity: 1, visible: true }];
+  const [photo, box] = await add(page, [{ type: 'rectangle', width: 200, height: 100, fills }, { type: 'rectangle', x: 300, width: 100, height: 100, color: '#2653F5' }]);
+  const title = page.locator('.de-props__title');
+  await page.evaluate((id) => ed.select([id]), photo);
+  assert.equal(await title.innerText(), 'Image');
+  await page.evaluate((id) => { ed.select([id]); ed.set({ showPivot: true }); }, box);
+  assert.equal(await title.innerText(), 'Rectangle');
+  const pivot = page.getByRole('button', { name: 'Point it turns around', exact: true });
+  assert.equal(await pivot.getAttribute('aria-pressed'), 'true');
+  await page.evaluate((id) => ed.select([id]), photo);
+  assert.equal(await pivot.getAttribute('aria-pressed'), 'false');
+  await page.context().close();
+});
+
+inChrome('people from the library are not bigger than the frames on the page', async () => {
+  const page = await openEditor(browser, server.url);
+  await add(page, [{ type: 'frame', name: 'Post', width: 1080, height: 1080, color: '#FFFFFF' }]);
+  await page.evaluate(() => { ed.zoomTo(0.12); ed.pan(-260, 0); });
+  await page.locator('.de-left-tabs button').nth(2).click();
+  await page.locator('.de-assets__search .de-pills button', { hasText: /^People$/ }).click();
+  await page.locator('.de-peeps button', { hasText: 'Standing' }).click();
+  await page.waitForTimeout(400);
+  await page.locator('.de-peeps .btn--primary').click();
+  const n = await page.evaluate(() => ed.state.doc.nodes[ed.state.selection[0]]);
+  assert.ok(n.width <= 1080 && n.height <= 1080, `${n.width} x ${n.height}`);
+  await page.context().close();
+});
+
+for (const [name, which] of [['with a graphics card, if there is one', () => browser], ['without a graphics card', () => slow]]) {
+  inChrome(`halftone and bokeh never hold up the page, ${name}`, async () => {
+    const page = await openEditor(which(), server.url);
+    await page.evaluate(async () => {
+      const el = document.querySelector('.de-canvas');
+      let f = el[Object.keys(el).find((k) => k.startsWith('__reactFiber'))];
+      while (f && !f.memoizedProps?.engine) f = f.return;
+      const { engine } = f.memoizedProps;
+      const [c, { createNode }] = [document.createElement('canvas'), await import('/src/design/model/document.ts')];
+      [c.width, c.height] = [800, 533];
+      const g = c.getContext('2d');
+      for (let i = 0; i < 300; i++) { g.fillStyle = `hsl(${i * 47} 70% ${20 + (i % 7) * 11}%)`; g.fillRect((i * 97) % 800, (i * 61) % 533, 60, 50); }
+      const raw = engine.ck.MakeImageFromCanvasImageSource(c);
+      engine.images.set('pic', raw.makeCopyWithDefaultMipmaps());
+      ed.edit((e) => { e.images = { ...e.images, pic: { id: 'pic', name: 'pic', width: 800, height: 533 } }; window.pic = e.insert(createNode('rectangle', { parentId: ed.state.pageId, order: 'V', width: 800, height: 533, fills: [{ id: 'f', type: 'image', imageId: 'pic', fit: 'fill', zoom: 1, panX: 0, panY: 0, opacity: 1, visible: true }] })).id; return []; });
+      ed.showRect({ x: 0, y: 0, width: 800, height: 533 });
+      window.engine = engine;
+    });
+    const { worst, file } = await page.evaluate(async () => {
+      const set = (radius, kind) => ed.edit((e) => { e.patch(pic, { fills: [{ ...e.nodes[pic].fills[0], adjust: { exposure: 0, contrast: 0, saturation: 0, halftone: { kind, size: 10, angle: 45, ink: '#16161A', paper: '#FFFFFF' }, bokeh: { radius, lights: 0.5, focus: 0.2 } } }] }); }, 'slide');
+      // The very first time the graphics card has to learn the effect, once.
+      set(4, 'dots');
+      await new Promise((r) => setTimeout(r, 900));
+      let worst = 0;
+      let last = performance.now();
+      const watch = setInterval(() => { const now = performance.now(); worst = Math.max(worst, now - last); last = now; }, 5);
+      for (let i = 1; i <= 20; i++) { set(i * 4, i % 2 ? 'color' : 'dots'); await new Promise((r) => setTimeout(r, 25)); }
+      // Making a file of it is the other thing that used to stand still.
+      const blob = await engine.exportNode(ed.state.doc, pic, 1, 'png');
+      await new Promise((r) => setTimeout(r, 1500));
+      clearInterval(watch);
+      return { worst: Math.round(worst), file: blob.size };
+    });
+    assert.ok(worst < 700, `the page stood still for ${worst} ms`);
+    assert.ok(file > 20_000, 'and the file has the dots in it');
+    await page.context().close();
+  });
+}
+});

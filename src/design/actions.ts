@@ -578,7 +578,7 @@ export class Actions {
    * Where a new thing goes: the middle of the selected frame, or of the frame in the middle of the screen.
    * A frame that can't be seen there gets nothing: then it goes on the page. `room` is how wide it may be.
    */
-  spot(): { parentId: string; x: number; y: number; room: number } {
+  spot(): { parentId: string; x: number; y: number; room: number; space: { width: number; height: number } } {
     const { doc: { nodes }, pageId, camera: c, viewport: v } = this.s;
     // Something small, like the icon that was just added, is not a place to put things in. Neither is a chart.
     const roomy = (id: string): string => {
@@ -594,12 +594,16 @@ export class Actions {
     if (!nodes[parentId] || !seen(parentId)) parentId = roomy(frameAt(nodes, pageId, center));
     const parent = nodes[parentId];
     const at = !parent ? center : seen(parentId) ? { x: parent.width / 2, y: parent.height / 2 } : applyTo(invert(worldMatrix(nodes, parentId)), center);
-    const room = parent ? Math.min(parent.width, parent.height) : Math.round(Math.min(v.width, v.height) / c.zoom);
+    const view = { x: c.x, y: c.y, width: v.width / c.zoom, height: v.height / c.zoom };
+    // Next to frames, things shouldn't be bigger than those, however far the page is zoomed out.
+    const frame = parent ?? childrenOf(nodes, pageId).filter((n) => n.type === 'frame' && n.visible && Math.min(n.width, n.height) >= 100 && intersects(worldBounds(nodes, n.id), view)).sort((a, b) => b.width * b.height - a.width * a.height)[0];
+    const space = parent ? { width: parent.width, height: parent.height } : { width: Math.min(view.width, frame?.width ?? Infinity), height: Math.min(view.height, frame?.height ?? Infinity) };
+    const room = Math.round(Math.min(space.width, space.height));
     // Step aside when the same spot was just used.
     const middles = childrenOf(nodes, parentId).map((n) => ({ x: n.x + n.width / 2, y: n.y + n.height / 2, big: parent && n.width >= parent.width }));
     const step = Math.max(8, Math.round(room * 0.04));
     while (middles.some((m) => !m.big && Math.abs(m.x - at.x) < 2 && Math.abs(m.y - at.y) < 2)) { at.x += step; at.y += step; }
-    return { parentId, ...at, room };
+    return { parentId, ...at, room, space };
   }
 
   /** Puts a whole screen or poster on the page, next to what is there, and shows it. */

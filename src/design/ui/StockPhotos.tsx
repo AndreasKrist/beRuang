@@ -1,3 +1,4 @@
+import { ImageIcon, ImageOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Actions } from '../actions';
 import type { StockPhoto, StockSearch } from '../cloud';
@@ -5,6 +6,7 @@ import type { DesignImage } from '../model/types';
 import { useSay } from '../strings';
 import { friendlyError } from '../../utils/friendlyError';
 import { focusCanvas } from './controls';
+import { photoQueue, TRIES } from './photoQueue';
 
 export interface PhotoSource { search?: StockSearch; addImage: (file: File) => Promise<DesignImage | null> }
 
@@ -13,8 +15,14 @@ async function fileOf(photo: StockPhoto): Promise<File> {
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.referrerPolicy = 'no-referrer';
-  img.src = photo.image;
-  await img.decode();
+  // It takes its turn as well, before the small ones that still wait.
+  await new Promise<void>((there, gone) => {
+    photoQueue.add((done) => {
+      img.onload = () => { done(true); there(); };
+      img.onerror = () => { done(false); gone(new Error('no-photo')); };
+      img.src = photo.image;
+    }, true);
+  });
   const most = 2400 / Math.max(img.naturalWidth, img.naturalHeight, 2400);
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(img.naturalWidth * most));
@@ -23,6 +31,39 @@ async function fileOf(photo: StockPhoto): Promise<File> {
   const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, /\.png$/i.test(photo.image) ? 'image/png' : 'image/jpeg', 0.92));
   if (!blob) throw new Error('no-photo');
   return new File([blob], `${photo.title.slice(0, 80) || 'Photo'}.${blob.type === 'image/png' ? 'png' : 'jpg'}`, { type: blob.type });
+}
+
+/** A small picture that waits its turn, and says so when it can't be shown. */
+function Thumb({ photo }: { photo: StockPhoto }) {
+  const say = useSay();
+  const box = useRef<HTMLSpanElement>(null);
+  const [near, setNear] = useState(false);
+  const [tries, setTries] = useState(0);
+  const [stage, setStage] = useState<'waiting' | 'loading' | 'there' | 'failed'>('waiting');
+  const report = useRef<(ok: boolean) => void>(() => {});
+  useEffect(() => {
+    // Only what is about to be seen is asked for.
+    const watch = new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) { setNear(true); watch.disconnect(); } }, { rootMargin: '300px' });
+    watch.observe(box.current!);
+    return () => watch.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!near || tries >= TRIES) return;
+    setStage('waiting');
+    return photoQueue.add((done) => { report.current = done; setStage('loading'); });
+  }, [near, tries]);
+  return (
+    <span ref={box} className="de-thumb" data-stage={stage} style={{ aspectRatio: `${photo.width} / ${photo.height}` }}>
+      {(stage === 'loading' || stage === 'there') && (
+        <img
+          key={tries} src={photo.thumb} alt="" referrerPolicy="no-referrer" draggable={false}
+          onLoad={() => { report.current(true); setStage('there'); }}
+          onError={() => { report.current(false); setStage(tries + 1 < TRIES ? 'waiting' : 'failed'); setTries(tries + 1); }}
+        />
+      )}
+      {stage !== 'there' && <span className="de-thumb__empty">{stage === 'failed' ? <><ImageOff size={16} aria-hidden="true" /><small>{say('photoNoPreview')}</small></> : <ImageIcon size={16} aria-hidden="true" />}</span>}
+    </span>
+  );
 }
 
 const START = ['texture', 'nature', 'coffee', 'batik', 'city', 'food'];
@@ -87,7 +128,7 @@ export function StockPhotos({ actions, source, query, onQuery, onNotice, readOnl
         {found?.photos.map((p) => (
           <li key={p.id} data-busy={adding === p.id || undefined}>
             <button type="button" disabled={readOnly || !!adding} aria-label={say('photoAdd', { name: p.title, by: p.by })} onClick={() => void add(p)}>
-              <img src={p.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" draggable={false} style={{ aspectRatio: `${p.width} / ${p.height}` }} />
+              <Thumb photo={p} />
             </button>
             <a href={p.source} target="_blank" rel="noopener noreferrer" title={`${p.title} · ${p.by}`}>{p.by} · {p.license}</a>
           </li>

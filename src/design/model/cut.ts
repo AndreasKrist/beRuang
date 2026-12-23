@@ -225,7 +225,11 @@ export function cutAt(edit: Edit, pageId: string, p: Point, reach: number): stri
   const hit = pathNear(edit.nodes, pageId, p, reach);
   if (!hit) return [];
   const n = edit.nodes[hit.id];
-  if (n.type === 'line') return hit.spot.t > 1e-3 && hit.spot.t < 1 - 1e-3 ? cutLine(edit, n, [hit.spot.t]) : [];
+  if (n.type === 'line') {
+    // How far along the line the spot is. `t` belongs to a curve, which is slower near its ends.
+    const along = applyTo(invert(worldMatrix(edit.nodes, n.id)), hit.at).x / (n.width || 1);
+    return along > 1e-3 && along < 1 - 1e-3 ? cutLine(edit, n, [along]) : [];
+  }
   const outline = outlineOf(n)!;
   const path = outline.paths[hit.path];
   const parts = cutPath(path, [hit.spot]);

@@ -819,6 +819,11 @@ const en = {
   peerGo: 'Go to {name}',
   peerCame: '{name} opened this design',
   peerLeft: '{name} left',
+  photoNoPreview: 'No preview',
+  shareModes: 'What to do with this design',
+  commentsTitle: 'Comments',
+  commentsEmpty: 'No comments on this page yet. Click a spot in the design to leave one.',
+  commentReplies: '{count} {count|reply|replies}',
 };
 
 export type StringKey = keyof typeof en;
@@ -1632,6 +1637,11 @@ const id: Record<StringKey, string> = {
   peerGo: 'Ke tempat {name}',
   peerCame: '{name} membuka desain ini',
   peerLeft: '{name} keluar',
+  photoNoPreview: 'Tanpa pratinjau',
+  shareModes: 'Yang bisa dilakukan',
+  commentsTitle: 'Komentar',
+  commentsEmpty: 'Belum ada komentar di halaman ini. Klik satu titik di desain untuk menulis.',
+  commentReplies: '{count} balasan',
 };
 
 export const tables = { en, id };

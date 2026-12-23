@@ -258,6 +258,9 @@ export class Edit {
   }
 
   /** Marks a layer to be measured again without changing it. */
+  /** Texts that keep their top left corner this time, whichever way their box grows. */
+  readonly cornered = new Set<string>();
+
   touch(id: string): void {
     this.touched.add(id);
   }
@@ -356,6 +359,10 @@ export class Edit {
       const size = this.measure(n);
       if (!size) continue;
       const { vertical } = n.textStyle!;
+      if (this.cornered.has(id)) {
+        placeLocalBox(this, id, { x: 0, y: 0, width: n.textResize === 'auto-width' || vertical ? size.width : n.width, height: vertical && n.textResize !== 'auto-width' ? n.height : size.height });
+        continue;
+      }
       if (vertical) {
         // Columns are added on the side they run to; the first one stays where it is.
         const height = n.textResize === 'auto-width' ? size.height : n.height;

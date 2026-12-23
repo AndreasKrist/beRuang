@@ -1,6 +1,7 @@
 import { parasOf } from './paragraphs.ts';
 import { piecesOf, styleWith } from './richText.ts';
 import { splitGraphemes } from './textPath.ts';
+import type { Edit } from './document.ts';
 import type { DesignNode, TextRunLook } from './types.ts';
 
 /*
@@ -59,4 +60,16 @@ export function layoutVertical(n: DesignNode): { letters: Upright[]; width: numb
     return c.cells.flatMap((cell) => { const { step, ...rest } = cell; const top = y; y += step; return cell.text.trim() ? [{ ...rest, cx: s.vertical === 'rl' ? box.width - middle : middle, y: top }] : []; });
   });
   return { letters, width: Math.max(1, width), height: box.height };
+}
+
+/** Changes which way a text runs. Its top left corner stays where it is. */
+export function turnText(edit: Edit, id: string, to: 'across' | 'rl' | 'lr'): void {
+  const n = edit.nodes[id];
+  if (!n?.textStyle) return;
+  edit.cornered.add(id);
+  edit.patch(id, {
+    textStyle: { ...n.textStyle, vertical: to === 'across' ? undefined : to },
+    // The box was made for the other direction.
+    ...(!!n.textStyle.vertical !== (to !== 'across') ? { textPath: undefined, textResize: 'auto-width' as const } : {}),
+  });
 }

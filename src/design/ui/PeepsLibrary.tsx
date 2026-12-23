@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Shuffle } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { Actions } from '../actions';
-import { insertPeep, PEEP_COLORS, PEEP_PARTS, peepBox, peepColor, piecesOfPeep, readPeeps, somePeep, type Peep, type PeepColors, type PeepPart, type PeepPose, type PeepSet } from '../model/peeps';
+import { insertPeep, PEEP_COLORS, PEEP_PARTS, peepBox, peepColor, peepHeight, piecesOfPeep, readPeeps, somePeep, type Peep, type PeepColors, type PeepPart, type PeepPose, type PeepSet } from '../model/peeps';
 import { useSay, type StringKey } from '../strings';
 import { focusCanvas, IconButton, Popover } from './controls';
 import { ColorArea, useUsedColors } from './PaintEditor';
@@ -62,9 +62,9 @@ export function PeepsLibrary({ actions, readOnly }: { actions: Actions; readOnly
     setPeep({ ...peep, [part]: ((peep[part] - first + by + size) % size) + first });
   };
   const add = (which: Peep) => {
-    const { parentId, x, y, room } = actions.spot();
+    const { parentId, x, y, space } = actions.spot();
     const box = peepBox(set, which);
-    const height = Math.round(room * 0.75);
+    const height = peepHeight(box, space);
     actions.editor.edit((e) => [insertPeep(e, set, which, colors, parentId, Math.round(x - (box.width / box.height) * height / 2), Math.round(y - height / 2), height)]);
     focusCanvas();
   };

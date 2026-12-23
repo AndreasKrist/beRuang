@@ -178,6 +178,7 @@ function SharedViewer({
   const [playing, setPlaying] = useState(initialMode === 'prototype');
   const [device, setDevice] = useState<PreviewDevice>('none');
   const [showInspect, setShowInspect] = useState(true);
+  const [commentList, setCommentList] = useState<HTMLElement | null>(null);
   const zoom = useStore(editor.store, (s) => s.camera.zoom);
   const pageId = useStore(editor.store, (s) => s.pageId);
   const tool = useStore(editor.store, (s) => s.tool);
@@ -194,6 +195,9 @@ function SharedViewer({
       remove: (id) => cloud.deleteComment!(designId, id),
     };
   }, [access, visitor, token, designId]);
+  const commenting = tool === 'comment' && !!comments;
+  const inspecting = showInspect && !commenting;
+  const mode = (on: boolean) => ({ className: `btn btn--sm ${on ? 'btn--primary' : 'btn--secondary'}`, 'aria-pressed': on });
   const pages = useMemo(() => Object.values(doc.pages).sort((a, b) => a.order.localeCompare(b.order)), [doc.pages]);
 
   useEffect(() => {
@@ -244,20 +248,22 @@ function SharedViewer({
             <Maximize2 size={14} />
             <span>{Math.round(zoom * 100)}%</span>
           </button>
-          <button
-            type="button"
-            className={`btn btn--sm ${showInspect ? 'btn--primary' : 'btn--secondary'}`}
-            onClick={() => setShowInspect((v) => !v)}
-          >
-            <Code2 size={14} />
-            <span>{say('inspectTitle')}</span>
-          </button>
-          {comments && (
-            <button type="button" className={`btn btn--sm ${tool === 'comment' ? 'btn--primary' : 'btn--secondary'}`} aria-pressed={tool === 'comment'} disabled={!engine} onClick={() => { setDraft(null); editor.set({ tool: tool === 'comment' ? 'select' : 'comment' }); }}>
-              <MessageSquare size={14} />
-              <span>{say('guestComment')}</span>
+          <div className="de-public__modes" role="group" aria-label={say('shareModes')}>
+            <button type="button" {...mode(inspecting && !playing)} onClick={() => { setShowInspect(!inspecting); setDraft(null); editor.set({ tool: 'select' }); }}>
+              <Code2 size={14} />
+              <span>{say('inspectTitle')}</span>
             </button>
-          )}
+            {comments && (
+              <button type="button" {...mode(commenting && !playing)} disabled={!engine} onClick={() => { setDraft(null); editor.set({ tool: commenting ? 'select' : 'comment' }); }}>
+                <MessageSquare size={14} />
+                <span>{say('guestComment')}</span>
+              </button>
+            )}
+            <button type="button" {...mode(playing)} disabled={!engine} onClick={() => setPlaying(true)}>
+              <Play size={14} />
+              <span>{say('protoPlay')}</span>
+            </button>
+          </div>
           {access !== 'view' && !visitor && (
             <button type="button" className="btn btn--secondary btn--sm" onClick={onSignIn}>
               <LogIn size={14} />
@@ -270,10 +276,6 @@ function SharedViewer({
               <span>{say('guestEdit')}</span>
             </button>
           )}
-          <button type="button" className="btn btn--primary btn--sm" disabled={!engine} onClick={() => setPlaying(true)}>
-            <Play size={14} />
-            <span>{say('protoPlay')}</span>
-          </button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={onOpenApp}>
             <ExternalLink size={14} />
             <span>{say('shareOpenInBeruang')}</span>
@@ -281,7 +283,7 @@ function SharedViewer({
         </div>
       </header>
 
-      <div className="de-public__body" data-inspect={showInspect || undefined}>
+      <div className="de-public__body" data-inspect={inspecting || commenting || undefined}>
         <main className="de-stage">
           {engine ? (
             <>
@@ -293,13 +295,19 @@ function SharedViewer({
                 onDropFiles={() => {}}
                 onCommentAt={comments ? setDraft : undefined}
               />
-              {comments && <DesignComments editor={editor} api={comments} draftAt={draft} onDraftDone={noDraft} onNotice={onNotice} />}
+              {comments && <DesignComments editor={editor} api={comments} draftAt={draft} onDraftDone={noDraft} onNotice={onNotice} list={commenting ? commentList : null} />}
             </>
           ) : (
             <div className="de-wait" role="status">{say('loading')}</div>
           )}
         </main>
-        {showInspect && (
+        {commenting && (
+          <aside className="de-side de-side--right de-public__inspect" aria-label={say('commentsTitle')}>
+            <h2 className="de-props__title">{say('commentsTitle')}</h2>
+            <div ref={setCommentList} />
+          </aside>
+        )}
+        {inspecting && (
           <aside className="de-side de-side--right de-public__inspect" aria-label={say('inspectTitle')}>
             <InspectPanel actions={actions} onNotice={onNotice} />
           </aside>

@@ -8,9 +8,9 @@ import { createServer } from 'vite';
 const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
 /** Chrome or Edge from this computer. Null where there is neither, so the tests can say they were skipped. */
-export async function openBrowser() {
+export async function openBrowser(args = []) {
   for (const channel of ['chrome', 'msedge']) {
-    const browser = await chromium.launch({ channel, headless: true }).catch(() => null);
+    const browser = await chromium.launch({ channel, headless: true, args }).catch(() => null);
     if (browser) return browser;
   }
   return null;

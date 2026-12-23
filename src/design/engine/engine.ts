@@ -31,6 +31,7 @@ import type { CombineShapes, OutlineStroke } from '../model/commands';
 import { writePdf, writeVectorPdf, type PdfPage, type PdfPrintOptions, type PdfPicture, type VectorPdfFont, type VectorPdfImage } from '../model/pdf';
 import { toBrief, toCode, toPage } from '../model/codeExport';
 import { toSvg, type SvgHelp, type TextLine } from '../model/svgExport';
+import { Lenses, type Soft } from './lenses';
 import { FALLBACK_FONT, fetchFontFaces, fetchScriptFallback, fontAlias, hasItalic, isBundledFont } from './fonts';
 import { detectScripts, extractScriptChars, isRtlText, SCRIPT_FALLBACK_FONTS, type ScriptKind } from '../model/fontCatalog';
 
@@ -62,6 +63,14 @@ interface CachedText { node: DesignNode; fontsReady: number; layout: TextLayout 
 const freeText = (l: TextLayout): void => l.blocks.forEach((b) => b.p.delete())
 interface CachedPath { key: string; path: Path; shape?: VectorShape }
 
+/** `job` goes up with every change, so work on an older one stops. */
+interface Baked { wanted: unknown[]; image: SkImage | null; job: number; busy: boolean; looked?: { image: SkImage; area: Rect } | null }
+const BAKE_QUICK = 40_000;
+const BAKE_FINE = 1_000_000;
+const filedKey = (p: ImagePaint, n: DesignNode): string => JSON.stringify([p.imageId, p.fit, p.zoom, p.panX, p.panY, p.flipX, p.flipY, p.adjust, n.width, n.height]);
+/** Lets the page answer. A timer would be held back to a few times a second in a tab that isn't in front. */
+const rest = (): Promise<void> => new Promise((done) => { const { port1, port2 } = new MessageChannel(); port1.onmessage = () => { port1.close(); done(); }; port2.postMessage(0); });
+
 /** Draws design documents with Skia. Holds no document state, only caches keyed by layer. */
 export class Engine {
   readonly ck: CanvasKit;
@@ -90,6 +99,14 @@ export class Engine {
   private imagesReady = 0;
   private diamondEffect: ReturnType<CanvasKit['RuntimeEffect']['Make']> | undefined;
   private photoEffect: ReturnType<CanvasKit['RuntimeEffect']['Make']> | undefined;
+  private dotsEffect: ReturnType<CanvasKit['RuntimeEffect']['Make']> | undefined;
+  /** Photos blurred like by a camera, made in the background. */
+  private lenses: Lenses;
+  /** Photos with their filters, for screens that have no graphics card to do them. */
+  private baked = new Map<string, Baked>();
+  /** Set by a screen that has to draw everything with the processor. */
+  slow = false;
+  private cropping = false;
   /** Shows where a picture still has to go. Always on while editing, never in exports. */
   hints = false;
   private loadImage: (id: string) => Promise<Blob | null>;
@@ -100,6 +117,7 @@ export class Engine {
     this.ck = ck;
     this.loadImage = loadImage;
     this.provider = ck.TypefaceFontProvider.Make();
+    this.lenses = new Lenses(ck, () => this.onAssets('image'));
   }
 
   static async create(loadImage: (id: string) => Promise<Blob | null>): Promise<Engine> {
@@ -116,6 +134,11 @@ export class Engine {
     for (const i of this.noiseCache.values()) i.delete();
     for (const b of this.bent.values()) b.image.delete();
     this.bent.clear();
+    this.lenses.dispose();
+    for (const b of this.baked.values()) { b.job++; b.image?.delete(); }
+    this.baked.clear();
+    for (const b of this.filed.values()) b.image.delete();
+    this.filed.clear();
     this.texts.clear();
     this.paths.clear();
     this.images.clear();
@@ -124,6 +147,8 @@ export class Engine {
     this.diamondEffect = undefined;
     this.photoEffect?.delete();
     this.photoEffect = undefined;
+    this.dotsEffect?.delete();
+    this.dotsEffect = undefined;
     this.provider.delete();
   }
 
@@ -803,6 +828,15 @@ export class Engine {
     if (!this.photoEffect) return false;
     const a = p.adjust!;
     const r = imageBox(p, image.width(), image.height(), n.width, n.height);
+    const filed = this.hints || this.baking ? undefined : this.filed.get(filedKey(p, n));
+    if (filed) {
+      const { image: made, area } = filed;
+      c.drawImageRectOptions(made, ck.LTRBRect(0, 0, made.width(), made.height()), ck.XYWHRect(area.x, area.y, area.width, area.height), ck.FilterMode.Linear, ck.MipmapMode.None, paint);
+      return true;
+    }
+    const { looked } = this;
+    const soft = looked ? null : this.softOf(p, n, image);
+    if (this.slow && this.hints && !this.baking) return this.drawBaked(c, p, n, image, soft, paint, r);
     const sx = r.width / image.width();
     const sy = r.height / image.height();
     const source = image.makeShaderOptions(ck.TileMode.Clamp, ck.TileMode.Clamp, ck.FilterMode.Linear, ck.MipmapMode.Linear, [sx, 0, r.x, 0, sy, r.y, 0, 0, 1]);
@@ -814,18 +848,21 @@ export class Engine {
     // One row of 256 pixels says what every brightness becomes.
     const tones = ck.MakeImage({ width: 256, height: 1, alphaType: ck.AlphaType.Unpremul, colorType: ck.ColorType.RGBA_8888, colorSpace: ck.ColorSpace.SRGB }, table ?? new Uint8Array(1024), 1024)!;
     const tone = tones.makeShaderOptions(ck.TileMode.Clamp, ck.TileMode.Clamp, ck.FilterMode.Linear, ck.MipmapMode.None);
+    const blurred = soft?.image.makeShaderOptions(ck.TileMode.Clamp, ck.TileMode.Clamp, ck.FilterMode.Linear, ck.MipmapMode.None, [r.width / soft.cols, 0, r.x, 0, r.height / soft.rows, r.y, 0, 0, 1]);
+    const plain = looked?.image.makeShaderOptions(ck.TileMode.Clamp, ck.TileMode.Clamp, ck.FilterMode.Linear, ck.MipmapMode.None, [looked.area.width / looked.image.width(), 0, looked.area.x, 0, looked.area.height / looked.image.height(), looked.area.y, 0, 0, 1]);
     const m = c.getTotalMatrix();
     const pixel = 1 / Math.max(0.01, Math.hypot(m[0], m[3]));
     const h = a.halftone;
     const rad = ((h?.angle ?? 0) * Math.PI) / 180;
-    const shader = this.photoEffect.makeShaderWithChildren([
+    if (looked) this.dotsEffect ??= ck.RuntimeEffect.Make(DOTS_SHADER) ?? undefined;
+    const shader = ((looked && this.dotsEffect) || this.photoEffect).makeShaderWithChildren([
       Math.max(sx, 0.75), Math.max(sy, 0.75), n.width || 1, n.height || 1, p.flipX ? 1 : 0, p.flipY ? 1 : 0,
       a.exposure, a.contrast, a.saturation, a.highlights ?? 0, a.shadows ?? 0, a.vibrance ?? 0, a.temperature ?? 0, a.tint ?? 0,
       Math.cos(turn), Math.sin(turn), a.sharpen ?? 0, a.vignette ?? 0, a.map?.amount ?? 0,
       ...d, ...(mid ? rgb(mid) : d.map((v, i) => (v + l[i]) / 2)), ...l,
       table ? 1 : 0, h ? { dots: 1, lines: 2, color: 3 }[h.kind] : 0, Math.max(1.5, h?.size ?? 8), rad, pixel, ...rgb(h?.ink ?? '#16161A'), ...rgb(h?.paper ?? '#FFFFFF'),
-      a.bokeh?.radius ?? 0, a.bokeh?.lights ?? 0, a.bokeh?.focus ?? 0,
-    ], [source, tone]);
+      blurred ? a.bokeh!.radius : 0, a.bokeh?.focus ?? 0, soft ? r.width / soft.cols : 1,
+    ], [source, blurred ?? source, plain ?? source, tone]);
     paint.setShader(shader);
     c.save();
     if (p.flipX || p.flipY) {
@@ -836,10 +873,141 @@ export class Engine {
     c.restore();
     shader.delete();
     source.delete();
+    blurred?.delete();
+    plain?.delete();
     tone.delete();
     tones.delete();
     return true;
   }
+
+  private softOf(p: ImagePaint, n: DesignNode, image: SkImage): Soft | null {
+    const { bokeh } = p.adjust!;
+    if (!bokeh) return null;
+    const place = { box: imageBox(p, image.width(), image.height(), n.width, n.height), width: n.width, height: n.height };
+    return this.hints ? this.lenses.show(`${n.id}:${p.id}`, p.imageId, image, bokeh, place) : this.lenses.now(p.imageId, image, bokeh, place);
+  }
+
+  private baking = false;
+  /** Without a graphics card filters take long, so they are made in small bites and the finished picture is kept. Until then the last one stays. */
+  private drawBaked(c: Canvas, p: ImagePaint, n: DesignNode, image: SkImage, soft: Soft | null, paint: SkPaint, r: Rect): boolean {
+    const { ck } = this;
+    const [x, y] = this.cropping ? [r.x, r.y] : [Math.max(0, r.x), Math.max(0, r.y)];
+    const area = this.cropping ? r : { x, y, width: Math.min(n.width, r.x + r.width) - x, height: Math.min(n.height, r.y + r.height) - y };
+    if (area.width <= 0 || area.height <= 0) return true;
+    const m = c.getTotalMatrix();
+    const sharp = Math.min(2 ** Math.ceil(Math.log2(Math.max(0.125, Math.min(4, Math.hypot(m[0], m[3]) || 1)))), Math.sqrt(BAKE_FINE / (area.width * area.height)));
+    const key = `${n.id}:${p.id}`;
+    const wanted = [p.adjust, p.imageId, p.flipX, p.flipY, image, soft?.image, n.width, n.height, area.x, area.y, area.width, area.height, r.x, r.y, r.width, r.height, sharp];
+    const b = this.baked.get(key) ?? { wanted: [], image: null, job: 0, busy: false };
+    this.baked.set(key, b);
+    if (b.wanted.length !== wanted.length || b.wanted.some((v, i) => v !== wanted[i])) {
+      b.wanted = wanted;
+      b.job++;
+      void this.bake(b, { ...p, opacity: 1, blendMode: undefined }, n, area, sharp);
+    }
+    if (!b.image) return false;
+    // The last one may be of another size: it is stretched until the new one is there.
+    c.drawImageRectOptions(b.image, ck.LTRBRect(0, 0, b.image.width(), b.image.height()), ck.XYWHRect(area.x, area.y, area.width, area.height), ck.FilterMode.Linear, ck.MipmapMode.None, paint);
+    return true;
+  }
+
+  private async bake(b: Baked, p: ImagePaint, n: DesignNode, area: Rect, sharp: number): Promise<void> {
+    if (b.busy) return; // It looks again when it is done.
+    b.busy = true;
+    const job = b.job;
+    const quick = Math.min(sharp, Math.sqrt(BAKE_QUICK / (area.width * area.height)));
+    for (const scale of quick < sharp ? [quick, sharp] : [sharp]) {
+      // A rough one is always finished, or nothing would be seen while a slider keeps moving.
+      const image = await this.inBites(p, n, area, scale, true, () => this.baked.get(`${n.id}:${p.id}`) === b && (scale === quick || b.job === job));
+      if (image) { b.image?.delete(); b.image = image; this.onAssets('image'); }
+      if (b.job !== job) break;
+    }
+    b.busy = false;
+    // Something changed meanwhile: drawing it again asks for the new one.
+    if (b.job !== job) { b.wanted = []; this.onAssets('image'); }
+  }
+
+  /** A photo with its filters, drawn by the processor a few rows at a time, so the page can do other things in between. */
+  private async inBites(p: ImagePaint, n: DesignNode, area: Rect, scale: number, hints: boolean, wanted: () => boolean): Promise<SkImage | null> {
+    const source = this.imageFor(p.imageId);
+    if (!source) return null;
+    const { halftone, ...rest } = p.adjust!;
+    let looked: Baked['looked'] = null;
+    if (halftone) {
+      // A dot has one color, so the filters below it are done once for a small picture, not again for every pixel and its neighbours.
+      const r = imageBox(p, source.width(), source.height(), n.width, n.height);
+      const from = { ...area, x: p.flipX ? r.x * 2 + r.width - area.x - area.width : area.x, y: p.flipY ? r.y * 2 + r.height - area.y - area.height : area.y };
+      const image = await this.bites({ ...p, adjust: rest, flipX: false, flipY: false }, n, from, Math.max(1 / 3, Math.min(scale, 4 / halftone.size)), hints, null, wanted);
+      if (!image) return null;
+      looked = { image, area: from };
+    }
+    try { return await this.bites(p, n, area, scale, hints, looked, wanted); } finally { looked?.image.delete(); }
+  }
+
+  private async bites(p: ImagePaint, n: DesignNode, area: Rect, scale: number, onScreen: boolean, looked: Baked['looked'], wanted: () => boolean): Promise<SkImage | null> {
+    const { ck } = this;
+    const [w, h] = [Math.max(1, Math.round(area.width * scale)), Math.max(1, Math.round(area.height * scale))];
+    const surface = ck.MakeSurface(w, h);
+    if (!surface) return null;
+    try {
+      const c = surface.getCanvas();
+      c.clear(ck.TRANSPARENT);
+      let rows = 8;
+      for (let y = 0; y < h;) {
+        const image = this.imageFor(p.imageId);
+        if (!image || !wanted()) return null;
+        const began = performance.now();
+        const paint = new ck.Paint();
+        c.save();
+        c.clipRect(ck.XYWHRect(0, y, w, rows), ck.ClipOp.Intersect, false);
+        c.scale(w / area.width, h / area.height);
+        c.translate(-area.x, -area.y);
+        const { hints } = this;
+        this.baking = true;
+        this.hints = onScreen;
+        this.looked = looked;
+        try { this.drawFiltered(c, p, n, image, paint); } finally { this.baking = false; this.hints = hints; this.looked = null; }
+        c.restore();
+        paint.delete();
+        surface.flush();
+        y += rows;
+        rows = Math.max(1, Math.min(256, Math.round(rows * Math.max(0.25, Math.min(3, 12 / Math.max(0.5, performance.now() - began))))));
+        if (y < h) await rest();
+      }
+      return wanted() ? surface.makeImageSnapshot() : null;
+    } finally {
+      surface.delete();
+    }
+  }
+
+  /** Photos with their filters for a file that is being made. Without this, drawing them would hold up the page. */
+  private filed = new Map<string, { image: SkImage; area: Rect; scale: number }>();
+  private filing = 0;
+  private async withPhotos<T>(doc: DesignDocument, ids: string[], scale: number, make: () => Promise<T>): Promise<T> {
+    this.filing++;
+    try {
+      for (const n of ids.flatMap((id) => [doc.nodes[id], ...descendantsOf(doc, id)])) for (const p of n.fills) {
+        const image = p.type === 'image' && p.visible && isAdvanced(p.adjust) ? this.imageFor(p.imageId) : null;
+        if (!image || p.type !== 'image') continue;
+        const key = filedKey(p, n);
+        if ((this.filed.get(key)?.scale ?? 0) >= scale) continue;
+        const r = imageBox(p, image.width(), image.height(), n.width, n.height);
+        const { bokeh } = p.adjust!;
+        if (bokeh) await this.lenses.prepare(`${n.id}:${p.id}`, p.imageId, image, bokeh, { box: r, width: n.width, height: n.height });
+        const [x, y] = [Math.max(0, r.x), Math.max(0, r.y)];
+        const area = { x, y, width: Math.min(n.width, r.x + r.width) - x, height: Math.min(n.height, r.y + r.height) - y };
+        if (area.width <= 0 || area.height <= 0) continue;
+        const sharp = Math.min(scale, Math.sqrt(12_000_000 / (area.width * area.height)));
+        const made = await this.inBites({ ...p, opacity: 1, blendMode: undefined }, n, area, sharp, false, () => true);
+        if (made) { this.filed.get(key)?.image.delete(); this.filed.set(key, { image: made, area, scale }); }
+      }
+      return await make();
+    } finally {
+      // Several files can be made at once. The last one tidies up.
+      if (!--this.filing) { for (const f of this.filed.values()) f.image.delete(); this.filed.clear(); }
+    }
+  }
+  private looked: Baked['looked'] = null;
 
   /** A small picture sign in the middle of a shape that waits for one. */
   private drawWaiting(c: Canvas, n: DesignNode): void {
@@ -1431,6 +1599,7 @@ export class Engine {
     const parts: unknown[] = [skip, this.fontsReady, this.imagesReady, scale, area.width, area.height];
     const collect = (k: DesignNode, depth: number) => {
       parts.push(k);
+      for (const p of k.fills) if (p.type === 'image' && this.hints && isAdvanced(p.adjust)) { const image = this.imageFor(p.imageId); parts.push(image && this.softOf(p, k, image)?.image, this.baked.get(`${k.id}:${p.id}`)?.image); }
       for (const p of k.fills) if (p.type === 'pattern' && p.sourceFrameId && doc.nodes[p.sourceFrameId] && depth < 3) collect(doc.nodes[p.sourceFrameId], depth + 1);
       for (const child of childrenOf(doc.nodes, k.id)) collect(child, depth);
     };
@@ -1677,7 +1846,8 @@ export class Engine {
     c.concat(toMat3(parent));
     c.save();
     c.concat(toMat3(localMatrix(n)));
-    this.drawImage(c, { ...paint, opacity: paint.opacity * 0.35 }, n);
+    this.cropping = true;
+    try { this.drawImage(c, { ...paint, opacity: paint.opacity * 0.35 }, n); } finally { this.cropping = false; }
     c.restore();
     this.drawNode(c, doc, n, parent, null, null);
     c.restore();
@@ -1687,6 +1857,8 @@ export class Engine {
   sweep(doc: DesignDocument): void {
     for (const [id, t] of this.texts) if (!doc.nodes[id]) { freeText(t.layout); this.texts.delete(id); }
     for (const [id, p] of this.paths) if (!doc.nodes[id.split(':')[0]]) { p.path.delete(); this.paths.delete(id); }
+    this.lenses.sweep((id) => !!doc.nodes[id]);
+    for (const [key, b] of this.baked) if (!doc.nodes[key.split(':')[0]]) { b.image?.delete(); this.baked.delete(key); }
     for (const [key, b] of this.bent) {
       const [id, use] = key.split(':');
       const n = doc.nodes[id];
@@ -1865,7 +2037,7 @@ export class Engine {
 
   private async svgHelp(doc: DesignDocument, id: string, targets: ExportTarget[]): Promise<SvgHelp> {
     await this.ready(doc);
-    const drawn = this.pictureUrls(doc, id, targets);
+    const drawn = await this.withPhotos(doc, [id], 2, async () => this.pictureUrls(doc, id, targets));
     const pictures = new Map<string, string>();
     for (const image of Object.values(doc.images)) {
       if (!Object.values(doc.nodes).some((n) => n.fills.some((p) => p.type === 'image' && p.imageId === image.id))) continue;
@@ -1883,6 +2055,10 @@ export class Engine {
   async exportPdf(doc: DesignDocument, ids: string[], opts?: { mode?: 'vector' | 'raster' } & PdfPrintOptions): Promise<Blob> {
     doc = expandRepeats(doc);
     await this.ready(doc);
+    return await this.withPhotos(doc, ids, 3, () => this.makePdf(doc, ids, opts));
+  }
+
+  private async makePdf(doc: DesignDocument, ids: string[], opts?: { mode?: 'vector' | 'raster' } & PdfPrintOptions): Promise<Blob> {
     const printOpts: PdfPrintOptions = {
       bleedMm: opts?.bleedMm ?? 0,
       cropMarks: Boolean(opts?.cropMarks),
@@ -1998,6 +2174,10 @@ export class Engine {
 
   async exportNode(doc: DesignDocument, id: string, scale: number, format: PictureFormat, extraBleedPx = 0): Promise<Blob> {
     await this.ready(doc);
+    return await this.withPhotos(doc, [id], scale, () => this.drawFile(doc, id, scale, format, extraBleedPx));
+  }
+
+  private async drawFile(doc: DesignDocument, id: string, scale: number, format: PictureFormat, extraBleedPx: number): Promise<Blob> {
     const { ck } = this;
     const rawB = this.exportBounds(doc, id);
     const b = extraBleedPx > 0
@@ -2114,7 +2294,7 @@ half4 main(float2 p) {
 }`;
 
 /** Photo filters, in the order a photo editor does them: light, then color, then the edges. */
-const PHOTO_SHADER = `
+const PHOTO_START = `
 uniform shader img;
 uniform float2 px;
 uniform float2 size;
@@ -2128,26 +2308,19 @@ uniform float3 mapDark; uniform float3 mapMid; uniform float3 mapLight;
 uniform float toned;
 uniform float dots; uniform float dotSize; uniform float dotAngle; uniform float pixel;
 uniform float3 ink; uniform float3 paper;
-uniform float bokeh; uniform float lights; uniform float focus;
+uniform float bokeh; uniform float focus; uniform float softPixel;
+uniform shader soft;
+uniform shader plain;
 uniform shader tones;
 const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 
-// The middle of a lens blur: spots on a disc, where bright ones count for more and so stay round.
+`;
+const PHOTO_LOOK = `
+// The blur itself is made beforehand. Where it hardly blurs, the picture itself is sharper.
 float4 lens(float2 p) {
   float2 q = (p / size - 0.5) * 2.0;
   float r = bokeh * (focus > 0.0 ? smoothstep(focus, focus + 0.45, length(q)) : 1.0);
-  if (r < 0.3) return float4(img.eval(p));
-  float4 sum = float4(0.0);
-  float total = 0.0;
-  for (int i = 0; i < 96; i++) {
-    float k = float(i);
-    float t = k * 2.39996323;
-    float4 s = float4(img.eval(p + r * sqrt((k + 0.5) / 96.0) * float2(cos(t), sin(t))));
-    float w = 1.0 + lights * 60.0 * pow(clamp(dot(s.rgb, LUMA), 0.0, 1.0), 7.0);
-    sum += s * w;
-    total += w;
-  }
-  return sum / total;
+  return mix(float4(img.eval(p)), float4(soft.eval(p)), smoothstep(0.3, max(1.2, softPixel * 1.5), r));
 }
 
 float4 look(float2 p) {
@@ -2186,6 +2359,12 @@ float4 look(float2 p) {
   return float4(clamp(v, float3(0.0), float3(1.0)), a);
 }
 
+`;
+/** When the filters are done already, only the dots are left. */
+const PHOTO_DONE = `
+float4 look(float2 p) { float4 c = float4(plain.eval(p)); return float4(c.a > 0.0 ? c.rgb / c.a : c.rgb, c.a); }
+`;
+const PHOTO_DOTS = `
 // How much ink a screen of dots puts at p. Dots grow until they run into each other.
 float2 turned(float2 p, float t) { return float2(p.x * cos(t) + p.y * sin(t), p.y * cos(t) - p.x * sin(t)); }
 float2 cellOf(float2 p, float t) { return turned((floor(turned(p, t) / dotSize) + 0.5) * dotSize, -t); }
@@ -2200,8 +2379,10 @@ half4 main(float2 p) {
     float4 v = look(cell);
     // The neighbours reach into this cell once dots are bigger than it.
     float on = 0.0;
+    float2 right = turned(float2(dotSize, 0.0), -dotAngle);
+    float2 down = turned(float2(0.0, dotSize), -dotAngle);
     for (int i = 0; i < 9; i++) {
-      float2 n = cell + turned(float2(mod(float(i), 3.0) - 1.0, floor(float(i) / 3.0) - 1.0) * dotSize, -dotAngle);
+      float2 n = cell + right * (mod(float(i), 3.0) - 1.0) + down * (floor(float(i) / 3.0) - 1.0);
       on = max(on, spot(p, n, 1.0 - dot(look(n).rgb, LUMA)));
     }
     return half4(half3(mix(paper, ink, on) * v.a), half(v.a));
@@ -2214,7 +2395,7 @@ half4 main(float2 p) {
     float on = half_ < 0.02 * dotSize ? 0.0 : 1.0 - smoothstep(half_ - pixel, half_ + pixel, abs(q.y - mid));
     return half4(half3(mix(paper, ink, on) * v.a), half(v.a));
   }
-  float a = look(p).a;
+  float a = float(img.eval(p).a);
   float3 out_ = paper;
   float4 angles = float4(0.2618, 1.3090, 0.0, 0.7854) + dotAngle;
   for (int i = 0; i < 4; i++) {
@@ -2229,6 +2410,8 @@ half4 main(float2 p) {
   }
   return half4(half3(out_ * a), half(a));
 }`;
+const PHOTO_SHADER = PHOTO_START + PHOTO_LOOK + PHOTO_DOTS;
+const DOTS_SHADER = PHOTO_START + PHOTO_DONE + PHOTO_DOTS;
 
 /** How many even blurs a growing one is made of. */
 const SOFT_STEPS = 6;
@@ -2296,6 +2479,10 @@ export class Screen {
     this.context = this.gl ? ck.MakeWebGLContext(this.gl) : null;
     this.context?.setResourceCacheLimitBytes(256 * 1024 * 1024);
     this.software = !this.context;
+    // Some browsers imitate a graphics card with the processor, which is just as slow at filters.
+    const gl = this.context && (this.canvas.getContext('webgl2') ?? this.canvas.getContext('webgl')) as WebGLRenderingContext | null;
+    const info = gl?.getExtension('WEBGL_debug_renderer_info');
+    this.engine.slow = this.software || (!!info && /swiftshader|llvmpipe|softpipe|basic render/i.test(String(gl!.getParameter(info.UNMASKED_RENDERER_WEBGL))));
   }
 
   private release(): void {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, Globe, Link2, Trash2, X } from 'lucide-react';
 import { designShareOrigin } from '../../utils/routes';
 import type { DesignShareLink, ShareAccess } from '../files';
@@ -38,6 +38,9 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
       });
     return () => { live = false; };
   }, [getLink]);
+
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.focus(), []);
 
   const shareUrl = link ? `${designShareOrigin()}/design-share/${link.token}` : '';
 
@@ -85,13 +88,15 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
   };
 
   return (
-    <div className="de-palette-backdrop" role="presentation" onClick={onClose}>
+    <div className="de-cmd-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div
-        className="de-palette de-share-modal"
+        ref={box}
+        tabIndex={-1}
+        className="de-cmd de-share-modal"
         role="dialog"
         aria-modal="true"
         aria-label={say('shareLinkTitle')}
-        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}
       >
         <div className="de-versions__head">
           <div>
