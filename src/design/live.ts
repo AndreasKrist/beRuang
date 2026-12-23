@@ -100,6 +100,7 @@ export class LiveSaver {
   private farewell: string | undefined;
   private told = '';
   private toldAt = 0;
+  private telling = false;
 
   constructor(files: DesignFiles, doc: DesignDocument, spaceId: string, revision: number, start: LiveStart) {
     this.files = files;
@@ -362,6 +363,8 @@ export class LiveSaver {
     this.stops.push(editor.store.subscribe((s, old) => {
       // Others watch a drag while it happens. Alone, only the result is sent.
       if (s.busy && s.doc !== old.doc && this.together) this.change(s.doc);
+      // Done with a text means no longer being the first in it.
+      if (!s.editingText) this.textSince = '';
       if (s.editingText && s.editingText !== old.editingText) this.askForText(s.editingText);
       if (s.selection !== old.selection || s.pageId !== old.pageId || s.editingText !== old.editingText) this.plan('here', this.together ? 60 : HERE_MS);
     }));
@@ -379,11 +382,14 @@ export class LiveSaver {
     const me = { clientId: this.clientId, pageId, cursor: at ? [Math.round(at.x), Math.round(at.y)] : [], selection: selection.slice(0, 20), ...(editingText ? { editing: editingText } : {}) };
     const text = JSON.stringify(me);
     if (text === this.told && !anyway) return;
-    // The server ignores what comes too fast after the last one; the newest place has to arrive.
-    if (Date.now() - this.toldAt < 80) { this.plan('here', 90); return; }
+    // One at a time: two on their way could arrive the other way round, and the older one would stay. The server also
+    // ignores what comes too fast after the last one. Either way the newest has to arrive, so it goes a moment later.
+    if (this.telling || Date.now() - this.toldAt < 80) { this.plan('here', 90); return; }
     this.told = text;
-    this.toldAt = Date.now();
+    this.telling = true;
     await this.link.here(me).catch(() => { this.told = ''; });
+    this.telling = false;
+    this.toldAt = Date.now();
   }
 
   private see(rows: PeerRow[]): void {

@@ -8,6 +8,9 @@ self.addEventListener('install', (event) => {
       .then((cache) => cache.add(new Request('/', { cache: 'no-cache' })))
       .catch(() => {})
   );
+  // What a page sends goes straight to the network. A closing tab says goodbye and hands in its last change that way,
+  // and Chrome drops both when it has to wake this worker up for them first.
+  event.addRoutes?.({ condition: { requestMethod: 'POST' }, source: 'network' });
   self.skipWaiting();
 });
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Editor } from './helpers/editor.mjs';
 import { createDocument, createNode, Edit, solid } from '../src/design/model/document.ts';
 import { applyPatch, diffDocs, heal, readPatch } from '../src/design/model/patch.ts';
 
@@ -59,4 +60,44 @@ test('patches from outside: nonsense is refused, missing parts are filled in', (
   const p = readPatch('{"nodes":{"x":{"a":{"type":"script","parentId":"p","order":"V"}},"y":{"a":{"type":"rectangle","parentId":"p","order":"V"}},"z":5}}');
   assert.deepEqual(Object.keys(p.nodes), ['y']);
   assert.ok(Array.isArray(p.nodes.y.a.fills) && p.nodes.y.a.id === 'y');
+});
+
+test('who is here: one message at a time, so an old one never lands after a newer one', async () => {
+  globalThis.window ??= globalThis;
+  globalThis.document ??= { visibilityState: 'visible' };
+  if (!navigator.onLine) Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+  const { LiveSaver } = await import('../src/design/live.ts');
+  const [doc, ids] = three();
+  const sent = [];
+  let people;
+  const link = {
+    push: async () => ({ ok: true, seq: 1, missing: [] }), changes: () => () => {}, people: (hear) => { people = hear; return () => {}; }, pushLast() {}, leave() {},
+    here: (me) => new Promise((done, fail) => { sent.push({ me, done, fail }); }),
+  };
+  const saver = new LiveSaver({ cloud: { live: () => link }, owner: 'me' }, doc, 'space', 1, { base: doc, seq: 0 });
+  const editor = new Editor(doc);
+  saver.attach(editor);
+  const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+  const row = (over) => ({ clientId: '~', name: 'Budi', pageId: 'p', cursor: [], selection: [], editing: null, seenAt: 1, ...over });
+  people([row({})]);
+  editor.select([ids.t]);
+  await wait(120);
+  editor.set({ editingText: ids.t });
+  await wait(300);
+  assert.equal(sent.length, 1, 'the next one waits for the answer');
+  sent[0].done();
+  await wait(260);
+  assert.deepEqual([sent.length, sent[1].me.editing, sent[1].me.selection], [2, ids.t, [ids.t]], 'and then says how it is now');
+  // One that got lost is sent again.
+  sent[1].fail(new Error('offline'));
+  await wait(560);
+  assert.deepEqual([sent.length, sent[2].me.editing], [3, ids.t]);
+  sent[2].done();
+  // Having been in a text before doesn't count: whoever is in it now keeps it, whatever the ids are.
+  editor.set({ editingText: null });
+  people([row({ editing: ids.t, seenAt: 2 })]);
+  editor.set({ editingText: ids.t });
+  assert.equal(editor.state.editingText, null);
+  saver.shut = true;
+  for (const stop of saver.stops) stop();
 });

@@ -38,7 +38,7 @@ Riwayat undo menyimpan keadaan dokumen. Supaya undo tidak membatalkan kerja oran
 ## Tabel dan fungsi Convex (`convex/designLive.ts`)
 - `designLive`: nomor terakhir dan nomor yang sudah masuk file lengkap, per desain.
 - `designOps`: perubahan, dengan pengirim. Maksimal 700 KB; yang lebih besar dikirim sebagai file lengkap.
-- `designPeers`: satu baris per tab yang terbuka: nama, halaman, kursor, pilihan, teks yang sedang diketik.
+- `designPeers`: satu baris per tab yang terbuka: nama, halaman, kursor, pilihan, teks yang sedang diketik. Kabar ini dikirim satu per satu (`tell` di `live.ts`): dua kabar sekaligus bisa sampai terbalik, dan yang lama lalu tertinggal. Pesan pamit saat tab ditutup melewati service worker (`addRoutes` di `public/sw.js`), karena Chrome membuangnya kalau service worker harus dibangunkan dulu.
 - Semua fungsi memanggil `requireSessionUser`, lalu `reachDesign(..., 'edit')`. Mencabut akses langsung berlaku.
 - Menghapus desain, akun, atau ruang ikut menghapus ketiganya. Cron membersihkan sisa tab yang mati.
 
