@@ -133,18 +133,24 @@ export const requestPasswordReset = mutation({
     }
     await limitEmails(ctx, 'reset', clean);
     const user = await ctx.db.query('users').withIndex('by_email', (q) => q.eq('email', clean)).first();
-    if (user && !isRestrictedTestAccount(user)) {
+    if (user && !user.suspendedAt && !isRestrictedTestAccount(user)) {
       await ctx.scheduler.runAfter(0, internal.authEmail.deliver, { userId: user._id, kind: 'reset', lang });
     }
     return { status: 'sent' as const };
   },
 });
 
+/** The same link, asked for by someone in the Admin Console. */
+export async function sendResetLink(ctx: MutationCtx, user: Doc<'users'>, lang: Lang): Promise<void> {
+  await limitEmails(ctx, 'reset', user.email);
+  await ctx.scheduler.runAfter(0, internal.authEmail.deliver, { userId: user._id, kind: 'reset', lang });
+}
+
 export const storeToken = internalMutation({
   args: { userId: v.id('users'), kind: vKind, tokenHash: v.string() },
   handler: async (ctx, { userId, kind, tokenHash }): Promise<{ email: string; name: string } | null> => {
     const user = await ctx.db.get(userId);
-    if (!user || isRestrictedTestAccount(user) || (kind === 'verify' && user.emailVerified)) return null;
+    if (!user || user.suspendedAt || isRestrictedTestAccount(user) || (kind === 'verify' && user.emailVerified)) return null;
     // Only the newest link works.
     await dropTokens(ctx, userId, kind);
     const now = Date.now();
@@ -217,7 +223,7 @@ export const verifyEmail = mutation({
   },
 });
 
-async function endSessions(ctx: MutationCtx, userId: Id<'users'>, keepHash?: string): Promise<void> {
+export async function endSessions(ctx: MutationCtx, userId: Id<'users'>, keepHash?: string): Promise<void> {
   const sessions = await ctx.db.query('sessions').withIndex('by_userId', (q) => q.eq('userId', userId)).collect();
   for (const s of sessions) if (s.tokenHash !== keepHash) await ctx.db.delete(s._id);
 }
@@ -229,7 +235,7 @@ export const resetPassword = mutation({
     const row = await findToken(ctx, 'reset', token);
     if (!row) return { error: 'EXPIRED_LINK' };
     const owner = await ctx.db.get(row.userId);
-    if (!owner) return { error: 'EXPIRED_LINK' };
+    if (!owner || owner.suspendedAt) return { error: 'EXPIRED_LINK' };
     const secret = await hashNewPassword(password, owner.email);
     await dropTokens(ctx, row.userId, 'reset');
     await dropTokens(ctx, row.userId, 'verify');

@@ -41,6 +41,7 @@ import { parseSocialEmbed, type LinkPreviewMetadata } from '../utils/linkPreview
 import { fitToWorkspace, skip } from '../utils/backupClean';
 import { RestoreStopped, saveOne } from '../utils/restoreRunner';
 import { parseBackup, summarizeBackup } from '../utils/workspaceText';
+import type { AdminPermission } from '../../convex/adminPermissions';
 import type { UserPlanSummary, UserRole, UserUsageSummary } from '../utils/planLimits';
 import type {
   AccentColor,
@@ -360,6 +361,9 @@ export interface AuthUser {
   email: string;
   avatarUrl: string;
   role: UserRole;
+  /** What this person may do in the Admin Console, as an admin or with a custom role. */
+  adminPermissions?: AdminPermission[];
+  adminRoleName?: string | null;
   isPrimaryOwner?: boolean;
   isTestAccount?: boolean;
   onboardingDone?: boolean;

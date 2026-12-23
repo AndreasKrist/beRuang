@@ -1,6 +1,6 @@
 import { StudioSelect } from './StudioSelect';
 import { StudioDialog } from './StudioDialog';
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import {
@@ -8,20 +8,17 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
-  Crown,
   ExternalLink,
   Eye,
+  History,
+  KeyRound,
   EyeOff,
-  FolderKanban,
-  HardDrive,
   Layers,
-  Lock,
   LogOut,
   Pencil,
   PenTool,
   Plus,
   RotateCcw,
-  Search,
   Shield,
   SlidersHorizontal,
   Sparkles,
@@ -31,23 +28,23 @@ import {
   X,
 } from 'lucide-react';
 import type { AccentColor, ShowToast } from '../types/workspace';
+import type { AdminPermission } from '../../convex/adminPermissions';
+import { AdminActivity } from './admin/AdminActivity';
+import { AdminRoles } from './admin/AdminRoles';
+import { AdminUsers } from './admin/AdminUsers';
 import { BrandMark } from './BrandMark';
 import { ConfirmDialog } from './ConfirmDialog';
 import { friendlyError } from '../utils/friendlyError';
 import {
   BUILTIN_ADDONS,
-  formatBytes,
   formatCountCap,
   formatPlanPrice,
   formatStorageCap,
   normalizeAddonKey,
   slugifyPlanName,
-  usageRatio,
   type AdminOverviewData,
   type AdminPlanRow,
-  type AdminUserRow,
   type BillingPeriod,
-  type UserRole,
 } from '../utils/planLimits';
 
 const qAdminOverview = makeFunctionReference<'query'>('admin:getOverview');
@@ -58,7 +55,6 @@ const mResetUserAiCounters = makeFunctionReference<'mutation'>('aiRecap:resetUse
 const mResetGlobalAiCounters = makeFunctionReference<'mutation'>('aiRecap:resetGlobalAiCounters');
 const mSetUserAiOverride = makeFunctionReference<'mutation'>('aiRecap:setUserAiOverride');
 const mSeedStarterPlans = makeFunctionReference<'mutation'>('admin:seedStarterPlans');
-const mUpdateUserAccess = makeFunctionReference<'mutation'>('admin:updateUserAccess');
 const mUpsertPlan = makeFunctionReference<'mutation'>('admin:upsertPlan');
 const mTogglePlanLanding = makeFunctionReference<'mutation'>('admin:togglePlanLanding');
 const mSetDefaultPlan = makeFunctionReference<'mutation'>('admin:setDefaultPlan');
@@ -288,21 +284,11 @@ function parseLimitField(raw: string, unlimited: boolean, label: string, min = 1
   return Math.round(num);
 }
 
-function formatDate(ts: number): string {
-  try {
-    return new Intl.DateTimeFormat('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    }).format(new Date(ts));
-  } catch {
-    return '';
-  }
-}
-
 interface AdminViewProps {
   sessionToken: string;
   currentUserId?: string;
+  permissions: AdminPermission[];
+  isFullAdmin: boolean;
   standalone?: boolean;
   adminUser?: { name: string; email: string; avatarUrl?: string } | null;
   appUrl?: string;
@@ -315,6 +301,8 @@ interface AdminViewProps {
 export const AdminView: React.FC<AdminViewProps> = ({
   sessionToken,
   currentUserId,
+  permissions,
+  isFullAdmin,
   standalone = false,
   adminUser,
   appUrl,
@@ -327,9 +315,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
     qAdminOverview,
     sessionToken ? { sessionToken } : 'skip'
   ) as AdminOverviewData | undefined;
+  const can = (p: AdminPermission) => permissions.includes(p);
   const aiUsage = useQuery(
     qAdminAiUsage,
-    sessionToken ? { sessionToken } : 'skip'
+    sessionToken && can('ai.view') ? { sessionToken } : 'skip'
   ) as
     | {
         monthKey: string;
@@ -390,14 +379,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
           byFeature: { recap: number; find: number; bear_chat: number; recall?: number };
           lastUsedAt: number | null;
         }>;
-        auditLogs?: Array<{
-          id: string;
-          actorEmail: string;
-          action: string;
-          targetEmail: string | null;
-          summary: string;
-          createdAt: number;
-        }>;
       }
     | undefined;
 
@@ -407,14 +388,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const resetGlobalAiCountersMut = useMutation(mResetGlobalAiCounters);
   const setUserAiOverrideMut = useMutation(mSetUserAiOverride);
   const seedStarterPlansMut = useMutation(mSeedStarterPlans);
-  const updateUserAccessMut = useMutation(mUpdateUserAccess);
   const upsertPlanMut = useMutation(mUpsertPlan);
   const togglePlanLandingMut = useMutation(mTogglePlanLanding);
   const setDefaultPlanMut = useMutation(mSetDefaultPlan);
   const reorderPlanMut = useMutation(mReorderPlan);
   const deletePlanMut = useMutation(mDeletePlan);
 
-  const [tab, setTab] = useState<'users' | 'plans' | 'ai'>('users');
+  const tabs = [
+    { id: 'users', label: 'Users', title: 'Accounts', icon: Users, show: can('users.view'), count: overview?.summary.totalUsers },
+    { id: 'roles', label: 'Roles', title: 'Roles', icon: KeyRound, show: isFullAdmin, count: overview?.roles.length },
+    { id: 'plans', label: 'Plans', title: 'Plans and limits', icon: Layers, show: can('plans.manage'), count: overview?.summary.totalPlans },
+    { id: 'ai', label: 'AI', title: 'AI controls and usage', icon: Sparkles, show: can('ai.view'), count: undefined },
+    { id: 'activity', label: 'Activity', title: 'Activity', icon: History, show: can('activity.view'), count: undefined },
+  ].filter((t) => t.show);
+  const [chosenTab, setTab] = useState('users');
+  // A role can change while the console is open.
+  const current = tabs.find((t) => t.id === chosenTab) ?? tabs[0];
+  const tab = current?.id;
+  const canAi = can('ai.manage');
   const [busyAiFeature, setBusyAiFeature] = useState<string | null>(null);
   const [busyAiUserId, setBusyAiUserId] = useState<string | null>(null);
   const [budgetDraft, setBudgetDraft] = useState<{ chat: string; recap: string; recall: string } | null>(null);
@@ -439,18 +430,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
     hasOverride: boolean;
   } | null>(null);
   const [savingOverride, setSavingOverride] = useState(false);
-  const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'user'>('all');
-  const [planFilter, setPlanFilter] = useState<string>('all');
-
-  const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [busyPlanId, setBusyPlanId] = useState<string | null>(null);
   const [seedingPlans, setSeedingPlans] = useState(false);
-
-  const [pendingRoleChange, setPendingRoleChange] = useState<{
-    user: AdminUserRow;
-    nextRole: UserRole;
-  } | null>(null);
 
   const [editorForm, setEditorForm] = useState<PlanFormState | null>(null);
   const [showAdvancedLimits, setShowAdvancedLimits] = useState(false);
@@ -460,21 +441,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [editorError, setEditorError] = useState<string | null>(null);
 
   const [planToDelete, setPlanToDelete] = useState<AdminPlanRow | null>(null);
-
-  const filteredUsers = useMemo(() => {
-    if (!overview) return [];
-    const q = search.trim().toLowerCase();
-    return overview.users.filter((u) => {
-      if (roleFilter !== 'all' && u.role !== roleFilter) return false;
-      if (planFilter !== 'all' && u.effectivePlanId !== planFilter) return false;
-      if (!q) return true;
-      return (
-        u.name.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        u.effectivePlanName.toLowerCase().includes(q)
-      );
-    });
-  }, [overview, search, roleFilter, planFilter]);
 
   const handleSeedStarterPlans = async () => {
     setSeedingPlans(true);
@@ -492,50 +458,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
       onToast(friendlyError(err, 'Could not create starter plans.'));
     } finally {
       setSeedingPlans(false);
-    }
-  };
-
-  const handleConfirmRoleChange = async () => {
-    if (!pendingRoleChange) return;
-    const { user, nextRole } = pendingRoleChange;
-    setPendingRoleChange(null);
-    setBusyUserId(user.id);
-    try {
-      await updateUserAccessMut({
-        sessionToken,
-        targetUserId: user.id,
-        role: nextRole,
-      });
-      onToast(
-        nextRole === 'admin'
-          ? `${user.name} is now an admin.`
-          : `${user.name} is now a standard user.`
-      );
-    } catch (err) {
-      onToast(friendlyError(err, 'Could not update role.'));
-    } finally {
-      setBusyUserId(null);
-    }
-  };
-
-  const handlePlanAssignment = async (user: AdminUserRow, rawPlanId: string) => {
-    setBusyUserId(user.id);
-    try {
-      const nextPlanId = rawPlanId === '__default__' ? null : rawPlanId;
-      await updateUserAccessMut({
-        sessionToken,
-        targetUserId: user.id,
-        planId: nextPlanId,
-      });
-      const label =
-        nextPlanId === null
-          ? 'default plan'
-          : overview?.plans.find((p) => p.id === nextPlanId)?.name ?? 'selected plan';
-      onToast(`Assigned ${user.name} to ${label}.`);
-    } catch (err) {
-      onToast(friendlyError(err, 'Could not update user plan.'));
-    } finally {
-      setBusyUserId(null);
     }
   };
 
@@ -852,44 +774,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <Shield size={13} />
               Admin Console
             </span>
-            <h1>Users, roles &amp; plan tiers</h1>
+            <h1>{current?.title ?? 'Admin Console'}</h1>
           </div>
         </div>
 
         <div className="admin-tabs" role="tablist" aria-label="Admin sections">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'users'}
-            className={`admin-tab ${tab === 'users' ? 'is-active' : ''}`}
-            onClick={() => setTab('users')}
-          >
-            <Users size={15} />
-            <span>Users</span>
-            {overview && <span className="admin-tab__count">{overview.summary.totalUsers}</span>}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'plans'}
-            className={`admin-tab ${tab === 'plans' ? 'is-active' : ''}`}
-            onClick={() => setTab('plans')}
-          >
-            <Layers size={15} />
-            <span>Plans &amp; limits</span>
-            {overview && <span className="admin-tab__count">{overview.summary.totalPlans}</span>}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'ai'}
-            className={`admin-tab ${tab === 'ai' ? 'is-active' : ''}`}
-            onClick={() => setTab('ai')}
-          >
-            <Sparkles size={15} />
-            <span>AI &amp; Usage</span>
-            {aiUsage && <span className="admin-tab__count">{aiUsage.totals.monthCalls}</span>}
-          </button>
+          {tabs.map(({ id, label, icon: Icon, count }) => (
+            <button key={id} type="button" role="tab" aria-selected={tab === id} className={`admin-tab ${tab === id ? 'is-active' : ''}`} onClick={() => setTab(id)}>
+              <Icon size={15} />
+              <span>{label}</span>
+              {count !== undefined && <span className="admin-tab__count">{count}</span>}
+            </button>
+          ))}
         </div>
       </header>
 
@@ -901,309 +797,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       ) : (
         <div className="admin-body">
-          {/* Live Summary Cards */}
-          <section className="admin-stats" aria-label="Workspace totals">
-            <article className="admin-stat admin-stat--cobalt">
-              <div className="admin-stat__icon">
-                <Users size={18} />
-              </div>
-              <div>
-                <span className="admin-stat__label">Total users</span>
-                <strong className="admin-stat__value">{overview.summary.totalUsers}</strong>
-                <span className="admin-stat__sub">
-                  {overview.summary.adminCount}{' '}
-                  {overview.summary.adminCount === 1 ? 'admin' : 'admins'}
-                </span>
-              </div>
-            </article>
-
-            <article className="admin-stat admin-stat--mint">
-              <div className="admin-stat__icon">
-                <FolderKanban size={18} />
-              </div>
-              <div>
-                <span className="admin-stat__label">Active spaces</span>
-                <strong className="admin-stat__value">{overview.summary.totalSpaces}</strong>
-                <span className="admin-stat__sub">Across all accounts</span>
-              </div>
-            </article>
-
-            <article className="admin-stat admin-stat--vermilion">
-              <div className="admin-stat__icon">
-                <HardDrive size={18} />
-              </div>
-              <div>
-                <span className="admin-stat__label">Storage used</span>
-                <strong className="admin-stat__value">
-                  {formatBytes(overview.summary.totalStorageBytes)}
-                </strong>
-                <span className="admin-stat__sub">
-                  {overview.summary.totalFiles}{' '}
-                  {overview.summary.totalFiles === 1 ? 'photo' : 'photos'}
-                </span>
-              </div>
-            </article>
-
-            <article className="admin-stat admin-stat--marigold">
-              <div className="admin-stat__icon">
-                <Sparkles size={18} />
-              </div>
-              <div>
-                <span className="admin-stat__label">Plans configured</span>
-                <strong className="admin-stat__value">{overview.summary.totalPlans}</strong>
-                <span className="admin-stat__sub">
-                  {overview.summary.landingPlansCount} marked for landing page
-                </span>
-              </div>
-            </article>
-          </section>
-
-          {/* USERS TAB */}
           {tab === 'users' && (
-            <section className="admin-panel" aria-label="All users">
-              <div className="admin-toolbar">
-                <div className="admin-search">
-                  <Search size={15} />
-                  <input
-                    type="search"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search by name, email, or plan…"
-                    aria-label="Search users"
-                  />
-                </div>
-
-                <div className="admin-filters">
-                  <div className="filter-tabs" role="group" aria-label="Filter by role">
-                    {(['all', 'admin', 'user'] as const).map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        className={`filter-tab ${roleFilter === r ? 'is-active' : ''}`}
-                        onClick={() => setRoleFilter(r)}
-                      >
-                        {r === 'all' ? 'All roles' : r === 'admin' ? 'Admins' : 'Users'}
-                      </button>
-                    ))}
-                  </div>
-
-                  {overview.plans.length > 0 && (
-                    <StudioSelect
-                      className="admin-select"
-                      aria-label="Filter by plan"
-                      value={planFilter}
-                      onChange={setPlanFilter}
-                      options={[
-                        { value: 'all', label: 'All plans' },
-                        ...overview.plans.map(p => ({ value: p.id, label: p.name + ' (' + p.userCount + ')' })),
-                      ]}
-                    />
-                  )}
-                </div>
-              </div>
-
-              {overview.plans.length === 0 && (
-                <div className="admin-notice">
-                  <div>
-                    <strong>No custom plans created yet.</strong>
-                    <span>
-                      Users are currently on the built-in Free limits (20 spaces, 15 MB). Seed
-                      starter plans or create your own in Plans &amp; limits.
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn--primary btn--sm"
-                    onClick={handleSeedStarterPlans}
-                    disabled={seedingPlans}
-                  >
-                    <Sparkles size={14} />
-                    <span>{seedingPlans ? 'Creating…' : 'Create starter plans'}</span>
-                  </button>
-                </div>
-              )}
-
-              {filteredUsers.length === 0 ? (
-                <div className="admin-empty">
-                  <p>No users match that filter.</p>
-                </div>
-              ) : (
-                <div className="admin-table-wrap">
-                  <table className="admin-table">
-                    <thead>
-                      <tr>
-                        <th>Account</th>
-                        <th>Spaces</th>
-                        <th>Storage</th>
-                        <th>Role</th>
-                        <th>Plan tier</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredUsers.map((u) => {
-                        const spacesPct = usageRatio(u.usage.spacesCount, u.limits.maxSpaces);
-                        const storageMb = u.usage.storageBytes / (1024 * 1024);
-                        const storagePct = usageRatio(storageMb, u.limits.maxStorageMb);
-                        const isBusy = busyUserId === u.id;
-                        const isSelf = currentUserId === u.id;
-
-                        return (
-                          <tr key={u.id} className={isBusy ? 'is-busy' : undefined}>
-                            <td>
-                              <div className="admin-user-cell">
-                                {u.avatarUrl ? (
-                                  <img
-                                    src={u.avatarUrl}
-                                    alt={u.name}
-                                    className="admin-user-avatar"
-                                    referrerPolicy="no-referrer"
-                                  />
-                                ) : (
-                                  <span className="admin-user-initial" aria-hidden="true">
-                                    {(u.name[0] || u.email[0] || 'U').toUpperCase()}
-                                  </span>
-                                )}
-                                <div className="admin-user-meta">
-                                  <div className="admin-user-name-row">
-                                    <strong>{u.name}</strong>
-                                    {isSelf && <span className="admin-chip">You</span>}
-                                    {u.isPrimaryOwner && (
-                                      <span className="admin-chip admin-chip--owner">
-                                        <Crown size={11} />
-                                        Owner
-                                      </span>
-                                    )}
-                                    {u.isTestAccount && (
-                                      <span
-                                        className="admin-chip admin-chip--test"
-                                        title="Hard-capped test account: tight rate limits and resource ceilings stay locked even on an Unlimited plan"
-                                      >
-                                        Test cap
-                                      </span>
-                                    )}
-                                  </div>
-                                  <span className="admin-user-email">{u.email}</span>
-                                  <span className="admin-user-sub">
-                                    {u.hasGoogle ? 'Google' : 'Email'}
-                                    {u.createdAt ? ` · Joined ${formatDate(u.createdAt)}` : ''}
-                                  </span>
-                                </div>
-                              </div>
-                            </td>
-
-                            <td>
-                              <div className="admin-meter">
-                                <div className="admin-meter__row">
-                                  <strong>{u.usage.spacesCount}</strong>
-                                  <span>/ {formatCountCap(u.limits.maxSpaces)}</span>
-                                </div>
-                                {u.limits.maxSpaces !== null && (
-                                  <div className="admin-meter__track" aria-hidden="true">
-                                    <span
-                                      className={`admin-meter__fill ${spacesPct >= 0.9 ? 'is-high' : ''}`}
-                                      style={{ width: `${Math.round(spacesPct * 100)}%` }}
-                                    />
-                                  </div>
-                                )}
-                                <span className="admin-meter__sub">
-                                  {u.usage.notesCount} notes · {u.usage.canvasItemsCount} cards
-                                </span>
-                              </div>
-                            </td>
-
-                            <td>
-                              <div className="admin-meter">
-                                <div className="admin-meter__row">
-                                  <strong>{formatBytes(u.usage.storageBytes)}</strong>
-                                  <span>/ {formatStorageCap(u.limits.maxStorageMb)}</span>
-                                </div>
-                                {u.limits.maxStorageMb !== null && (
-                                  <div className="admin-meter__track" aria-hidden="true">
-                                    <span
-                                      className={`admin-meter__fill ${storagePct >= 0.9 ? 'is-high' : ''}`}
-                                      style={{ width: `${Math.round(storagePct * 100)}%` }}
-                                    />
-                                  </div>
-                                )}
-                                <span className="admin-meter__sub">
-                                  {u.usage.filesCount} / {formatCountCap(u.limits.maxFiles)} photos
-                                </span>
-                              </div>
-                            </td>
-
-                            <td>
-                              {u.isPrimaryOwner ? (
-                                <div className="admin-role-locked" title="Primary owner cannot be demoted">
-                                  <Lock size={13} />
-                                  <span>Admin</span>
-                                </div>
-                              ) : u.isTestAccount ? (
-                                <div
-                                  className="admin-role-locked admin-role-locked--test"
-                                  title="Restricted test accounts cannot be promoted to admin"
-                                >
-                                  <Lock size={13} />
-                                  <span>User</span>
-                                </div>
-                              ) : (
-                                <StudioSelect
-                                  className={`admin-select admin-select--role ${u.role === 'admin' ? 'is-admin' : ''}`}
-                                  aria-label={`Role for ${u.email}`}
-                                  value={u.role}
-                                  disabled={isBusy}
-                                  onChange={(next) => {
-                                    const nextRole = next as UserRole;
-                                    if (nextRole !== u.role) {
-                                      setPendingRoleChange({ user: u, nextRole });
-                                    }
-                                  }}
-                                  options={[{ value: 'user', label: 'User' }, { value: 'admin', label: 'Admin' }]}
-                                />
-                              )}
-                            </td>
-
-                            <td>
-                              {overview.plans.length === 0 ? (
-                                <span className="admin-plan-pill admin-plan-pill--cobalt">
-                                  Free (built-in)
-                                </span>
-                              ) : (
-                                <StudioSelect
-                                  className={`admin-select admin-select--plan accent-border--${u.effectivePlanAccent}`}
-                                  aria-label={`Plan for ${u.email}`}
-                                  value={u.planId ?? '__default__'}
-                                  disabled={isBusy}
-                                  onChange={(next) => void handlePlanAssignment(u, next)}
-                                  options={[
-                                    { value: '__default__', label: 'Default (' + (overview.plans.find(p => p.isDefault)?.name ?? 'Free') + ')' },
-                                    ...overview.plans.map(p => ({
-                                      value: p.id,
-                                      label: p.name + ' (' + formatCountCap(p.maxSpaces) + ' sp · ' + formatStorageCap(p.maxStorageMb) + ')',
-                                    })),
-                                  ]}
-                                />
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
+            <AdminUsers sessionToken={sessionToken} overview={overview} permissions={permissions} isFullAdmin={isFullAdmin} currentUserId={currentUserId} onToast={onToast} />
           )}
+          {tab === 'roles' && <AdminRoles sessionToken={sessionToken} overview={overview} onToast={onToast} />}
+          {tab === 'activity' && <AdminActivity sessionToken={sessionToken} />}
 
           {/* PLANS TAB */}
           {tab === 'plans' && (
             <section className="admin-panel" aria-label="Plans and tier limits">
               <div className="admin-toolbar">
                 <div className="admin-plans-intro">
-                  <h2>Custom tiers &amp; limits</h2>
                   <p>
-                    Create or rename tiers (like Bronze, Silver, Gold), set space and storage
-                    caps, attach future add-ons, and choose which tiers are ready for the landing
-                    page.
+                    What each plan costs and allows, and which ones show on the landing page.
                   </p>
                 </div>
                 <div className="admin-toolbar__actions">
@@ -1444,9 +1050,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <section className="admin-panel" aria-label="AI usage and controls">
               <div className="admin-panel__head">
                 <div>
-                  <h2>AI Controls &amp; Usage ({aiUsage?.monthKey ?? 'This month'})</h2>
+                  <h2>AI features</h2>
                   <p className="admin-panel__sub">
-                    Turn individual AI features ON or OFF globally, and track whole-app and per-person token usage.
+                    Turn a feature on or off for everyone. What people used is below.
                   </p>
                 </div>
               </div>
@@ -1500,7 +1106,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           type="button"
                           role="switch"
                           aria-checked={item.on}
-                          disabled={busyAiFeature === item.key}
+                          disabled={!canAi || busyAiFeature === item.key}
+                          aria-label={item.title}
                           className={`ai-switch-btn ${item.on ? 'is-on' : ''}`}
                           onClick={async () => {
                             setBusyAiFeature(item.key);
@@ -1567,6 +1174,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <button
                         type="button"
                         className="btn btn--ghost btn--danger btn--sm"
+                        disabled={!canAi}
                         onClick={() => setConfirmGlobalReset(true)}
                       >
                         <RotateCcw size={13} />
@@ -1655,7 +1263,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         <button
                           type="submit"
                           className="btn btn--primary btn--sm"
-                          disabled={savingBudgets || !budgetDraft}
+                          disabled={!canAi || savingBudgets || !budgetDraft}
                         >
                           {savingBudgets ? 'Saving…' : 'Save budgets'}
                         </button>
@@ -1735,7 +1343,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 </div>
                               </td>
                               <td>
-                                {!isFormer && (
+                                {!isFormer && canAi && (
                                   <div className="admin-ai-row-actions">
                                     <button
                                       type="button"
@@ -1835,51 +1443,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </table>
                   </div>
 
-                  {/* Recent Admin Activity */}
-                  {aiUsage.auditLogs && aiUsage.auditLogs.length > 0 && (
-                    <div className="admin-audit-box">
-                      <h3>Recent admin activity</h3>
-                      <ul className="admin-audit-list">
-                        {aiUsage.auditLogs.slice(0, 12).map((log) => (
-                          <li key={log.id}>
-                            <span>{log.summary}</span>
-                            <small>
-                              {log.actorEmail} ·{' '}
-                              {new Date(log.createdAt).toLocaleString(undefined, {
-                                month: 'short',
-                                day: 'numeric',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </small>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
                 </>
               )}
             </section>
           )}
         </div>
-      )}
-
-      {/* Role change confirmation */}
-      {pendingRoleChange && (
-        <ConfirmDialog
-          title={
-            pendingRoleChange.nextRole === 'admin'
-              ? `Make ${pendingRoleChange.user.name} an admin?`
-              : `Remove admin access from ${pendingRoleChange.user.name}?`
-          }
-          action={pendingRoleChange.nextRole === 'admin' ? 'Grant admin' : 'Make user'}
-          onConfirm={() => void handleConfirmRoleChange()}
-          onClose={() => setPendingRoleChange(null)}
-        >
-          {pendingRoleChange.nextRole === 'admin'
-            ? `Admins can view all accounts, change user roles, and edit plan limits across beRuang.`
-            : `${pendingRoleChange.user.email} will no longer be able to open the Admin Console.`}
-        </ConfirmDialog>
       )}
 
       {/* Plan deletion confirmation */}

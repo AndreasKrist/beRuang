@@ -978,6 +978,9 @@ export const getPublicSharedDesign = query({
       .withIndex('by_token', (q) => q.eq('token', token))
       .unique();
     if (!share) return null;
+    const ownerId = ctx.db.normalizeId('users', share.ownerId);
+    const owner = ownerId && (await ctx.db.get('users', ownerId));
+    if (!owner || owner.suspendedAt) return null;
     const design = await findDesign(ctx, share.ownerId, share.designId);
     if (!design) return null;
     const parts = (await partsOf(ctx, share.ownerId, share.designId)).map((p) => p.data);

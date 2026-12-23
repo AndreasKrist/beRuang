@@ -5,6 +5,8 @@ export default defineConfig({
   test: {
     include: ['tests/convex/**/*.test.ts'],
     environment: 'edge-runtime',
+    // Passwords are hashed for real, which takes seconds when the computer is busy.
+    testTimeout: 30_000,
     server: { deps: { inline: ['convex-test'] } },
   },
 });

@@ -2,6 +2,7 @@ import { action, internalMutation, mutation, query } from './_generated/server';
 import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
+import { permissionsOf, type AdminPermission } from './adminPermissions';
 import { emailAvailable, sendVerification } from './authEmail';
 import { enforceRateLimit, limitByNetwork, waitText } from './rateLimit';
 import {
@@ -23,6 +24,7 @@ const UNCONFIRMED_TTL_MS = 1000 * 60 * 60 * 24 * 7;
 const MAX_SESSIONS_PER_USER = 10;
 const MAX_FAILED_BEFORE_BACKOFF = 5;
 const BACKOFF_STEPS_MS = [30_000, 120_000, 600_000, 1_800_000, 3_600_000]; // 30s -> 2m -> 10m -> 30m -> 1h
+export const SUSPENDED_MESSAGE = 'This account is suspended. Contact beRuang if you think that’s a mistake.';
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -138,6 +140,7 @@ export interface SessionUser {
   hasPassword: boolean;
   language?: 'en' | 'id';
   planId?: Id<'plans'>;
+  customRoleId?: Id<'adminRoles'>;
 }
 
 export async function requireSessionUser(
@@ -164,7 +167,7 @@ export async function requireSessionUser(
   }
 
   const user = await ctx.db.get(session.userId);
-  if (!user) {
+  if (!user || user.suspendedAt) {
     throw new ConvexError('UNAUTHORIZED');
   }
 
@@ -190,6 +193,7 @@ export async function requireSessionUser(
     hasPassword: Boolean(user.passwordHash),
     language: user.language,
     planId: user.planId as Id<'plans'> | undefined,
+    customRoleId: user.customRoleId as Id<'adminRoles'> | undefined,
   };
 }
 
@@ -197,12 +201,29 @@ export async function requireAdminUser(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ctx: { db: any },
   sessionToken?: string
-): Promise<SessionUser> {
+): Promise<StaffUser> {
   const user = await requireSessionUser(ctx, sessionToken);
   if (user.role !== 'admin') {
     throw new ConvexError('FORBIDDEN');
   }
-  return user;
+  return { ...user, ...(await permissionsOf(ctx, user)) };
+}
+
+export interface StaffUser extends SessionUser {
+  permissions: AdminPermission[];
+}
+
+/** For the parts of the Admin Console a custom role can open. Any one of the named permissions is enough; admins have all. */
+export async function requirePermission(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ctx: { db: any },
+  sessionToken: string | undefined,
+  ...anyOf: AdminPermission[]
+): Promise<StaffUser> {
+  const user = await requireSessionUser(ctx, sessionToken);
+  const { permissions } = await permissionsOf(ctx, user);
+  if (!anyOf.some((p) => permissions.includes(p))) throw new ConvexError('FORBIDDEN');
+  return { ...user, permissions };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -240,6 +261,7 @@ export async function issueSession(ctx: { db: any }, userId: any): Promise<strin
     createdAt: now,
     expiresAt: now + SESSION_TTL_MS,
   });
+  await ctx.db.patch(userId, { lastSignInAt: now });
   return rawToken;
 }
 
@@ -271,6 +293,7 @@ export const getAuthStatus = query({
       } catch {
         usage = { spacesCount: 0, filesCount: 0, fontsCount: 0, fontBytes: 0, storageBytes: 0, designsCount: 0, designSystemsCount: 0 };
       }
+      const staff = await permissionsOf(ctx, user);
       return {
         authenticated: true,
         user: {
@@ -279,6 +302,8 @@ export const getAuthStatus = query({
           email: user.email,
           avatarUrl: user.avatarUrl ?? '',
           role: user.role,
+          adminPermissions: staff.permissions,
+          adminRoleName: staff.roleName,
           isPrimaryOwner: user.isPrimaryOwner,
           isTestAccount: user.isTestAccount,
           onboardingDone: user.onboardingDone,
@@ -429,6 +454,9 @@ export const loginWithEmail = mutation({
       return wrong;
     }
 
+    // Only told to someone who knows the password, so it doesn't show who has an account.
+    if (user.suspendedAt) return { error: SUSPENDED_MESSAGE };
+
     await ctx.db.patch(user._id, {
       failedAttempts: 0,
       lockoutStep: 0,
@@ -499,6 +527,7 @@ export const completeGoogleSession = internalMutation({
         createdAt: Date.now(),
       });
     } else {
+      if (user.suspendedAt) throw new ConvexError(SUSPENDED_MESSAGE);
       userId = user._id;
       const nextRole = shouldBootstrapAdmin ? 'admin' : user.role;
       // Anti-pre-hijack defense: if the row was created via unverified email signup,
@@ -525,8 +554,8 @@ export const completeGoogleSession = internalMutation({
           lockedUntil: 0,
         });
       } else {
+        // Keeps the name: it may have been changed in Settings or by an admin since.
         await ctx.db.patch(user._id, {
-          name: safeName,
           avatarUrl: safeAvatar || user.avatarUrl,
           googleSub,
           emailVerified: true,

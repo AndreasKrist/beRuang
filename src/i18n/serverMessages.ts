@@ -17,6 +17,7 @@ const EXACT: Record<string, string> = {
   'Too many signup attempts for this email.': 'Terlalu banyak percobaan mendaftar dengan email ini.',
   'We couldn’t create an account with that email. Try signing in, or use the Google button.': 'Akun dengan email itu tidak bisa dibuat. Coba masuk, atau pakai tombol Google.',
   'Wrong email or password. If you joined with Google, use the Google button.': 'Email atau kata sandi salah. Kalau kamu daftar lewat Google, pakai tombol Google.',
+  'This account is suspended. Contact beRuang if you think that’s a mistake.': 'Akun ini sedang ditangguhkan. Hubungi beRuang kalau menurutmu ini keliru.',
   'Too many sign-in attempts.': 'Terlalu banyak percobaan masuk.',
   'Too many Google sign-in attempts.': 'Terlalu banyak percobaan masuk lewat Google.',
   'Invalid Google sign-in token.': 'Masuk lewat Google tidak berhasil. Coba lagi.',

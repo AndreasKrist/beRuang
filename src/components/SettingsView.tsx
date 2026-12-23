@@ -894,7 +894,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {syncMode === 'convex' && auth.sessionToken && (
           <AiRecapSettingsPanel
             sessionToken={auth.sessionToken}
-            isAdmin={auth.user?.role === 'admin'}
+            isAdmin={auth.user?.role === 'admin' || Boolean(auth.user?.adminPermissions?.includes('ai.manage'))}
             onToast={onToast}
           />
         )}

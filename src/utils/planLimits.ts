@@ -1,4 +1,5 @@
 import type { Language } from '../i18n/translations';
+import type { AdminPermission } from '../../convex/adminPermissions';
 import type { AccentColor } from '../types/workspace';
 
 export type UserRole = 'user' | 'admin';
@@ -102,6 +103,12 @@ export interface AdminUserRow {
   email: string;
   avatarUrl: string;
   role: UserRole;
+  /** A role made in the console, for people who are not full admins. */
+  customRole: { id: string; name: string; accent: AccentColor } | null;
+  suspendedAt: number | null;
+  /** Can't get in, and is deleted after 7 days, unless they open the link in the email. */
+  mustConfirmEmail: boolean;
+  lastSignInAt: number | null;
   isPrimaryOwner: boolean;
   isTestAccount?: boolean;
   emailVerified: boolean;
@@ -129,10 +136,20 @@ export interface AdminUserRow {
   createdAt: number;
 }
 
+export interface AdminRoleRow {
+  id: string;
+  name: string;
+  description: string;
+  accent: AccentColor;
+  permissions: AdminPermission[];
+  userCount: number;
+}
+
 export interface AdminOverviewData {
   summary: {
     totalUsers: number;
     adminCount: number;
+    suspendedCount: number;
     totalSpaces: number;
     totalFiles: number;
     totalStorageBytes: number;
@@ -141,6 +158,7 @@ export interface AdminOverviewData {
   };
   users: AdminUserRow[];
   plans: AdminPlanRow[];
+  roles: AdminRoleRow[];
 }
 
 export const BUILTIN_ADDONS: { key: string; label: string; hint: string }[] = [

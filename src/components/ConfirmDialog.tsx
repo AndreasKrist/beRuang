@@ -6,12 +6,16 @@ interface ConfirmDialogProps {
   title: string;
   children: React.ReactNode;
   action: string;
+  /** A field to fill in first, under the text. */
+  extra?: React.ReactNode;
+  danger?: boolean;
+  disabled?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }
 
 /** Asks before something Undo can't cover. Prefer Undo wherever it can. */
-export function ConfirmDialog({ title, children, action, onConfirm, onClose }: ConfirmDialogProps) {
+export function ConfirmDialog({ title, children, action, extra, danger, disabled, onConfirm, onClose }: ConfirmDialogProps) {
   const tr = useT();
   return (
     <StudioDialog
@@ -24,9 +28,10 @@ export function ConfirmDialog({ title, children, action, onConfirm, onClose }: C
       <div className="note-sheet-content">
         <h3 id="confirm-title">{title}</h3>
         <p id="confirm-text">{children}</p>
+        {extra}
         <div className="confirm-actions">
           <button type="button" className="btn btn--secondary" onClick={onClose}>{tr('common.cancel')}</button>
-          <button type="button" className="btn btn--primary" onClick={onConfirm}>{action}</button>
+          <button type="button" className={`btn ${danger ? 'btn--destructive' : 'btn--primary'}`} disabled={disabled} onClick={onConfirm}>{action}</button>
         </div>
       </div>
     </StudioDialog>

@@ -1,9 +1,9 @@
 import { internalMutation, mutation, query } from './_generated/server';
-import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
-import { requireAdminUser } from './auth';
+import { limitAdmin, loadManagedUser, logAdmin } from './adminAccess';
+import { ADMIN_PERMISSIONS, cleanPermissions, vAccent } from './adminPermissions';
+import { requireAdminUser, requirePermission } from './auth';
 import { getMonthKey } from './aiRecapHelpers';
-import { enforceRateLimit } from './rateLimit';
 import {
   countPhotos,
   isFontFile,
@@ -17,14 +17,6 @@ import {
   resolveUserRole,
   starterPlansSeed,
 } from './plansHelper';
-
-const vAccent = v.union(
-  v.literal('cobalt'),
-  v.literal('vermilion'),
-  v.literal('marigold'),
-  v.literal('mint'),
-  v.literal('orchid')
-);
 
 const vBillingPeriod = v.union(
   v.literal('free'),
@@ -129,14 +121,15 @@ export const getPublicPlans = query({
 
 /**
  * Full real-time Admin Console overview: summary metrics, all users with live usage,
- * and all customizable plans. Strictly guarded by `requireAdminUser`.
+ * roles and all customizable plans. People are left out for a role that may not see them.
  */
 export const getOverview = query({
   args: { sessionToken: v.string() },
   handler: async (ctx, { sessionToken }) => {
-    await requireAdminUser(ctx, sessionToken);
+    const actor = await requirePermission(ctx, sessionToken, ...ADMIN_PERMISSIONS);
+    const seesPeople = actor.permissions.includes('users.view');
 
-    const [users, plans, spaces, userFiles, notes, todos, canvasItems, designs] = await Promise.all([
+    const [users, plans, spaces, userFiles, notes, todos, canvasItems, designs, roles, sessions] = await Promise.all([
       ctx.db.query('users').collect(),
       ctx.db.query('plans').withIndex('by_sortOrder').collect(),
       ctx.db.query('spaces').collect(),
@@ -145,7 +138,17 @@ export const getOverview = query({
       ctx.db.query('todos').collect(),
       ctx.db.query('canvasItems').collect(),
       ctx.db.query('designs').collect(),
+      ctx.db.query('adminRoles').collect(),
+      ctx.db.query('sessions').collect(),
     ]);
+    const roleById = new Map(roles.map((r) => [String(r._id), r]));
+    const roleUserCounts = new Map<string, number>();
+    // Accounts from before `lastSignInAt` existed only have their sessions to go by.
+    const lastSession = new Map<string, number>();
+    for (const s of sessions) {
+      const uid = String(s.userId ?? '');
+      lastSession.set(uid, Math.max(lastSession.get(uid) ?? 0, s.createdAt));
+    }
 
     const sortedPlans = [...plans].sort(
       (a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt
@@ -192,12 +195,16 @@ export const getOverview = query({
 
     const planUserCounts = new Map<string, number>();
     let adminCount = 0;
+    let suspendedCount = 0;
 
     const userRows = users
       .map((u) => {
         const uid = String(u._id);
         const role = resolveUserRole(u);
         if (role === 'admin') adminCount += 1;
+        if (u.suspendedAt) suspendedCount += 1;
+        const customRole = role === 'admin' || !u.customRoleId ? undefined : roleById.get(String(u.customRoleId));
+        if (customRole) roleUserCounts.set(String(customRole._id), (roleUserCounts.get(String(customRole._id)) ?? 0) + 1);
 
         const assigned = u.planId ? planById.get(String(u.planId)) ?? null : null;
         const effective = assigned ?? defaultPlan;
@@ -217,6 +224,10 @@ export const getOverview = query({
           email: u.email,
           avatarUrl: u.avatarUrl ?? '',
           role,
+          customRole: customRole ? { id: String(customRole._id), name: customRole.name, accent: customRole.accent } : null,
+          suspendedAt: u.suspendedAt ?? null,
+          mustConfirmEmail: u.mustConfirmEmail === true && u.emailVerified !== true,
+          lastSignInAt: u.lastSignInAt ?? lastSession.get(uid) ?? null,
           isPrimaryOwner: isPrimaryOwnerEmail(u.email),
           isTestAccount: isTest,
           emailVerified: Boolean(u.emailVerified),
@@ -295,14 +306,25 @@ export const getOverview = query({
       summary: {
         totalUsers: userRows.length,
         adminCount,
+        suspendedCount,
         totalSpaces: spaces.length,
         totalFiles: countPhotos(userFiles),
         totalStorageBytes,
         totalPlans: planRows.length,
         landingPlansCount: planRows.filter((p) => p.showOnLanding).length,
       },
-      users: userRows,
+      users: seesPeople ? userRows : [],
       plans: planRows,
+      roles: roles
+        .map((r) => ({
+          id: String(r._id),
+          name: r.name,
+          description: r.description,
+          accent: r.accent,
+          permissions: cleanPermissions(r.permissions),
+          userCount: roleUserCounts.get(String(r._id)) ?? 0,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
     };
   },
 });
@@ -311,8 +333,8 @@ export const getOverview = query({
 export const seedStarterPlans = mutation({
   args: { sessionToken: v.string() },
   handler: async (ctx, { sessionToken }) => {
-    const admin = await requireAdminUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
+    const admin = await requirePermission(ctx, sessionToken, 'plans.manage');
+    await limitAdmin(ctx, admin);
 
     const existing = await ctx.db.query('plans').first();
     if (existing) return { seeded: false, count: 0 };
@@ -326,82 +348,63 @@ export const seedStarterPlans = mutation({
   },
 });
 
-/** Updates a user's role (`user` | `admin`) and/or assigned plan (`planId` or `null` for default). */
+/** Updates a user's role (`user`, `admin` or a custom one) and/or assigned plan (`planId` or `null` for default). */
 export const updateUserAccess = mutation({
   args: {
     sessionToken: v.string(),
     targetUserId: v.id('users'),
     role: v.optional(v.union(v.literal('user'), v.literal('admin'))),
+    /** A role made in the console. Goes with `role: 'user'`; leaving it out takes any such role away. */
+    customRoleId: v.optional(v.id('adminRoles')),
     planId: v.optional(v.union(v.id('plans'), v.null())),
   },
-  handler: async (ctx, { sessionToken, targetUserId, role, planId }) => {
-    const admin = await requireAdminUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
+  handler: async (ctx, { sessionToken, targetUserId, role, customRoleId, planId }) => {
+    // Roles are only ever given by full admins. A plan can also be changed by a role that allows it.
+    const changesRole = role !== undefined || customRoleId !== undefined;
+    const admin = changesRole
+      ? await requireAdminUser(ctx, sessionToken)
+      : await requirePermission(ctx, sessionToken, 'users.plan');
+    await limitAdmin(ctx, admin);
+    const target = await loadManagedUser(ctx, admin, targetUserId);
 
-    const target = await ctx.db.get(targetUserId);
-    if (!target) throw new ConvexError('User not found.');
-
-    const patch: { role?: 'user' | 'admin'; planId?: Id<'plans'> | undefined } = {};
-
-    if (role !== undefined) {
-      if (role === 'admin' && isRestrictedTestAccount(target)) {
+    if (changesRole) {
+      if (role === 'admin' && customRoleId) throw new ConvexError('Admins can already do everything.');
+      const gains = role === 'admin' || customRoleId !== undefined;
+      if (gains && isRestrictedTestAccount(target)) {
         throw new ConvexError('Restricted test accounts cannot be granted admin access.');
       }
-      if (role === 'admin' && !target.emailVerified) {
+      if (gains && target.suspendedAt) throw new ConvexError('Let this account back in before giving it a role.');
+      if (gains && !target.emailVerified) {
         throw new ConvexError('This person has to confirm their email before they can be an admin.');
       }
-      const currentRole = resolveUserRole(target);
-      if (role === 'user' && currentRole === 'admin') {
+      const custom = customRoleId ? await ctx.db.get('adminRoles', customRoleId) : null;
+      if (customRoleId && !custom) throw new ConvexError('That role no longer exists.');
+
+      const before = resolveUserRole(target);
+      if (role !== 'admin' && before === 'admin') {
         if (isPrimaryOwnerEmail(target.email)) {
           throw new ConvexError('The primary owner account must remain an admin.');
         }
         const allUsers = await ctx.db.query('users').collect();
         const remainingAdmins = allUsers.filter(
-          (u) => String(u._id) !== String(target._id) && resolveUserRole(u) === 'admin'
+          (u) => u._id !== target._id && !u.suspendedAt && resolveUserRole(u) === 'admin'
         );
         if (remainingAdmins.length === 0) {
           throw new ConvexError('At least one admin account must remain.');
         }
       }
-      patch.role = role;
-    }
-
-    if (planId !== undefined) {
-      if (planId === null) {
-        patch.planId = undefined;
-      } else {
-        const plan = await ctx.db.get(planId);
-        if (!plan) throw new ConvexError('Selected plan no longer exists.');
-        patch.planId = plan._id;
+      const next = role === 'admin' ? 'admin' : 'user';
+      if (next !== before || customRoleId !== target.customRoleId) {
+        await ctx.db.patch('users', target._id, { role: next, customRoleId: custom?._id });
+        await logAdmin(ctx, admin, 'user.role', `Set role to "${custom?.name ?? next}"`, target);
       }
     }
 
-    if (Object.keys(patch).length > 0) {
-      const roleBefore = resolveUserRole(target);
-      await ctx.db.patch(target._id, patch);
-      if (patch.role && patch.role !== roleBefore) {
-        await ctx.db.insert('adminAuditLogs', {
-          actorUserId: admin.userDocId,
-          actorEmail: admin.email,
-          action: 'user.role',
-          targetUserId: target._id,
-          targetEmail: target.email,
-          summary: `Set role to "${patch.role}"`,
-          createdAt: Date.now(),
-        });
-      }
-      if ('planId' in patch) {
-        const next = patch.planId ? await ctx.db.get(patch.planId) : null;
-        await ctx.db.insert('adminAuditLogs', {
-          actorUserId: admin.userDocId,
-          actorEmail: admin.email,
-          action: 'user.plan',
-          targetUserId: target._id,
-          targetEmail: target.email,
-          summary: `Set plan to "${next?.name ?? 'default'}"`,
-          createdAt: Date.now(),
-        });
-      }
+    if (planId !== undefined && (planId ?? undefined) !== target.planId) {
+      const plan = planId === null ? null : await ctx.db.get('plans', planId);
+      if (planId !== null && !plan) throw new ConvexError('Selected plan no longer exists.');
+      await ctx.db.patch('users', target._id, { planId: plan?._id });
+      await logAdmin(ctx, admin, 'user.plan', `Set plan to "${plan?.name ?? 'default'}"`, target);
     }
   },
 });
@@ -445,8 +448,8 @@ export const upsertPlan = mutation({
     isHighlighted: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    const admin = await requireAdminUser(ctx, args.sessionToken);
-    await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
+    const admin = await requirePermission(ctx, args.sessionToken, 'plans.manage');
+    await limitAdmin(ctx, admin);
 
     const name = clampStr(args.name, 48);
     if (!name) throw new ConvexError('Plan name is required.');
@@ -577,13 +580,7 @@ export const upsertPlan = mutation({
 
     if (existingPlan) {
       await ctx.db.patch(existingPlan._id, payload);
-      await ctx.db.insert('adminAuditLogs', {
-        actorUserId: admin.userDocId,
-        actorEmail: admin.email,
-        action: 'plan.update',
-        summary: `Updated plan "${name}" (AI: ${payload.aiMessagesPerMonth === null ? 'Unlimited' : payload.aiMessagesPerMonth ?? 'default'}/mo)`,
-        createdAt: now,
-      });
+      await logAdmin(ctx, admin, 'plan.update', `Updated plan "${name}" (AI: ${payload.aiMessagesPerMonth === null ? 'Unlimited' : payload.aiMessagesPerMonth ?? 'default'}/mo)`);
       return { planId: String(existingPlan._id) };
     }
 
@@ -593,13 +590,7 @@ export const upsertPlan = mutation({
       sortOrder: maxSort + 1,
       createdAt: now,
     });
-    await ctx.db.insert('adminAuditLogs', {
-      actorUserId: admin.userDocId,
-      actorEmail: admin.email,
-      action: 'plan.create',
-      summary: `Created plan "${name}"`,
-      createdAt: now,
-    });
+    await logAdmin(ctx, admin, 'plan.create', `Created plan "${name}"`);
     return { planId: String(id) };
   },
 });
@@ -612,12 +603,13 @@ export const togglePlanLanding = mutation({
     showOnLanding: v.boolean(),
   },
   handler: async (ctx, { sessionToken, planId, showOnLanding }) => {
-    const admin = await requireAdminUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
+    const admin = await requirePermission(ctx, sessionToken, 'plans.manage');
+    await limitAdmin(ctx, admin);
 
     const plan = await ctx.db.get(planId);
     if (!plan) throw new ConvexError('Plan not found.');
     await ctx.db.patch(planId, { showOnLanding, updatedAt: Date.now() });
+    await logAdmin(ctx, admin, 'plan.landing', `${showOnLanding ? 'Showed' : 'Hid'} plan "${plan.name}" ${showOnLanding ? 'on' : 'from'} the landing page`);
   },
 });
 
@@ -628,8 +620,8 @@ export const setDefaultPlan = mutation({
     planId: v.id('plans'),
   },
   handler: async (ctx, { sessionToken, planId }) => {
-    const admin = await requireAdminUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
+    const admin = await requirePermission(ctx, sessionToken, 'plans.manage');
+    await limitAdmin(ctx, admin);
 
     const plan = await ctx.db.get(planId);
     if (!plan) throw new ConvexError('Plan not found.');
@@ -643,6 +635,7 @@ export const setDefaultPlan = mutation({
         await ctx.db.patch(p._id, { isDefault: false, updatedAt: now });
       }
     }
+    await logAdmin(ctx, admin, 'plan.default', `Made "${plan.name}" the default plan`);
   },
 });
 
@@ -654,8 +647,8 @@ export const reorderPlan = mutation({
     direction: v.union(v.literal('up'), v.literal('down')),
   },
   handler: async (ctx, { sessionToken, planId, direction }) => {
-    const admin = await requireAdminUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
+    const admin = await requirePermission(ctx, sessionToken, 'plans.manage');
+    await limitAdmin(ctx, admin);
 
     const plans = (await ctx.db.query('plans').collect()).sort(
       (a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt
@@ -685,8 +678,8 @@ export const deletePlan = mutation({
     planId: v.id('plans'),
   },
   handler: async (ctx, { sessionToken, planId }) => {
-    const admin = await requireAdminUser(ctx, sessionToken);
-    await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
+    const admin = await requirePermission(ctx, sessionToken, 'plans.manage');
+    await limitAdmin(ctx, admin);
 
     const plan = await ctx.db.get(planId);
     if (!plan) return;
@@ -703,6 +696,7 @@ export const deletePlan = mutation({
     }
 
     await ctx.db.delete(planId);
+    await logAdmin(ctx, admin, 'plan.delete', `Deleted plan "${plan.name}" (${assignedUsers.length} moved to the default)`);
   },
 });
 

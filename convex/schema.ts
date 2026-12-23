@@ -44,14 +44,33 @@ export default defineSchema({
     /** Recall mode opt-out. Unset means on (still needs Bear AI on to make new questions). */
     recallEnabled: v.optional(v.boolean()),
     role: v.optional(v.union(v.literal('user'), v.literal('admin'))),
+    /** What a regular user may do in the Admin Console. Full admins don't need one. */
+    customRoleId: v.optional(v.id('adminRoles')),
     planId: v.optional(v.id('plans')),
+    /** Set while the account is paused: it can't sign in, and its data stays. */
+    suspendedAt: v.optional(v.number()),
+    suspendedReason: v.optional(v.string()),
+    /** Only seen in the Admin Console. */
+    adminNote: v.optional(v.string()),
+    lastSignInAt: v.optional(v.number()),
     createdAt: v.number(),
   })
     .index('by_email', ['email'])
     .index('by_mustConfirmEmail', ['mustConfirmEmail', 'createdAt'])
     .index('by_googleSub', ['googleSub'])
     .index('by_role', ['role'])
+    .index('by_customRoleId', ['customRoleId'])
     .index('by_planId', ['planId']),
+
+  /** Roles made in the Admin Console. Names of permissions are checked when read, so old ones do no harm. */
+  adminRoles: defineTable({
+    name: v.string(),
+    description: v.string(),
+    accent: v.string(),
+    permissions: v.array(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  }),
 
   plans: defineTable({
     slug: v.string(),
@@ -361,7 +380,9 @@ export default defineSchema({
     targetEmail: v.optional(v.string()),
     summary: v.string(),
     createdAt: v.number(),
-  }).index('by_createdAt', ['createdAt']),
+  })
+    .index('by_createdAt', ['createdAt'])
+    .index('by_targetUserId', ['targetUserId', 'createdAt']),
 
   aiRecaps: defineTable({
     ownerId: v.string(),

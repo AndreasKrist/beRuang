@@ -2,7 +2,8 @@ import { action, internalMutation, mutation, query, type MutationCtx, type Query
 import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
-import { requireAdminUser, requireSessionUser } from './auth';
+import { limitAdmin, loadManagedUser, logAdmin } from './adminAccess';
+import { requirePermission, requireSessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
 import {
   isRestrictedTestAccount,
@@ -215,8 +216,10 @@ export const setGlobalAiRecapEnabled = mutation({
     enabled: v.boolean(),
   },
   handler: async (ctx, { sessionToken, enabled }) => {
-    await requireAdminUser(ctx, sessionToken);
+    const admin = await requirePermission(ctx, sessionToken, 'ai.manage');
+    await limitAdmin(ctx, admin);
     await upsertBoolSetting(ctx, SETTING_KEYS.master, enabled);
+    await logAdmin(ctx, admin, 'ai.switch', `Turned all AI ${enabled ? 'on' : 'off'}`);
     return { enabled };
   },
 });
@@ -235,9 +238,11 @@ export const setFeatureAiEnabled = mutation({
     enabled: v.boolean(),
   },
   handler: async (ctx, { sessionToken, feature, enabled }) => {
-    await requireAdminUser(ctx, sessionToken);
+    const admin = await requirePermission(ctx, sessionToken, 'ai.manage');
+    await limitAdmin(ctx, admin);
     const key = SETTING_KEYS[feature as AiSwitchKey];
     await upsertBoolSetting(ctx, key, enabled);
+    await logAdmin(ctx, admin, 'ai.switch', `Turned ${feature === 'master' ? 'all AI' : `AI ${feature}`} ${enabled ? 'on' : 'off'}`);
     return { feature, enabled };
   },
 });
@@ -297,21 +302,20 @@ export const getUserAiUsage = query({
   },
 });
 
-/** Admin-only AI usage analytics + live rateLimits counters + editable budgets + audit log. */
+/** AI usage analytics, live rateLimits counters and editable budgets, for people who may see them. */
 export const getAdminAiUsage = query({
   args: { sessionToken: v.string() },
   handler: async (ctx, { sessionToken }) => {
-    await requireAdminUser(ctx, sessionToken);
+    await requirePermission(ctx, sessionToken, 'ai.view');
     const now = Date.now();
     const monthKey = getMonthKey(now);
-    const [flags, budgets, logs, users, rateRows, overrides, auditRows] = await Promise.all([
+    const [flags, budgets, logs, users, rateRows, overrides] = await Promise.all([
       readAiFeatureFlags(ctx),
       readAiGlobalBudgets(ctx),
       ctx.db.query('aiUsageLogs').collect(),
       ctx.db.query('users').collect(),
       ctx.db.query('rateLimits').collect(),
       ctx.db.query('userAiOverrides').collect(),
-      ctx.db.query('adminAuditLogs').withIndex('by_createdAt').order('desc').take(25),
     ]);
 
     const activeRates = new Map<string, { count: number; resetAt: number }>();
@@ -499,14 +503,6 @@ export const getAdminAiUsage = query({
       },
       totals,
       perUser,
-      auditLogs: auditRows.map((a) => ({
-        id: String(a._id),
-        actorEmail: a.actorEmail,
-        action: a.action,
-        targetEmail: a.targetEmail ?? null,
-        summary: a.summary,
-        createdAt: a.createdAt,
-      })),
     };
   },
 });
@@ -520,7 +516,7 @@ export const setGlobalAiBudgets = mutation({
     recallGlobalMonth: v.number(),
   },
   handler: async (ctx, { sessionToken, chatGlobalMonth, recapGlobalMonth, recallGlobalMonth }) => {
-    const admin = await requireAdminUser(ctx, sessionToken);
+    const admin = await requirePermission(ctx, sessionToken, 'ai.manage');
     await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
     const clamp = (n: number, label: string) => {
       if (!Number.isFinite(n) || n < 10 || n > 1_000_000) {
@@ -554,10 +550,9 @@ export const resetUserAiCounters = mutation({
     targetUserId: v.id('users'),
   },
   handler: async (ctx, { sessionToken, targetUserId }) => {
-    const admin = await requireAdminUser(ctx, sessionToken);
+    const admin = await requirePermission(ctx, sessionToken, 'ai.manage');
     await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
-    const target = await ctx.db.get('users', targetUserId);
-    if (!target) throw new ConvexError('User not found.');
+    const target = await loadManagedUser(ctx, admin, targetUserId);
 
     const uid = String(target._id);
     const userAiPrefixes = ['ai:chat:user:', 'ai:user:', 'ai:recall:', 'bear:daily:'];
@@ -587,7 +582,7 @@ export const resetUserAiCounters = mutation({
 export const resetGlobalAiCounters = mutation({
   args: { sessionToken: v.string() },
   handler: async (ctx, { sessionToken }) => {
-    const admin = await requireAdminUser(ctx, sessionToken);
+    const admin = await requirePermission(ctx, sessionToken, 'ai.manage');
     await enforceRateLimit(ctx, `admin:${admin.userId}`, 60, 60_000);
     const monthKey = getMonthKey();
     const globalKeys = [
@@ -629,10 +624,9 @@ export const setUserAiOverride = mutation({
     clear: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    const admin = await requireAdminUser(ctx, args.sessionToken);
+    const admin = await requirePermission(ctx, args.sessionToken, 'ai.manage');
     await enforceRateLimit(ctx, `admin:${admin.userId}`, 120, 60_000);
-    const target = await ctx.db.get('users', args.targetUserId);
-    if (!target) throw new ConvexError('User not found.');
+    const target = await loadManagedUser(ctx, admin, args.targetUserId);
     if (isRestrictedTestAccount(target)) {
       throw new ConvexError('Restricted test accounts keep their hard caps and cannot receive AI overrides.');
     }

@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { AdminView } from './components/AdminView';
+import { ADMIN_PERMISSIONS } from '../convex/adminPermissions';
 import { StudioStatusPage } from './components/StudioStatusPage';
 import { StudioGuide, views } from './components/StudioGuide';
 import { FindDialog } from './components/FindDialog';
@@ -390,6 +391,9 @@ export const App: React.FC = () => {
     return resolvePathname(window.location.pathname) === 'admin' || p.get('admin') === '1';
   });
   const isAdmin = syncMode === 'convex' && auth.user?.role === 'admin';
+  const adminPermissions = isAdmin ? ADMIN_PERMISSIONS : syncMode === 'convex' ? auth.user?.adminPermissions ?? [] : [];
+  /** Full admins, and people whose role opens a part of the console. */
+  const canOpenAdmin = adminPermissions.length > 0;
 
   useEffect(() => {
     if (surface === 'design') document.title = 'beRuang Design — Vector & UI Studio';
@@ -470,7 +474,7 @@ export const App: React.FC = () => {
     if (surface === 'landing' || surface === 'admin') return;
     if (!shouldSyncWorkspaceUrl(route) || isLoading || !auth.authenticated) return;
     if (adminOpen || route === 'admin') {
-      if (!isAdmin) return;
+      if (!canOpenAdmin) return;
       const params = new URLSearchParams(window.location.search);
       if (params.get('admin') !== '1' || window.location.pathname === '/admin') {
         params.set('admin', '1');
@@ -518,7 +522,7 @@ export const App: React.FC = () => {
       if (pathname !== '/') setPathname('/');
     }
     placed.current = true;
-  }, [activeSpace, state.spaces, viewMode, selectedNoteId, openDesign, auth.authenticated, isLoading, adminOpen, homeOpen, isAdmin, route, pathname]);
+  }, [activeSpace, state.spaces, viewMode, selectedNoteId, openDesign, auth.authenticated, isLoading, adminOpen, homeOpen, canOpenAdmin, route, pathname]);
 
   useEffect(() => {
     const onBack = () => {
@@ -938,7 +942,7 @@ export const App: React.FC = () => {
     );
   }
 
-  if ((surface === 'admin' || route === 'admin' || adminOpen) && !isAdmin) {
+  if ((surface === 'admin' || route === 'admin' || adminOpen) && !canOpenAdmin) {
     return (
       <StudioStatusPage
         kind="403"
@@ -954,13 +958,15 @@ export const App: React.FC = () => {
   }
 
   // Dedicated standalone Admin Console domain (admin.getberuang.com)
-  if (surface === 'admin' && isAdmin) {
+  if (surface === 'admin' && canOpenAdmin) {
     return (
       <>
         <AdminView
           standalone
           sessionToken={auth.sessionToken}
           currentUserId={auth.user?.id}
+          permissions={adminPermissions}
+          isFullAdmin={isAdmin}
           adminUser={auth.user}
           appUrl={SURFACE_ORIGINS.app}
           designUrl={SURFACE_ORIGINS.design}
@@ -1574,7 +1580,7 @@ export const App: React.FC = () => {
                   <span className={`plan-usage-pill plan-usage-pill--${auth.user.plan.accent}`}>
                     {auth.user.plan.slug === 'free' ? tr('sidebar.planFree') : auth.user.plan.name}
                   </span>
-                  {auth.user.role === 'admin' && <span className="admin-chip">{tr('sidebar.admin')}</span>}
+                  {canOpenAdmin && <span className="admin-chip">{isAdmin ? tr('sidebar.admin') : auth.user.adminRoleName}</span>}
                   {auth.user.isTestAccount && <span className="admin-chip admin-chip--test">{tr('sidebar.testCap')}</span>}
                   {!isAdmin && (
                     <button type="button" className="plan-upgrade-btn" aria-haspopup="dialog" onClick={() => openUpgrade('anything')}>
@@ -1603,7 +1609,7 @@ export const App: React.FC = () => {
               </div>
             </div>
           )}
-          {isAdmin && (
+          {canOpenAdmin && (
             <button
               type="button"
               className={`admin-nav-btn ${adminOpen ? 'is-active' : ''}`}
@@ -1700,11 +1706,13 @@ export const App: React.FC = () => {
       </aside>
 
       {/* Main Studio Area */}
-      {adminOpen && isAdmin ? (
+      {adminOpen && canOpenAdmin ? (
         <div className="studio-main studio-main--admin" inert={drawerOpen}>
           <AdminView
             sessionToken={auth.sessionToken}
             currentUserId={auth.user?.id}
+            permissions={adminPermissions}
+            isFullAdmin={isAdmin}
             onClose={() => setAdminOpen(false)}
             onToast={showToast}
           />

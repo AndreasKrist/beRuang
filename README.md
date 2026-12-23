@@ -21,7 +21,7 @@ beRuang solves that in three calm loops:
 
 ### Home & The Bear Mascot
 - **Daily resurfacing (zero AI):** Picks one older, unconnected thought from across your spaces and keeps it steady for the day unless you tap **Another one**.
-- **Optional Bear AI (Gemini, OFF by default):** Includes **Weekly AI Recap** on Home, **Ask Bear AI** inside **Find or Add (`Ctrl+K`)**, and an **Ask the Bear** thinking chatbot. Each feature has its own global Admin ON/OFF switch (plus a Master kill-switch), whole-app & per-person token usage tracking in **Admin Console → AI & Usage**, strict anti-coding/anti-abuse guardrails (`convex/aiGuard.ts`), hard monthly caps, and private-only filtering (never sends shared spaces, photos, or emails).
+- **Optional Bear AI (Gemini, OFF by default):** Includes **Weekly AI Recap** on Home, **Ask Bear AI** inside **Find or Add (`Ctrl+K`)**, and an **Ask the Bear** thinking chatbot. Each feature has its own global Admin ON/OFF switch (plus a Master kill-switch), whole-app & per-person token usage tracking in **Admin Console → AI**, strict anti-coding/anti-abuse guardrails (`convex/aiGuard.ts`), hard monthly caps, and private-only filtering (never sends shared spaces, photos, or emails).
 - **Add a line & Connect:** Append dated reflections without overwriting the original thought, or link two thoughts directly from Home.
 - **Today’s tasks & Latest 3 thoughts:** Calm, one-screen layout — never a noisy wall of saved reels.
 - **Dress up the bear:** 6 fur colors and 6 accessories (beret, glasses, scarf, sprout, headphones) reflected everywhere the bear appears.
