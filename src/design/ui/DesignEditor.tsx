@@ -48,7 +48,7 @@ import { PrototypePlayer } from './PrototypePlayer';
 import { ShareDesignModal } from './ShareDesignModal';
 import { TokensPanel } from './TokensPanel';
 import { VersionHistoryModal } from './VersionHistoryModal';
-import { useShortcuts } from './useShortcuts';
+import { isSvg, useShortcuts } from './useShortcuts';
 
 export type SaveStatus = 'saved' | 'local' | 'saving' | 'offline' | 'failed' | 'too-large';
 
@@ -141,6 +141,7 @@ const TOOLBAR: { tool: Tool; icon: typeof Square; key: string; primary?: boolean
 const SECONDARY_TOOLS = TOOLBAR.filter((t) => !t.primary);
 
 const ResizeDialog = lazy(() => import('./ResizeDialog'));
+const ImportDialog = lazy(() => import('./ImportDialog'));
 
 export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const say = useSay();
@@ -156,6 +157,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [finding, setFinding] = useState(false);
   const [renamingFile, setRenamingFile] = useState(false);
   const [mobileSheet, setMobileSheet] = useState<'layers' | 'props' | null>(null);
+  const [importing, setImporting] = useState<{ tab: 'html' | 'figma'; html?: string } | null>(null);
   const [assetsPart, setAssetsPart] = useState<AssetsPart>('components');
   const [leftTab, setLeftTab] = useState<'layers' | 'tokens' | 'assets' | 'refs'>('layers');
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -287,6 +289,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const addFiles = useCallback(async (files: File[], at?: Point, into: string | null = null) => {
     const images: DesignImage[] = [];
     for (const file of files) {
+      if (file.type === 'text/html' || /\.html?$/i.test(file.name)) { setImporting({ tab: 'html', html: await file.text() }); continue; }
       if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
         const drawing = file.size < 5_000_000 ? readSvg(await file.text()) : null;
         if (drawing) {
@@ -433,7 +436,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       hostRef.current.onNotice(say('copyFailed'));
     }
   }, [editor, engine, say]);
-  const extra = useMemo(() => ({ pickImage: () => pickImage(), addFiles: (files: File[]) => void addFiles(files), rename, find, outlineText, quickActions, copyStyle, pasteStyle }), [pickImage, addFiles, rename, find, outlineText, quickActions, copyStyle, pasteStyle]);
+  const extra = useMemo(() => ({ pickImage: () => pickImage(), addFiles: (files: File[]) => void addFiles(files), rename, find, outlineText, quickActions, copyStyle, pasteStyle, importHtml: (html: string) => setImporting({ tab: 'html', html }), figmaPasted: () => hostRef.current.onNotice(say('figPasted')) }), [say, pickImage, addFiles, rename, find, outlineText, quickActions, copyStyle, pasteStyle]);
   useShortcuts(actions, extra);
 
   const paletteCommands = useMemo((): PaletteCommand[] => {
@@ -468,6 +471,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'tool-comment', label: say('comment'), group: say('tools'), keys: 'C', disabled: devMode, run: () => actions.setTool('comment') },
       ...(['polygon', 'star', 'line', 'arrow', 'brush', 'eraser', 'lasso', 'width-tool', 'shape-builder', 'knife', 'scissors', 'bucket'] as const).map((t) => ({ id: `tool-${t}`, label: say(t), group: say('tools'), keys: TOOLBAR.find((k) => k.tool === t)!.key || undefined, disabled: devMode, run: () => actions.setTool(t) })),
       { id: 'pivot', label: say('pivot'), group: say('transform'), disabled: editor.state.selection.length !== 1 || devMode, run: () => editor.set({ showPivot: true, tool: 'select' }) },
+      { id: 'import-html', label: say('importMenu'), group: say('importTitle'), find: 'html css web website code kode', disabled: devMode, run: () => setImporting({ tab: 'html' }) },
+      { id: 'import-figma', label: say('importFigmaMenu'), group: say('importTitle'), find: 'fig link token', disabled: devMode, run: () => setImporting({ tab: 'figma' }) },
       { id: 'auto-layout', label: say('addLayout'), group: say('autoLayout'), keys: 'Shift+A', disabled: none || devMode, run: actions.autoLayout },
       { id: 'group', label: say('groupIt'), group: say('layer'), keys: 'Ctrl+G', disabled: none || devMode, run: actions.group },
       { id: 'frame-sel', label: say('frameIt'), group: say('layer'), keys: 'Ctrl+Alt+G', disabled: none || devMode, run: actions.frame },
@@ -529,7 +534,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
           // Reading the clipboard can be blocked by the browser; the shortcut always works.
           navigator.clipboard.readText().then((text) => {
             const clip = Actions.readClip(text);
-            if (clip) actions.paste(clip); else if (text.trim()) actions.pasteText(text.trim());
+            if (clip) actions.paste(clip); else if (isSvg(text)) void addFiles([new File([text], 'SVG.svg', { type: 'image/svg+xml' })]); else if (text.trim()) actions.pasteText(text.trim());
           }, () => host.onNotice(say('pasteHint')));
         },
       },
@@ -930,6 +935,12 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             onClose={() => { setResizing(null); focusCanvas(); }}
             onResize={(sizes) => { const id = resizing; setResizing(null); void import('../model/resizeCopies').then((m) => { editor.edit((e) => m.resizeCopies(e, id, sizes)); editor.zoomToSelection(); focusCanvas(); }); }}
           />
+        </Suspense>
+      )}
+
+      {importing && (
+        <Suspense fallback={null}>
+          <ImportDialog editor={editor} start={importing.tab} html={importing.html} addImage={(f) => hostRef.current.addImage(f)} onClose={() => setImporting(null)} />
         </Suspense>
       )}
 

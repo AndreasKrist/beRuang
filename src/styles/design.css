@@ -630,6 +630,14 @@
 .new-design__box { display: flex; flex-direction: column; gap: 12px; height: 100%; padding: 16px; }
 .new-design header { display: flex; align-items: center; gap: 10px; }
 .new-design h2 { flex: 1; font-size: var(--text-xl); }
+.import-dialog { height: fit-content; max-height: calc(100dvh - 24px); width: min(640px, calc(100% - 24px)); }
+.import-dialog__form { display: grid; gap: 12px; align-content: start; }
+.import-dialog__field { display: grid; gap: 6px; font-size: var(--text-sm); font-weight: 600; }
+.import-dialog__field textarea { height: auto; min-height: 180px; padding: 10px; font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; font-weight: 400; line-height: 1.5; resize: vertical; }
+.import-dialog__row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.import-dialog__row > :first-child { flex: 1 1 160px; }
+.import-dialog__skipped { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.import-dialog__problem { margin: 0; padding: 8px 10px; border: 1.5px solid var(--color-vermillion); border-radius: var(--radius-sm); }
 .new-design__body { flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 12px; padding: 2px; }
 .new-design .de-hex { width: 100%; padding: 9px 12px; text-align: left; font-size: var(--text-sm); }
 .new-design .de-sizes > details ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 2px 14px; margin: 0; }

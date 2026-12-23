@@ -12,11 +12,18 @@ interface Extra {
   quickActions: () => void;
   copyStyle: () => void;
   pasteStyle: () => void;
+  /** A whole web page was pasted as code. */
+  importHtml: (html: string) => void;
+  /** Something was copied in Figma that only Figma can read. */
+  figmaPasted: () => void;
 }
 
 const TOOLS: Record<string, Tool> = {
   v: 'select', k: 'scale', h: 'hand', f: 'frame', r: 'rectangle', o: 'ellipse', l: 'line', t: 'text', p: 'pen', b: 'brush', c: 'comment', e: 'eraser', q: 'lasso',
 };
+
+/** A drawing as code, like what Figma's "Copy as SVG" gives. It goes the way of a file, so pictures in it come along. */
+export const isSvg = (text: string): boolean => /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!doctype svg[^>]*>\s*)?<svg[\s>][\s\S]*<\/svg>\s*$/i.test(text);
 
 /** Fields keep their own keys; so does anything inside an open dialog or menu. */
 const busyElsewhere = (t: EventTarget | null): boolean =>
@@ -157,6 +164,9 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
       const text = e.clipboardData?.getData('text/plain') ?? '';
       const clip = ActionsClass.readClip(text);
       if (clip) actions.paste(clip);
+      else if (!text.trim() && /\(figma\)|figmeta/.test(e.clipboardData?.getData('text/html') ?? '')) extra.figmaPasted();
+      else if (/^\s*(<!doctype html|<html[\s>]|<(body|main|section|header|footer|div|article|nav|form|table|ul)[\s>])/i.test(text) && /<\/\w+>\s*$/.test(text)) extra.importHtml(text);
+      else if (isSvg(text)) extra.addFiles([new File([text], 'SVG.svg', { type: 'image/svg+xml' })]);
       else if (text.trim()) actions.pasteText(text.trim().slice(0, /<svg/i.test(text) ? 2_000_000 : 20_000));
     };
     // F6 goes from one part of the screen to the next, also out of a field or the canvas.

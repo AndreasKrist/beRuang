@@ -72,7 +72,7 @@ inChrome('vector network: branch off with the pen, fill one side with the paint 
   await page.mouse.move(5, 5);
   await page.waitForTimeout(500);
   const shot = await page.screenshot();
-  const seen = await page.evaluate(async ([b64, spots]) => { const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob()); const c = new OffscreenCanvas(img.width, img.height).getContext('2d'); c.drawImage(img, 0, 0); return spots.map(([x, y]) => [...c.getImageData(Math.round(x), Math.round(y), 1, 1).data].slice(0, 3)); }, [shot.toString('base64'), [await at(page, 250, 100), await at(page, 150, 200)]]);
+  const seen = await page.evaluate(async ([b64, spots]) => { const img = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/png' })); const c = new OffscreenCanvas(img.width, img.height).getContext('2d'); c.drawImage(img, 0, 0); return spots.map(([x, y]) => [...c.getImageData(Math.round(x), Math.round(y), 1, 1).data].slice(0, 3)); }, [shot.toString('base64'), [await at(page, 250, 100), await at(page, 150, 200)]]);
   assert.deepEqual(seen, [[38, 83, 245], [255, 201, 40]]);
   await page.evaluate((id) => { ed.select([id]); ed.set({ editingVector: id }); }, box);
   await page.mouse.move(...await at(page, 200, 50));

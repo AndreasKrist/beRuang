@@ -46,6 +46,8 @@ export async function serve(convexUrl = NO_CLOUD) {
   const own = process.env.BERUANG_TEST_APP ? null : await buildApp();
   const root = own ?? process.env.BERUANG_TEST_APP;
   const kept = new Map();
+  // The rules of the real site, so nothing passes here that is blocked there. Only the backend of the test is let in as well.
+  const policy = /Content-Security-Policy: (.+)/.exec(readFileSync('public/_headers', 'utf8'))[1].trim().replace('connect-src ', `connect-src ${convexUrl.trim()} ${convexUrl.trim().replace(/^http/, 'ws')} `);
   const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     let file = join(root, path.endsWith('.ts') ? `${path}.js` : path);
@@ -53,7 +55,7 @@ export async function serve(convexUrl = NO_CLOUD) {
     if (!file.startsWith(root) || !existsSync(file) || statSync(file).isDirectory()) { if (extname(path) && path !== '/') { res.writeHead(404).end(); return; } file = join(root, 'index.html'); }
     let body = kept.get(file);
     if (!body) { body = readFileSync(file); if (/\.(js|html)$/.test(file)) body = Buffer.from(body.toString('utf8').replaceAll(CLOUD_MARK, convexUrl)); kept.set(file, body); }
-    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body);
+    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', 'Content-Security-Policy': policy }).end(body);
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   return { url: `http://localhost:${server.address().port}`, close: async () => { server.closeAllConnections(); server.close(); if (own) rmSync(own, { recursive: true, force: true }); } };

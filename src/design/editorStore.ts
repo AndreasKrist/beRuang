@@ -209,6 +209,14 @@ export class Editor {
     this.apply(doc, selection, changed);
   }
 
+  /** Takes over a document that was made elsewhere from the one open now, like an import, as one undo step. */
+  adopt(doc: DesignDocument, selection: string[]): void {
+    this.commit();
+    this.remember(this.snapshot());
+    this.merge = null;
+    this.apply(doc, selection, true);
+  }
+
   /** Starts a gesture: every `preview` replaces the last one, and `commit` makes one undo step of it. */
   begin(): void {
     this.commit();

@@ -235,8 +235,8 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ⬜ 5.08 MCP mengirim desain besar per bagian, supaya tidak boros token
 - ⬜ 5.09 MCP server tulis, dengan izin dan undo
 - ⬜ 5.10 Hubungkan komponen desain dengan komponen di kode
-- ⬜ 5.11 Import halaman web/HTML jadi layer
-- ⬜ 5.12 Import dari Figma (riset dulu)
+- 🧪 5.11 Import halaman web: tempel atau unggah HTML dengan CSS-nya (inline dan tag style) jadi frame, auto layout, teks, gambar, dan bentuk. Tata letaknya dihitung browser di bingkai tertutup tanpa skrip; auto layout hanya dipakai kalau posisinya sama persis. Di akhir ada daftar yang tidak ikut
+- 🧪 5.12 Import dari Figma lewat tautan dan token pribadi (REST API resmi, gratis): frame, group, auto layout, teks dan font, vektor dan warnanya per area, gambar, efek, komponen, varian, dan salinannya. Token hanya dikirim dari browser ke Figma dan tidak pernah disimpan. **Copy as SVG** dari Figma juga bisa ditempel, termasuk foto, bayangan, dan mask-nya. _Dites dengan data buatan sesuai dokumentasi Figma, belum dengan file sungguhan_
 
 ---
 

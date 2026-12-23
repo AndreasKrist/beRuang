@@ -1,7 +1,8 @@
 import { createNode, newId, type Edit } from '../model/document';
 import { applyTo, IDENTITY, multiply, type Matrix } from '../model/geometry';
 import { dataImageToBlob, parseSvgFontFamily, parseSvgFontWeight, parseSvgImageFit, parseSvgTextAlign, readSvgPieces, sanitizeSvgImageHref, type SvgTextSource } from '../model/svgImportHelpers';
-import type { DesignImage, DesignNode, ImageFit, Paint, TextRun, VectorPath } from '../model/types';
+import { cropTo } from '../model/crop';
+import type { BlendMode, DesignImage, DesignNode, Effect, ImageFit, Paint, TextRun, VectorPath } from '../model/types';
 import { boundsOfPaths, fromPathText, outlineOf, shapeFrom, transformPaths } from '../model/vector';
 
 interface SvgTextItem {
@@ -41,6 +42,14 @@ interface Item {
   stroke?: Paint;
   strokeWidth?: number;
   kids?: Item[];
+  /** Shows only inside this box, like a frame. In the file's own coordinates. */
+  clip?: { x: number; y: number; width: number; height: number };
+  /** A picture inside the shape, and where it lies as parts of the shape's box. */
+  photo?: { href: string; x: number; y: number; width: number; height: number };
+  effects?: Effect[];
+  blend?: BlendMode;
+  /** Only decides where the ones after it show. */
+  mask?: 'alpha' | 'luminance';
 }
 export interface SvgDrawing { width: number; height: number; items: Item[] }
 
@@ -70,7 +79,7 @@ function readTransform(text: string | null): Matrix {
 }
 
 /** Any CSS color as #RRGGBB and opacity. The browser does the reading. */
-function readColor(text: string, current: string): { color: string; alpha: number } | null {
+export function readColor(text: string, current: string): { color: string; alpha: number } | null {
   const value = text.trim().toLowerCase() === 'currentcolor' ? current : text.trim();
   if (!value || value === 'none' || value === 'transparent' || value.startsWith('url(')) return null;
   const pen = document.createElement('canvas').getContext('2d')!;
@@ -146,7 +155,7 @@ export function readSvg(text: string): SvgDrawing | null {
   /** What an element says about itself, by attribute, stylesheet and `style`, the last one winning. */
   const ownStyle = (el: Element): Style => {
     const own: Style = {};
-    for (const key of [...INHERITED, 'opacity', 'display', 'visibility']) { const v = el.getAttribute(key); if (v !== null) own[key] = v; }
+    for (const key of [...INHERITED, 'opacity', 'display', 'visibility', 'filter', 'mask', 'clip-path', 'mix-blend-mode']) { const v = el.getAttribute(key); if (v !== null) own[key] = v; }
     for (const rule of sheet) { try { if (el.matches(rule.selector)) Object.assign(own, rule.style); } catch { /* Not a selector. */ } }
     return Object.assign(own, readStyle(el.getAttribute('style') ?? ''));
   };
@@ -156,7 +165,79 @@ export function readSvg(text: string): SvgDrawing | null {
     return style;
   };
 
+  const linked = (ref: string | undefined, tag: string): Element | null => {
+    const id = /url\(\s*["']?#([^"')]+)/.exec(ref ?? '')?.[1];
+    const el = id ? parsed.getElementById(id) : null;
+    return el?.tagName.toLowerCase() === tag ? el : null;
+  };
+  /** Shadows and blurs, as Figma and other drawing programs write them: shift, blur, then a color. */
+  const readFilter = (ref: string | undefined, scale: number): Effect[] => {
+    const filter = linked(ref, 'filter');
+    if (!filter) return [];
+    const out: Effect[] = [];
+    let step = { x: 0, y: 0, blur: 0, inner: false, any: false };
+    for (const fe of filter.children) {
+      const tag = fe.tagName.toLowerCase();
+      if (tag === 'fedropshadow') { const c = readColor(fe.getAttribute('flood-color') ?? '#000', '#000'); if (c) out.push({ id: newId(), type: 'drop-shadow', visible: true, color: c.color, opacity: size(fe.getAttribute('flood-opacity') ?? '1', 1), x: size(fe.getAttribute('dx'), 1) * scale, y: size(fe.getAttribute('dy'), 1) * scale, blur: size(fe.getAttribute('stdDeviation'), 1) * 2 * scale }); } else if (tag === 'feoffset') step = { ...step, x: size(fe.getAttribute('dx'), 1) * scale, y: size(fe.getAttribute('dy'), 1) * scale, any: true };
+      else if (tag === 'fegaussianblur') {
+        const blur = size(fe.getAttribute('stdDeviation'), 1) * 2 * scale;
+        const from = fe.getAttribute('in') ?? '';
+        if (/^(shape|SourceGraphic)$/.test(from) || (!from && filter.children.length === 1)) out.push({ id: newId(), type: 'layer-blur', visible: true, blur }); else if (!/Background/.test(from)) step = { ...step, blur, any: true };
+      } else if (tag === 'fecomposite' && fe.getAttribute('operator') === 'arithmetic') step.inner = true;
+      else if (tag === 'fecolormatrix') {
+        const v = (fe.getAttribute('values') ?? '').trim().split(/[\s,]+/).map(Number);
+        // The one that only makes everything solid comes before each shadow.
+        if (v.length === 20 && v[18] <= 1 && step.any) {
+          const channel = (n: number) => Math.round(Math.max(0, Math.min(1, n || 0)) * 255).toString(16).padStart(2, '0');
+          out.push({ id: newId(), type: step.inner ? 'inner-shadow' : 'drop-shadow', visible: true, color: `#${channel(v[4])}${channel(v[9])}${channel(v[14])}`.toUpperCase(), opacity: v[18], x: step.x, y: step.y, blur: step.blur });
+          step = { x: 0, y: 0, blur: 0, inner: false, any: false };
+        }
+      }
+    }
+    return out;
+  };
+  /** A fill that is a picture: a pattern with one image in it. */
+  const readPhoto = (ref: string | undefined): Item['photo'] | null => {
+    const pattern = linked(ref, 'pattern');
+    if (!pattern) return null;
+    const use = pattern.querySelector('use');
+    const el = use ? parsed.getElementById((use.getAttribute('href') ?? use.getAttribute('xlink:href') ?? '').slice(1)) : pattern.querySelector('image');
+    const href = el && sanitizeSvgImageHref(el.getAttribute('href') ?? el.getAttribute('xlink:href'));
+    if (!el || !href) return null;
+    const m = readTransform((use ?? el).getAttribute('transform'));
+    const [w, h] = [size(el.getAttribute('width'), 1), size(el.getAttribute('height'), 1)];
+    const unit = pattern.getAttribute('patternContentUnits') === 'objectBoundingBox';
+    return unit && w && h ? { href, x: m[4], y: m[5], width: w * m[0], height: h * m[3] } : { href, x: 0, y: 0, width: 1, height: 1 };
+  };
+
+  /** What an element shows, with the clip, mask, shadows and mixing that are on the element itself. */
   const read = (el: Element, above: Style, m: Matrix, depth: number): Item | null => {
+    const item = readBare(el, above, m, depth);
+    if (!item) return null;
+    const own = ownStyle(el);
+    const world = multiply(m, readTransform(el.getAttribute('transform')));
+    const scale = Math.sqrt(Math.abs(world[0] * world[3] - world[1] * world[2])) || 1;
+    const effects = readFilter(own.filter, scale);
+    if (effects.length) item.effects = effects;
+    if (own['mix-blend-mode'] && own['mix-blend-mode'] !== 'normal') item.blend = own['mix-blend-mode'] as BlendMode;
+    let out = item;
+    const mask = linked(own.mask, 'mask');
+    if (mask && depth < 50) {
+      const shapes = [...mask.children].map((k) => read(k, {}, world, depth + 1)).filter((k): k is Item => !!k);
+      const light = !/alpha/.test(readStyle(mask.getAttribute('style') ?? '')['mask-type'] ?? mask.getAttribute('mask-type') ?? '');
+      if (shapes.length) out = { name: 'Mask', opacity: 1, kids: [{ ...(shapes.length === 1 ? shapes[0] : { name: 'Mask', opacity: 1, kids: shapes }), mask: light ? 'luminance' : 'alpha' }, out] };
+    }
+    const clip = linked(own['clip-path'], 'clippath');
+    const rect = clip?.children.length === 1 && clip.children[0].tagName.toLowerCase() === 'rect' ? clip.children[0] : null;
+    if (rect && !world[1] && !world[2]) {
+      const by = multiply(world, readTransform(rect.getAttribute('transform')));
+      const [w, h] = [size(rect.getAttribute('width'), view[2]), size(rect.getAttribute('height'), view[3])];
+      const at = applyTo(by, { x: size(rect.getAttribute('x'), view[2]), y: size(rect.getAttribute('y'), view[3]) });
+      if (w > 0 && h > 0 && !by[1]) out = { name: out.name, opacity: 1, kids: out.kids && !out.effects && !out.blend && out.opacity === 1 ? out.kids : [out], clip: { x: at.x, y: at.y, width: w * by[0], height: h * by[3] } };
+    }
+    return out;
+  };
+  const readBare = (el: Element, above: Style, m: Matrix, depth: number): Item | null => {
     const tag = el.tagName.toLowerCase().replace(/^svg:/, '');
     if (SKIP.has(tag) || count > MOST || depth > 60) return null;
     const own = ownStyle(el);
@@ -280,13 +361,14 @@ export function readSvg(text: string): SvgDrawing | null {
       if (points.length > 1) paths = [{ closed: tag === 'polygon', points }];
     }
     if (!paths.length) return null;
-    const fill = tag === 'line' ? undefined : paint(style.fill ?? '#000', style['fill-opacity'], style);
+    const photo = readPhoto(style.fill);
+    const fill = tag === 'line' || photo ? undefined : paint(style.fill ?? '#000', style['fill-opacity'], style);
     const stroke = paint(style.stroke, style['stroke-opacity'], style);
-    if (!fill && !stroke) return null;
+    if (!fill && !stroke && !photo) return null;
     count++;
     return {
       name: name || { path: 'Vector', rect: 'Rectangle', circle: 'Ellipse', ellipse: 'Ellipse', line: 'Line' }[tag] || 'Vector', opacity,
-      paths: transformPaths(paths, world), evenOdd: style['fill-rule'] === 'evenodd', fill, stroke, strokeWidth: (parseFloat(style['stroke-width'] ?? '1') || 1) * scale,
+      paths: transformPaths(paths, world), evenOdd: style['fill-rule'] === 'evenodd', ...(photo ? { photo } : {}), fill, stroke, strokeWidth: (parseFloat(style['stroke-width'] ?? '1') || 1) * scale,
     };
   };
   const items = [...root.children].map((k) => read(k, {}, base, 0)).filter((k): k is Item => !!k);
@@ -297,7 +379,7 @@ export function readSvg(text: string): SvgDrawing | null {
  * A picture the drawing links to. Loaded as an image, which the security policy allows from any https
  * address; reading it as data is only allowed from our own servers. Null when its server says no.
  */
-async function loadLinkedImage(href: string): Promise<Blob | null> {
+export async function loadLinkedImage(href: string): Promise<Blob | null> {
   const img = new Image();
   img.crossOrigin = 'anonymous';
   const loaded = new Promise<void>((resolve, reject) => {
@@ -324,6 +406,7 @@ export async function resolveSvgImages(
   const walk = (list: Item[]) => {
     for (const it of list) {
       if (it.image?.href) hrefs.add(it.image.href);
+      if (it.photo?.href) hrefs.add(it.photo.href);
       if (it.kids) walk(it.kids);
     }
   };
@@ -361,11 +444,22 @@ export function placeSvg(
       if (!edit.images[img.id]) edit.images = { ...edit.images, [img.id]: img };
     }
   }
-  const put = (item: Item, parent: string): DesignNode | null => {
+  const put = (item: Item, parent: string, ox = 0, oy = 0): DesignNode | null => {
+    const made = putBare(item, parent, ox, oy);
+    if (made && (item.effects || item.blend || item.mask)) edit.patch(made.id, { ...(item.effects ? { effects: item.effects } : {}), ...(item.blend ? { blendMode: item.blend } : {}), ...(item.mask ? { mask: true, ...(item.mask === 'luminance' ? { maskMode: 'luminance' as const } : {}) } : {}) });
+    return made;
+  };
+  const putBare = (item: Item, parent: string, ox: number, oy: number): DesignNode | null => {
     const order = edit.topOrder(parent);
+    if (item.kids && item.clip) {
+      const { x: cx, y: cy, width, height } = item.clip;
+      const frame = edit.insert(createNode('frame', { parentId: parent, order, name: item.name, opacity: item.opacity, x: cx - ox, y: cy - oy, width, height, fills: [], clip: true }));
+      item.kids.forEach((k) => put(k, frame.id, cx, cy));
+      return frame;
+    }
     if (item.kids) {
       const group = edit.insert(createNode('group', { parentId: parent, order, name: item.name, opacity: item.opacity, x: 0, y: 0, width: 1, height: 1 }));
-      item.kids.forEach((k) => put(k, group.id));
+      item.kids.forEach((k) => put(k, group.id, ox, oy));
       return group;
     }
     if (item.text) {
@@ -380,8 +474,8 @@ export function placeSvg(
         order,
         name: item.name,
         opacity: item.opacity,
-        x: Math.round(tx),
-        y: Math.round(t.y),
+        x: Math.round(tx - ox),
+        y: Math.round(t.y - oy),
         width: estW,
         height: estH,
         rotation: t.rotation,
@@ -412,8 +506,8 @@ export function placeSvg(
         order,
         name: item.name,
         opacity: item.opacity,
-        x: Math.round(im.x),
-        y: Math.round(im.y),
+        x: Math.round(im.x - ox),
+        y: Math.round(im.y - oy),
         width: im.width,
         height: im.height,
         rotation: im.rotation,
@@ -425,9 +519,14 @@ export function placeSvg(
     if (!item.paths || !Number.isFinite(boundsOfPaths(item.paths).width)) return null;
     const { shape, box } = shapeFrom(item.paths, item.evenOdd);
     return edit.insert(createNode('vector', {
-      parentId: parent, order, name: item.name, opacity: item.opacity, ...box, vector: shape,
-      fills: item.fill ? [item.fill] : [], strokes: item.stroke ? [item.stroke] : [], strokeWidth: item.strokeWidth ?? 1, strokeAlign: 'center',
+      parentId: parent, order, name: item.name, opacity: item.opacity, ...box, x: box.x - ox, y: box.y - oy, vector: shape,
+      fills: item.photo ? [photoFill(item.photo, box)] : item.fill ? [item.fill] : [], strokes: item.stroke ? [item.stroke] : [], strokeWidth: item.strokeWidth ?? 1, strokeAlign: 'center',
     }));
+  };
+  const photoFill = (p: NonNullable<Item['photo']>, box: { width: number; height: number }): Paint => {
+    const stored = resolvedImages?.get(p.href);
+    if (!stored) return { id: newId(), type: 'solid', color: '#D5CEBE', opacity: 1, visible: true };
+    return { id: newId(), type: 'image', imageId: stored.id, opacity: 1, visible: true, ...cropTo({ x: p.x * box.width, y: p.y * box.height, width: p.width * box.width, height: p.height * box.height }, stored.width, stored.height, box.width, box.height) };
   };
   const root = edit.insert(createNode('group', { parentId, order: edit.topOrder(parentId), name, x, y, width: 1, height: 1 }));
   drawing.items.forEach((i) => put(i, root.id));
