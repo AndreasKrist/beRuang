@@ -355,6 +355,14 @@ export class Edit {
       if (n?.type !== 'text' || n.textResize === 'fixed' || resolveTextPathInLocalSpace(this.nodes, n)) continue;
       const size = this.measure(n);
       if (!size) continue;
+      const { vertical } = n.textStyle!;
+      if (vertical) {
+        // Columns are added on the side they run to; the first one stays where it is.
+        const height = n.textResize === 'auto-width' ? size.height : n.height;
+        const pull = { left: 0, center: 0.5, right: 1 }[n.textStyle!.align];
+        placeLocalBox(this, id, { x: vertical === 'rl' ? n.width - size.width : 0, y: (n.height - height) * pull, width: size.width, height });
+        continue;
+      }
       const width = n.textResize === 'auto-width' ? size.width : n.width;
       // Text grows away from the side it is aligned to.
       const pull = { left: 0, center: 0.5, right: 1 }[n.textStyle!.align];

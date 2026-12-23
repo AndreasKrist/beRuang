@@ -51,8 +51,8 @@
 :root[data-theme="dark"] .de-toolbar .de-icon[aria-pressed=true] { color: var(--color-on-bright); }
 .de-toolbar__line { width: 1px; height: 22px; margin: 0 5px; background: var(--color-line); }
 .de-toolbar .de-tool-mobile-only { display: none; }
-.de-toolbar--short .de-tool-extra { display: none; }
-.de-toolbar--short .de-tool-rest { display: inline-grid; }
+.de-toolbar--short .de-tool-extra, .de-toolbar--snug .de-tool-rare { display: none; }
+.de-toolbar--short .de-tool-rest, .de-toolbar--snug .de-tool-rest { display: inline-grid; }
 .de-mobile-bar { display: none; }
 .de-sheet-head { display: none; }
 .de-sheet-backdrop { display: none; }
@@ -743,3 +743,23 @@
 .designs__tpl-meta strong { font-size: var(--text-xs); max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .designs__tpl-meta small { font-size: 0.68rem; color: var(--color-ink-muted); }
 .designs__tpl-actions { display: flex; gap: 2px; margin-left: 2px; }
+
+/* Nine places for the point a layer turns around. */
+.de-pivot { display: flex; align-items: center; gap: 12px; }
+.de-pivot > div { flex: none; display: grid; grid-template-columns: repeat(3, 24px); background: var(--color-panel); border-radius: 8px; }
+.de-pivot button { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; }
+.de-pivot button::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--color-ink-subtle); opacity: 0.7; }
+.de-pivot button:hover::before { opacity: 1; }
+.de-pivot button[aria-pressed='true']::before { width: 12px; height: 12px; opacity: 1; background: var(--color-accent); }
+
+/* Brightness of a photo, and the curve drawn over it. */
+.de-histogram { display: block; width: 100%; height: 56px; margin: 6px 0; border-radius: 6px; background: var(--color-panel); }
+.de-histogram path { opacity: 0.55; }
+.de-curve { display: block; width: 100%; aspect-ratio: 1; margin: 6px 0; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-surface); touch-action: none; cursor: crosshair; overflow: visible; }
+.de-curve__histogram { fill: var(--color-panel-hover); }
+.de-curve__grid { fill: none; stroke: var(--color-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.de-curve circle { fill: var(--color-surface); stroke: var(--color-ink); stroke-width: 2; cursor: grab; }
+.de-curve circle:focus-visible { outline: none; stroke: var(--color-focus); stroke-width: 4; }
+.de-warps svg { display: block; width: 100%; height: 30px; }
+.de-warps path { fill: none; stroke: currentColor; stroke-width: 1.4; }
+.de-warps button[aria-pressed='true'] { border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); }

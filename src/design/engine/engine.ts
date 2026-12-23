@@ -5,7 +5,7 @@ import type {
 import wasmUrl from 'canvaskit-wasm/bin/canvaskit.wasm?url';
 import { childrenOf, hasChildren, worldBounds, worldMatrix } from '../model/document';
 import { intersects, localMatrix, multiply, polygonPoints, transformRect, type Matrix } from '../model/geometry';
-import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, ImagePaint, NoisePaint, Paint, PatternPaint, ProgressiveBlur, Rect, TextRunLook, TextStyle, VectorPath, VectorShape } from '../model/types';
+import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, ImagePaint, NoisePaint, Paint, PatternPaint, ProgressiveBlur, Rect, TextRunLook, TextStyle, VectorPath, VectorShape, ToneChannel } from '../model/types';
 import { imageBox, imageOf } from '../model/crop';
 import { piecesOf, styleWith } from '../model/richText';
 import { applyTextCase } from '../model/contrast';
@@ -14,6 +14,8 @@ import { hasParagraphs, markNode, paraNode, parasOf, plainStyle } from '../model
 import { buildPathPolyline, isOnPath, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
 import { fontVariationsList, openTypeFeatureList, SMALL_CAP_SCALE, smallCapsRuns } from '../model/typography';
 import { isAdvanced } from '../model/adjust';
+import { toneTable } from '../model/tone';
+import { isVertical, layoutVertical } from '../model/verticalText';
 import { ptPerPx } from '../model/units';
 import { evenBlur, isShade, progressiveBlur, progressiveLine, shadeOf, textureOf, type BlurEffect, type Shade, type TextureEffect } from '../model/effects';
 import { expandRepeats, repeatNodes, repeats } from '../model/repeat';
@@ -69,6 +71,8 @@ export class Engine {
   private scriptLoadedChars = new Map<ScriptKind, Set<string>>();
   private scriptAliases = new Map<ScriptKind, string[]>();
   private scriptPromises = new Set<Promise<void>>();
+  /** Files of the fonts that step in for other alphabets, to read letter shapes from. */
+  private scriptFiles: ArrayBuffer[] = [];
   private fontsReady = 0;
   /** Which fonts bring their own small caps. */
   private smallCaps = new Map<string, boolean>();
@@ -195,6 +199,7 @@ export class Engine {
               try {
                 this.provider.registerFont(face.bytes, regName);
                 list.push(regName);
+                if (script !== 'emoji') this.scriptFiles.push(face.bytes);
               } catch {
                 // Ignore corrupt face
               }
@@ -233,6 +238,7 @@ export class Engine {
               try {
                 this.provider.registerFont(face.bytes, regName);
                 list.push(regName);
+                if (script !== 'emoji') this.scriptFiles.push(face.bytes);
               } catch {
                 // Ignore corrupt face
               }
@@ -356,6 +362,37 @@ export class Engine {
     return null;
   }
 
+  private histograms = new Map<string, Record<ToneChannel, number[]>>();
+  /** Counted on a small copy, which looks the same. Null while the picture isn't there. */
+  histogram = (id: string): Record<ToneChannel, number[]> | null => {
+    const known = this.histograms.get(id);
+    if (known) return known;
+    const image = this.images.get(id);
+    const { ck } = this;
+    if (!image || typeof image === 'string') return null;
+    const k = Math.min(1, 256 / Math.max(image.width(), image.height()));
+    const [w, h] = [Math.max(1, Math.round(image.width() * k)), Math.max(1, Math.round(image.height() * k))];
+    const surface = ck.MakeSurface(w, h);
+    if (!surface) return null;
+    const paint = new ck.Paint();
+    const c = surface.getCanvas();
+    c.clear(ck.TRANSPARENT);
+    c.drawImageRectOptions(image, ck.LTRBRect(0, 0, image.width(), image.height()), ck.XYWHRect(0, 0, w, h), ck.FilterMode.Linear, ck.MipmapMode.Linear, paint);
+    const px = c.readPixels(0, 0, { width: w, height: h, alphaType: ck.AlphaType.Unpremul, colorType: ck.ColorType.RGBA_8888, colorSpace: ck.ColorSpace.SRGB });
+    paint.delete();
+    surface.delete();
+    if (!px) return null;
+    const out: Record<ToneChannel, number[]> = { rgb: Array(256).fill(0) as number[], r: Array(256).fill(0) as number[], g: Array(256).fill(0) as number[], b: Array(256).fill(0) as number[] };
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 8) continue;
+      const [r, g, b] = [px[i], px[i + 1], px[i + 2]];
+      out.r[r]++; out.g[g]++; out.b[b]++;
+      out.rgb[Math.round(r * 0.2126 + g * 0.7152 + b * 0.0722)]++;
+    }
+    this.histograms.set(id, out);
+    return out;
+  };
+
   /** Tries failed images again, e.g. after coming back online. */
   retryImages(): void {
     for (const [id, state] of this.images) if (state === 'failed') this.images.delete(id);
@@ -438,7 +475,7 @@ export class Engine {
     const old = this.texts.get(n.id);
     if (old && old.fontsReady === this.fontsReady && (old.node === n || (
       old.node.text === n.text && old.node.runs === n.runs && old.node.textStyle === n.textStyle && old.node.fills === n.fills &&
-      old.node.textResize === n.textResize && (n.textResize === 'auto-width' || old.node.width === n.width)
+      old.node.textResize === n.textResize && (n.textResize === 'auto-width' || (old.node.width === n.width && (!n.textStyle?.vertical || old.node.height === n.height)))
     ))) return old.layout;
     if (old) freeText(old.layout);
     const layout = this.layOut(n);
@@ -447,6 +484,7 @@ export class Engine {
   }
 
   private layOut(full: DesignNode, paint?: SkPaint): TextLayout {
+    if (isVertical(full)) return this.layOutVertical(full, paint);
     const n = full.textStyle!.maxLines ? this.shortened(full) : full;
     if (!hasParagraphs(n)) {
       const p = this.buildParagraph(n, paint);
@@ -480,6 +518,24 @@ export class Engine {
       y += p.getHeight() + (i < paras.length - 1 ? n.textStyle!.paragraphSpacing ?? 0 : 0);
     });
     return { blocks, width, height: y };
+  }
+
+  /** One block for every letter, so everything that draws or exports blocks can do vertical text too. */
+  private layOutVertical(n: DesignNode, paint?: SkPaint): TextLayout {
+    const { letters, width, height } = layoutVertical(n);
+    const style = { ...plainStyle(n.textStyle!), align: 'left' as const, letterSpacing: 0 };
+    // "Title Case" has to be decided by the word, before it falls apart into letters.
+    const cased = applyTextCase(n.text ?? '', style.textCase);
+    const whole = cased.length === (n.text ?? '').length ? cased : null;
+    const blocks = letters.map(({ text, start, look, size, cx, y }): TextBlock => {
+      const node: DesignNode = { ...n, text: whole?.slice(start, start + text.length) ?? text, textStyle: { ...style, textCase: whole ? 'none' : style.textCase }, textResize: 'auto-width', runs: Object.keys(look).length ? [{ start: 0, end: text.length, look: { ...look, letterSpacing: undefined, list: undefined } }] : undefined };
+      const p = this.buildParagraph(node, paint);
+      p.layout(100_000);
+      const w = p.getMaxIntrinsicWidth();
+      p.layout(Math.ceil(w) + 1);
+      return { p, node, x: cx - w / 2, y: y + (size - p.getHeight()) / 2, start };
+    });
+    return { blocks, width, height };
   }
 
   /** The text up to where it still fits in its number of lines, with "…" at the end. */
@@ -516,6 +572,7 @@ export class Engine {
   };
 
   private textTop(n: DesignNode, height: number): number {
+    if (isVertical(n)) return 0;
     const free = n.height - height;
     return { top: 0, middle: free / 2, bottom: free }[n.textStyle!.verticalAlign];
   }
@@ -751,12 +808,22 @@ export class Engine {
     const colors = a.map?.colors ?? ['#000000', '#FFFFFF'];
     const [dark, mid, light] = colors.length > 2 ? colors : [colors[0], null, colors[1]];
     const [d, l] = [rgb(dark!), rgb(light!)];
+    const table = toneTable(a);
+    // One row of 256 pixels says what every brightness becomes.
+    const tones = ck.MakeImage({ width: 256, height: 1, alphaType: ck.AlphaType.Unpremul, colorType: ck.ColorType.RGBA_8888, colorSpace: ck.ColorSpace.SRGB }, table ?? new Uint8Array(1024), 1024)!;
+    const tone = tones.makeShaderOptions(ck.TileMode.Clamp, ck.TileMode.Clamp, ck.FilterMode.Linear, ck.MipmapMode.None);
+    const m = c.getTotalMatrix();
+    const pixel = 1 / Math.max(0.01, Math.hypot(m[0], m[3]));
+    const h = a.halftone;
+    const rad = ((h?.angle ?? 0) * Math.PI) / 180;
     const shader = this.photoEffect.makeShaderWithChildren([
       Math.max(sx, 0.75), Math.max(sy, 0.75), n.width || 1, n.height || 1, p.flipX ? 1 : 0, p.flipY ? 1 : 0,
       a.exposure, a.contrast, a.saturation, a.highlights ?? 0, a.shadows ?? 0, a.vibrance ?? 0, a.temperature ?? 0, a.tint ?? 0,
       Math.cos(turn), Math.sin(turn), a.sharpen ?? 0, a.vignette ?? 0, a.map?.amount ?? 0,
       ...d, ...(mid ? rgb(mid) : d.map((v, i) => (v + l[i]) / 2)), ...l,
-    ], [source]);
+      table ? 1 : 0, h ? { dots: 1, lines: 2, color: 3 }[h.kind] : 0, Math.max(1.5, h?.size ?? 8), rad, pixel, ...rgb(h?.ink ?? '#16161A'), ...rgb(h?.paper ?? '#FFFFFF'),
+      a.bokeh?.radius ?? 0, a.bokeh?.lights ?? 0, a.bokeh?.focus ?? 0,
+    ], [source, tone]);
     paint.setShader(shader);
     c.save();
     if (p.flipX || p.flipY) {
@@ -767,6 +834,8 @@ export class Engine {
     c.restore();
     shader.delete();
     source.delete();
+    tone.delete();
+    tones.delete();
     return true;
   }
 
@@ -1659,7 +1728,7 @@ export class Engine {
     const laid = this.textFor(n);
     const top = this.textTop(n, laid.height);
     return laid.blocks.flatMap(({ p, node, x, y, start, mark }) => {
-      const text = applyTextCase(node.text ?? '', n.textStyle?.textCase);
+      const text = applyTextCase(node.text ?? '', node.textStyle?.textCase);
       const metrics = p.getLineMetrics();
       // Skia paints on these rounded baselines, which can be most of a pixel away from the ones in the metrics.
       const shaped = p.getShapedLines();
@@ -1683,7 +1752,7 @@ export class Engine {
     const top = this.textTop(n, laid.height);
     const byColor = new Map<string, { color?: string; paths: VectorPath[] }>();
     for (const { p: paragraph, node, x, y } of laid.blocks) {
-      const text = applyTextCase(node.text ?? '', n.textStyle?.textCase);
+      const text = applyTextCase(node.text ?? '', node.textStyle?.textCase);
       const own = piecesOf(node);
       // Skia counts bytes here, strings count UTF-16 units.
       const unitAt: number[] = [];
@@ -1703,7 +1772,7 @@ export class Engine {
           if (unit === undefined) continue;
           const look = own.find((q) => unit >= q.start && unit < q.end)?.look ?? {};
           const style = styleWith(node.textStyle!, look);
-          const outline = await openGlyphs(style, text.codePointAt(unit)!, run.glyphs[i]);
+          const outline = await openGlyphs(style, text.codePointAt(unit)!, run.glyphs[i], this.scriptFiles);
           if (!outline) return null;
           const key = look.color ?? '';
           const entry = byColor.get(key) ?? { color: look.color, paths: [] };
@@ -1980,9 +2049,33 @@ uniform float temperature; uniform float tint;
 uniform float hueCos; uniform float hueSin;
 uniform float sharpen; uniform float vignette; uniform float mapAmount;
 uniform float3 mapDark; uniform float3 mapMid; uniform float3 mapLight;
+uniform float toned;
+uniform float dots; uniform float dotSize; uniform float dotAngle; uniform float pixel;
+uniform float3 ink; uniform float3 paper;
+uniform float bokeh; uniform float lights; uniform float focus;
+uniform shader tones;
 const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
-half4 main(float2 p) {
-  float4 c = float4(img.eval(p));
+
+// The middle of a lens blur: spots on a disc, where bright ones count for more and so stay round.
+float4 lens(float2 p) {
+  float2 q = (p / size - 0.5) * 2.0;
+  float r = bokeh * (focus > 0.0 ? smoothstep(focus, focus + 0.45, length(q)) : 1.0);
+  if (r < 0.3) return float4(img.eval(p));
+  float4 sum = float4(0.0);
+  float total = 0.0;
+  for (int i = 0; i < 96; i++) {
+    float k = float(i);
+    float t = k * 2.39996323;
+    float4 s = float4(img.eval(p + r * sqrt((k + 0.5) / 96.0) * float2(cos(t), sin(t))));
+    float w = 1.0 + lights * 60.0 * pow(clamp(dot(s.rgb, LUMA), 0.0, 1.0), 7.0);
+    sum += s * w;
+    total += w;
+  }
+  return sum / total;
+}
+
+float4 look(float2 p) {
+  float4 c = bokeh > 0.0 ? lens(p) : float4(img.eval(p));
   if (sharpen > 0.0) {
     float4 around = float4(img.eval(p + float2(px.x, 0.0))) + float4(img.eval(p - float2(px.x, 0.0))) + float4(img.eval(p + float2(0.0, px.y))) + float4(img.eval(p - float2(0.0, px.y)));
     c.rgb = clamp(c.rgb + (c.rgb - around.rgb * 0.25) * sharpen * 2.5, float3(0.0), float3(c.a));
@@ -2003,6 +2096,10 @@ half4 main(float2 p) {
       dot(v, float3(0.213 - hueCos * 0.213 + hueSin * 0.143, 0.715 + hueCos * 0.285 + hueSin * 0.140, 0.072 - hueCos * 0.072 - hueSin * 0.283)),
       dot(v, float3(0.213 - hueCos * 0.213 - hueSin * 0.787, 0.715 - hueCos * 0.715 + hueSin * 0.715, 0.072 + hueCos * 0.928 + hueSin * 0.072)));
   }
+  if (toned > 0.0) {
+    float3 at = clamp(v, float3(0.0), float3(1.0)) * 255.0 + 0.5;
+    v = float3(float(tones.eval(float2(at.r, 0.5)).r), float(tones.eval(float2(at.g, 0.5)).g), float(tones.eval(float2(at.b, 0.5)).b));
+  }
   if (mapAmount > 0.0) {
     float t = clamp(dot(v, LUMA), 0.0, 1.0);
     float3 g = t < 0.5 ? mix(mapDark, mapMid, t * 2.0) : mix(mapMid, mapLight, t * 2.0 - 1.0);
@@ -2010,7 +2107,51 @@ half4 main(float2 p) {
   }
   float edge = smoothstep(0.35, 1.0, length(p / size - 0.5) * 1.4142);
   v = vignette > 0.0 ? v * (1.0 - vignette * edge) : mix(v, float3(1.0), -vignette * edge);
-  return half4(half3(clamp(v, float3(0.0), float3(1.0)) * a), half(a));
+  return float4(clamp(v, float3(0.0), float3(1.0)), a);
+}
+
+// How much ink a screen of dots puts at p. Dots grow until they run into each other.
+float2 turned(float2 p, float t) { return float2(p.x * cos(t) + p.y * sin(t), p.y * cos(t) - p.x * sin(t)); }
+float2 cellOf(float2 p, float t) { return turned((floor(turned(p, t) / dotSize) + 0.5) * dotSize, -t); }
+float spot(float2 p, float2 cell, float amount) {
+  float r = dotSize * 0.7072 * sqrt(clamp(amount, 0.0, 1.0));
+  return amount < 0.004 ? 0.0 : 1.0 - smoothstep(r - pixel, r + pixel, length(p - cell));
+}
+half4 main(float2 p) {
+  if (dots < 0.5) { float4 v = look(p); return half4(half3(v.rgb * v.a), half(v.a)); }
+  if (dots < 1.5) {
+    float2 cell = cellOf(p, dotAngle);
+    float4 v = look(cell);
+    // The neighbours reach into this cell once dots are bigger than it.
+    float on = 0.0;
+    for (int i = 0; i < 9; i++) {
+      float2 n = cell + turned(float2(mod(float(i), 3.0) - 1.0, floor(float(i) / 3.0) - 1.0) * dotSize, -dotAngle);
+      on = max(on, spot(p, n, 1.0 - dot(look(n).rgb, LUMA)));
+    }
+    return half4(half3(mix(paper, ink, on) * v.a), half(v.a));
+  }
+  if (dots < 2.5) {
+    float2 q = turned(p, dotAngle);
+    float mid = (floor(q.y / dotSize) + 0.5) * dotSize;
+    float4 v = look(turned(float2(q.x, mid), -dotAngle));
+    float half_ = dotSize * 0.5 * (1.0 - dot(v.rgb, LUMA));
+    float on = half_ < 0.02 * dotSize ? 0.0 : 1.0 - smoothstep(half_ - pixel, half_ + pixel, abs(q.y - mid));
+    return half4(half3(mix(paper, ink, on) * v.a), half(v.a));
+  }
+  float a = look(p).a;
+  float3 out_ = paper;
+  float4 angles = float4(0.2618, 1.3090, 0.0, 0.7854) + dotAngle;
+  for (int i = 0; i < 4; i++) {
+    float t = i == 0 ? angles.x : i == 1 ? angles.y : i == 2 ? angles.z : angles.w;
+    float2 cell = cellOf(p, t);
+    float3 v = look(cell).rgb;
+    float black = 1.0 - max(v.r, max(v.g, v.b));
+    float3 cmy = (1.0 - v - black) / max(1.0 - black, 0.001);
+    float amount = i == 0 ? cmy.r : i == 1 ? cmy.g : i == 2 ? cmy.b : black;
+    float3 plate = i == 0 ? float3(0.0, 0.62, 0.89) : i == 1 ? float3(0.9, 0.0, 0.49) : i == 2 ? float3(1.0, 0.93, 0.0) : float3(0.11, 0.11, 0.12);
+    out_ *= mix(float3(1.0), plate, spot(p, cell, amount));
+  }
+  return half4(half3(out_ * a), half(a));
 }`;
 
 /** How many even blurs a growing one is made of. */

@@ -1,4 +1,4 @@
-import { Eye, EyeOff, FlipHorizontal, Grid2x2, Grid3x3, MoveDiagonal, RotateCcw } from 'lucide-react';
+import { Crosshair, Eye, EyeOff, FlipHorizontal, Grid2x2, Grid3x3, MoveDiagonal, RotateCcw } from 'lucide-react';
 import { useStore } from 'zustand';
 import { layerName } from '../actions';
 import { childrenOf } from '../model/document';
@@ -58,6 +58,8 @@ export function MaskSettings({ actions, nodes, say }: Part) {
 /** Skew by number, and the handles for corners and grids. */
 export function TransformSettings({ actions, nodes, say }: Part) {
   const editing = useStore(actions.editor.store, (s) => s.editingWarp);
+  const showPivot = useStore(actions.editor.store, (s) => s.showPivot);
+  const pivots = nodes.length === 1 && nodes[0].type !== 'line' && (showPivot || !!nodes[0].pivot);
   const changed = nodes.some((n) => n.warp || n.skewX || n.skewY);
   const one = nodes.length === 1;
   const open = one && editing?.id === nodes[0].id ? editing.size : one ? nodes[0].warp?.cols : undefined;
@@ -75,10 +77,26 @@ export function TransformSettings({ actions, nodes, say }: Part) {
             <IconButton label={say('distort')} on={open === 2} onClick={() => actions.editWarp(2)}><MoveDiagonal size={15} /></IconButton>
             <IconButton label={say('warpBy', { n: 3 })} on={open === 3} onClick={() => actions.editWarp(3)}><Grid2x2 size={15} /></IconButton>
             <IconButton label={say('warpBy', { n: 4 })} on={open === 4} onClick={() => actions.editWarp(4)}><Grid3x3 size={15} /></IconButton>
+            {nodes[0].type !== 'line' && <IconButton label={say('pivot')} on={pivots} onClick={() => { if (nodes[0].pivot) actions.setPivot(undefined); actions.editor.set({ showPivot: !pivots }); }}><Crosshair size={15} /></IconButton>}
           </div>
         </div>
       )}
+      {pivots && <PivotPicker pivot={nodes[0].pivot} say={say} onPick={actions.setPivot} />}
       {one && editing?.id === nodes[0].id && <p className="de-hint">{say('transformHint')}</p>}
     </Section>
+  );
+}
+
+const PIVOTS = [['pivotTopLeft', 0, 0], ['pivotTop', 0.5, 0], ['pivotTopRight', 1, 0], ['pivotLeft', 0, 0.5], ['pivotMiddle', 0.5, 0.5], ['pivotRight', 1, 0.5], ['pivotBottomLeft', 0, 1], ['pivotBottom', 0.5, 1], ['pivotBottomRight', 1, 1]] as const;
+/** The point a layer turns around: one of nine, or anywhere by dragging it on the canvas. */
+function PivotPicker({ pivot, say, onPick }: { pivot?: { x: number; y: number }; say: Part['say']; onPick: (pivot: { x: number; y: number } | undefined) => void }) {
+  const at = pivot ?? { x: 0.5, y: 0.5 };
+  return (
+    <div className="de-pivot">
+      <div role="group" aria-label={say('pivot')}>
+        {PIVOTS.map(([key, x, y]) => <button key={key} type="button" aria-label={say(key)} title={say(key)} aria-pressed={at.x === x && at.y === y} onClick={() => onPick(x === 0.5 && y === 0.5 ? undefined : { x, y })} />)}
+      </div>
+      <p className="de-hint">{say('pivotHint')}</p>
+    </div>
   );
 }

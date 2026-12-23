@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { exportAll, savedExports } from '../src/design/exportAll.ts';
 import { brandColors, brandFits, brandFonts, brandOf, brandTemplate, MOST_BRAND, withBrand } from '../src/design/model/brand.ts';
-import { maskWith, toggleClipBelow } from '../src/design/model/commands.ts';
-import { createDocument, createNode, Edit, solid } from '../src/design/model/document.ts';
+import { maskWith, pivotOf, toggleClipBelow, turnTo } from '../src/design/model/commands.ts';
+import { imageBox } from '../src/design/model/crop.ts';
+import { cutAlong, cutAt } from '../src/design/model/cut.ts';
+import { createDocument, createNode, Edit, solid, worldMatrix } from '../src/design/model/document.ts';
 import { eraseAlong, lassoPick } from '../src/design/model/erase.ts';
+import { flip, quarterTurn } from '../src/design/model/flip.ts';
+import { applyTo } from '../src/design/model/geometry.ts';
 import { hitPath } from '../src/design/model/hit.ts';
 import { addColor, addTextStyle } from '../src/design/model/styles.ts';
 import { outlineOf } from '../src/design/model/vector.ts';
@@ -86,4 +90,72 @@ test('brand kit: lives next to the shared components, and reads colors and fonts
   const [doc] = start((e) => { addColor(e, 'Primary', '#2653F5'); addTextStyle(e, 'Judul', { fontFamily: 'Fraunces', fontWeight: 700, fontSize: 40, lineHeight: 1.1, letterSpacing: 0, italic: false }); });
   assert.deepEqual(brandColors(doc.styles).map((c) => [c.name, c.hex]), [['Primary', '#2653F5']]);
   assert.deepEqual([brandFonts(doc.styles).heading.fontFamily, brandFonts(doc.styles).body], ['Fraunces', null]);
+});
+
+test('pivot: a layer turns around the point it was given, and flipping takes the point along', () => {
+  const [doc, id] = start((e, p) => e.insert(createNode('rectangle', { parentId: p, order: 'V', x: 100, y: 100, width: 100, height: 40, pivot: { x: 0, y: 0 } })).id);
+  const corner = (d) => applyTo(worldMatrix(d.nodes, id), { x: 0, y: 0 });
+  const close = (a, b) => assert.ok(Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01, JSON.stringify([a, b]));
+  for (const to of [30, 90, 200]) { const [d] = change(doc, (e) => turnTo(e, [id], to)); assert.equal(Math.round(d.nodes[id].rotation), to > 180 ? to - 360 : to); close(corner(d), { x: 100, y: 100 }); }
+  const [q] = change(doc, (e) => quarterTurn(e, [id])); close(corner(q), { x: 100, y: 100 });
+  assert.deepEqual(change(doc, (e) => flip(e, [id], 'x'))[0].nodes[id].pivot, { x: 1, y: 0 });
+  close(pivotOf(doc.nodes, id), { x: 100, y: 100 });
+});
+
+test('knife: shapes fall into separate layers that together are what was there', () => {
+  const [doc, id, page] = start((e, p) => e.insert(createNode('ellipse', { parentId: p, order: 'V', name: 'Dot', x: 0, y: 0, width: 200, height: 200, rotation: 20, fills: [solid('#14B87A')] })).id);
+  const [after, made] = change(doc, (e) => cutAlong(e, page, [], line({ x: 60, y: -20 }, { x: 80, y: 230 }), combine));
+  assert.equal(made.length, 2); assert.equal(made[0], id);
+  assert.deepEqual(made.map((k) => [after.nodes[k].name, after.nodes[k].fills[0].color, after.nodes[k].rotation]), [['Dot', '#14B87A', 20], ['Dot 2', '#14B87A', 20]]);
+  const total = made.reduce((s, k) => s + areaOf(outlineOf(after.nodes[k])), 0);
+  assert.ok(Math.abs(total / (Math.PI * 100 * 100) - 1) < 0.03, `${total}`);
+  assert.equal(change(doc, (e) => cutAlong(e, page, [], line({ x: 300, y: 0 }, { x: 300, y: 200 }), combine))[1].length, 0, 'beside it: nothing');
+});
+
+test('knife: a wavy cut, a shape with a hole, and a U that falls into three', () => {
+  const [doc, ids, page] = start((e, p) => ({
+    ring: e.insert(createNode('ellipse', { parentId: p, order: 'A', width: 100, height: 100, arc: { start: 0, sweep: 360, innerRatio: 0.5 } })).id,
+    u: e.insert(createNode('vector', { parentId: p, order: 'B', x: 200, width: 90, height: 90, fills: [solid('#111111')], vector: { width: 90, height: 90, paths: [{ closed: true, points: [[0, 0], [30, 0], [30, 60], [60, 60], [60, 0], [90, 0], [90, 90], [0, 90]].map(([x, y]) => ({ x, y })) }] } })).id,
+  }));
+  const wave = Array.from({ length: 40 }, (_, i) => ({ x: -20 + i * 8.5, y: 30 + Math.sin(i) * 3 }));
+  const [after, made] = change(doc, (e) => cutAlong(e, page, [], wave, combine));
+  const of = (name) => made.map((id) => after.nodes[id]).filter((n) => n.name.startsWith(name));
+  assert.equal(of('Ellipse').length, 2);
+  assert.equal(of('Vector').length, 3);
+  assert.ok(Math.abs(of('Vector').reduce((s, n) => s + areaOf(outlineOf(n)), 0) / (90 * 90 - 30 * 60) - 1) < 0.03);
+});
+
+test('knife: outlines and lines are cut where they are crossed, and arrowheads stay on their ends', () => {
+  const [doc, ids, page] = start((e, p) => ({
+    box: e.insert(createNode('rectangle', { parentId: p, order: 'A', width: 100, height: 100, fills: [], strokes: [solid('#000000')], strokeWidth: 2 })).id,
+    arrow: e.insert(createNode('line', { parentId: p, order: 'B', x: 0, y: 150, width: 100, arrowEnd: true, rotation: 0 })).id,
+  }));
+  const [after, made] = change(doc, (e) => cutAlong(e, page, [], line({ x: 40, y: -10 }, { x: 40, y: 200 }), combine));
+  assert.equal(made.length, 4);
+  const lines = made.map((id) => after.nodes[id]).filter((n) => n.type === 'line');
+  assert.deepEqual(lines.map((n) => [Math.round(n.x), Math.round(n.width), !!n.arrowEnd]), [[0, 40, false], [40, 60, true]]);
+  const parts = made.map((id) => after.nodes[id]).filter((n) => n.type === 'vector');
+  assert.deepEqual(parts.map((n) => Math.round(n.width)).sort((a, b) => a - b), [40, 60]);
+  assert.ok(parts.every((n) => !n.vector.paths[0].closed));
+});
+
+test('knife: a picture doesn’t move, each piece shows its own part', () => {
+  const [doc, id, page] = start((e, p) => { e.images = { i: { id: 'i', width: 400, height: 200, name: 'a' } }; return e.insert(createNode('rectangle', { parentId: p, order: 'V', width: 200, height: 100, fills: [{ id: 'f', type: 'image', imageId: 'i', fit: 'fill', zoom: 1, panX: 0, panY: 0, opacity: 1, visible: true }] })).id; });
+  const [after, made] = change(doc, (e) => cutAlong(e, page, [], line({ x: 50, y: -10 }, { x: 50, y: 110 }), combine));
+  for (const k of made) { const n = after.nodes[k]; const b = imageBox(n.fills[0], 400, 200, n.width, n.height); assert.ok(Math.abs(n.x + b.x) < 0.5 && Math.abs(b.width - 200) < 0.5, `${n.x} ${JSON.stringify(b)}`); }
+  assert.ok(id);
+});
+
+test('scissors: a ring opens, a second cut makes two, a line becomes two lines', () => {
+  const [doc, ids, page] = start((e, p) => ({
+    ring: e.insert(createNode('ellipse', { parentId: p, order: 'A', width: 100, height: 100, fills: [], strokes: [solid('#000000')] })).id,
+    bar: e.insert(createNode('line', { parentId: p, order: 'B', x: 0, y: 200, width: 100 })).id,
+  }));
+  const [one, a] = change(doc, (e) => cutAt(e, page, { x: 1, y: 50 }, 5));
+  assert.deepEqual([a, one.nodes[ids.ring].vector.paths.map((p) => p.closed)], [[ids.ring], [false]]);
+  const [two, b] = change(one, (e) => cutAt(e, page, { x: 99, y: 50 }, 5));
+  assert.equal(b.length, 2);
+  assert.ok(b.every((id) => Math.abs(two.nodes[id].height - 50) < 0.5), 'two half circles');
+  assert.equal(change(doc, (e) => cutAt(e, page, { x: 30, y: 201 }, 5))[1].length, 2);
+  assert.deepEqual(change(doc, (e) => cutAt(e, page, { x: 50, y: 50 }, 5))[1], [], 'not in the middle of nowhere');
 });

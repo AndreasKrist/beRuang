@@ -285,6 +285,21 @@ export function rotateBy(edit: Edit, ids: string[], degrees: number, pivot: Poin
   }
 }
 
+/** Where on the page a layer turns around. */
+export const pivotOf = (nodes: Nodes, id: string): Point => {
+  const { width, height, pivot } = nodes[id];
+  return applyTo(worldMatrix(nodes, id), { x: width * (pivot?.x ?? 0.5), y: height * (pivot?.y ?? 0.5) });
+};
+
+/** Gives layers this rotation. Each one turns around its own pivot. */
+export function turnTo(edit: Edit, ids: string[], rotation: number): void {
+  for (const id of ids) {
+    const n = edit.nodes[id];
+    if (n.pivot) rotateBy(edit, [id], normalizeAngle(rotation) - n.rotation, pivotOf(edit.nodes, id));
+    else edit.patch(id, { rotation: normalizeAngle(rotation) });
+  }
+}
+
 /** Layers inside an instance can't be removed (only hidden), except content inside a slot. */
 export function removeAll(edit: Edit, ids: string[]): void {
   for (const id of topLevel(edit.nodes, ids)) {

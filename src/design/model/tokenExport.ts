@@ -704,6 +704,7 @@ export function toNodeCss(doc: DesignDocument, id: string): string {
     lines.push(`font-weight: ${s.fontWeight};`);
     lines.push(`line-height: ${s.lineHeight};`);
     if (s.letterSpacing) lines.push(`letter-spacing: ${px(s.letterSpacing)};`);
+    if (s.vertical) lines.push(`writing-mode: vertical-${s.vertical};`, 'text-orientation: upright;');
     if (s.italic) lines.push('font-style: italic;');
     if (s.align !== 'left') lines.push(`text-align: ${s.align};`);
     if (s.decoration !== 'none') lines.push(`text-decoration: ${s.decoration};`);
@@ -890,6 +891,7 @@ export function toTailwindClasses(doc: DesignDocument, id: string): string {
     cls.push(`text-[${px(s.fontSize)}]`);
     cls.push(TW_WEIGHT[s.fontWeight] ?? `font-[${s.fontWeight}]`);
     cls.push(`leading-[${s.lineHeight}]`);
+    if (s.vertical) cls.push(`[writing-mode:vertical-${s.vertical}]`, '[text-orientation:upright]');
     if (s.italic) cls.push('italic');
     if (s.align !== 'left') cls.push(`text-${s.align}`);
     if (s.decoration === 'underline') cls.push('underline');

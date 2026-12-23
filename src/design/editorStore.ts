@@ -5,9 +5,9 @@ import { imageOf } from './model/crop';
 import { Edit, pageOf, sortedPages, type TextMeasure } from './model/document';
 import { unionRects } from './model/geometry';
 import { shownBounds } from './model/repeat';
-import type { DesignDocument, DesignNode, Rect, VectorPath } from './model/types';
+import type { DesignDocument, DesignNode, Rect, ToneChannel, VectorPath } from './model/types';
 
-export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil' | 'brush' | 'eraser' | 'lasso' | 'width-tool' | 'shape-builder' | 'comment';
+export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil' | 'brush' | 'eraser' | 'lasso' | 'width-tool' | 'shape-builder' | 'knife' | 'scissors' | 'comment';
 
 interface Snapshot { doc: DesignDocument; selection: string[]; pageId: string }
 
@@ -31,6 +31,8 @@ export interface EditorState {
   editingCrop: string | null;
   /** Layer whose bend is being edited, and how many handles it shows each way. */
   editingWarp: { id: string; size: 2 | 3 | 4 } | null;
+  /** Shows the point the selected layer turns around, so it can be dragged. */
+  showPivot: boolean;
   /** Selected words in the text being edited. */
   textRange: { start: number; end: number } | null;
   /** True while a pointer gesture is changing the document. */
@@ -64,6 +66,8 @@ export class Editor {
   combine?: CombineShapes;
   outline?: (n: DesignNode) => Promise<{ color?: string; paths: VectorPath[] }[] | null>;
   outlineStroke?: OutlineStroke;
+  /** How often every brightness occurs in a picture, once it is loaded. */
+  histogram?: (imageId: string) => Record<ToneChannel, number[]> | null;
   private past: Snapshot[] = [];
   private future: Snapshot[] = [];
   private merge: { key: string; at: number } | null = null;
@@ -73,7 +77,7 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, brushWidth: 14, canUndo: false, canRedo: false, userChangeVersion: 0,
+      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, showPivot: false, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, brushWidth: 14, canUndo: false, canRedo: false, userChangeVersion: 0,
     }));
   }
 

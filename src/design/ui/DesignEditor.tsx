@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronDown, Circle, Code2, Combine, Download, Eraser, Frame, Hand, History, Image as ImageIcon, Lasso, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, Paintbrush, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Shapes, Share2, SlidersHorizontal, Spline, Square, Star, Triangle, Type, Undo2, Waypoints, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Circle, Code2, Combine, Download, Eraser, Frame, Hand, History, Image as ImageIcon, Lasso, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, Paintbrush, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Scissors, Shapes, Share2, Slice, SlidersHorizontal, Spline, Square, Star, Triangle, Type, Undo2, Waypoints, X } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
 import { Editor, type Tool } from '../editorStore';
@@ -113,7 +113,7 @@ export interface DesignHost {
 
 interface Props { doc: DesignDocument; status: SaveStatus; host: DesignHost; focusNode?: string | null }
 
-const TOOLBAR: { tool: Tool; icon: typeof Square; key: string; primary?: boolean }[] = [
+const TOOLBAR: { tool: Tool; icon: typeof Square; key: string; primary?: boolean; /** Makes room for the others first. */ rare?: boolean }[] = [
   { tool: 'select', icon: MousePointer2, key: 'V', primary: true },
   { tool: 'scale', icon: Scaling, key: 'K' },
   { tool: 'hand', icon: Hand, key: 'H', primary: true },
@@ -121,16 +121,18 @@ const TOOLBAR: { tool: Tool; icon: typeof Square; key: string; primary?: boolean
   { tool: 'rectangle', icon: Square, key: 'R', primary: true },
   { tool: 'ellipse', icon: Circle, key: 'O' },
   { tool: 'polygon', icon: Triangle, key: '' },
-  { tool: 'star', icon: Star, key: '' },
+  { tool: 'star', icon: Star, key: '', rare: true },
   { tool: 'line', icon: Minus, key: 'L' },
-  { tool: 'arrow', icon: MoveRight, key: 'Shift+L' },
+  { tool: 'arrow', icon: MoveRight, key: 'Shift+L', rare: true },
   { tool: 'pen', icon: PenTool, key: 'P' },
   { tool: 'pencil', icon: Pencil, key: 'Shift+P' },
   { tool: 'brush', icon: Paintbrush, key: 'B' },
   { tool: 'eraser', icon: Eraser, key: 'E' },
   { tool: 'lasso', icon: Lasso, key: 'Q' },
-  { tool: 'width-tool', icon: Spline, key: 'Shift+W' },
+  { tool: 'width-tool', icon: Spline, key: 'Shift+W', rare: true },
   { tool: 'shape-builder', icon: Combine, key: 'Shift+M' },
+  { tool: 'knife', icon: Slice, key: 'Shift+K', rare: true },
+  { tool: 'scissors', icon: Scissors, key: 'Shift+C', rare: true },
   { tool: 'text', icon: Type, key: 'T', primary: true },
   { tool: 'comment', icon: MessageSquare, key: 'C' },
 ];
@@ -230,7 +232,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const hasSpaceTokenUpdate = Boolean(host.spaceTokens && host.spaceTokens.revision > syncedSpaceRev);
   const canRetry = (status === 'failed' || status === 'offline') && !!host.onRetry;
   // Side panels can leave the canvas too narrow for every tool, also on a wide screen.
-  const narrow = useStore(editor.store, (s) => s.viewport.width > 0 && s.viewport.width < 860);
+  const narrow = useStore(editor.store, (s) => s.viewport.width > 0 && s.viewport.width < 880);
+  const snug = useStore(editor.store, (s) => s.viewport.width >= 880 && s.viewport.width < 1030);
   const brandInUse = useMemo(() => ({ kit: brandOf(host.spaceLibrary), styles: host.spaceTokens?.styles ?? null, addImage: host.addImage }), [host.spaceLibrary, host.spaceTokens, host.addImage]);
   const secondaryActive = SECONDARY_TOOLS.some((t) => t.tool === tool);
 
@@ -248,6 +251,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       editor.combine = e.combine;
       editor.outline = (n) => e.outlineText(n);
       editor.outlineStroke = e.outlineStroke;
+      editor.histogram = e.histogram;
       setEngine(e);
       hostRef.current.onReady?.({ editor, engine: e });
     }).catch(() => { if (!gone) setFailed(true); });
@@ -257,6 +261,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       editor.combine = undefined;
       editor.outline = undefined;
       editor.outlineStroke = undefined;
+      editor.histogram = undefined;
       setEngine(null);
       made?.dispose();
     };
@@ -463,6 +468,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'tool-pencil', label: say('pencil'), group: say('tools'), keys: 'Shift+P', disabled: devMode, run: () => actions.setTool('pencil') },
       { id: 'tool-text', label: say('text'), group: say('tools'), keys: 'T', disabled: devMode, run: () => actions.setTool('text') },
       { id: 'tool-comment', label: say('comment'), group: say('tools'), keys: 'C', disabled: devMode, run: () => actions.setTool('comment') },
+      ...(['polygon', 'star', 'line', 'arrow', 'brush', 'eraser', 'lasso', 'width-tool', 'shape-builder', 'knife', 'scissors'] as const).map((t) => ({ id: `tool-${t}`, label: say(t), group: say('tools'), keys: TOOLBAR.find((k) => k.tool === t)!.key || undefined, disabled: devMode, run: () => actions.setTool(t) })),
+      { id: 'pivot', label: say('pivot'), group: say('transform'), disabled: editor.state.selection.length !== 1 || devMode, run: () => editor.set({ showPivot: true, tool: 'select' }) },
       { id: 'auto-layout', label: say('addLayout'), group: say('autoLayout'), keys: 'Shift+A', disabled: none || devMode, run: actions.autoLayout },
       { id: 'group', label: say('groupIt'), group: say('layer'), keys: 'Ctrl+G', disabled: none || devMode, run: actions.group },
       { id: 'frame-sel', label: say('frameIt'), group: say('layer'), keys: 'Ctrl+Alt+G', disabled: none || devMode, run: actions.frame },
@@ -816,15 +823,15 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             </button>
           </div>
         ) : (
-          <div className={`de-toolbar${narrow ? ' de-toolbar--short' : ''}`} role="toolbar" aria-label={say('tools')}>
+          <div className={`de-toolbar${narrow ? ' de-toolbar--short' : snug ? ' de-toolbar--snug' : ''}`} role="toolbar" aria-label={say('tools')}>
             {hidden && <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>}
-            {TOOLBAR.map(({ tool: t, icon: Icon, key, primary }) => (
+            {TOOLBAR.map(({ tool: t, icon: Icon, key, primary, rare }) => (
               <IconButton
                 key={t}
                 label={say(t)}
                 hint={key || undefined}
                 on={tool === t}
-                className={primary ? undefined : 'de-tool-desktop-only de-tool-extra'}
+                className={primary ? undefined : `de-tool-desktop-only de-tool-extra${rare ? ' de-tool-rare' : ''}`}
                 onClick={() => { actions.setTool(t); focusCanvas(); }}
               >
                 <Icon size={18} />

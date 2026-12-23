@@ -13,7 +13,7 @@ import { placeSizeBadge } from './badgeLayout';
 import { connectorEndpoints, prototypeLinksOf } from '../model/prototype';
 import { isBent, pagePoint } from '../model/warp';
 import { warpHandles } from './warpTool';
-import { boxCorners, cameraMatrix, gradientHandlesOf, RULER_SIZE, selectionBox, type Overlay } from './pointer';
+import { boxCorners, cameraMatrix, gradientHandlesOf, RULER_SIZE, selectionBox, shownPivot, type Overlay } from './pointer';
 
 const ACCENT = '#2653F5';
 /** Components and everything in an instance. */
@@ -175,6 +175,26 @@ export function drawOverlay(
       const pos = placeSizeBadge(pts, badgeWidth, viewport, toolbarRect);
       badge(c, text, pos.x, pos.y, color);
     }
+  }
+
+  const pivot = overlay.marquee ? null : shownPivot(editor);
+  if (pivot) {
+    const p = applyTo(cam, pivot.at);
+    c.save();
+    c.fillStyle = '#FFFFFF';
+    c.strokeStyle = ACCENT;
+    c.lineWidth = 1.5;
+    c.beginPath(); c.arc(p.x, p.y, 5, 0, Math.PI * 2); c.fill(); c.stroke();
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) line(c, { x: p.x + dx * 5, y: p.y + dy * 5 }, { x: p.x + dx * 10, y: p.y + dy * 10 });
+    c.beginPath(); c.arc(p.x, p.y, 1.5, 0, Math.PI * 2); c.fillStyle = ACCENT; c.fill();
+    c.restore();
+  }
+  if (overlay.spot && tool === 'scissors') {
+    const p = applyTo(cam, overlay.spot);
+    c.save();
+    c.fillStyle = '#FFFFFF'; c.strokeStyle = GUIDE; c.lineWidth = 2;
+    c.beginPath(); c.arc(p.x, p.y, 4.5, 0, Math.PI * 2); c.fill(); c.stroke();
+    c.restore();
   }
 
   // Distances to whatever is under the pointer while Alt is held, or always in Inspect / Dev mode.

@@ -1,8 +1,9 @@
 import { printGuides } from '../model/units';
+import { cutAlong, cutAt, pathNear } from '../model/cut';
 import { eraseAlong, lassoPick } from '../model/erase';
 import type { Editor, Tool } from '../editorStore';
 import type { Camera } from '../engine/engine';
-import { addPageGuide, dropBefore, duplicate, isInFlow, lineToVector, moveBy, movePageGuide, removePageGuide, reparent, resizeLocal, resizeMany, rotateBy, scaleSelection, setPaths, toVector } from '../model/commands';
+import { addPageGuide, dropBefore, duplicate, isInFlow, lineToVector, moveBy, movePageGuide, removePageGuide, reparent, resizeLocal, resizeMany, pivotOf, rotateBy, scaleSelection, setPaths, toVector } from '../model/commands';
 import { isInsideInstance } from '../model/components';
 import { childrenOf, createNode, newId, solid, worldBounds, worldMatrix, worldRotation, type Edit } from '../model/document';
 import { applyTo, corners, invert, localMatrix, multiply, normalizeAngle, rectFrom, transformRect, unionRects, type Matrix } from '../model/geometry';
@@ -37,9 +38,11 @@ export interface Overlay {
   /** The trail closes on itself: it is a lasso. */
   loop: boolean;
   /** Live prototype connector drag in page coordinates. */
+  /** Where the scissors would cut, on the page. */
+  spot: Point | null;
   protoDrag: { fromId: string; from: Point; to: Point; targetFrameId: string | null } | null;
 }
-export const emptyOverlay = (): Overlay => ({ marquee: null, guides: [], gaps: [], badge: null, target: null, measure: false, labels: [], pencil: null, wide: null, loop: false, protoDrag: null });
+export const emptyOverlay = (): Overlay => ({ marquee: null, guides: [], gaps: [], badge: null, target: null, measure: false, labels: [], pencil: null, wide: null, loop: false, spot: null, protoDrag: null });
 export const RULER_SIZE = 20;
 
 /** Page-space endpoints of a node's linear gradient for on-canvas dragging. */
@@ -69,6 +72,14 @@ export function selectionBox(editor: Editor): SelectionBox | null {
   }
   const b = unionRects(nodes.map((n) => worldBounds(doc.nodes, n.id)))!;
   return { m: [1, 0, 0, 1, b.x, b.y], width: b.width, height: b.height, rotation: 0, node: null };
+}
+
+/** The point the one selected layer turns around, while it is shown. */
+export function shownPivot(editor: Editor): { id: string; at: Point } | null {
+  const { doc, selection, tool, showPivot, editingText, editingVector, editingCrop, editingWarp, devMode, protoMode } = editor.state;
+  const n = selection.length === 1 ? doc.nodes[selection[0]] : null;
+  if (!n || n.type === 'line' || tool !== 'select' || (!showPivot && !n.pivot) || editingText || editingVector || editingCrop || editingWarp || devMode || protoMode) return null;
+  return { id: n.id, at: pivotOf(doc.nodes, n.id) };
 }
 
 /** The corners of the selection on the page, also when the layer is bent. */
@@ -234,6 +245,7 @@ export class PointerTools {
     if (tool !== 'select' && tool !== 'scale') return 'crosshair';
     if (this.editor.state.editingCrop) return this.crop.cursor(p) ?? 'default';
     if (this.editor.state.editingWarp) return this.warp.at(p) >= 0 ? 'grab' : 'default';
+    if (this.overPivot(p, touch)) return 'move';
     const box = editingText || this.editor.state.editingVector ? null : selectionBox(this.editor);
     const handle = box && handleAt(box, camera, p, touch);
     return handle ? handleCursor(handle, box.rotation) : 'default';
@@ -249,6 +261,7 @@ export class PointerTools {
       return;
     }
     if (tool === 'pen') this.pen.hover(p);
+    if (tool === 'scissors') { const { doc, pageId, camera } = this.editor.state; this.overlay.spot = pathNear(doc.nodes, pageId, this.toPage(p), 9 / camera.zoom)?.at ?? null; }
     const id = (tool === 'select' || tool === 'scale') && !this.space ? this.pick(p) : null;
     this.overlay.measure = p.alt;
     if (id !== hover) this.editor.set({ hover: id });
@@ -291,6 +304,8 @@ export class PointerTools {
     else if (tool === 'eraser') this.gesture = this.erasing(p);
     else if (tool === 'lasso') this.gesture = this.lassoing(p);
     else if (tool === 'width-tool') this.gesture = this.widening(p, !!options.double);
+    else if (tool === 'knife') this.gesture = this.knifing(p);
+    else if (tool === 'scissors') this.snip(p, options.touch);
     else if (tool === 'shape-builder') this.gesture = this.shapeBuilderGesture(p);
     else if (tool === 'text') this.gesture = this.drawing(p, 'text');
     else if (tool !== 'select' && tool !== 'scale') this.gesture = this.drawing(p, tool);
@@ -311,6 +326,10 @@ export class PointerTools {
       if (point) { this.gesture = point; this.redraw(); return; }
       if (this.editor.state.editingVector && !options.double) { this.gesture = this.pointMarquee(p); return; }
       if (this.editor.state.editingVector) this.editor.set({ editingVector: null });
+      if (this.overPivot(p, options.touch)) {
+        if (options.double) { const { id } = shownPivot(this.editor)!; this.editor.edit((e) => e.patch(id, { pivot: undefined })); } else this.gesture = this.movingPivot();
+        return;
+      }
       const box = editingText ? null : selectionBox(this.editor);
       const handle = box && !options.double ? handleAt(box, camera, p, options.touch) : null;
       if (handle?.kind === 'rotate') this.gesture = this.rotating(p, box!);
@@ -510,6 +529,58 @@ export class PointerTools {
           return selection.filter((id) => e.nodes[id]);
         });
       },
+    };
+  }
+
+  /** Knife (Shift+K): cuts along the way. Shift keeps the cut straight, in steps of 15 degrees. */
+  private knifing(p: Pointer): Gesture {
+    const { editor } = this;
+    const { pageId, selection } = editor.state;
+    const { points, add } = this.trail(p, 2);
+    return {
+      move: (q) => { if (q.shift) points.splice(1, Infinity, PointerTools.straighten(points[0], this.toPage(q))); else add(q); },
+      end: (_q, moved) => {
+        const { combine } = editor;
+        if (!moved || !combine) return;
+        let made: string[] = [];
+        editor.edit((e) => { made = cutAlong(e, pageId, selection, points, combine); return made.length ? made : selection; });
+      },
+    };
+  }
+
+  /** Scissors (Shift+C): opens the path under the pointer. */
+  private snip(p: Pointer, touch = false): void {
+    const { editor } = this;
+    const { pageId, camera, selection } = editor.state;
+    let made: string[] = [];
+    editor.edit((e) => { made = cutAt(e, pageId, this.toPage(p), (touch ? 20 : 9) / camera.zoom); return made.length ? made : selection; });
+    this.overlay.spot = null;
+    this.redraw();
+  }
+
+  private overPivot(p: Point, touch = false): boolean {
+    const pivot = shownPivot(this.editor);
+    if (!pivot) return false;
+    const at = applyTo(cameraMatrix(this.editor.state.camera), pivot.at);
+    return Math.hypot(at.x - p.x, at.y - p.y) < (touch ? 18 : 9);
+  }
+
+  /** Moves the point a layer turns around. It sticks to the corners, sides and middle; Ctrl lets it go anywhere. */
+  private movingPivot(): Gesture {
+    const { editor } = this;
+    const { id } = shownPivot(editor)!;
+    const n = editor.state.doc.nodes[id];
+    const back = invert(worldMatrix(editor.state.doc.nodes, id));
+    editor.begin();
+    return {
+      move: (q) => {
+        const at = applyTo(back, this.toPage(q));
+        const stick = (v: number, size: number) => { const near = [0, 0.5, 1].find((k) => Math.abs(k * size - v) < 8 / editor.state.camera.zoom); return q.ctrl || near === undefined ? Math.round((v / (size || 1)) * 1000) / 1000 : near; };
+        const pivot = { x: stick(at.x, n.width), y: stick(at.y, n.height) };
+        this.overlay.badge = `${Math.round(pivot.x * 100)}% ${Math.round(pivot.y * 100)}%`;
+        editor.preview((e) => e.patch(id, { pivot: pivot.x === 0.5 && pivot.y === 0.5 ? undefined : pivot }));
+      },
+      end: () => editor.commit(),
     };
   }
 
@@ -776,7 +847,7 @@ export class PointerTools {
   private rotating(p: Pointer, box: SelectionBox): Gesture {
     const { editor } = this;
     const { selection } = editor.state;
-    const pivot = applyTo(box.m, { x: box.width / 2, y: box.height / 2 });
+    const pivot = box.node ? pivotOf(editor.state.doc.nodes, box.node.id) : applyTo(box.m, { x: box.width / 2, y: box.height / 2 });
     const angleOf = (q: Point) => {
       const at = this.toPage(q);
       return (Math.atan2(at.y - pivot.y, at.x - pivot.x) * 180) / Math.PI;

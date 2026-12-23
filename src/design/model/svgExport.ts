@@ -127,7 +127,7 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
       const to = Math.min(p.end, l.start + l.text.length);
       if (from >= to) return '';
       // Only the first piece of a line is placed; the rest follow it.
-      return `<tspan${from === l.start ? ` x="${num(l.x)}" y="${num(l.baseline)}"` : ''}${own(p.look)}>${esc(applyTextCase(l.text.slice(from - l.start, to - l.start), s.textCase))}</tspan>`;
+      return `<tspan${from === l.start ? ` x="${num(l.x)}" y="${num(l.baseline)}"` : ''}${own(p.look)}>${esc(applyTextCase(l.text.slice(from - l.start, to - l.start), s.vertical ? 'none' : s.textCase))}</tspan>`;
     }).join(''))).join('');
     return `<text xml:space="preserve"${font}${paint}>${spans}</text>`;
   };

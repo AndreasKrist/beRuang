@@ -33,6 +33,7 @@ import { addShadowToken, booleanIn, booleanTokens, firstMode, numberTokens, reso
 import { applyLook, pickedRange } from './TextBox';
 import { inspectNode } from '../model/tokenExport';
 import type { AutoLayout, BlendMode, BooleanOp, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, SolidPaint, StrokeAlign, StrokeCap, StrokeJoin, TextCase, TextStyle, VConstraint } from '../model/types';
+import type { Tool } from '../editorStore';
 import { useSay, type Say, type StringKey, shownName } from '../strings';
 import { focusCanvas, IconButton, MIXED, NumberField, Popover, readNumber, Section, SelectField, shared, type Maybe } from './controls';
 import { ColorStylePicker, FileStyles, LinkedColor, TextStylePicker, VariantSettings } from './StylesPanel';
@@ -61,7 +62,7 @@ export function PropertiesPanel({ actions, onPickImage, onTrace, customFonts, on
   const nodes = useMemo(() => selection.map((id) => nodeMap[id]).filter(Boolean), [nodeMap, selection]);
 
   // These tools show their own settings instead of those of a layer.
-  const drawing = tool === 'brush' || tool === 'eraser' || tool === 'shape-builder';
+  const drawing = tool === 'brush' || tool === 'eraser' || tool === 'shape-builder' || tool === 'knife' || tool === 'scissors';
   if (tool === 'frame' || drawing || !nodes.length) {
     return (
       <div className="de-props">
@@ -83,7 +84,7 @@ export function PropertiesPanel({ actions, onPickImage, onTrace, customFonts, on
             <p className="de-hint">{say('eraserHint')}</p>
           </Section>
         )}
-        {(tool === 'lasso' || tool === 'width-tool') && <Section title={say(tool)}><p className="de-hint">{say(tool === 'lasso' ? 'lassoHint' : 'widthHint')}</p></Section>}
+        {TOOL_HINTS[tool] && <Section title={say(tool as 'lasso')}><p className="de-hint">{say(TOOL_HINTS[tool]!)}</p></Section>}
         {tool === 'shape-builder' && (
           <Section title={say('shape-builder')}>
             <p className="de-hint">{say('shapeBuilderHint')}</p>
@@ -512,7 +513,7 @@ function Layout({ actions, nodes, say, inFrame, flows, inLayout }: Part & { inFr
             onChange={(next) => actions.patch({ [key]: next === 'fixed' ? undefined : next })} />
         ))}
         <NumberField label={say('rotation')} icon={<RotateCw size={12} />} unit="°" value={shared(nodes, (n) => n.rotation)} mixedLabel={mixed}
-          onChange={(r) => actions.patch({ rotation: normalizeAngle(r) }, 'rotation')} />
+          onChange={actions.turnTo} />
         <div className="de-buttons">
           <div role="group" aria-label={say('turnAndFlip')}>
             <IconButton label={say('quarterTurn')} onClick={actions.quarterTurn}><RotateCwSquare size={15} /></IconButton>
@@ -523,7 +524,7 @@ function Layout({ actions, nodes, say, inFrame, flows, inLayout }: Part & { inFr
         </div>
         {text && (
           <SelectField label={say('size')} value={shared(nodes, (n) => n.textResize!)} mixedLabel={mixed}
-            options={[{ value: 'auto-width', label: say('autoWidth') }, { value: 'auto-height', label: say('autoHeight') }, { value: 'fixed', label: say('fixedSize') }]}
+            options={[{ value: 'auto-width', label: say('autoWidth') }, { value: 'auto-height', label: say(nodes.some((n) => n.textStyle?.vertical) ? 'autoColumns' : 'autoHeight') }, { value: 'fixed', label: say('fixedSize') }]}
             onChange={(textResize) => actions.patch({ textResize })} />
         )}
       </div>
@@ -548,6 +549,9 @@ function Layout({ actions, nodes, say, inFrame, flows, inLayout }: Part & { inFr
     </Section>
   );
 }
+
+/** Tools that need a word of explanation instead of settings. */
+const TOOL_HINTS: Partial<Record<Tool, StringKey>> = { lasso: 'lassoHint', 'width-tool': 'widthHint', knife: 'knifeHint', scissors: 'scissorsHint' };
 
 /** Smallest and largest size inside auto layout. An empty field means no limit. */
 function Limits({ actions, nodes, say }: Part) {

@@ -15,9 +15,11 @@ export default function PhotoLooks({ adjust, used, onChange }: Props) {
   const say = useSay();
   const [lang] = useLanguage();
   const [editing, setEditing] = useState<number | null>(null);
-  const { map, ...sliders } = adjust ?? NO_ADJUST;
+  // A look sets the sliders. What was done by hand next to them stays.
+  const { map, levels, curves, halftone, bokeh, ...sliders } = adjust ?? NO_ADJUST;
+  const rest = { levels, curves, halftone, bokeh };
   const now = JSON.stringify(tidyAdjust(sliders));
-  const setMap = (next: ImageAdjustments['map']) => onChange(tidyAdjust({ ...sliders, map: next }));
+  const setMap = (next: ImageAdjustments['map']) => onChange(tidyAdjust({ ...sliders, ...rest, map: next }));
   const setColors = (colors: string[]) => setMap({ colors, amount: map?.amount ?? 1 });
   return (
     <>
@@ -28,7 +30,7 @@ export default function PhotoLooks({ adjust, used, onChange }: Props) {
             const look = tidyAdjust(presetAdjust(p));
             return (
               <li key={p.id}>
-                <button type="button" aria-pressed={JSON.stringify(look) === now} onClick={() => onChange(tidyAdjust({ ...presetAdjust(p), map }))}>
+                <button type="button" aria-pressed={JSON.stringify(look) === now} onClick={() => onChange(tidyAdjust({ ...presetAdjust(p), ...rest, map }))}>
                   <img src={pictures[`../assets/filters/${p.id}.webp`]} alt="" draggable={false} /><span>{lang === 'id' ? p.idn : p.en}</span>
                 </button>
               </li>

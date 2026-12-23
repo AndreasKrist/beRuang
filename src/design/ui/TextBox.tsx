@@ -25,6 +25,17 @@ const SCRIPT_FALLBACK_CSS = [
 const familyCss = (s: TextStyle): string =>
   `"${fontAlias(s.fontFamily, s.italic && hasItalic(s.fontFamily), s.fontWeight)}", "${fontAlias('Inter', false)}", ${SCRIPT_FALLBACK_CSS}, sans-serif`;
 
+let ruler: CanvasRenderingContext2D | null = null;
+/** Browsers give an upright Latin letter the height of its line in the font. On the canvas it gets a square. */
+function uprightGap(s: TextStyle, text: string): number {
+  if (/[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(text)) return 0;
+  ruler ??= document.createElement('canvas').getContext('2d');
+  if (!ruler) return 0;
+  ruler.font = `${s.fontWeight} 100px ${familyCss(s)}`;
+  const m = ruler.measureText('A');
+  return s.fontSize * (1 - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent) / 100);
+}
+
 /** Controls that may be used while text stays selected. */
 const PANELS = '.de-side--right, .de-popover';
 
@@ -258,14 +269,15 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
   const fill = node.fills.find((f) => f.visible);
   const single = node.textResize === 'auto-width';
   // Room for the caret and the next letter before the layer has been measured again.
-  const extra = single ? s.fontSize : 0;
+  const extra = single && !s.vertical ? s.fontSize : 0;
   const shift = { left: 0, center: extra / 2, right: extra }[s.align];
   return (
     <div
       className="de-textbox" data-picked={away || undefined}
       style={{
-        transform: `matrix(${m.join(',')}) translate(${-shift}px, 0)`, width: node.width + extra, height: node.height,
+        transform: `matrix(${m.join(',')}) translate(${-shift}px, 0)`, width: node.width + extra, height: node.height + (single && s.vertical ? s.fontSize : 0),
         justifyContent: { top: 'flex-start', middle: 'center', bottom: 'flex-end' }[s.verticalAlign],
+        ...(s.vertical ? { flexDirection: s.vertical === 'rl' ? 'row-reverse' as const : 'row' as const } : {}),
       }}
     >
       <div
@@ -274,6 +286,7 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
         style={{
           fontFamily: familyCss(s), fontWeight: s.fontWeight, fontSize: s.fontSize, lineHeight: s.lineHeight, letterSpacing: s.letterSpacing,
           textAlign: s.align, textDecoration: s.decoration, whiteSpace: single ? 'pre' : 'pre-wrap', color: fill?.type === 'solid' ? fill.color : '#16161A',
+          ...(s.vertical ? { writingMode: `vertical-${s.vertical}` as const, textOrientation: 'upright' as const, height: '100%', width: 'auto', letterSpacing: s.letterSpacing + uprightGap(s, node.text ?? '') } : {}),
           fontFeatureSettings: fontFeatureSettingsCss(s.openType) ?? undefined,
           fontVariantCaps: s.openType?.smallCaps ? 'small-caps' : undefined,
           fontVariationSettings: fontVariationSettingsCss(s.fontAxes) ?? undefined,

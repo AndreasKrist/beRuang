@@ -110,8 +110,9 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
   const placing = (n: DesignNode, root: boolean): string[] => {
     const parent = nodes[n.parentId];
     const out: string[] = [];
-    const ownWidth = n.type === 'text' ? n.textResize !== 'auto-width' : !(n.layout && n.sizeX === 'hug');
-    const ownHeight = n.type === 'text' ? n.textResize === 'fixed' : !(n.layout && n.sizeY === 'hug');
+    const upright = n.type === 'text' && !!n.textStyle?.vertical;
+    const ownWidth = n.type === 'text' ? (upright ? n.textResize === 'fixed' : n.textResize !== 'auto-width') : !(n.layout && n.sizeX === 'hug');
+    const ownHeight = n.type === 'text' ? (upright ? n.textResize !== 'auto-width' : n.textResize === 'fixed') : !(n.layout && n.sizeY === 'hug');
     if (root || !parent) {
       out.push('position: relative');
       if (ownWidth) out.push(`width: ${px(n.width)}`);
@@ -237,6 +238,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       `font: ${s.italic ? 'italic ' : ''}${s.fontWeight} ${px(s.fontSize)}/${s.lineHeight} "${s.fontFamily}", ${/Mono/.test(s.fontFamily) ? 'monospace' : /Playfair|Lora|Fraunces/.test(s.fontFamily) ? 'serif' : 'sans-serif'}`,
       `white-space: ${n.textResize === 'auto-width' ? 'pre' : 'pre-wrap'}`,
     ];
+    if (s.vertical) out.push(`writing-mode: vertical-${s.vertical}`, 'text-orientation: upright');
     if (s.letterSpacing) out.push(`letter-spacing: ${px(s.letterSpacing)}`);
     if (s.align !== 'left') out.push(`text-align: ${s.align}`);
     if (s.decoration !== 'none') out.push(`text-decoration: ${s.decoration}`);
@@ -286,11 +288,12 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
       return `${pad}<div class="${name}">\n${[art, ...kids].join('\n')}\n${pad}</div>`;
     }
     if (n.type === 'text') {
-      const clamp = n.textStyle!.maxLines ? ['display: -webkit-box', '-webkit-box-orient: vertical', `-webkit-line-clamp: ${n.textStyle!.maxLines}`, 'overflow: hidden'] : [];
+      const clamp = n.textStyle!.maxLines && !n.textStyle!.vertical ? ['display: -webkit-box', '-webkit-box-orient: vertical', `-webkit-line-clamp: ${n.textStyle!.maxLines}`, 'overflow: hidden'] : [];
       rule([...words(n), ...clamp]);
       const between = (from: number, to: number) => piecesOf(n).map((p) => {
         const [a, b] = [Math.max(from, p.start), Math.min(to, p.end)];
-        const words = a < b ? esc((n.text ?? '').slice(a, b)) : '';
+        // A break in the text itself would take the page's indentation along.
+        const words = a < b ? esc((n.text ?? '').slice(a, b)).replace(/\n/g, '<br>') : '';
         if (!words) return '';
         const look = runCss(n, p.look);
         if (!look.length) return words;

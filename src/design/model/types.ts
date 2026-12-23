@@ -34,7 +34,20 @@ export interface ImageAdjustments {
   sharpen?: number; vignette?: number;
   /** Replaces brightness by colors, from dark to light: two make a duotone. */
   map?: { colors: string[]; amount: number };
+  /** Black, middle and white, for all colors together or for one. See `tone.ts`. */
+  levels?: Partial<Record<ToneChannel, ToneLevels>>;
+  /** Points from 0,0 to 1,1 that a smooth line goes through. */
+  curves?: Partial<Record<ToneChannel, Point[]>>;
+  halftone?: Halftone;
+  bokeh?: Bokeh;
 }
+export type ToneChannel = 'rgb' | 'r' | 'g' | 'b';
+/** What becomes black, middle and white, and the darkest and lightest that come out. `mid` is a gamma. */
+export interface ToneLevels { black: number; mid: number; white: number; low: number; high: number }
+/** The picture as printed dots or lines. `color` prints cyan, magenta, yellow and black over each other. */
+export interface Halftone { kind: 'dots' | 'lines' | 'color'; /** From one dot to the next, in px. */ size: number; angle: number; ink: string; paper: string }
+/** Blur like a camera's: lights become round spots. `focus` keeps that much of the middle sharp. */
+export interface Bokeh { radius: number; lights: number; focus: number }
 /** `zoom`, `panX` and `panY` crop a filled image: pan runs from -1 to 1, 0 is centered. */
 export interface ImagePaint extends PaintBase {
   type: 'image'; imageId: string; fit: ImageFit; zoom: number; panX: number; panY: number;
@@ -143,6 +156,8 @@ export interface TextStyle {
   paragraphSpacing?: number;
   /** Cuts the text off with "…" after this many lines. */
   maxLines?: number;
+  /** Upright letters under each other, with columns from the right or from the left. */
+  vertical?: 'rl' | 'lr';
 }
 
 export interface ComponentPropDef {
@@ -291,6 +306,8 @@ export interface DesignNode {
   width: number;
   height: number;
   rotation: number;
+  /** The point a layer is turned around by hand, as parts of its box. Missing means the middle. `x` and `y` still count from the middle. */
+  pivot?: Point;
   /** Slant in degrees, like CSS `skew()`, inside the rotation. */
   skewX?: number;
   skewY?: number;
@@ -409,7 +426,7 @@ export interface DesignNode {
  * Handles spread over the layer, row by row, as parts of its width and height, so resizing keeps the
  * shape. 2 x 2 is a perspective; 3 x 3 and 4 x 4 bend smoothly through every handle.
  */
-export interface Warp { cols: number; rows: number; points: Point[] }
+export interface Warp { cols: number; rows: number; points: Point[]; /** Which ready-made bend this is, until a handle is moved. */ preset?: string; amount?: number }
 
 /** A point of a drawn shape. The curve handles are offsets from the point. */
 export interface VectorPoint {

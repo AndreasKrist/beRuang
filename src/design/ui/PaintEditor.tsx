@@ -8,13 +8,14 @@ import { newId, patternSources } from '../model/document';
 import { FILTERS, NO_ADJUST, tidyAdjust } from '../model/adjust';
 import { GRADIENTS, gradientStops } from '../model/colorPresets';
 import { round } from '../model/geometry';
-import type { GradientPaint, ImageAdjustments, Paint } from '../model/types';
+import type { GradientPaint, Paint } from '../model/types';
 import { useSay, shownName, type StringKey } from '../strings';
 import { IconButton, NumberField, SelectField } from './controls';
 
 const PhotoLooks = lazy(() => import('./PhotoLooks'));
+const PhotoTone = lazy(() => import('./PhotoTone'));
 
-const FILTER_NAMES: Record<Exclude<keyof ImageAdjustments, 'map'>, StringKey> = {
+const FILTER_NAMES: Record<(typeof FILTERS)[number]['key'], StringKey> = {
   exposure: 'imgExposure', contrast: 'imgContrast', saturation: 'imgSaturation', highlights: 'fHighlights', shadows: 'fShadows', vibrance: 'fVibrance',
   temperature: 'fTemperature', tint: 'fTint', hue: 'fHue', sharpen: 'fSharpen', vignette: 'fVignette',
 };
@@ -370,6 +371,7 @@ export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange,
               ))}
             </details>
           ))}
+          <Suspense fallback={null}><PhotoTone editor={editor} imageId={paint.imageId} adjust={paint.adjust} used={used} onChange={(adjust) => onChange({ ...paint, adjust })} /></Suspense>
           {paint.adjust && (
             <button type="button" className="de-link" onClick={() => onChange({ ...paint, adjust: undefined })}>
               {say('resetAdjust')}

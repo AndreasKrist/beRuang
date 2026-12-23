@@ -39,12 +39,13 @@ export function parasOf(n: DesignNode): TextPara[] {
 
 /** Whether the text needs to be laid out paragraph by paragraph. */
 export function hasParagraphs(n: Pick<DesignNode, 'text' | 'runs' | 'textStyle'>): boolean {
+  if (n.textStyle?.vertical) return false;
   const s = n.textStyle!;
   return (s.list !== undefined && s.list !== 'none') || !!n.runs?.some((r) => r.look.list && r.look.list !== 'none') || (!!s.paragraphSpacing && !!n.text?.includes('\n'));
 }
 
 /** Without what only makes sense for whole paragraphs, for text on one line. */
-export const plainStyle = (s: TextStyle): TextStyle => ({ ...s, list: undefined, paragraphSpacing: undefined, maxLines: undefined });
+export const plainStyle = (s: TextStyle): TextStyle => ({ ...s, list: undefined, paragraphSpacing: undefined, maxLines: undefined, vertical: undefined });
 
 /** One paragraph as a text layer of its own. */
 export function paraNode(n: DesignNode, p: Pick<TextPara, 'start' | 'end'>): DesignNode {

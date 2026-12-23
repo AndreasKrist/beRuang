@@ -116,11 +116,22 @@ export async function glyphShapes(style: TextStyle, character: number): Promise<
   return all.filter((g): g is GlyphShape => !!g);
 }
 
+const parsedFiles = new WeakMap<ArrayBuffer, Font | null>();
+function parsed(bytes: ArrayBuffer): Font | null {
+  let font = parsedFiles.get(bytes);
+  if (font === undefined) {
+    try { font = fontkit.create(new Uint8Array(bytes) as never) as unknown as Font; } catch { font = null; }
+    parsedFiles.set(bytes, font);
+  }
+  return font;
+}
+
 /** The glyph Skia chose for a character, from the same file it took it from. */
-export async function openGlyphs(style: TextStyle, character: number, glyph: number): Promise<{ unitsPerEm: number; paths: VectorPath[] } | null> {
+export async function openGlyphs(style: TextStyle, character: number, glyph: number, others: ArrayBuffer[] = []): Promise<{ unitsPerEm: number; paths: VectorPath[] } | null> {
   const own = await open(style.fontFamily, style.italic && hasItalic(style.fontFamily), style.fontWeight);
-  const font = own.find((f) => f.hasGlyphForCodePoint(character)) ?? (await open(FALLBACK_FONT, false)).find((f) => f.hasGlyphForCodePoint(character)) ?? own[0];
-  if (!font) return null;
+  const font = own.find((f) => f.hasGlyphForCodePoint(character)) ?? (await open(FALLBACK_FONT, false)).find((f) => f.hasGlyphForCodePoint(character)) ?? others.map(parsed).find((f) => f?.hasGlyphForCodePoint(character));
+  // The same number in another font is another letter. Rather no outline at all than a wrong one.
+  if (!font) return /[\s\p{C}]/u.test(String.fromCodePoint(character)) ? { unitsPerEm: 1000, paths: [] } : null;
   let variant = font;
   if (font.variationAxes && typeof font.getVariation === 'function') {
     const coords: Record<string, number> = {};

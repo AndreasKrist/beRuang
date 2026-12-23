@@ -1,4 +1,4 @@
-import { moveBy, rotateBy, toVector } from './commands.ts';
+import { moveBy, pivotOf, rotateBy, toVector } from './commands.ts';
 import { isInsideInstance } from './components.ts';
 import { hasChildren, topLevel, worldBounds, worldRotation, type Edit } from './document.ts';
 import { normalizeAngle, unionRects } from './geometry.ts';
@@ -58,6 +58,7 @@ function mirrorInside(edit: Edit, id: string, axis: FlipAxis): void {
   }
   if (n.skewX) change.skewX = -n.skewX;
   if (n.skewY) change.skewY = -n.skewY;
+  if (n.pivot) change.pivot = axis === 'x' ? { ...n.pivot, x: 1 - n.pivot.x } : { ...n.pivot, y: 1 - n.pivot.y };
   if (n.warp) {
     const { cols, rows, points } = n.warp;
     change.warp = { cols, rows, points: points.map((_, i) => {
@@ -100,6 +101,8 @@ export function flip(edit: Edit, ids: string[], axis: FlipAxis): void {
 
 /** A quarter turn clockwise, around the middle of the selection. */
 export function quarterTurn(edit: Edit, ids: string[]): void {
-  const all = boundsOf(edit, topLevel(edit.nodes, ids));
+  const items = topLevel(edit.nodes, ids);
+  if (items.length === 1 && edit.nodes[items[0]].pivot) { rotateBy(edit, items, 90, pivotOf(edit.nodes, items[0])); return; }
+  const all = boundsOf(edit, items);
   if (all) rotateBy(edit, ids, 90, { x: all.x + all.width / 2, y: all.y + all.height / 2 });
 }

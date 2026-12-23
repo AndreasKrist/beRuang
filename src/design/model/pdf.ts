@@ -558,7 +558,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
             const fallbackLines: TextLine[] = lines.length
               ? lines
               : (n.text ?? '').split('\n').map((t, idx) => ({
-                  text: applyTextCase(t, s.textCase),
+                  text: applyTextCase(t, s.vertical ? 'none' : s.textCase),
                   start: 0,
                   x: 0,
                   baseline: s.fontSize * (idx * s.lineHeight + 0.85),

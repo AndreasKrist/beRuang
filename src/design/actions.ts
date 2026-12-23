@@ -1,6 +1,6 @@
 import type { Editor, Tool } from './editorStore';
 import { shownName } from './strings';
-import {
+import { turnTo,
   flattenRepeat, setSize,
   addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setPaths, setText, tidyUpSelection, toVector, arrange, canClipBelow, distribute, duplicate, isInFlow, maskTogether, toggleClipBelow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
@@ -164,6 +164,8 @@ export class Actions {
     return 'joined';
   };
   flip = (axis: FlipAxis) => this.withSelection((ids) => this.editor.edit((e) => flip(e, ids, axis)));
+  turnTo = (rotation: number) => this.withSelection((ids) => this.editor.edit((e) => { turnTo(e, ids, rotation); return ids; }, `rotation:${ids}`));
+  setPivot = (pivot: Point | undefined) => this.withSelection((ids) => this.editor.edit((e) => { for (const id of ids) e.patch(id, { pivot }); return ids; }, `pivot:${ids}`));
   quarterTurn = () => this.withSelection((ids) => this.editor.edit((e) => quarterTurn(e, ids)));
   scaleBy = (factor: number) => this.withSelection((ids) => this.editor.edit((e) => scaleSelection(e, ids, factor)));
   clearGuides = () => this.editor.edit((e) => e.patchPage(this.s.pageId, { guides: undefined }));
