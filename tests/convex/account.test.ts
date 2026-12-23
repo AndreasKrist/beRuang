@@ -48,6 +48,8 @@ describe('confirming an email', () => {
     expect(mails.map((m) => m.to[0]).sort()).toEqual(['ana@example.com', 'budi@example.com']);
     const forAna = mails.find((m) => m.to[0] === 'ana@example.com')!;
     expect(forAna.subject).toBe('Konfirmasi emailmu untuk beRuang');
+    expect(forAna.text).toContain('https://app.getberuang.com/#verify-email=');
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('https://api.resend.com/emails');
     const token = /=([0-9a-f]{64})/.exec(forAna.text)![1];
     expect(await t.query(api.auth.getAuthStatus, { sessionToken: ana.sessionToken })).toEqual({ authenticated: false, user: null, pendingEmail: 'ana@example.com' });
 
