@@ -40,6 +40,9 @@ export function CommandPalette({ commands, onClose, browse }: Props) {
 
   useEffect(() => { setIndex(0); }, [query]);
   useEffect(() => { inputRef.current?.focus(); }, []);
+  const list = useRef<HTMLDivElement>(null);
+  // Only the arrow keys scroll: under the mouse, the list has to stay still.
+  const follow = () => requestAnimationFrame(() => list.current?.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' }));
 
   const execute = (cmd: PaletteCommand | undefined) => {
     if (!cmd || cmd.disabled) return;
@@ -57,9 +60,11 @@ export function CommandPalette({ commands, onClose, browse }: Props) {
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       setIndex((i) => (filtered.length ? (i + 1) % filtered.length : 0));
+      follow();
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setIndex((i) => (filtered.length ? (i - 1 + filtered.length) % filtered.length : 0));
+      follow();
     } else if (e.key === 'Enter') {
       e.preventDefault();
       execute(filtered[index]);
@@ -74,6 +79,11 @@ export function CommandPalette({ commands, onClose, browse }: Props) {
           <input
             ref={inputRef}
             type="search"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls="de-cmd-list"
+            aria-activedescendant={filtered[index] ? `de-cmd-${filtered[index].id}` : undefined}
             value={query}
             placeholder={say(browse ? 'allToolsHint' : 'quickActionsHint')}
             aria-label={say('quickActions')}
@@ -86,30 +96,24 @@ export function CommandPalette({ commands, onClose, browse }: Props) {
             {groups.map((g) => <button key={g} type="button" aria-pressed={group === g} onClick={() => setGroup(group === g ? null : g)}>{g}</button>)}
           </div>
         )}
-        <ul className="de-cmd__list" role="listbox">
-          {filtered.length === 0 ? (
-            <li className="de-cmd__empty">{say('noCommands')}</li>
-          ) : (
-            filtered.slice(0, browse ? 400 : 40).map((cmd, i, all) => (
-              <li key={cmd.id} role="option" aria-selected={i === index} aria-disabled={cmd.disabled || undefined}>
-                {browse && cmd.group !== all[i - 1]?.group && <div className="de-cmd__group">{cmd.group}</div>}
-                <button
-                  type="button"
-                  disabled={cmd.disabled}
-                  className={i === index ? 'is-active' : undefined}
-                  onMouseEnter={() => setIndex(i)}
-                  onClick={() => execute(cmd)}
-                >
-                  <span className="de-cmd__label">
-                    <strong>{cmd.label}</strong>
-                    <small>{cmd.group}</small>
-                  </span>
-                  {cmd.keys && <kbd>{cmd.keys}</kbd>}
-                </button>
-              </li>
-            ))
-          )}
-        </ul>
+        <div ref={list} id="de-cmd-list" className="de-cmd__list" role="listbox" tabIndex={-1} aria-label={say(browse ? 'allTools' : 'quickActions')}>
+          {filtered.slice(0, browse ? 400 : 40).map((cmd, i, all) => (
+            <React.Fragment key={cmd.id}>
+              {browse && cmd.group !== all[i - 1]?.group && <div className="de-cmd__group" role="presentation">{cmd.group}</div>}
+              <div
+                id={`de-cmd-${cmd.id}`} role="option" aria-selected={i === index} aria-disabled={cmd.disabled || undefined}
+                className={`de-cmd__item${i === index ? ' is-active' : ''}`} onMouseEnter={() => setIndex(i)} onClick={() => execute(cmd)}
+              >
+                <span className="de-cmd__label">
+                  <strong>{cmd.label}</strong>
+                  <small>{cmd.group}</small>
+                </span>
+                {cmd.keys && <kbd>{cmd.keys}</kbd>}
+              </div>
+            </React.Fragment>
+          ))}
+        </div>
+        {filtered.length === 0 && <p className="de-cmd__empty" role="status">{say('noCommands')}</p>}
       </div>
     </div>
   );

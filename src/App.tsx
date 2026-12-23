@@ -1437,7 +1437,7 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        <button type="button" className="find-trigger" aria-label={tr('nav.findOrAdd')} title={`${tr('nav.findOrAdd')} (Ctrl+K)`} onClick={() => {
+        <button type="button" className="find-trigger" title={`${tr('nav.findOrAdd')} (Ctrl+K)`} onClick={() => {
           setSidebarOpen(false);
           setFindOpen(true);
         }}>

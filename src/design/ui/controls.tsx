@@ -141,13 +141,34 @@ export function Section({ title, action, children }: { title: string; action?: R
   );
 }
 
-/** Text that turns into a field on double-click, or when `editing` is set. */
-export function EditableName({ value, label, editing, onEditing, onSave }: {
-  value: string; label: string; editing: boolean; onEditing: (on: boolean) => void; onSave: (name: string) => void;
+/** Arrow keys, Home and End move between the buttons of a row of tabs or tools, as screen readers announce it. */
+export function moveInRow(e: React.KeyboardEvent<HTMLElement>, press = false): void {
+  const step = ({ ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, Home: -Infinity, End: Infinity } as Record<string, number>)[e.key];
+  if (!step) return;
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')].filter((b) => b.offsetParent);
+  const i = all.indexOf(document.activeElement as HTMLElement);
+  if (i < 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const next = all[step === -Infinity ? 0 : step === Infinity ? all.length - 1 : (i + step + all.length) % all.length];
+  next.focus();
+  if (press) next.click();
+}
+
+/** Text that turns into a field on double-click, with Enter, or when `editing` is set. `plain` where something around it takes the keys, like a tree. */
+export function EditableName({ value, label, editing, onEditing, onSave, plain }: {
+  plain?: boolean; value: string; label: string; editing: boolean; onEditing: (on: boolean) => void; onSave: (name: string) => void;
 }) {
   const done = useRef(false);
   useEffect(() => { done.current = false; }, [editing]);
-  if (!editing) return <span className="de-name" onDoubleClick={(e) => { e.stopPropagation(); onEditing(true); }}>{value}</span>;
+  if (!editing) {
+    return (
+      <span
+        className="de-name" onDoubleClick={(e) => { e.stopPropagation(); onEditing(true); }}
+        {...(plain ? {} : { role: 'button', tabIndex: 0, 'aria-label': `${value}, ${label}`, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); e.stopPropagation(); onEditing(true); } } })}
+      >{value}</span>
+    );
+  }
   const finish = (text: string | null) => {
     if (done.current) return;
     done.current = true;

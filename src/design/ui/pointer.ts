@@ -345,6 +345,16 @@ export class PointerTools {
     }
   }
 
+  get placesShapes(): boolean { return this.editor.state.tool in SHAPES; }
+
+  /** A click in the middle of what can be seen. */
+  placeInMiddle(): void {
+    const { viewport: v } = this.editor.state;
+    const p = { x: v.width / 2, y: v.height / 2, shift: false, alt: false, ctrl: true };
+    this.start(p);
+    this.end(p);
+  }
+
   move(p: Pointer): void {
     this.last = p;
     if (!this.gesture) return;

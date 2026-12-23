@@ -106,12 +106,12 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 ### Kualitas
 - ✅ 1.38 Tetap lancar dengan ratusan sampai ribuan layer
 - ✅ 1.39 Tes otomatis untuk format dokumen, perintah, dan undo
-- 🟡 1.40 Bahasa Indonesia & Inggris, plus aksesibilitas dasar panel: _bahasa sudah lengkap; panel bisa dipakai dengan keyboard, belum diuji dengan screen reader_
+- 🟡 1.40 Bahasa Indonesia & Inggris, plus aksesibilitas dasar panel: _bahasa sudah lengkap; panel bisa dipakai dengan keyboard, belum diuji dengan screen reader_. Semua panel dicek otomatis dengan axe-core (`npm run test:a11y`), lihat [Aksesibilitas](#aksesibilitas)
 - ✅ 1.41 Desain ikut di backup/restore workspace (dokumen, versi, komentar, pengaturan share link tanpa token, design system/token/library komponen, gambar desain, serta ringkasan jumlah desain)
 - ✅ 1.42 Desain di ruang bersama bisa dibuka dan diedit anggota (mengikuti aturan shared space)
 - ✅ 1.43 Beberapa gaya dalam satu teks (font, ukuran, ketebalan, warna per kata) + **Text case (UPPER / lower / Title)**
 - ✅ 1.44 Putar 90°, balik horizontal/vertikal, dan kunci rasio
-- ⬜ 1.45 Titik putar yang bisa dipindah
+- 🧪 1.45 Titik putar yang bisa dipindah: sembilan posisi atau tarik di canvas, nempel ke sudut dan tengah, dipakai juga oleh kolom rotasi dan putar 90°
 - 🧪 1.46 Paragraf: daftar poin dan nomor per paragraf (ketik `- ` atau `1. `, Enter melanjutkan, Enter di butir kosong keluar), jarak antar paragraf, dan potong teks dengan "…" setelah sekian baris; jadi `<ul>`/`<ol>` di export kode. _Belum ada daftar bertingkat_
 - 🧪 1.47 Foto ke dalam bentuk: jatuhkan foto ke bentuk, frame kosong, atau vektor tertutup dan foto itu jadi isinya (`Alt` untuk layer baru), plus **tempat foto** ("jatuhkan foto di sini") yang dipakai template; foto di kanvas juga bisa ditarik ke tempat foto
 - 🧪 1.48 Ganti gambar tanpa mengubah ukuran, crop, filter, opasitas, dan efeknya (menu klik kanan, Command Palette, panel Isian)
@@ -176,18 +176,18 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 3.22 Goresan berlebar beda (`Shift+W`): tarik garis di titik mana pun, atau isi angka per titik; Outline stroke mempertahankan bentuknya. _Garis putus-putus tidak berlaku untuk goresan ini_
 - 🧪 3.23 Pilih beberapa titik vektor sekaligus (Shift+klik, kotak seleksi, laso): geser, rata, hapus, sudut/halus, lebar
 - 🧪 3.24 Penghapus (`E`) untuk bentuk, garis, dan goresan kuas (Skia PathOps); garis tanpa isian jadi bentuk saat terpotong
-- ⬜ 3.25 Pisau dan gunting: potong bentuk dengan garis bebas
+- 🧪 3.25 Pisau (`Shift+K`) dan gunting (`Shift+C`): tiap potongan jadi layer sendiri; foto tidak bergeser, ujung panah tetap di tempatnya
 - 🧪 3.26 Pendar luar dan dalam (outer/inner glow) dengan warna, blur, dan sebaran. _Sebaran hanya untuk bentuk, bukan teks dan grup_
 - 🧪 3.27 Blur bertahap (progressive) untuk layer dan latar: arah, mulai, dan penuh. _Blur latar tidak ada di SVG (diberi catatan saat export); blur layer bertahap diekspor sebagai gambar di SVG dan kode_
 - 🧪 3.28 Filter foto: suhu, rona, area terang, area gelap, kesegaran warna, hue, ketajaman, dan vinyet (shader SkSL, tidak mengubah file asli). _SVG dan PDF memakai gambar jadi untuk foto berfilter; export kode hanya untuk filter yang tidak dimiliki CSS_
 - 🧪 3.29 11 filter foto sekali klik (Hangat, Sejuk, Cerah, Film, Retro, Pudar, Senja, Hutan, Petang, Mono, Noir) dari penggeser 3.28, tetap bisa diubah
 - 🧪 3.30 Duotone dan peta gradien (2 atau 3 warna) dengan 10 pilihan siap pakai dan kekuatan
-- ⬜ 3.31 Levels dan curves untuk foto
+- 🧪 3.31 Levels dan curves untuk foto: per saluran warna, dengan histogram dan level otomatis
 - 🧪 3.32 Tekstur sebagai efek: bintik di atas seluruh layer termasuk bayangannya; diekspor sebagai gambar di SVG, PDF, dan kode
-- ⬜ 3.33 Halftone, bokeh, dan moiré
+- 🧪 3.33 Halftone (titik, garis, cetak warna) dan bokeh dengan bagian tengah yang bisa tetap tajam. Moiré belum.
 - 🧪 3.34 Efek teks siap pakai: bayangan, terangkat, garis tepi, neon, gema, geser, glitch (semuanya isian, garis, dan bayangan biasa), plus penggeser lengkung satu baris
-- ⬜ 3.35 Teks melengkung bebas (warp dengan bentuk siap pakai)
-- ⬜ 3.36 Teks vertikal
+- 🧪 3.35 Teks melengkung siap pakai: 9 bentuk dengan satu slider, bisa dilanjutkan dengan titik kisi
+- 🧪 3.36 Teks vertikal: huruf tegak, kolom dari kanan atau kiri. _Di HTML, jarak huruf Latin sedikit lebih renggang karena aturan browser; SVG dan PDF sama persis_
 - 🧪 3.37 Jejak gambar jadi vektor (imagetracerjs) dengan pilihan logo, ilustrasi, dan poster foto serta jumlah warna 2–32; satu bentuk per warna, gambar asli disembunyikan
 - 🧪 3.38 Grafik dari data (batang, garis, area, lingkaran, donat) sebagai vektor, data diubah di tabel kecil (d3-shape)
 - 🧪 3.39 Kode QR vektor dari tautan atau teks (qrcode-generator), kotak atau sudut lembut; dibaca ulang dengan dekoder terpisah
@@ -215,8 +215,8 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 4.15 Tiga desain contoh tampil otomatis di ruang yang belum punya desain; baru jadi desain (dan dihitung ke batas paket) saat dibuka
 - 🧪 4.16 20 gradien dan 14 palet siap pakai, plus palet dari satu warna (culori, OkLCH)
 - 🧪 4.17 780 emoji dari Noto Emoji v2.034 (Apache 2.0) sebagai vektor, dimuat per kelompok. _198 contoh dibandingkan dengan gambar aslinya: rata-rata beda 1% piksel_
-- ⬜ 4.18 Foto stok dari Openverse
-- ⬜ 4.19 Ilustrasi Open Peeps
+- 🧪 4.18 Foto gratis (CC0 dan CC BY saja) dari Wikimedia Commons, dengan kredit yang ikut ke ekspor. _Bukan Openverse: tanpa kunci terdaftar cuma 10 pencarian per hari_
+- 🧪 4.19 Ilustrasi Open Peeps (CC0): rakit orang sendiri atau pilih yang sudah jadi, masuk sebagai vektor, warna garis, kulit, dan baju bisa diganti
 - 🧪 4.20 Kit merek per ruang: logo, warna, font, dan template merek, di atas Design System ruang; tersedia juga di panel Aset
 
 ---
@@ -230,7 +230,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 5.03 Export HTML/CSS dan Tailwind v4 tanpa AI
 - ✅ 5.04 Export React + TypeScript + Tailwind v4 (termasuk komponen semantik dan props otomatis tanpa AI)
 - ✅ 5.05 Export design tokens (CSS Variables, Tailwind v4 `@theme`, dan JSON `beruang.tokens.v1`)
-- 🟡 5.06 Copy for AI: struktur desain + token + screenshot: _structured JSON `beruang.handoff.v1` + `tokensUsed` + HTML/CSS sudah; screenshot belum ikut_
+- 🧪 5.06 Copy for AI: struktur desain + token + HTML/CSS + screenshot dalam satu salinan (bisa dimatikan)
 - ⬜ 5.07 MCP server baca: daftar file, struktur, token, screenshot
 - ⬜ 5.08 MCP mengirim desain besar per bagian, supaya tidak boros token
 - ⬜ 5.09 MCP server tulis, dengan izin dan undo
@@ -247,7 +247,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 6.01 Prototype: mode Prototipe dengan panah alur, tarik konektor `+` antar frame, klik, hover, kembali
 - ✅ 6.02 Transisi (instant, dissolve, slide kiri/kanan/atas) dan overlay
 - ✅ 6.03 Preview prototype dengan bingkai Ponsel, Tablet, Desktop, dan langsung bisa diputar di HP
-- 🟡 6.04 Share link dengan izin lihat, komentar, atau edit: _share link publik read-only & pemutar prototipe (`/design-share/<token>`, bisa dicabut kapan saja) sudah; izin komentar/edit tamu belum_
+- 🧪 6.04 Share link dengan izin lihat, komentar, atau edit: siapa pun bisa melihat; berkomentar dan mengedit perlu masuk akun. Izin dicek server di setiap permintaan, jadi langsung berhenti saat dicabut
 - ✅ 6.05 Komentar pin di kanvas (`C`), balas thread, resolve/reopen, dan hapus (sinkron Convex + ruang bersama)
 - ⬜ 6.06 Multiplayer: edit bareng secara real-time
 - ⬜ 6.07 Kursor dan selection orang lain
@@ -286,6 +286,20 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ⬜ 7.17 Hapus background di browser (BiRefNet_lite, MIT, lewat transformers.js); menunggu fase AI
 - ⬜ 7.18 Buat dan edit gambar
 - ⬜ 7.19 Ubah gambar jadi vector
+
+## Aksesibilitas
+
+**Dicek otomatis** di Chrome setiap `npm test` (`tests/a11y/`): aturan WCAG 2.2 A dan AA dari axe-core di semua panel, pustaka, pengaturan tiap jenis layer, terang dan gelap, bahasa Inggris dan Indonesia. Juga: `Tab` sampai ke semua kontrol dan bisa keluar lagi, fokus selalu kelihatan, `F6` pindah antarbagian layar, panah di tab dan toolbar, `Enter` menambahkan bentuk tanpa mouse.
+
+**Masih perlu dites orang dengan screen reader sungguhan** (NVDA + Chrome di Windows, VoiceOver + Safari di Mac):
+- Apakah canvas (`role="application"`) enak dipakai: petunjuk tombolnya terbaca, dan pindah layer dengan `Tab` diumumkan dengan jelas.
+- Pohon layer panjang yang digulir: hanya baris yang kelihatan yang ada di halaman, jadi "layer 5 dari 40" mungkin tidak terbaca benar.
+- Pengumuman pilihan dan alat: tidak terlalu cerewet saat banyak layer dipilih cepat.
+- Mengetik di dalam teks di canvas, daftar perintah cepat, pemilih warna dua arah, dan titik kurva foto.
+- Kursor dan perubahan orang lain saat mengedit bareng.
+- Zoom browser 200% dan mode kontras tinggi Windows.
+
+**Belum bisa tanpa mouse:** menggambar garis bebas (pensil, kuas, pena, laso, pisau), menarik titik lengkungan, dan crop langsung di canvas. Crop punya slider di panel sebagai gantinya.
 
 ---
 

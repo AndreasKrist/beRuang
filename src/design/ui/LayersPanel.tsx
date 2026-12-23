@@ -179,6 +179,11 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
           ref={list} className="de-tree" role="tree" aria-labelledby="de-layers-title" aria-multiselectable="true" tabIndex={0}
           aria-activedescendant={at >= 0 ? `de-row-${last}` : undefined}
           onKeyDown={onKey}
+          onContextMenu={(e) => {
+            // The menu key asks for the layer that is picked, not for a spot.
+            const row = at >= 0 && e.target === e.currentTarget ? document.getElementById(`de-row-${last}`)?.getBoundingClientRect() : null;
+            if (row) { e.preventDefault(); onMenu(row.left + 24, row.bottom); }
+          }}
           onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop(null); }}
         >
           {!rows.length && <p className="de-hint">{say('noLayers')}</p>}
@@ -246,7 +251,7 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
                     </button>
                   )}
                   <EditableName
-                    value={layerName(node)} label={say('rename')} editing={renaming === node.id}
+                    plain value={layerName(node)} label={say('rename')} editing={renaming === node.id}
                     onEditing={(on) => onRenaming(on ? node.id : null)} onSave={(name) => actions.patchOne(node.id, { name })}
                   />
                   {node.slot && (

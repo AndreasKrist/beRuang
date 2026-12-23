@@ -158,11 +158,24 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
       if (clip) actions.paste(clip);
       else if (text.trim()) actions.pasteText(text.trim().slice(0, /<svg/i.test(text) ? 2_000_000 : 20_000));
     };
+    // F6 goes from one part of the screen to the next, also out of a field or the canvas.
+    const onPart = (e: KeyboardEvent) => {
+      if (e.key !== 'F6' || document.querySelector('dialog[open], [role=menu]')) return;
+      const first = (what: string) => [...document.querySelectorAll<HTMLElement>(what)].find((el) => el.offsetParent !== null);
+      const stops = [first('.de-side--left [role=tab][aria-selected=true]'), first('.de-canvas'), first('.de-toolbar button:not(:disabled)'), first('.de-side--right .de-zoom button')].filter((el) => el !== undefined);
+      if (!stops.length) return;
+      const now = stops.findIndex((el) => el.closest('.de-side, .de-canvas, .de-toolbar')?.contains(document.activeElement));
+      e.preventDefault();
+      e.stopPropagation();
+      stops[now < 0 ? 0 : (now + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
+    };
+    window.addEventListener('keydown', onPart, true);
     document.addEventListener('keydown', onKey);
     document.addEventListener('copy', onCopy);
     document.addEventListener('cut', onCopy);
     document.addEventListener('paste', onPaste);
     return () => {
+      window.removeEventListener('keydown', onPart, true);
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('copy', onCopy);
       document.removeEventListener('cut', onCopy);

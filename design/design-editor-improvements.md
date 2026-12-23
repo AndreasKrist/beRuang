@@ -27,7 +27,7 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 | No | Sekarang | Bisa dikembangkan jadi | Dampak |
 |---|---|---|---|
 | 1.05 | 23 font bawaan + Google Fonts, 16 pasangan font | Font terakhir dipakai, saran pasangan dari font yang sedang dipakai | 👍 |
-| 1.12 | Putar bebas, 90°, dan balik. Teks yang dibalik tetap terbaca, isi instance tidak ikut dibalik | Pindahkan titik putar, efek cermin untuk teks | 💭 |
+| 1.12 | Putar bebas dan 90°, balik, titik putar yang bisa dipindah | Titik putar untuk beberapa layer sekaligus, efek cermin untuk teks | 💭 |
 | 1.13 | Snapping ke tepi, tengah, dan jarak sama | Atur kekuatan, matikan/nyalakan, ubah jarak langsung dengan menarik celahnya | 👍 |
 | 1.18 | Kotak, elips (busur/pie/donat), poligon, bintang, garis, panah, dan pustaka bentuk | Radius di poligon dan bintang, smooth corner, jenis kepala panah | 👍 |
 | 1.43 | Gaya, daftar, dan jarak paragraf; potong dengan "…" | Daftar bertingkat, link, warna bernama per kata, tinggi baris per paragraf | 👍 |
@@ -66,11 +66,11 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 ### Vector & file
 | No | Sekarang | Bisa dikembangkan jadi | Dampak |
 |---|---|---|---|
-| 3.01 | Pen tool, pilih banyak titik, laso, penghapus, lebar per titik | Tekuk garis langsung, pisau/gunting | 👍 |
+| 3.01 | Pen tool, pilih banyak titik, laso, penghapus, lebar per titik, pisau, gunting | Tekuk garis langsung | 👍 |
 | 3.03 | Boolean non-destruktif (bentuk asal tetap bisa diedit di dalam grup boolean, bisa ganti operasi live + Flatten) | — | 👍 |
 | 3.06 | Flatten, teks jadi path, stroke jadi bentuk | Satu bentuk per huruf | 💭 |
 | 3.10 | SVG masuk sebagai bentuk, teks (gaya per `<tspan>`), dan gambar; keluar dengan teks jadi bentuk | Baca mask dan efek dari SVG | 👍 |
-| 3.11 | PDF vektor, bleed, crop marks, ukuran kertas per frame | Profil warna ICC, gradien di stroke | 👍 |
+| 3.11 | PDF vektor, bleed, crop marks, CMYK dengan profil FOGRA39, ukuran kertas per frame | Pilihan profil lain (GRACoL, kertas tanpa lapisan), file PDF/X bersertifikat, gradien di stroke | 👍 |
 | 1.34 | Pengaturan export per layer, ZIP, ukuran file | Pratinjau hasil sebelum diunduh, nama file dengan pola | 💭 |
 
 ### Pustaka, data, dan merek
@@ -82,13 +82,15 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 | 3.38 | Lima jenis grafik, digambar ulang tiap data berubah | Batang bertumpuk, gaya yang diubah tangan tidak hilang saat data berubah | 👍 |
 | 4.09 | 41 template | Lebih banyak kategori, cari menurut warna, template dari ukuran yang dipilih | 👍 |
 | 4.12 | Mockup buatan sendiri, 4 sudut pandang | Foto suasana, tangan, kaos, dan kemasan | 👍 |
+| 3.25 | Pisau memotong gradien jadi gradien baru di tiap potongan | Gradien tetap menyambung seperti foto | 💭 |
+| 4.18 | Foto dari Wikimedia Commons | Sumber tambahan (Openverse dengan kunci gratis), simpan favorit | 👍 |
 | 4.20 | Logo, warna, font, template | Aturan pemakaian, beberapa versi logo, ganti seluruh desain ke merek dengan sekali klik | 👍 |
 
 ### Kode & AI
 | No | Sekarang | Bisa dikembangkan jadi | Dampak |
 |---|---|---|---|
 | 5.03 | HTML + CSS | **Tailwind**, React, Vue; tag yang sesuai isi; satuan rem | 🔥 |
-| 5.06 | Salin struktur, warna, font, dan kode | Sertakan screenshot dan gambar asli, pilih framework, kirim hanya yang berubah | 🔥 |
+| 5.06 | Struktur, warna, font, kode, dan screenshot | Sertakan gambar asli, pilih framework, kirim hanya yang berubah | 👍 |
 
 ### Simpan & kualitas
 | No | Sekarang | Bisa dikembangkan jadi | Dampak |
@@ -96,7 +98,7 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 | 1.32 | Seluruh dokumen dikirim tiap simpan | Kirim hanya layer yang berubah; ini juga langkah awal multiplayer | 🔥 |
 | 1.33 | Bentrok dua perangkat jadi salinan | Tampilkan bedanya dan gabungkan | 👍 |
 | 1.38 | Lancar di 3.000 layer pada RTX 2060 | Uji di laptop tanpa GPU dan HP, cache gambar per frame | 👍 |
-| 1.40 | Panel bisa dipakai lewat keyboard | Uji dengan screen reader, mode kontras tinggi | 👍 |
+| 1.40 | Semua kontrol bisa dipakai lewat keyboard, dicek axe-core | Tes screen reader sungguhan (daftarnya di roadmap), mode kontras tinggi | 👍 |
 
 ---
 

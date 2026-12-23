@@ -12,13 +12,15 @@ interface Props {
   label: string;
   onContextMenu: (x: number, y: number) => void;
   /** `into` is the shape under the pointer that takes the picture. */
+  /** How to use it with the keyboard, for screen readers. */
+  hint?: string;
   onDropFiles: (files: File[], at: { x: number; y: number }, into: string | null) => void;
   onCommentAt?: (at: { x: number; y: number }) => void;
 }
 
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest('input, textarea, select, [contenteditable=true]');
 
-export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles, onCommentAt }: Props) {
+export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDropFiles, onCommentAt }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const callbacks = useRef({ onContextMenu, onDropFiles, onCommentAt });
   callbacks.current = { onContextMenu, onDropFiles, onCommentAt };
@@ -238,6 +240,8 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
         if ((e.key === 'Escape' || e.key === 'Enter') && drawing) { take(); tools.pen.finish(); }
         else if ((e.key === 'Escape' || e.key === 'Enter') && editing) { take(); editor.set({ editingVector: null }); }
         else if ((e.key === 'Delete' || e.key === 'Backspace') && editing) { take(); tools.pen.deletePoint(); }
+        // Without a mouse, Enter puts the shape in the middle of the screen. Arrow keys and the panel do the rest.
+        else if (e.key === 'Enter' && e.target === el && !tools.active && tools.placesShapes) { take(); tools.placeInMiddle(); }
       }
       if (e.key === 'Alt' && el.matches(':hover')) e.preventDefault(); // Or Windows focuses the browser menu.
       if (['Shift', 'Alt', 'Control', 'Meta'].includes(e.key)) tools.modifiers({ shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey });
@@ -283,7 +287,8 @@ export function DesignCanvas({ editor, engine, label, onContextMenu, onDropFiles
   }, [editor, engine]);
 
   return (
-    <div ref={host} className="de-canvas" tabIndex={0} role="application" aria-label={label}>
+    <div ref={host} className="de-canvas" tabIndex={0} role="application" aria-label={label} aria-describedby={hint ? 'de-canvas-keys' : undefined}>
+      {hint && <p id="de-canvas-keys" className="sr-only">{hint}</p>}
       <TextBox editor={editor} />
     </div>
   );

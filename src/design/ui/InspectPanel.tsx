@@ -6,7 +6,7 @@ import { copyWithPicture, screenshot } from '../copyForAi';
 import type { Engine } from '../engine/engine';
 import { inspectNode, toHandoffJson, toNodeCss, toReactComponent, toTailwindClasses } from '../model/tokenExport';
 import { useSay, shownName, type StringKey } from '../strings';
-import { Section } from './controls';
+import { moveInRow, Section } from './controls';
 
 interface Props {
   actions: Actions;
@@ -196,21 +196,22 @@ export function InspectPanel({ actions, spaceName, onNotice, engine, children }:
           </button>
         )}
       >
-        <div className="de-tabs" role="tablist">
+        <div className="de-tabs" role="tablist" aria-label={say('inspectCode')} onKeyDown={(e) => moveInRow(e, true)}>
           {(['css', 'tailwind', 'react', 'ai'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               role="tab"
-              aria-pressed={codeTab === tab}
               aria-selected={codeTab === tab}
+              aria-controls="de-code"
+              tabIndex={codeTab === tab ? 0 : -1}
               onClick={() => setCodeTab(tab)}
             >
               {say(tab === 'css' ? 'inspectCss' : tab === 'tailwind' ? 'inspectTailwind' : tab === 'react' ? 'inspectReact' : 'inspectAiJson')}
             </button>
           ))}
         </div>
-        <pre className="de-code-box"><code>{codeSnippet}</code></pre>
+        <pre className="de-code-box" id="de-code" role="tabpanel" tabIndex={0} aria-label={say('inspectCode')}><code>{codeSnippet}</code></pre>
       </Section>
 
       {children}

@@ -809,6 +809,11 @@ const en = {
   pdfCmykHint: 'Every color, photo and gradient is converted to real ink amounts for coated paper, and the FOGRA39 profile goes into the file. Gray and black shapes and text print in black ink only. It isn’t a certified PDF/X file, so ask your print shop if FOGRA39 is what they want.',
   proof: 'Preview print colors (CMYK)',
   proofOff: 'Showing print colors. Click to turn it off.',
+  canvasKeys: 'Tab goes from layer to layer, Enter goes into a frame and Shift+Enter back out. Arrow keys move what is selected. With a shape tool on, Enter adds the shape. F6 takes you to the next part of the screen.',
+  toolNow: 'Tool: {tool}',
+  nothingPicked: 'Nothing selected',
+  pickedOne: '{name} selected',
+  pickedMany: '{count} layers selected',
 };
 
 export type StringKey = keyof typeof en;
@@ -1612,6 +1617,11 @@ const id: Record<StringKey, string> = {
   pdfCmykHint: 'Semua warna, foto, dan gradien diubah jadi takaran tinta asli untuk kertas coated, dan profil FOGRA39 disertakan di file. Bentuk dan teks abu-abu dan hitam dicetak dengan tinta hitam saja. Ini bukan file PDF/X bersertifikat, jadi tanyakan ke percetakanmu apakah mereka memakai FOGRA39.',
   proof: 'Pratinjau warna cetak (CMYK)',
   proofOff: 'Menampilkan warna cetak. Klik untuk mematikan.',
+  canvasKeys: 'Tab berpindah dari layer ke layer, Enter masuk ke frame dan Shift+Enter keluar lagi. Tombol panah menggeser yang dipilih. Saat alat bentuk aktif, Enter menambahkan bentuknya. F6 membawamu ke bagian layar berikutnya.',
+  toolNow: 'Alat: {tool}',
+  nothingPicked: 'Tidak ada yang dipilih',
+  pickedOne: '{name} dipilih',
+  pickedMany: '{count} layer dipilih',
 };
 
 export const tables = { en, id };

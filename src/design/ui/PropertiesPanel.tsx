@@ -250,8 +250,8 @@ function LayerLinksSection({ node, workspaceLinks, say }: { node: DesignNode; wo
           value={newTask}
           onChange={(e) => setNewTask(e.target.value)}
         />
-        <button type="submit" className="btn btn--secondary btn--sm" disabled={!newTask.trim()}>
-          <Plus size={12} />
+        <button type="submit" className="btn btn--secondary btn--sm" aria-label={say('addLinkedTask')} disabled={!newTask.trim()}>
+          <Plus size={12} aria-hidden="true" />
         </button>
       </form>
     </Section>

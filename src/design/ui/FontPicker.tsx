@@ -102,8 +102,8 @@ export function FontPicker({ label, value, mixedLabel = '', customFonts = [], on
         ref={btnRef}
         type="button"
         className="de-font-trigger"
-        aria-label={label}
-        aria-haspopup="listbox"
+        aria-label={`${label}: ${shown}`}
+        aria-haspopup="dialog"
         aria-expanded={open}
         title={label}
         onClick={() => setOpen((o) => !o)}

@@ -48,7 +48,7 @@ test('CMYK PDF: no RGB left in it, and the profile inside', () => {
   const bytes = writeVectorPdf([{ doc: next, id: f, bounds: { x: 0, y: 0, width: 100, height: 100 } }], { lines: () => [], image: () => ({ jpeg: new Uint8Array(), inks: new Uint8Array([1, 2, 3]), alpha: new Uint8Array([4]), pixelWidth: 1, pixelHeight: 1 }), imageBox: () => ({ x: 0, y: 0, width: 50, height: 50 }) }, { colorSpace: 'cmyk', profile });
   const text = Buffer.from(bytes).toString('latin1');
   assert.ok(!/DeviceRGB|\d rg\b|\d RG\b/.test(text));
-  assert.match(text, /0 0\.97\d* 0\.9\d* 0 k/);
+  assert.ok(text.includes('0 0.968 0.985 0 k'), 'pure red in ink');
   assert.match(text, /\/OutputIntents \[<< \/Type \/OutputIntent \/S \/GTS_PDFX \/OutputConditionIdentifier \(FOGRA39\)/);
   assert.match(text, /\/Predictor 2 \/Colors 4/);
   assert.match(text, /\/N 4 \/Alternate \/DeviceCMYK \/Length 121368/);

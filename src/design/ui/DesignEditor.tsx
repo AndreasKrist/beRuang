@@ -34,9 +34,10 @@ import { losesBackdrop, pictureNames } from '../model/fallback';
 import { shownName, useSay, type Say, type StringKey } from '../strings';
 import { AssetsPanel, type AssetsPart, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
+import { Announcer } from './Announcer';
 import { DesignComments, type CommentsApi } from './DesignComments';
 import { LayerLinksOverlay, type WorkspaceLinksApi } from './LayerLinksOverlay';
-import { EditableName, focusCanvas, IconButton, Menu, Section, SelectField, type MenuItem } from './controls';
+import { moveInRow, EditableName, focusCanvas, IconButton, Menu, Section, SelectField, type MenuItem } from './controls';
 import { DesignCanvas } from './DesignCanvas';
 import { InspectPanel } from './InspectPanel';
 import { LayersPanel } from './LayersPanel';
@@ -680,14 +681,17 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             <strong>{say('layersPanel')}</strong>
             <IconButton label={say('close')} onClick={() => setMobileSheet(null)}><X size={16} /></IconButton>
           </div>
-          <div className="de-left-tabs" role="tablist" aria-label={say('layersPanel')}>
+          <h2 className="sr-only">{say('layersPanel')}</h2>
+          <div className="de-left-tabs" role="tablist" aria-label={say('layersPanel')} onKeyDown={(e) => moveInRow(e, true)}>
             {(['layers', 'tokens', 'assets', 'refs'] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
                 role="tab"
+                id={`de-tab-${tab}`}
                 aria-selected={leftTab === tab}
-                aria-pressed={leftTab === tab}
+                aria-controls="de-left-panel"
+                tabIndex={leftTab === tab ? 0 : -1}
                 className={tab === 'tokens' && hasSpaceTokenUpdate ? 'de-tab-dot' : undefined}
                 onClick={() => setLeftTab(tab)}
               >
@@ -695,6 +699,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               </button>
             ))}
           </div>
+          <div id="de-left-panel" className="de-left-panel" role="tabpanel" aria-labelledby={`de-tab-${leftTab}`}>
           {leftTab === 'layers' && (
             <LayersPanel actions={actions} renaming={renaming} onRenaming={setRenaming} finding={finding} onFinding={setFinding} onMenu={(x, y) => { if (!editor.state.devMode) setMenu({ x, y }); }} />
           )}
@@ -739,14 +744,16 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               readOnly={devMode}
             />
           )}
+          </div>
         </aside>
       )}
 
       <main className="de-stage">
         {engine ? (
           <>
+            <Announcer editor={editor} />
             <DesignCanvas
-              editor={editor} engine={engine} label={say('canvas')}
+              editor={editor} engine={engine} label={say('canvas')} hint={say('canvasKeys')}
               onContextMenu={(x, y) => { if (!editor.state.devMode) setMenu({ x, y }); }}
               onDropFiles={(files, at, into) => { if (!editor.state.devMode) void addFiles(files, at, into); }}
               onCommentAt={setCommentDraft}
@@ -783,7 +790,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             </button>
           </div>
         ) : (
-          <div className={`de-toolbar${narrow ? ' de-toolbar--short' : snug ? ' de-toolbar--snug' : ''}`} role="toolbar" aria-label={say('tools')}>
+          <div className={`de-toolbar${narrow ? ' de-toolbar--short' : snug ? ' de-toolbar--snug' : ''}`} role="toolbar" aria-label={say('tools')} onKeyDown={moveInRow}>
             {hidden && <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>}
             {TOOLBAR.map(({ tool: t, icon: Icon, key, primary, rare }) => (
               <IconButton
