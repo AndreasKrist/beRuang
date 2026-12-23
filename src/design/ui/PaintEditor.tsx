@@ -407,16 +407,18 @@ export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange,
               onChange={(fid) => onChange({ ...paint, sourceFrameId: fid === '-' ? undefined : fid, ...(fid === '-' ? {} : { imageId: undefined }) })}
             />
           )}
-          <label className="de-check"><input type="checkbox" checked={!!paint.cover} onChange={(e) => onChange({ ...paint, cover: e.target.checked || undefined })} /><span>{say('patternCover')}</span></label>
-          {!paint.cover && <label className="de-range">
+          <SelectField<'repeat' | 'cover' | 'contain'> label={say('patternShow')} value={paint.contain ? 'contain' : paint.cover ? 'cover' : 'repeat'}
+            options={[{ value: 'repeat', label: say('repeat') }, { value: 'cover', label: say('fitFill') }, { value: 'contain', label: say('fitFit') }]}
+            onChange={(how) => onChange({ ...paint, cover: how === 'cover' || undefined, contain: how === 'contain' || undefined })} />
+          {!paint.cover && !paint.contain && <label className="de-range">
             <span>{say('patternScale')} ({Math.round(paint.scale * 100)}%)</span>
             <input type="range" min={0.1} max={4} step={0.05} value={paint.scale} onChange={(e) => onChange({ ...paint, scale: Number(e.target.value) })} />
           </label>}
-          {!paint.cover && <label className="de-range">
+          {!paint.cover && !paint.contain && <label className="de-range">
             <span>{say('patternSpacing')} ({paint.spacing}px)</span>
             <input type="range" min={0} max={120} step={1} value={paint.spacing} onChange={(e) => onChange({ ...paint, spacing: Number(e.target.value) })} />
           </label>}
-          {!paint.cover && <div className="de-grid">
+          {!paint.cover && !paint.contain && <div className="de-grid">
             <NumberField label={say('patternOffsetX')} icon="X" min={-500} max={500} value={paint.offsetX} mixedLabel="" onChange={(offsetX) => onChange({ ...paint, offsetX })} />
             <NumberField label={say('patternOffsetY')} icon="Y" min={-500} max={500} value={paint.offsetY} mixedLabel="" onChange={(offsetY) => onChange({ ...paint, offsetY })} />
           </div>}

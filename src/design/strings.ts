@@ -16,6 +16,7 @@ export function useSay(): Say {
 const GIVEN_NAMES: Record<string, StringKey> = {
   Frame: 'frame', Group: 'group', Rectangle: 'rectangle', Ellipse: 'ellipse', Polygon: 'polygon', Star: 'star',
   Line: 'line', Arrow: 'arrow', Text: 'text', Image: 'image', Vector: 'vector', Pencil: 'pencil', Brush: 'brush',
+  Code: 'qrCode', Key: 'keyName', Value: 'valueName', Point: 'pointName', Grid: 'gridLineName', Total: 'totalName', Screen: 'screenName',
   Union: 'union', Subtract: 'subtract', Intersect: 'intersect', Exclude: 'exclude',
   Component: 'component', Mask: 'maskName', Light: 'modeLight', Dark: 'modeDark', Label: 'propLabel',
   Radius: 'radiusName', Space: 'spaceName', Shadow: 'shadowName', Visible: 'visibleName', Snapshot: 'snapshotName',
@@ -30,6 +31,11 @@ export function shownName(name: string): string {
   if (key) return table[key] + (own![2] ?? '');
   const show = /^Show (.+)$/.exec(name);
   if (show) return fill(table.showNamed, { name: shownName(show[1]) });
+  // Parts of a chart: "Jan label", "Jan key".
+  const part = /^(.+) (label|key|value|point)$/.exec(name);
+  if (part) return `${table[({ label: 'propLabel', key: 'keyName', value: 'valueName', point: 'pointName' } as const)[part[2] as 'label']]} ${part[1]}`;
+  const grid = /^Grid (-?[\d.]+[kMB]?)$/.exec(name);
+  if (grid) return `${table.gridLineName} ${grid[1]}`;
   const stroke = /^(.+) \(Stroke\)$/.exec(name);
   return stroke ? `${shownName(stroke[1])} (${table.stroke})` : name;
 }

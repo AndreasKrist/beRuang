@@ -95,7 +95,7 @@ export function toCode(doc: DesignDocument, id: string, help: SvgHelp): CodeExpo
     }
     if (p.type === 'pattern') {
       const href = p.imageId ? fileOf(p.imageId) : `pattern-${slug(doc.nodes[p.sourceFrameId ?? '']?.name ?? 'tile')}.png`;
-      if (p.cover) return `url("${href}") center / cover no-repeat`;
+      if (p.cover || p.contain) return `url("${href}") center / ${p.contain ? 'contain' : 'cover'} no-repeat`;
       const pos = p.offsetX || p.offsetY ? `${px(p.offsetX)} ${px(p.offsetY)}` : '0 0';
       const tileW = p.imageId ? doc.images[p.imageId]?.width : doc.nodes[p.sourceFrameId ?? '']?.width;
       const size = tileW ? `${px(tileW * (p.scale || 1) + (p.spacing || 0))}` : `${Math.round((p.scale || 1) * 100)}%`;

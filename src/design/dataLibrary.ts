@@ -11,7 +11,7 @@ export function placeData(actions: Actions, kind: ChartKind | 'table' | 'qr', sa
   const { editor } = actions;
   if (kind === 'qr') {
     const size = Math.round(Math.max(96, Math.min(400, room * 0.35)));
-    editor.edit((e) => { const id = insertQr(e, { text: 'https://getberuang.com', level: 'M', soft: false }, parentId, Math.round(x - size / 2), Math.round(y - size / 2), size, say('qr')); return id ? [id] : undefined; });
+    editor.edit((e) => { const id = insertQr(e, { text: 'https://getberuang.com', level: 'M', soft: false, quiet: true }, parentId, Math.round(x - size / 2), Math.round(y - size / 2), size, say('qr')); return id ? [id] : undefined; });
     return;
   }
   const months = say('dataMonths').split(',');

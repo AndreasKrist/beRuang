@@ -7,7 +7,7 @@ import { BUILTIN_IMAGES } from '../model/builtinImages';
 import { ELEMENT_GROUPS, findElements, type ElementGroup, type ElementShape } from '../model/elements';
 import { ICON_SETS, readIcons, searchIcons, type IconEntry, type IconSet } from '../model/icons';
 import { FONT_PAIRS, type FontPair } from '../model/fontPairs';
-import { mockupParts, MOCKUPS, type MockupKind, type MockupView } from '../model/mockups';
+import { mockupParts, MOCKUPS, type MockupFit, type MockupKind, type MockupView } from '../model/mockups';
 import { gridCells, PHOTO_GRIDS, type PhotoGrid } from '../model/photoGrids';
 import { brandColors, brandFonts, type Brand } from '../model/brand';
 import { importPaletteColors } from '../model/styles';
@@ -223,6 +223,7 @@ function Mockups({ actions, query, readOnly, onNotice }: { actions: Actions; que
   const say = useSay();
   const [lang] = useLanguage();
   const [view, setView] = useState<MockupView>('front');
+  const [fit, setFit] = useState<MockupFit>('fit');
   const words = query.toLowerCase().trim();
   return (
     <div className="de-library">
@@ -230,10 +231,13 @@ function Mockups({ actions, query, readOnly, onNotice }: { actions: Actions; que
       <div className="de-pills" role="group" aria-label={say('mockupView')}>
         {VIEWS.map(([id, key]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{say(key)}</button>)}
       </div>
+      <div className="de-pills" role="group" aria-label={say('mockupFit')}>
+        {([['fit', 'mockupWhole'], ['fill', 'mockupFill']] as const).map(([id, key]) => <button key={id} type="button" aria-pressed={fit === id} onClick={() => setFit(id)}>{say(key)}</button>)}
+      </div>
       <ul className="de-tiles de-tiles--pictures">
         {MOCKUPS.filter((m) => !words || `${m.en} ${m.idn}`.toLowerCase().includes(words)).map((m) => {
           const name = lang === 'id' ? m.idn : m.en;
-          return <li key={m.id}><button type="button" disabled={readOnly} onClick={() => { if (placeMockup(actions, m.id, view, name)) focusCanvas(); else onNotice?.(say('mockupNeedsFrame')); }}><span className="de-mockup"><MockupPicture kind={m.id} /></span><span>{name}</span></button></li>;
+          return <li key={m.id}><button type="button" disabled={readOnly} onClick={() => { if (placeMockup(actions, m.id, view, name, fit)) focusCanvas(); else onNotice?.(say('mockupNeedsFrame')); }}><span className="de-mockup"><MockupPicture kind={m.id} /></span><span>{name}</span></button></li>;
         })}
       </ul>
     </div>

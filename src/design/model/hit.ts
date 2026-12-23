@@ -94,13 +94,16 @@ export function pickFrom(nodes: Nodes, path: string[], selection: string[], deep
   return path[first];
 }
 
+/** Frames whose layers are drawn from data, like a chart. What is put in one is gone when it is drawn again. */
+export const holdsData = (n: DesignNode): boolean => !!(n.chart || n.qr || n.table);
+
 /** The innermost frame (including component slots) under a point, where a new or dropped layer should go. */
 export function frameAt(nodes: Nodes, pageId: string, point: Point, skip?: Set<string>): string {
   const visit = (parentId: string, p: Point, inInstance: boolean): string | null => {
     const kids = childrenOf(nodes, parentId);
     for (let i = kids.length - 1; i >= 0; i--) {
       const n = kids[i];
-      if (!hasChildren(n) || !n.visible || n.locked || skip?.has(n.id)) continue;
+      if (!hasChildren(n) || !n.visible || n.locked || holdsData(n) || skip?.has(n.id)) continue;
       const local = applyTo(invert(localMatrix(n)), p);
       const inside = local.x >= 0 && local.y >= 0 && local.x <= n.width && local.y <= n.height;
       if (!inside) continue;

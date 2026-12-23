@@ -100,9 +100,27 @@ export function mockupParts(kind: MockupKind, w: number, h: number): MockupPart[
   ];
 }
 
+/** Real screens have a shape of their own. Windows, frames and paper take the shape of the design. */
+const SHAPE: Partial<Record<MockupKind, number>> = { phone: 390 / 844, tablet: 834 / 1112, laptop: 1440 / 900, monitor: 1600 / 900 };
+export type MockupFit = 'fit' | 'fill';
+
+/** The screen a design of this size is shown on, at the design's own scale. Phones and tablets can lie on their side. */
+export function mockupScreen(kind: MockupKind, w: number, h: number, fit: MockupFit): { width: number; height: number } {
+  const own = SHAPE[kind];
+  if (!own) return { width: w, height: h };
+  const shape = w > h && own < 1 ? 1 / own : own;
+  if (Math.abs(w / h / shape - 1) < 0.03) return { width: w, height: h };
+  const width = Math.round(fit === 'fit' ? Math.max(w, h * shape) : Math.min(w, h * shape));
+  return { width, height: Math.round(width / shape) };
+}
+
 /** Shows a frame on a device or on paper. The frame can keep changing; `x`, `y` is the corner of the screen. */
-export function insertMockup(edit: Edit, frameId: string, kind: MockupKind, view: MockupView, parentId: string, x: number, y: number, name: string): string {
-  const { width: w, height: h } = edit.nodes[frameId];
+export function insertMockup(edit: Edit, frameId: string, kind: MockupKind, view: MockupView, parentId: string, x: number, y: number, name: string, fit: MockupFit = 'fit'): string {
+  const frame = edit.nodes[frameId];
+  const { width: w, height: h } = mockupScreen(kind, frame.width, frame.height, fit);
+  // Paper and windows have the shape of the design, so there is nothing next to it.
+  const whole = fit === 'fit' && !!SHAPE[kind];
+  const own = frame.fills.find((p) => p.visible && p.type === 'solid');
   const group = edit.insert(createNode('group', { parentId, order: edit.topOrder(parentId), name, x, y, lockRatio: true })).id;
   const paint = (p: MockupPart): Paint[] => (!p.fill ? [] : [p.to
     ? { id: newId(), type: 'linear', angle: 180, opacity: 1, visible: true, stops: [{ offset: 0, color: p.fill }, { offset: 1, color: p.to }] }
@@ -112,7 +130,11 @@ export function insertMockup(edit: Edit, frameId: string, kind: MockupKind, view
       const r = p.radius ?? 0;
       edit.insert(createNode('rectangle', {
         parentId: group, order: edit.topOrder(group), name: 'Screen', x: p.x, y: p.y, width: p.width, height: p.height, radius: [r, r, r, r],
-        fills: [{ id: newId(), type: 'pattern', sourceFrameId: frameId, scale: 1, spacing: 0, offsetX: 0, offsetY: 0, cover: true, opacity: 1, visible: true }],
+        fills: [
+          // Next to a design that is shown whole, its own background goes on.
+          ...(whole ? [solid(own?.type === 'solid' ? own.color : '#16161A')] : []),
+          { id: newId(), type: 'pattern', sourceFrameId: frameId, scale: 1, spacing: 0, offsetX: 0, offsetY: 0, ...(whole ? { contain: true } : { cover: true }), opacity: 1, visible: true },
+        ],
       }));
     } else drawPath(edit, p.d!, group, 0, 0, 1, { name: 'Vector', fills: paint(p), strokes: p.stroke ? [solid(p.stroke)] : [], strokeWidth: p.strokeWidth ?? 0 });
   }

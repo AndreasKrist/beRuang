@@ -81,7 +81,7 @@ test('charts: every kind draws, also with nothing, negatives or one point', () =
     }
   }
   const [doc] = start((e, p) => insertChart(e, newChart('bar', [['', 'A'], ['x', '10'], ['y', '20']]), p, 0, 0, 500, 320, 'C'));
-  const [a, b] = Object.values(doc.nodes).filter((n) => n.name === 'A' && n.type === 'rectangle');
+  const [a, b] = Object.values(doc.nodes).filter((n) => n.type === 'rectangle');
   assert.ok(Math.abs(b.height / a.height - 2) < 0.02);
 });
 
@@ -92,7 +92,8 @@ test('qr: a square code that grows with the text, and says when it is too long',
   assert.equal(qrModules({ text: 'x'.repeat(5000), level: 'H', soft: false }), null);
   assert.ok(qrPaths(small, true).length > qrPaths(small, false).length);
   const [doc, id] = start((e, p) => insertQr(e, { text: 'Halo ☕', level: 'M', soft: false }, p, 10, 10, 200, 'QR'));
-  assert.deepEqual([doc.nodes[id].width, doc.nodes[id].height, doc.nodes[id].vector.evenOdd], [200, 200, true]);
+  const code = Object.values(doc.nodes).find((n) => n.parentId === id);
+  assert.deepEqual([doc.nodes[id].width, doc.nodes[id].height, code.width, code.vector.evenOdd], [200, 200, 200, true]);
   void solid;
 });
 

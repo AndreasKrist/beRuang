@@ -192,7 +192,18 @@ export function formatSavings(before: number, after: number): { before: string; 
       : before < 10 * MB
         ? (bytes: number) => `${(bytes / MB).toFixed(2)} MB`
         : (bytes: number) => `${(bytes / MB).toFixed(1)} MB`;
-  return { before: format(before), after: format(after) };
+  // A big photo made into a small file would read as 0.0 MB.
+  return { before: format(before), after: after < MB / 10 ? `${Math.max(1, Math.round(after / 1024))} KB` : format(after) };
+}
+
+/** The size of one file as it is stored. */
+export function formatFileSize(bytes: number): string {
+  return formatSavings(bytes, bytes).before;
+}
+
+/** True only when the stored file is the one that was picked, byte for byte. */
+export function keptOriginal(file: { sizeBytes: number; originalSizeBytes: number | null }): boolean {
+  return file.originalSizeBytes === file.sizeBytes;
 }
 
 export function formatStorageCap(mb: number | null, lang: Language = 'en'): string {

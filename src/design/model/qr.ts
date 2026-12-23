@@ -1,7 +1,7 @@
 import qrcode from 'qrcode-generator';
 import { setPaths } from './commands.ts';
 import { createNode, solid, type Edit } from './document.ts';
-import type { QrSpec, VectorPath } from './types.ts';
+import type { DesignNode, QrSpec, VectorPath } from './types.ts';
 import { fromPathText } from './vector.ts';
 
 /* QR codes as one vector. The text stays with the layer, so it can be changed later. */
@@ -45,20 +45,50 @@ export function qrPaths(modules: boolean[][], soft: boolean): VectorPath[] {
   return fromPathText(d);
 }
 
-/** Writes the code into a vector, at the size it has. False when the text doesn't fit. */
-export function drawQr(edit: Edit, id: string, spec: QrSpec): boolean {
+/** Empty squares around a code. The standard asks for four, or scanners may not find it. */
+export const QUIET = 4;
+const SCALE = { h: 'scale', v: 'scale' } as const;
+
+/** The drawn code itself: the layer, or the vector in its white box. */
+export const qrCode = (edit: Pick<Edit, 'nodes' | 'children'>, id: string): DesignNode | undefined =>
+  (edit.nodes[id].type === 'vector' ? edit.nodes[id] : edit.children(id).find((k) => k.type === 'vector'));
+
+const blank = (): Partial<DesignNode> => ({ vector: { width: 1, height: 1, evenOdd: true, paths: fromPathText(square(0, 0, 1, 1)) }, fills: [solid('#16161A')], strokes: [], strokeWidth: 0 });
+
+/**
+ * Draws the code at the size its layer has. A code without a white box gets one when `quiet` is asked for,
+ * and that is another layer: its id is returned. Null when the text doesn't fit in a code.
+ */
+export function drawQr(edit: Edit, id: string, spec: QrSpec): string | null {
   const modules = qrModules(spec);
-  if (!modules) return false;
-  const { width, height, x, y } = edit.nodes[id];
-  setPaths(edit, id, qrPaths(modules, spec.soft), true);
-  edit.patch(id, { qr: spec, x, y, width, height });
-  return true;
+  if (!modules) return null;
+  let n = edit.nodes[id];
+  if (n.type === 'vector') {
+    if (!spec.quiet) {
+      setPaths(edit, id, qrPaths(modules, spec.soft), true);
+      edit.patch(id, { qr: spec, x: n.x, y: n.y, width: n.width, height: n.height });
+      return id;
+    }
+    const { parentId, order, name, x, y, width, height, rotation, constraints, opacity, fills } = n;
+    n = edit.insert(createNode('frame', { parentId, order, name, x, y, width, height, rotation, constraints, opacity, fills: [], clip: false, lockRatio: true }));
+    edit.insert(createNode('vector', { parentId: n.id, order: 'V', name: 'Code', constraints: SCALE, ...blank(), fills }));
+    edit.remove(id);
+  }
+  const was = n.qr;
+  const code = qrCode(edit, n.id) ?? edit.insert(createNode('vector', { parentId: n.id, order: edit.topOrder(n.id), name: 'Code', constraints: SCALE, ...blank() }));
+  if (spec.quiet && !was?.quiet && !n.fills.some((p) => p.visible)) edit.patch(n.id, { fills: [solid('#FFFFFF')] });
+  if (!spec.quiet && was?.quiet) edit.patch(n.id, { fills: [] });
+  edit.patch(n.id, { qr: spec });
+  setPaths(edit, code.id, qrPaths(modules, spec.soft), true);
+  const edge = spec.quiet ? QUIET / (modules.length + QUIET * 2) : 0;
+  const { width, height } = edit.nodes[n.id];
+  edit.patch(code.id, { x: width * edge, y: height * edge, width: width * (1 - edge * 2), height: height * (1 - edge * 2) });
+  return n.id;
 }
 
 export function insertQr(edit: Edit, spec: QrSpec, parentId: string, x: number, y: number, size: number, name: string): string | null {
-  const { shape } = { shape: { width: 1, height: 1, evenOdd: true, paths: fromPathText(square(0, 0, 1, 1)) } };
-  const id = edit.insert(createNode('vector', { parentId, order: edit.topOrder(parentId), name, x, y, width: size, height: size, vector: shape, fills: [solid('#16161A')], strokes: [], strokeWidth: 0, lockRatio: true })).id;
-  if (drawQr(edit, id, spec)) return id;
-  edit.remove(id);
+  const box = edit.insert(createNode('frame', { parentId, order: edit.topOrder(parentId), name, x, y, width: size, height: size, fills: [], clip: false, lockRatio: true })).id;
+  if (drawQr(edit, box, spec)) return box;
+  edit.remove(box);
   return null;
 }

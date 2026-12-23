@@ -64,6 +64,8 @@ export interface PatternPaint extends PaintBase {
   offsetY: number;
   /** Shown once, as big as it has to be to cover the layer, instead of repeated. */
   cover?: boolean;
+  /** Shown once and whole, as big as fits in the layer. */
+  contain?: boolean;
 }
 export type Paint = SolidPaint | GradientPaint | ImagePaint | NoisePaint | PatternPaint;
 
@@ -256,7 +258,7 @@ export interface ChartSpec {
   varied?: boolean;
   ink: string; paper: string; font: string;
 }
-export interface QrSpec { text: string; /** How much of it may be damaged or covered: 7, 15, 25 or 30%. */ level: 'L' | 'M' | 'Q' | 'H'; /** Squares with soft corners. */ soft: boolean }
+export interface QrSpec { text: string; /** How much of it may be damaged or covered: 7, 15, 25 or 30%. */ level: 'L' | 'M' | 'Q' | 'H'; /** Squares with soft corners. */ soft: boolean; /** On white, with the empty edge that scanners need. Codes from before this have none. */ quiet?: boolean }
 
 /** One way a layer gets exported, kept with the layer. */
 export interface ExportSetting { id: string; format: 'png' | 'jpg' | 'webp' | 'svg' | 'pdf'; scale: number; /** Goes after the name, like "@2x". */ suffix: string }
@@ -367,6 +369,8 @@ export interface DesignNode {
   chart?: ChartSpec;
   /** Vectors only: this one is a QR code. */
   qr?: QrSpec;
+  /** The dark color of a text that was made to glow in a bright one. */
+  neonBase?: string;
   /** Drawn more than once, in a row or around a circle. */
   repeat?: Repeat;
   /** A place for a picture: shows a hint until it has one. */

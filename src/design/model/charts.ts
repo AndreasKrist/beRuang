@@ -20,6 +20,12 @@ export const chartNumbers = (data: string[][]): { labels: string[]; series: { na
   return { labels: rows.map((r) => r[0] ?? ''), series: Array.from({ length: columns - 1 }, (_, c) => ({ name: head[c + 1] ?? '', values: rows.map((r) => readAmount(r[c + 1] ?? '')) })) };
 };
 
+/** Rows a pie can't show: nothing, less than nothing, or no number. Empty rows don't count. */
+export const skippedRows = (data: string[][]): number => {
+  const { labels, series } = chartNumbers(data);
+  return labels.filter((l, i) => (l.trim() || data[i + 1][1]?.trim()) && !((series[0]?.values[i] ?? 0) > 0)).length;
+};
+
 /** Round steps for an axis that covers these numbers and always 0. */
 export function niceTicks(low: number, high: number, about = 5): number[] {
   const [a, b] = [Math.min(0, low), Math.max(0, high)];
@@ -52,22 +58,26 @@ export function drawChart(edit: Edit, id: string, spec: ChartSpec): void {
     const paths = fromPathText(d);
     if (paths.length) setPaths(edit, add('vector', { name, x: 0, y: 0, width: 1, height: 1, fills: [], strokes: [], ...look }), paths);
   };
-  const text = (words: string, x: number, y: number, w: number, align: 'left' | 'center' | 'right', look: { fill?: string; weight?: number; size?: number } = {}) => {
+  // Names say what a layer belongs to, so the list of layers can be read.
+  const named = (of: string, what: 'label' | 'key' | 'value' | 'point') => (of.trim() ? `${of.trim().slice(0, 40)} ${what}` : what[0].toUpperCase() + what.slice(1));
+  const text = (name: string, words: string, x: number, y: number, w: number, align: 'left' | 'center' | 'right', look: { fill?: string; weight?: number; size?: number } = {}) => {
     const s = look.size ?? size;
     const node = createNode('text', { parentId: id, order: 'V' });
-    return add('text', { name: 'Label', x, y: y - s * 0.65, width: w, height: s * 1.3, text: words, textResize: 'fixed', fills: [solid(look.fill ?? spec.ink)], textStyle: { ...node.textStyle!, fontFamily: spec.font, fontSize: Math.round(s * 10) / 10, fontWeight: look.weight ?? 500, lineHeight: 1.3, align, verticalAlign: 'middle' } });
+    return add('text', { name, x, y: y - s * 0.65, width: w, height: s * 1.3, text: words, textResize: 'fixed', fills: [solid(look.fill ?? spec.ink)], textStyle: { ...node.textStyle!, fontFamily: spec.font, fontSize: Math.round(s * 10) / 10, fontWeight: look.weight ?? 500, lineHeight: 1.3, align, verticalAlign: 'middle' } });
   };
   const round = spec.kind === 'pie' || spec.kind === 'donut';
   const names = round ? labels : series.map((s) => s.name);
-  const legend = spec.legend && names.some(Boolean);
+  // A slice that isn't there needs no key. The others keep the color of their row.
+  const keys = names.map((name, i) => ({ name, i })).filter(({ i }) => !round || (series[0]?.values[i] ?? 0) > 0);
+  const legend = spec.legend && keys.some((k) => k.name);
   const pad = size * 1.2;
   let bottom = H - pad;
   if (legend) {
-    const each = Math.min((W - pad * 2) / names.length, Math.max(...names.map((n) => n.length), 3) * size * 0.62 + size * 2.4);
-    const from = (W - each * names.length) / 2;
-    names.forEach((n, i) => {
-      add('ellipse', { name: 'Key', x: from + each * i, y: bottom - size * 0.95, width: size * 0.8, height: size * 0.8, fills: [solid(color(i))] });
-      text(n, from + each * i + size * 1.15, bottom - size * 0.55, Math.max(1, each - size * 1.5), 'left');
+    const each = Math.min((W - pad * 2) / keys.length, Math.max(...keys.map((k) => k.name.length), 3) * size * 0.62 + size * 2.4);
+    const from = (W - each * keys.length) / 2;
+    keys.forEach(({ name: n, i }, at) => {
+      add('ellipse', { name: named(n, 'key'), x: from + each * at, y: bottom - size * 0.95, width: size * 0.8, height: size * 0.8, fills: [solid(color(i))] });
+      text(named(n, 'label'), n, from + each * at + size * 1.15, bottom - size * 0.55, Math.max(1, each - size * 1.5), 'left');
     });
     bottom -= size * 2.2;
   }
@@ -89,10 +99,10 @@ export function drawChart(edit: Edit, id: string, spec: ChartSpec): void {
       if (spec.values && values[i] / total > 0.045) {
         const middle = arc<{ startAngle: number; endAngle: number }>().innerRadius(spec.kind === 'donut' ? r * 0.58 : r * 0.32).outerRadius(r).centroid(at);
         const light = parseInt(color(i).slice(1, 3), 16) * 0.3 + parseInt(color(i).slice(3, 5), 16) * 0.59 + parseInt(color(i).slice(5, 7), 16) * 0.11 > 150;
-        text(`${Math.round((values[i] / total) * 100)}%`, cx + middle[0] - size * 2.5, cy + middle[1], size * 5, 'center', { fill: light ? '#16161A' : '#FFFFFF', weight: 700 });
+        text(named(labels[i], 'value'), `${Math.round((values[i] / total) * 100)}%`, cx + middle[0] - size * 2.5, cy + middle[1], size * 5, 'center', { fill: light ? '#16161A' : '#FFFFFF', weight: 700 });
       }
     });
-    if (spec.kind === 'donut' && spec.values) text(short(total), cx - r * 0.5, cy, r, 'center', { weight: 800, size: r * 0.26 });
+    if (spec.kind === 'donut' && spec.values) text('Total', short(total), cx - r * 0.5, cy, r, 'center', { weight: 800, size: r * 0.26 });
     return;
   }
 
@@ -105,14 +115,16 @@ export function drawChart(edit: Edit, id: string, spec: ChartSpec): void {
   plot.h = Math.max(10, bottom - size * 1.7 - plot.y);
   const y = (v: number) => plot.y + plot.h - ((v - low) / (high - low || 1)) * plot.h;
   if (spec.grid) for (const t of ticks) {
-    add('line', { name: 'Grid', x: plot.x, y: y(t), width: plot.w, height: 0, strokes: [{ ...solid(spec.ink), opacity: t === 0 ? 0.5 : 0.14 }], strokeWidth: Math.max(1, size * 0.07) });
-    text(short(t), 0, y(t), plot.x - size * 0.6, 'right');
+    add('line', { name: `Grid ${short(t)}`, x: plot.x, y: y(t), width: plot.w, height: 0, strokes: [{ ...solid(spec.ink), opacity: t === 0 ? 0.5 : 0.14 }], strokeWidth: Math.max(1, size * 0.07) });
+    text(named(short(t), 'label'), short(t), 0, y(t), plot.x - size * 0.6, 'right');
   }
   const band = plot.w / Math.max(1, labels.length);
   const points = spec.kind !== 'bar';
   const mid = (i: number) => (points && labels.length > 1 ? plot.x + band / 2 + ((plot.w - band) * i) / (labels.length - 1) : plot.x + band * (i + 0.5));
-  labels.forEach((l, i) => text(l, mid(i) - band / 2, bottom - size * 0.6, band, 'center'));
+  labels.forEach((l, i) => text(named(l, 'label'), l, mid(i) - band / 2, bottom - size * 0.6, band, 'center'));
 
+  // With one series the month says enough; with more, which one it is comes first.
+  const spotName = (s: string, i: number) => [series.length > 1 || !labels[i] ? s : '', labels[i]].filter(Boolean).join(' ');
   if (spec.kind === 'bar') {
     const room = band * 0.7;
     const each = room / Math.max(1, series.length);
@@ -121,8 +133,8 @@ export function drawChart(edit: Edit, id: string, spec: ChartSpec): void {
       const top = Math.min(y(v), y(0));
       const h = Math.max(1, Math.abs(y(v) - y(0)));
       const r = Math.min(each * 0.18, h / 2, 12);
-      add('rectangle', { name: s.name || 'Bar', x: x + each * 0.06, y: top, width: Math.max(1, each * 0.88), height: h, radius: v >= 0 ? [r, r, 0, 0] : [0, 0, r, r], fills: [solid(series.length === 1 && spec.varied ? color(i) : color(k))] });
-      if (spec.values) text(short(v), x - each * 0.5, v >= 0 ? top - size * 0.75 : top + h + size * 0.75, each * 2, 'center', { weight: 700 });
+      add('rectangle', { name: spotName(s.name, i) || 'Bar', x: x + each * 0.06, y: top, width: Math.max(1, each * 0.88), height: h, radius: v >= 0 ? [r, r, 0, 0] : [0, 0, r, r], fills: [solid(series.length === 1 && spec.varied ? color(i) : color(k))] });
+      if (spec.values) text(named(spotName(s.name, i), 'value'), short(v), x - each * 0.5, v >= 0 ? top - size * 0.75 : top + h + size * 0.75, each * 2, 'center', { weight: 700 });
     }));
     return;
   }
@@ -134,8 +146,8 @@ export function drawChart(edit: Edit, id: string, spec: ChartSpec): void {
     shape(line<[number, number]>().curve(curve).digits(3)(at) ?? '', s.name || 'Line', stroke);
     const d = size * 0.62;
     at.forEach(([px, py], i) => {
-      add('ellipse', { name: 'Point', x: px - d / 2, y: py - d / 2, width: d, height: d, fills: [solid(spec.paper)], strokes: [solid(color(k))], strokeWidth: Math.max(1.5, size * 0.18) });
-      if (spec.values) text(short(s.values[i]), px - size * 2.5, py - size * 1.05, size * 5, 'center', { weight: 700 });
+      add('ellipse', { name: named(spotName(s.name, i), 'point'), x: px - d / 2, y: py - d / 2, width: d, height: d, fills: [solid(spec.paper)], strokes: [solid(color(k))], strokeWidth: Math.max(1.5, size * 0.18) });
+      if (spec.values) text(named(spotName(s.name, i), 'value'), short(s.values[i]), px - size * 2.5, py - size * 1.05, size * 5, 'center', { weight: 700 });
     });
   });
 }

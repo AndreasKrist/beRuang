@@ -57,6 +57,7 @@ function patternToCssImage(doc: DesignDocument, p: Extract<Paint, { type: 'patte
     : `images/pattern-${tokenSlug(doc.nodes[p.sourceFrameId ?? '']?.name ?? 'tile', 'tile')}.png`;
   const baseW = p.imageId ? doc.images[p.imageId]?.width : doc.nodes[p.sourceFrameId ?? '']?.width;
   const size = baseW ? px(baseW * (p.scale || 1) + (p.spacing || 0)) : undefined;
+  if (p.cover || p.contain) return { image: `url("${name}")`, size: p.contain ? 'contain' : 'cover', position: 'center' };
   const position = p.offsetX || p.offsetY ? `${px(p.offsetX)} ${px(p.offsetY)}` : undefined;
   return { image: `url("${name}")`, size, position };
 }

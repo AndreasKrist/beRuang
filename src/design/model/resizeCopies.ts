@@ -1,10 +1,16 @@
+import { drawChart } from './charts.ts';
 import { copyNodes, pasteNodes, scaleSelection } from './commands.ts';
-import { hasChildren, worldBounds, type Edit } from './document.ts';
+import { hasChildren, type Edit } from './document.ts';
 import { unionRects } from './geometry.ts';
 import { inFlow, keepTextSize, stretch } from './layout.ts';
+import { shownBounds } from './repeat.ts';
 import type { DesignNode } from './types.ts';
 
 export interface TargetSize { name: string; width: number; height: number }
+
+/** Layers that look wrong when only one side changes: codes, mockups, logos, circles. A photo just shows more of itself. */
+const rigid = (n: DesignNode): boolean => !!n.qr || (n.lockRatio && !n.fills.some((p) => p.visible && p.type === 'image'))
+  || ((n.constraints.h === 'scale' || n.constraints.v === 'scale') && ['ellipse', 'polygon', 'star', 'vector', 'group'].includes(n.type));
 
 /**
  * Fits one design into another shape. Everything gets as much bigger or smaller as the tighter side allows;
@@ -13,6 +19,7 @@ export interface TargetSize { name: string; width: number; height: number }
  */
 export function resizeFrame(edit: Edit, id: string, width: number, height: number): void {
   const before = edit.nodes[id];
+  const shapes = new Map([before, ...edit.descendants(id)].map((c) => [c.id, c.width / c.height]));
   const factor = Math.min(width / before.width, height / before.height);
   scaleSelection(edit, [id], factor);
   const n = edit.nodes[id];
@@ -25,14 +32,21 @@ export function resizeFrame(edit: Edit, id: string, width: number, height: numbe
     const turned = !!k.rotation;
     const across = !turned && k.x <= near && k.x + k.width >= w0 - near;
     const down = !turned && k.y <= near && k.y + k.height >= h0 - near;
-    const [x, w] = place(k, 'h', k.x, k.width, w0, width, across);
-    const [y, h] = place(k, 'v', k.y, k.height, h0, height, down);
+    let [x, w] = place(k, 'h', k.x, k.width, w0, width, across);
+    let [y, h] = place(k, 'v', k.y, k.height, h0, height, down);
+    if (rigid(k)) {
+      const same = Math.min(w / Math.max(1, k.width), h / Math.max(1, k.height));
+      [x, w] = [x + (w - k.width * same) / 2, k.width * same];
+      [y, h] = [y + (h - k.height * same) / 2, k.height * same];
+    }
     if (Math.abs(w - k.width) > 0.01 || Math.abs(h - k.height) > 0.01) {
       stretch(edit, k.id, { x: 0, y: 0, width: w, height: h });
       keepTextSize(edit, k, w, h);
     }
     edit.patch(k.id, { x, y });
   }
+  // Stretching squashes circles and letters. Drawn again, a chart has the right shape at any size.
+  for (const c of [edit.nodes[id], ...edit.descendants(id)]) if (c.chart && Math.abs(c.width / c.height / shapes.get(c.id)! - 1) > 0.005) drawChart(edit, c.id, c.chart);
 }
 
 function place(k: DesignNode, axis: 'h' | 'v', pos: number, size: number, from: number, to: number, spans: boolean): [number, number] {
@@ -52,7 +66,7 @@ function place(k: DesignNode, axis: 'h' | 'v', pos: number, size: number, from: 
 export function resizeCopies(edit: Edit, id: string, sizes: TargetSize[]): string[] {
   const n = edit.nodes[id];
   if (n?.type !== 'frame') return [];
-  const all = unionRects(edit.children(n.parentId).map((k) => worldBounds(edit.nodes, k.id)))!;
+  const all = unionRects(edit.children(n.parentId).map((k) => shownBounds(edit.nodes, k.id)))!;
   let x = all.x + all.width + 80;
   const clip = copyNodes(edit.nodes, edit.images, [id]);
   return sizes.map((size) => {

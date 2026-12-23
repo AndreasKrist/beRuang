@@ -883,9 +883,10 @@ export class Engine {
     let ownTile = false;
     let mat: number[] = [scale / sharp, 0, ox, 0, scale / sharp, oy, 0, 0, 1];
 
-    if (p.cover) {
+    const once = p.cover || p.contain;
+    if (once) {
       const [x1, y1, x2, y2] = path.getBounds();
-      const k = Math.max((x2 - x1) / sourceImg.width(), (y2 - y1) / sourceImg.height());
+      const k = Math[p.contain ? 'min' : 'max']((x2 - x1) / sourceImg.width(), (y2 - y1) / sourceImg.height());
       mat = [k, 0, x1 + (x2 - x1 - sourceImg.width() * k) / 2, 0, k, y1 + (y2 - y1 - sourceImg.height() * k) / 2, 0, 0, 1];
     } else if (spacing > 0) {
       const dw = Math.max(1, Math.min(1024, Math.round((sourceImg.width() * scale) / sharp)));
@@ -914,13 +915,20 @@ export class Engine {
       }
     }
 
-    const shader = tileImg.makeShaderOptions(ck.TileMode.Repeat, ck.TileMode.Repeat, ck.FilterMode.Linear, ck.MipmapMode.Linear, mat);
+    const shader = tileImg.makeShaderOptions(p.contain ? ck.TileMode.Clamp : ck.TileMode.Repeat, p.contain ? ck.TileMode.Clamp : ck.TileMode.Repeat, ck.FilterMode.Linear, ck.MipmapMode.Linear, mat);
     const paint = new ck.Paint();
     paint.setAntiAlias(true);
     paint.setShader(shader);
     paint.setAlphaf(p.opacity);
     if (p.blendMode) paint.setBlendMode(blendOf(ck, p.blendMode));
-    c.drawPath(path, paint);
+    if (p.contain) {
+      // Cut off a hair inside the picture: its outermost pixels are half see-through and would draw a thin line.
+      const [k, , left, , , top] = mat;
+      c.save();
+      c.clipRect(ck.LTRBRect(left + k, top + k, left + (tileImg.width() - 1) * k, top + (tileImg.height() - 1) * k), ck.ClipOp.Intersect, true);
+      c.drawPath(path, paint);
+      c.restore();
+    } else c.drawPath(path, paint);
     paint.delete();
     shader.delete();
     if (ownTile) tileImg.delete();

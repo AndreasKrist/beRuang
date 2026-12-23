@@ -69,7 +69,9 @@ test('mockups: built around the design, which stays a live copy of the frame', (
     for (const [w, h] of [[390, 844], [1440, 900]]) assert.ok(mockupParts(kind, w, h).every((p) => p.screen || (fromPathText(p.d).length && !/NaN/.test(p.d))), kind);
     const [doc, { frame, made }] = start((e, p) => { const frame = e.insert(createNode('frame', { parentId: p, order: 'V', width: 390, height: 844 })).id; return { frame, made: insertMockup(e, frame, kind, 'left', p, 500, 0, 'M') }; });
     const screen = Object.values(doc.nodes).find((n) => n.name === 'Screen');
-    assert.deepEqual([screen.width, screen.height, screen.fills[0].sourceFrameId, screen.fills[0].cover], [390, 844, frame, true]);
+    const shown = screen.fills.at(-1);
+    assert.ok(screen.width >= 390 && screen.height >= 844, 'all of the design is on the screen');
+    assert.deepEqual([shown.sourceFrameId, !!(shown.cover || shown.contain)], [frame, true]);
     assert.equal(doc.nodes[made].warp.points.length, 4);
   }
 });

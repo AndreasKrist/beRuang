@@ -2,9 +2,10 @@ import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Tras
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
-import { CHART_KINDS, chartNumbers, drawChart } from '../model/charts';
+import { CHART_KINDS, chartNumbers, drawChart, skippedRows } from '../model/charts';
 import { readCells } from '../model/dataText';
-import { drawQr } from '../model/qr';
+import { childrenOf } from '../model/document';
+import { drawQr, qrCode } from '../model/qr';
 import { cellAt, changeTable, dressTable, setTableData, tableAbove, tableData, type TableChange } from '../model/table';
 import type { ChartKind, ChartSpec, DesignNode, QrSpec, TableLook } from '../model/types';
 import type { StringKey } from '../strings';
@@ -109,6 +110,7 @@ function ChartSettings({ actions, node, say }: { actions: Actions; node: DesignN
     actions.editor.edit((e) => { if (e.nodes[node.id]?.chart) drawChart(e, node.id, e.nodes[node.id].chart!); return [node.id]; }, `chart-size:${node.id}`);
   }, [busy, node.width, node.height, node.id, actions]);
   const round = spec.kind === 'pie' || spec.kind === 'donut';
+  const skipped = round ? skippedRows(spec.data) : 0;
   const { labels, series } = chartNumbers(spec.data);
   const count = round || (spec.kind === 'bar' && spec.varied && series.length === 1) ? labels.length : series.length;
   const check = (key: 'legend' | 'grid' | 'values' | 'smooth' | 'varied', label: StringKey) => <label className="de-check"><input type="checkbox" checked={!!spec[key]} onChange={(e) => set({ [key]: e.target.checked })} /><span>{say(label)}</span></label>;
@@ -127,6 +129,7 @@ function ChartSettings({ actions, node, say }: { actions: Actions; node: DesignN
         <Swatch actions={actions} color={spec.ink} label={say('chartInk')} onChange={(ink) => set({ ink }, 'chart-ink')} />
       </div>
       <DataGrid data={spec.data} label={say('chart')} say={say} onChange={(data) => set({ data }, 'chart-data')} />
+      {round && skipped > 0 && <p className="de-hint" role="status">{say('chartSkipped', { count: skipped })}</p>}
     </Section>
   );
 }
@@ -135,11 +138,14 @@ function QrSettings({ actions, node, say }: { actions: Actions; node: DesignNode
   const spec = node.qr!;
   const [draft, setDraft] = useState(spec.text);
   const [tooLong, setTooLong] = useState(false);
+  const code = useStore(actions.editor.store, (s) => qrCode({ nodes: s.doc.nodes, children: (id) => childrenOf(s.doc.nodes, id) }, node.id));
+  const ink = code?.fills.find((p) => p.type === 'solid');
+  const paper = node.type === 'frame' ? node.fills.find((p) => p.type === 'solid' && p.visible) : undefined;
   useEffect(() => { setDraft(spec.text); }, [spec.text]);
   const set = (change: Partial<QrSpec>, key?: string) => {
-    let ok = true;
-    actions.editor.edit((e) => { ok = drawQr(e, node.id, { ...spec, ...change }); return [node.id]; }, key && `${key}:${node.id}`);
-    setTooLong(!ok);
+    let drawn: string | null = null;
+    actions.editor.edit((e) => { drawn = drawQr(e, node.id, { ...spec, ...change }); return [drawn ?? node.id]; }, key && `${key}:${node.id}`);
+    setTooLong(!drawn);
   };
   return (
     <Section title={say('qr')}>
@@ -147,6 +153,12 @@ function QrSettings({ actions, node, say }: { actions: Actions; node: DesignNode
       {tooLong && <p className="de-hint" role="alert">{say('qrTooLong')}</p>}
       <SelectField<QrSpec['level']> label={say('qrLevel')} value={spec.level} options={[{ value: 'L', label: say('qrL') }, { value: 'M', label: say('qrM') }, { value: 'Q', label: say('qrQ') }, { value: 'H', label: say('qrH') }]} onChange={(level) => set({ level })} />
       <label className="de-check"><input type="checkbox" checked={spec.soft} onChange={(e) => set({ soft: e.target.checked })} /><span>{say('qrDots')}</span></label>
+      <label className="de-check"><input type="checkbox" checked={!!spec.quiet} onChange={(e) => set({ quiet: e.target.checked })} /><span>{say('qrQuiet')}</span></label>
+      {!spec.quiet && <p className="de-hint">{say('qrQuietHint')}</p>}
+      <div className="de-paint-row">
+        {code && ink?.type === 'solid' && <Swatch actions={actions} color={ink.color} label={say('qrInk')} onChange={(color) => actions.editor.edit((e) => { e.patch(code.id, { fills: [{ ...ink, color }] }); }, 'qr-ink')} />}
+        {paper?.type === 'solid' && <Swatch actions={actions} color={paper.color} label={say('qrPaper')} onChange={(color) => actions.editor.edit((e) => { e.patch(node.id, { fills: [{ ...paper, color }] }); }, 'qr-paper')} />}
+      </div>
       <p className="de-hint">{say('qrHint')}</p>
     </Section>
   );

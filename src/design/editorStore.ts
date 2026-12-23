@@ -2,8 +2,9 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { Camera } from './engine/engine';
 import { copyNodes, type Clip, type CombineShapes, type OutlineStroke } from './model/commands';
 import { imageOf } from './model/crop';
-import { Edit, pageOf, sortedPages, worldBounds, type TextMeasure } from './model/document';
+import { Edit, pageOf, sortedPages, type TextMeasure } from './model/document';
 import { unionRects } from './model/geometry';
+import { shownBounds } from './model/repeat';
 import type { DesignDocument, DesignNode, Rect, VectorPath } from './model/types';
 
 export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil' | 'brush' | 'eraser' | 'lasso' | 'width-tool' | 'shape-builder' | 'comment';
@@ -325,11 +326,11 @@ export class Editor {
   zoomToFit(): void {
     const { doc, pageId } = this.state;
     const top = Object.values(doc.nodes).filter((n) => n.parentId === pageId && n.visible);
-    this.showRect(unionRects(top.map((n) => worldBounds(doc.nodes, n.id))));
+    this.showRect(unionRects(top.map((n) => shownBounds(doc.nodes, n.id))));
   }
 
   zoomToSelection(): void {
     const { doc, selection } = this.state;
-    if (selection.length) this.showRect(unionRects(selection.map((id) => worldBounds(doc.nodes, id))), 4);
+    if (selection.length) this.showRect(unionRects(selection.map((id) => shownBounds(doc.nodes, id))), 4);
   }
 }

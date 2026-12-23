@@ -1,5 +1,6 @@
-import { childrenOf, createNode } from './document.ts';
-import type { DesignDocument, DesignNode, Repeat } from './types.ts';
+import { childrenOf, createNode, hasChildren, worldMatrix, type Nodes } from './document.ts';
+import { localMatrix, multiply, transformRect, unionRects, type Matrix } from './geometry.ts';
+import type { DesignDocument, DesignNode, Rect, Repeat } from './types.ts';
 
 /* A layer drawn several times, in a row or around a circle. Only the one layer exists until it is flattened. */
 
@@ -41,6 +42,20 @@ export function repeatNodes(n: DesignNode): DesignNode[] {
     made.set(n, out);
   }
   return out;
+}
+
+/** The box around a layer on the page with every copy of it, and of what is in it as far as that isn't cut off. */
+export function shownBounds(nodes: Nodes, id: string): Rect {
+  const boxes: Rect[] = [];
+  const visit = (n: DesignNode, parent: Matrix, root: boolean) => {
+    for (const form of repeats(n) ? repeatNodes(n) : [n]) {
+      const m = multiply(parent, localMatrix(form));
+      if (root || repeats(n)) boxes.push(transformRect(m, { x: 0, y: 0, width: n.width, height: n.height }));
+      if (hasChildren(n) && !(n.type === 'frame' && n.clip)) for (const k of childrenOf(nodes, n.id)) if (k.visible) visit(k, m, false);
+    }
+  };
+  visit(nodes[id], worldMatrix(nodes, nodes[id].parentId), true);
+  return unionRects(boxes)!;
 }
 
 /** The same design with every copy as a layer of its own, for files that don't know repeating. */

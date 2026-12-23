@@ -6,15 +6,16 @@ import {
 } from './model/commands';
 import { addPointAfter, deleteVectorPoint, joinEnds, localPaths, splitPathAt } from './model/vector';
 import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides, resetSlot, resolveInstanceInsertTarget, toggleSlot } from './model/components';
-import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix, type Edit } from './model/document';
+import { ancestorsOf, childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix, type Edit } from './model/document';
 import { imageOf } from './model/crop';
 import { canHoldPhoto, fillWithImage, hasPhoto, isWaiting, togglePlaceholder } from './model/photos';
 import { flip, quarterTurn, type FlipAxis } from './model/flip';
 import { flatWarp, warpPoint } from './model/warp';
 import { addVariant, combineVariants } from './model/variants';
 import { applyTo, intersects, invert, unionRects } from './model/geometry';
+import { shownBounds } from './model/repeat';
 import { placeSvg, readSvg, type SvgDrawing } from './engine/svgImport';
-import { frameAt } from './model/hit';
+import { frameAt, holdsData } from './model/hit';
 import { alignPoints, deletePoints, movePoints, setPointModes, widenPoints, type PointRef } from './model/points';
 import type { DesignImage, DesignNode, Point, PrintSettings, Repeat, VectorPath } from './model/types';
 
@@ -522,10 +523,7 @@ export class Actions {
       const drawing = readSvg(text);
       if (drawing) { this.addDrawing(drawing, 'SVG'); return; }
     }
-    const at = this.center();
-    const parentId = this.pasteParent();
-    const { nodes } = this.s.doc;
-    const local = applyTo(invert(worldMatrix(nodes, parentId)), at);
+    const { parentId, ...local } = this.spot();
     const long = text.length > 60;
     this.editor.edit((e) => [e.insert(createNode('text', {
       parentId, order: e.topOrder(parentId), text, x: Math.round(local.x - (long ? 200 : 60)), y: Math.round(local.y - 16),
@@ -549,13 +547,12 @@ export class Actions {
       this.editor.edit((e) => { e.images = { ...e.images, [image.id]: image }; fillWithImage(e, target, image.id); return [target]; });
       return;
     }
-    const point = at ?? this.center();
     const { doc, pageId } = this.s;
-    const parentId = at ? frameAt(doc.nodes, pageId, at) : this.pasteParent();
+    const free = at ? null : this.spot();
+    const parentId = free?.parentId ?? frameAt(doc.nodes, pageId, at!);
     const parent = doc.nodes[parentId];
     const most = parent ? Math.min(parent.width, parent.height) : 800;
-    const local = applyTo(invert(worldMatrix(doc.nodes, parentId)), point);
-    const middle = !at && parent ? { x: parent.width / 2, y: parent.height / 2 } : local;
+    const middle = free ?? applyTo(invert(worldMatrix(doc.nodes, parentId)), at!);
     this.editor.edit((e) => {
       const ids: string[] = [];
       let x = middle.x;
@@ -575,15 +572,27 @@ export class Actions {
     });
   }
 
-  /** Where a new thing goes: the middle of the selected frame, or of the screen. `room` is how wide it may be. */
+  /**
+   * Where a new thing goes: the middle of the selected frame, or of the frame in the middle of the screen.
+   * A frame that can't be seen there gets nothing: then it goes on the page. `room` is how wide it may be.
+   */
   spot(): { parentId: string; x: number; y: number; room: number } {
-    const { nodes } = this.s.doc;
-    let parentId = this.pasteParent();
-    // Something small, like the icon that was just added, is not a place to put things in.
-    while (nodes[parentId] && Math.min(nodes[parentId].width, nodes[parentId].height) < 100) parentId = nodes[parentId].parentId;
+    const { doc: { nodes }, pageId, camera: c, viewport: v } = this.s;
+    // Something small, like the icon that was just added, is not a place to put things in. Neither is a chart.
+    const roomy = (id: string): string => {
+      const data = nodes[id] && [id, ...ancestorsOf(nodes, id)].filter((a) => nodes[a] && holdsData(nodes[a])).at(-1);
+      let at = data ? nodes[data].parentId : id;
+      while (nodes[at] && Math.min(nodes[at].width, nodes[at].height) < 100) at = nodes[at].parentId;
+      return at;
+    };
+    const middleOf = (id: string): Point => applyTo(worldMatrix(nodes, id), { x: nodes[id].width / 2, y: nodes[id].height / 2 });
+    const seen = (id: string): boolean => { const p = middleOf(id); return p.x >= c.x && p.y >= c.y && p.x <= c.x + v.width / c.zoom && p.y <= c.y + v.height / c.zoom; };
+    const center = this.center();
+    let parentId = roomy(this.pasteParent());
+    if (!nodes[parentId] || !seen(parentId)) parentId = roomy(frameAt(nodes, pageId, center));
     const parent = nodes[parentId];
-    const at = parent ? { x: parent.width / 2, y: parent.height / 2 } : this.center();
-    const room = parent ? Math.min(parent.width, parent.height) : Math.round(Math.min(this.s.viewport.width, this.s.viewport.height) / this.s.camera.zoom);
+    const at = !parent ? center : seen(parentId) ? { x: parent.width / 2, y: parent.height / 2 } : applyTo(invert(worldMatrix(nodes, parentId)), center);
+    const room = parent ? Math.min(parent.width, parent.height) : Math.round(Math.min(v.width, v.height) / c.zoom);
     // Step aside when the same spot was just used.
     const middles = childrenOf(nodes, parentId).map((n) => ({ x: n.x + n.width / 2, y: n.y + n.height / 2, big: parent && n.width >= parent.width }));
     const step = Math.max(8, Math.round(room * 0.04));
@@ -594,13 +603,13 @@ export class Actions {
   /** Puts a whole screen or poster on the page, next to what is there, and shows it. */
   placeFrame(width: number, height: number, make: (edit: Edit, parentId: string, x: number, y: number) => string | null): void {
     const { doc, pageId } = this.s;
-    const all = unionRects(childrenOf(doc.nodes, pageId).map((n) => worldBounds(doc.nodes, n.id)));
+    const all = unionRects(childrenOf(doc.nodes, pageId).map((n) => shownBounds(doc.nodes, n.id)));
     const c = this.center();
     const x = all ? Math.round(all.x + all.width + 80) : c.x - Math.round(width / 2);
     const y = all ? Math.round(all.y) : c.y - Math.round(height / 2);
     this.editor.edit((e) => { const made = make(e, pageId, x, y); return made ? [made] : undefined; });
     this.setTool('select');
-    if (this.has) this.editor.showRect(worldBounds(this.s.doc.nodes, this.s.selection[0]));
+    if (this.has) this.editor.showRect(shownBounds(this.s.doc.nodes, this.s.selection[0]));
   }
 
   addDrawing(drawing: SvgDrawing, name: string, at?: Point, resolvedImages?: Map<string, DesignImage>): void {
@@ -614,7 +623,7 @@ export class Actions {
 
   addFrame(name: string, width: number, height: number, print?: PrintSettings): void {
     const { doc, pageId } = this.s;
-    const others = childrenOf(doc.nodes, pageId).map((n) => worldBounds(doc.nodes, n.id));
+    const others = childrenOf(doc.nodes, pageId).map((n) => shownBounds(doc.nodes, n.id));
     const all = unionRects(others);
     const c = this.center();
     const spot = { x: c.x - Math.round(width / 2), y: c.y - Math.round(height / 2), width, height };

@@ -34,7 +34,7 @@ import {
   setSavedImageQuality,
   type ImageQualityPreset,
 } from '../utils/imageCompress';
-import { formatBytes, formatPlanDisplayName, formatResetTime, formatSavings, formatStorageCap, usageRatio } from '../utils/planLimits';
+import { formatBytes, formatFileSize, formatPlanDisplayName, formatResetTime, formatSavings, formatStorageCap, keptOriginal, usageRatio } from '../utils/planLimits';
 import { friendlyError } from '../utils/friendlyError';
 import { mutateConvexOverHttp, queryConvexOverHttp } from '../utils/convexHttpFallback';
 import { dayKey } from '../utils/dueDates';
@@ -530,7 +530,7 @@ const ConvexImagesManager: React.FC<{
         anyCompressed = true;
       }
     }
-    return { count: files.length, totalBefore, totalAfter, anyCompressed };
+    return { count: files.length, totalBefore, totalAfter, anyCompressed, allKept: files.every(keptOriginal) };
   }, [files]);
 
   const handleDelete = async (row: UserFileRow) => {
@@ -581,9 +581,9 @@ const ConvexImagesManager: React.FC<{
                 count: compressionStats.count,
                 ...formatSavings(compressionStats.totalBefore, compressionStats.totalAfter),
               })
-            : tr('settings.compressionKeptAll', {
+            : tr(compressionStats.allKept ? 'settings.compressionKeptAll' : 'settings.compressionTotal', {
                 count: compressionStats.count,
-                size: formatBytes(compressionStats.totalAfter),
+                size: formatFileSize(compressionStats.totalAfter),
               })}
         </p>
       )}
@@ -604,9 +604,9 @@ const ConvexImagesManager: React.FC<{
                 <span>
                   {row.originalSizeBytes && row.originalSizeBytes > row.sizeBytes
                     ? Object.values(formatSavings(row.originalSizeBytes, row.sizeBytes)).join(' → ')
-                    : row.originalSizeBytes && row.originalSizeBytes <= row.sizeBytes
-                      ? `${formatBytes(row.sizeBytes)} · ${tr('settings.keptOriginalSmall')}`
-                      : formatBytes(row.sizeBytes)}
+                    : keptOriginal(row)
+                      ? `${formatFileSize(row.sizeBytes)} · ${tr('settings.keptOriginalSmall')}`
+                      : formatFileSize(row.sizeBytes)}
                 </span>
               </div>
               <div className="settings-file-actions">
