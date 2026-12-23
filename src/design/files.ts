@@ -77,10 +77,38 @@ export interface DesignSummary {
   preview: string | null;
 }
 
+export interface BranchInfo { of: string; name: string; mergedAt: number | null }
+export interface BranchList { main: { id: string; name: string; updatedAt: number }; branches: { id: string; name: string; by: string; createdAt: number; updatedAt: number; mergedAt: number | null }[] }
+/** What the window for branches can do with the open design. */
+export interface BranchesApi {
+  openId: string;
+  list: () => Promise<BranchList | null>;
+  /** Makes a branch of the open design and returns its id. */
+  create: (name: string, doc: DesignDocument) => Promise<string>;
+  /** Closes what is open and opens this one. */
+  open: (id: string) => void;
+  base: (id: string) => Promise<{ mainId: string; mergedAt: number | null; doc: DesignDocument } | null>;
+  load: (id: string) => Promise<DesignDocument | null>;
+  rename: (id: string, name: string) => Promise<void>;
+  /** Changes a design that isn't open here. */
+  write: (id: string, make: (doc: DesignDocument) => DesignDocument) => Promise<void>;
+  merged: (id: string) => Promise<void>;
+  /** Not there for guests: what can be deleted is up to the people in the space. */
+  remove?: (id: string) => Promise<void>;
+}
+
 /** The account's copy. Not there when the app runs without a backend. */
 export interface DesignCloud {
   list: (spaceId: string) => Promise<DesignSummary[]>;
-  load: (id: string) => Promise<{ doc: unknown; revision: number; spaceId: string; seq?: number; ops?: string[]; farewells?: string[] } | null>;
+  load: (id: string) => Promise<{ doc: unknown; revision: number; spaceId: string; seq?: number; ops?: string[]; farewells?: string[]; branch?: BranchInfo } | null>;
+  branches?: {
+    list: (designId: string) => Promise<BranchList | null>;
+    create: (payload: { designId: string; id: string; name: string; doc: string; imageStorageIds: string[] }) => Promise<void>;
+    base: (id: string) => Promise<{ mainId: string; mergedAt: number | null; doc: unknown } | null>;
+    rename: (id: string, name: string) => Promise<void>;
+    merged: (id: string) => Promise<void>;
+    remove: (id: string) => Promise<void>;
+  };
   /** Editing together. Missing where the server can't. */
   live?: (designId: string) => LiveLink;
   /** `base` is the revision this version grew from; the cloud refuses when it has moved on. */
@@ -152,7 +180,7 @@ export interface DesignCloud {
   searchPhotos?: StockSearch;
 }
 
-export interface OpenedDesign { doc: DesignDocument; spaceId: string; revision?: number; /** There when it can be edited together with others. */ live?: LiveStart; /** Not reachable any more, but with changes of ours that never got there. */ lost?: boolean }
+export interface OpenedDesign { doc: DesignDocument; spaceId: string; revision?: number; /** There when it can be edited together with others. */ live?: LiveStart; /** Not reachable any more, but with changes of ours that never got there. */ lost?: boolean; /** When this one is a branch: of what. */ branch?: BranchInfo }
 
 const LOCAL_DELAY = 250;
 const CLOUD_DELAY = 650;
@@ -195,7 +223,8 @@ export class DesignFiles {
   /** Everything in a space, newest first. `offline` means only this device's copies could be read. */
   async list(spaceId: string): Promise<{ designs: (DesignSummary & { onlyHere: boolean })[]; offline: boolean; error?: string }> {
     const localPromise = withTimeout(localDesigns.byOwner(this.owner), LIST_LOCAL_TIMEOUT, 'local-list-timeout')
-      .then((rows) => rows.filter((d) => d.spaceId === spaceId))
+      // Branches are found in the design they belong to.
+      .then((rows) => rows.filter((d) => d.spaceId === spaceId && !d.branchOf))
       .catch((err) => {
         console.warn('[beRuang Design] local IndexedDB list failed:', err instanceof Error ? err.message : String(err));
         return [] as LocalDesign[];
@@ -258,8 +287,8 @@ export class DesignFiles {
     return doc;
   }
 
-  private keep(doc: DesignDocument, spaceId: string, revision: number, dirty: boolean, preview: Blob | null = null, seq?: number): Promise<unknown> {
-    return localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: Date.now(), doc, preview, dirty, revision, ...(seq === undefined ? {} : { seq }) });
+  private keep(doc: DesignDocument, spaceId: string, revision: number, dirty: boolean, preview: Blob | null = null, seq?: number, branchOf?: string): Promise<unknown> {
+    return localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: Date.now(), doc, preview, dirty, revision, ...(seq === undefined ? {} : { seq }), ...(branchOf ? { branchOf } : {}) });
   }
 
   /** The newest version: this device's when it has unsent changes, otherwise the cloud's. */
@@ -273,9 +302,9 @@ export class DesignFiles {
         if (remote) {
           const base = assemble(remote.doc, remote.ops);
           const seq = remote.seq ?? 0;
-          const live = together ? { live: { base, seq } } : {};
+          const live = { ...(together ? { live: { base, seq } } : {}), ...(remote.branch ? { branch: remote.branch } : {}) };
           if (!local?.dirty || (local.farewell && remote.farewells?.includes(local.farewell))) {
-            await this.keep(base, remote.spaceId, remote.revision, false, local?.preview ?? null, seq).catch(() => {});
+            await this.keep(base, remote.spaceId, remote.revision, false, local?.preview ?? null, seq, remote.branch?.of).catch(() => {});
             return { doc: base, spaceId: remote.spaceId, revision: remote.revision, ...live };
           }
           // Changed here while offline: that goes on top of whatever the others did meanwhile.
@@ -326,6 +355,54 @@ export class DesignFiles {
     }
     // Others may have been at it meanwhile: the next time it is opened, it is read again anyway.
     await this.keep(next, spaceId, revision, false, (await localDesigns.get(doc.id).catch(() => undefined))?.preview ?? null, seq).catch(() => {});
+  }
+
+  // ---------------------------------------------------------------- branches
+
+  /** Pictures that only this device has go to the server, so the branch has them too. */
+  private async withPictures(doc: DesignDocument): Promise<DesignDocument> {
+    let next = doc;
+    for (const id of usedImages(doc)) {
+      const image = next.images[id];
+      if (!image || image.storageId || image.asset) continue;
+      const blob = await localImages.get(id);
+      if (blob) next = { ...next, images: { ...next.images, [id]: { ...image, storageId: await this.cloud!.uploadImage(blob) } } };
+    }
+    return next;
+  }
+  async createBranch(doc: DesignDocument, name: string): Promise<string> {
+    const id = newId();
+    const full = await this.withPictures(doc);
+    const used = usedImages(full);
+    await this.cloud!.branches!.create({ designId: doc.id, id, name, doc: JSON.stringify(packDocument({ ...full, id })), imageStorageIds: Object.values(full.images).flatMap((i) => (i.storageId && used.has(i.id) ? [i.storageId] : [])) });
+    return id;
+  }
+  async branchBase(id: string): Promise<{ mainId: string; mergedAt: number | null; doc: DesignDocument } | null> {
+    const found = await this.cloud!.branches!.base(id);
+    return found && { ...found, doc: parseDocument(found.doc) };
+  }
+  /** A design as the server has it right now, without opening it. */
+  async peek(id: string): Promise<DesignDocument | null> {
+    const found = await this.cloud!.load(id);
+    return found && assemble(found.doc, found.ops);
+  }
+  /** Changes a design that isn't open here, on top of whatever others did to it last. */
+  async write(id: string, make: (doc: DesignDocument) => DesignDocument): Promise<void> {
+    const cloud = this.cloud!;
+    const found = await cloud.load(id);
+    if (!found) throw new Error('That design is gone.');
+    const before = assemble(found.doc, found.ops);
+    const next = await this.withPictures(make(before));
+    const patch = diffDocs(before, next);
+    if (!patch) return;
+    const used = usedImages(next);
+    const text = JSON.stringify(patch);
+    const images = Object.values(next.images).flatMap((i) => (i.storageId && used.has(i.id) ? [i.storageId] : []));
+    const answer = text.length < 690_000 ? await cloud.live!(id).push({ clientId: newId(), opId: newId(), patch: text, images: images.filter((s) => !Object.values(before.images).some((i) => i.storageId === s)) }) : null;
+    if (answer?.ok) return;
+    // More than fits in one change: the whole design, as long as nobody was faster.
+    const saved = await cloud.save({ id, spaceId: found.spaceId, name: next.name, doc: JSON.stringify(packDocument(next)), base: found.revision, saveId: newId(), imageStorageIds: images, seq: found.seq ?? 0, replaces: newId() });
+    if (!saved.ok) throw new Error(saved.reason === 'too-large' ? 'This design is too large for a branch.' : 'Someone else is changing this design right now. Try again.');
   }
 
   async rename(id: string, name: string): Promise<void> {

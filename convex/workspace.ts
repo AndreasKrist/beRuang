@@ -1,3 +1,4 @@
+import { branchBytes } from './storageUse';
 import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
@@ -978,7 +979,7 @@ export const upsertCanvasItem = mutation({
           .query('userFiles')
           .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
           .collect();
-        const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+        const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0) + await branchBytes(ctx, userId);
         const maxStorageBytes =
           plan.limits.maxStorageMb !== null ? plan.limits.maxStorageMb * 1024 * 1024 : null;
         const overFileCount =
@@ -1409,7 +1410,7 @@ export const generateUploadUrl = mutation({
         .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
         .collect(),
     ]);
-    const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+    const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0) + await branchBytes(ctx, userId);
     const maxStorageBytes =
       plan.limits.maxStorageMb !== null ? plan.limits.maxStorageMb * 1024 * 1024 : null;
     const overFileCount = plan.limits.maxFiles !== null && countPhotos(userFiles) >= plan.limits.maxFiles;
@@ -1622,7 +1623,7 @@ export const upsertThought = mutation({
               .query('userFiles')
               .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
               .collect();
-            const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+            const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0) + await branchBytes(ctx, userId);
             const maxStorageBytes =
               plan.limits.maxStorageMb !== null ? plan.limits.maxStorageMb * 1024 * 1024 : null;
             if (

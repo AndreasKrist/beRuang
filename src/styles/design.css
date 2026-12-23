@@ -630,6 +630,49 @@
 .new-design__box { display: flex; flex-direction: column; gap: 12px; height: 100%; padding: 16px; }
 .new-design header { display: flex; align-items: center; gap: 10px; }
 .new-design h2 { flex: 1; font-size: var(--text-xl); }
+.branches { height: fit-content; max-height: calc(100dvh - 24px); width: min(640px, calc(100% - 24px)); }
+.branches--wide { height: min(760px, calc(100dvh - 24px)); width: min(1180px, calc(100% - 24px)); }
+.branches ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.branches h3 { margin: 0; font-size: 0.92rem; }
+.branches__list > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border: 1.5px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-surface); }
+.branches__list > li[aria-current] { border-color: var(--color-accent); }
+.branches__list > li > div { flex: 1 1 160px; min-width: 0; display: grid; gap: 2px; }
+.branches__list small, .branches__item small, .branches__pick small { color: var(--color-ink-muted); font-size: 0.76rem; }
+.branches__here { font-size: 0.78rem; font-weight: 600; color: var(--color-accent-ink); }
+.branches__compare { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(230px, 300px) 1fr; gap: 16px; }
+.branches__changes { overflow-y: auto; display: grid; align-content: start; gap: 16px; padding: 2px 6px 2px 2px; }
+.branches__changes section { display: grid; gap: 8px; }
+.branches__all { display: flex; flex-wrap: wrap; gap: 6px; }
+.branches__pick { display: grid; gap: 4px; margin: 0; padding: 8px 10px; border: 1.5px solid var(--color-marigold); border-radius: var(--radius-sm); font-size: 0.84rem; }
+.branches__pick legend { padding: 0 4px; font-weight: 700; }
+.branches__pick label { display: flex; align-items: center; gap: 6px; min-height: 24px; cursor: pointer; }
+/* The base styles take the look off every field, and a radio button has nothing else. */
+.branches__pick input[type=radio] { appearance: auto; flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--color-accent); }
+.branches__item { width: 100%; display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--radius-sm); background: none; color: inherit; font-size: 0.84rem; text-align: left; }
+button.branches__item { cursor: pointer; }
+button.branches__item:hover { background: var(--color-panel); }
+button.branches__item[aria-pressed=true] { border-color: var(--color-accent); background: var(--color-accent-soft); }
+.branches__item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.branches__item i { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; font-style: normal; font-weight: 700; color: #FFFFFF; background: var(--branch-mark); }
+.branches [data-kind=added] { --branch-mark: #0B7A4B; }
+.branches [data-kind=removed] { --branch-mark: #C7330F; }
+.branches [data-kind=changed] { --branch-mark: #2653F5; }
+.branches__views { min-width: 0; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.branches__views figure { min-width: 0; min-height: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.branches__views figcaption { font-size: 0.82rem; font-weight: 700; }
+.branches__view { position: relative; width: auto; max-width: 100%; max-height: calc(100% - 26px); margin: 0 auto auto; border: 1px solid var(--color-line); }
+.branches__view img { display: block; width: 100%; height: 100%; }
+.branches__none { flex: 1; display: grid; place-items: center; margin: 0; border: 1.5px dashed var(--color-line); border-radius: var(--radius-md); color: var(--color-ink-muted); font-size: 0.86rem; }
+.branches__mark { position: absolute; box-shadow: 0 0 0 2px var(--branch-mark); border-radius: 2px; pointer-events: none; }
+.branches__mark b { position: absolute; left: -2px; top: -18px; min-width: 16px; height: 16px; display: grid; place-items: center; border-radius: 3px; font-size: 0.72rem; line-height: 1; color: #FFFFFF; background: var(--branch-mark); }
+.branches__mark[data-on] { box-shadow: 0 0 0 3px var(--branch-mark), 0 0 0 6px color-mix(in srgb, var(--branch-mark) 30%, transparent); }
+.branches__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.de-branch { display: inline-flex; align-items: center; gap: 4px; max-width: 150px; min-height: 24px; padding: 0 7px; border: 1px solid var(--color-accent); border-radius: 5px; background: var(--color-accent-soft); color: var(--color-accent-ink); font-size: 0.7rem; font-weight: 600; cursor: pointer; }
+.de-branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) {
+  .branches__compare { grid-template-columns: 1fr; overflow-y: auto; }
+  .branches__changes { overflow: visible; }
+}
 .import-dialog { height: fit-content; max-height: calc(100dvh - 24px); width: min(640px, calc(100% - 24px)); }
 .import-dialog__form { display: grid; gap: 12px; align-content: start; }
 .import-dialog__field { display: grid; gap: 6px; font-size: var(--text-sm); font-weight: 600; }

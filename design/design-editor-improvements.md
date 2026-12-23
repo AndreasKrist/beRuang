@@ -148,6 +148,7 @@ Hal yang tidak dikejar tool lain, jadi nilainya paling besar untuk produk ini:
 | Pustaka (template, bentuk, ikon, emoji, tekstur) | `src/design/ui/Library.tsx`, `src/design/libraryActions.ts`, `src/design/gallery.ts`; cara membuat isinya di `design/templates/README.md` |
 | Export SVG, PDF, dan kode | `svgExport.ts`, `pdf.ts`, `codeExport.ts` di folder yang sama |
 | Menggambar dengan CanvasKit | `src/design/engine/engine.ts` |
+| Cabang | `convex/designBranches.ts`, `convex/storageUse.ts`, `src/design/model/merge.ts` (bandingkan dan gabung), `ui/BranchesDialog.tsx`. Cabang adalah desain biasa dengan `branchOf`, jadi edit bareng, versi, dan komentar ikut jalan. Backup ruang tidak membawa cabang |
 | Import | `src/design/webImport.ts` (baca halaman web), `model/webLayers.ts` (jadi layer), `figmaImport.ts` (ambil dari Figma), `model/figmaLayers.ts` (jadi layer), `engine/svgImport.ts`, `ui/ImportDialog.tsx`. Yang tidak ikut dihitung dan disebutkan di akhir |
 | Garis bercabang dan warna per area | `src/design/model/network.ts` (data dan hitungan), `bucket.ts` (ember cat). Bentuk biasa disimpan tanpa `network`; `paths` selalu ada untuk garis dan untuk versi editor yang lebih lama |
 | Mouse, pena, dan garis bantu | `src/design/ui/pointer.ts`, `pen.ts`, `drawOverlay.ts` |

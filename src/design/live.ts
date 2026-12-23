@@ -67,6 +67,8 @@ export class LiveSaver {
   /** Someone else is typing in the text that was just opened. */
   onTextTaken: (name: string) => void = () => {};
   readonly clientId = newId();
+  /** This is a branch of another design. */
+  branchOf: string | undefined;
 
   private files: DesignFiles;
   private cloud: DesignCloud;
@@ -427,7 +429,7 @@ export class LiveSaver {
     const { doc, base, seq } = this;
     const dirty = this.waiting || !!diffDocs(this.shadow, doc);
     await localDesigns.put({
-      id: doc.id, owner: this.files.owner, spaceId: this.spaceId, name: doc.name, updatedAt: Date.now(), doc, preview: this.preview === undefined ? await this.oldPreview() : this.preview, dirty, revision: this.revision, seq, ...(dirty ? { base, ...(this.farewell ? { farewell: this.farewell } : {}) } : {}),
+      id: doc.id, owner: this.files.owner, spaceId: this.spaceId, name: doc.name, updatedAt: Date.now(), doc, preview: this.preview === undefined ? await this.oldPreview() : this.preview, dirty, revision: this.revision, seq, ...(this.branchOf ? { branchOf: this.branchOf } : {}), ...(dirty ? { base, ...(this.farewell ? { farewell: this.farewell } : {}) } : {}),
     }).catch(() => {});
   }
   private preview: Blob | null | undefined;

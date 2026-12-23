@@ -96,6 +96,11 @@ const EXACT: Record<string, string> = {
   'Bonus messages must be between 1 and 10,000.': 'Pesan tambahan harus antara 1 dan 10.000.',
   // Designs
   'Invalid design.': 'Desain tidak valid.',
+  'Someone else is changing this design right now. Try again.': 'Orang lain sedang mengubah desain ini. Coba lagi.',
+  'That branch is gone.': 'Cabang itu sudah tidak ada.',
+  'Start a new branch from the main design.': 'Buat cabang baru dari desain utamanya.',
+  'This design is too large for a branch.': 'Desain ini terlalu besar untuk dibuatkan cabang.',
+  'A design can have 20 branches. Delete one that you no longer need.': 'Satu desain bisa punya 20 cabang. Hapus yang sudah tidak kamu perlukan.',
   'That design is gone.': 'Desain itu sudah tidak ada.',
   'That picture can’t be used.': 'Gambar itu tidak bisa dipakai.',
   'Design System tokens are too large.': 'Token sistem desain terlalu besar.',

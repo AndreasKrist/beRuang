@@ -190,6 +190,8 @@ export const getOverview = query({
 
     const designsByOwner = new Map<string, number>();
     for (const d of designs) {
+      // A branch is part of its design. It does take up room.
+      if (d.branchOf) { totalStorageBytes += d.branchBytes ?? 0; const cur = filesByOwner.get(d.ownerId) ?? { count: 0, fonts: 0, bytes: 0 }; filesByOwner.set(d.ownerId, { ...cur, bytes: cur.bytes + (d.branchBytes ?? 0) }); continue; }
       if (d.ownerId) designsByOwner.set(d.ownerId, (designsByOwner.get(d.ownerId) ?? 0) + 1);
     }
 

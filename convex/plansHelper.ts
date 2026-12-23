@@ -681,7 +681,7 @@ export async function resolveUserUsage(
   const storageBytes = (userFiles as { sizeBytes: number }[]).reduce(
     (sum, f) => sum + f.sizeBytes,
     0
-  );
+  ) + (designs as { branchBytes?: number }[]).reduce((sum, d) => sum + (d.branchBytes ?? 0), 0);
   const fonts = fontStats(userFiles);
   return {
     spacesCount: spaces.length,
@@ -689,7 +689,7 @@ export async function resolveUserUsage(
     fontsCount: fonts.count,
     fontBytes: fonts.bytes,
     storageBytes,
-    designsCount: designs.length,
+    designsCount: (designs as { branchOf?: string }[]).filter((d) => !d.branchOf).length,
     designSystemsCount: designSystems.length,
   };
 }

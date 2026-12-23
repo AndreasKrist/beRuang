@@ -8,6 +8,7 @@ import { collectFontFamilies, deleteFont, planFontSweep } from './fontCleanup';
 import { countPhotos, resolveEffectivePlanForUser, storageLimitError } from './plansHelper';
 import { enforceRateLimit } from './rateLimit';
 import { canUsePhoto } from './sharingRules';
+import { branchBytes, branchesOwnedBy, picturesAround, textBytes } from './storageUse';
 
 /*
  * Design files. The document is opaque JSON text split into designParts (each up to 250 KB,
@@ -45,7 +46,7 @@ const picturesOf = (ctx: QueryCtx, ownerId: string, designId: string) =>
 const fileOf = (ctx: QueryCtx, storageId: Id<'_storage'>) =>
   ctx.db.query('userFiles').withIndex('by_storageId', (q) => q.eq('storageId', storageId)).first();
 
-async function resolvePlanForOwner(
+export async function resolvePlanForOwner(
   ctx: QueryCtx | MutationCtx,
   ownerId: string,
   caller: SessionUser,
@@ -106,7 +107,8 @@ export const list = query({
       .query('designs')
       .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
       .take(MAX_LIST_SCAN);
-    return rows.map((d) => ({
+    // Branches show up in the design they belong to, not next to it.
+    return rows.filter((d) => !d.branchOf).map((d) => ({
       id: d.clientId, spaceId: d.spaceId, name: d.name, updatedAt: d.updatedAt, revision: d.revision, preview: d.preview ?? null,
     }));
   },
@@ -121,7 +123,7 @@ export const listAll = query({
       .query('designs')
       .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
       .take(250);
-    const out = own.map((d) => ({ id: d.clientId, spaceId: d.spaceId, name: d.name, updatedAt: d.updatedAt }));
+    const out = own.filter((d) => !d.branchOf).map((d) => ({ id: d.clientId, spaceId: d.spaceId, name: d.name, updatedAt: d.updatedAt }));
     const seen = new Set(out.map((d) => `${d.spaceId}:${d.id}`));
     const memberships = await ctx.db
       .query('spaceMembers')
@@ -134,7 +136,7 @@ export const listAll = query({
         .take(50);
       for (const d of sharedRows) {
         const key = `${d.spaceId}:${d.clientId}`;
-        if (seen.has(key)) continue;
+        if (seen.has(key) || d.branchOf) continue;
         seen.add(key);
         out.push({ id: d.clientId, spaceId: d.spaceId, name: d.name, updatedAt: d.updatedAt });
       }
@@ -161,6 +163,7 @@ export const load = query({
     return {
       spaceId: design.spaceId,
       revision: design.revision,
+      ...(design.branchOf ? { branch: { of: design.branchOf, name: design.branchName ?? 'Branch', mergedAt: design.mergedAt ?? null } } : {}),
       parts: (await partsOf(ctx, spaceOwnerId, id)).map((p) => p.data),
       ...await logOf(ctx, spaceOwnerId, id),
     };
@@ -216,7 +219,7 @@ export async function claimImages(
   ]);
   const { maxFileSizeKb, maxFiles, maxStorageMb } = plan.limits;
   let count = countPhotos(files);
-  let bytes = files.reduce((sum, f) => sum + f.sizeBytes, 0);
+  let bytes = files.reduce((sum, f) => sum + f.sizeBytes, 0) + await branchBytes(ctx, user.userId);
   for (const f of fresh) {
     if (!IMAGE_MIME.has(f.type) || f.size > maxFileSizeKb * 1024) {
       throw new ConvexError(`Only WebP, PNG, JPG, or GIF images up to ${maxFileSizeKb} KB are allowed on your ${plan.name} plan.`);
@@ -306,7 +309,7 @@ export const save = mutation({
     const spaceId = existing?.spaceId ?? args.spaceId;
 
     const images = [...new Set(args.imageStorageIds)].slice(0, 500);
-    const missing = await claimImages(ctx, user, targetOwnerId, spaceId, images, guest ? existing?.imageStorageIds ?? [] : undefined);
+    const missing = await claimImages(ctx, user, targetOwnerId, spaceId, images, guest ? (existing ? await picturesAround(ctx, existing) : []) : undefined);
     // Pictures of changes that came after this copy are in use too.
     const later = live && args.seq !== undefined ? (await logAfter(ctx, targetOwnerId, args.id, args.seq).take(500)).flatMap((o) => o.images ?? []) : [];
     const imageStorageIds = [...new Set([...images.filter((i) => !missing.includes(i)), ...later])];
@@ -321,7 +324,8 @@ export const save = mutation({
       updatedAt: Date.now(),
     };
     if (existing) {
-      await ctx.db.patch(existing._id, fields);
+      const grown = existing.branchOf ? { branchBytes: textBytes(args.parts) + textBytes((await ctx.db.query('designBranchBases').withIndex('by_owner_design_part', (q) => q.eq('ownerId', targetOwnerId).eq('designId', args.id)).collect()).map((p) => p.data)) } : {};
+      await ctx.db.patch(existing._id, { ...fields, ...grown });
       await releaseImages(ctx, targetOwnerId, existing.imageStorageIds.filter((i) => !imageStorageIds.includes(i)), args.id);
     } else {
       const ownerPlan = await resolvePlanForOwner(ctx, targetOwnerId, user);
@@ -330,8 +334,8 @@ export const save = mutation({
         const own = await ctx.db
           .query('designs')
           .withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId))
-          .take(maxDesigns + 1);
-        if (own.length >= maxDesigns) {
+          .take(maxDesigns + 1 + (await branchesOwnedBy(ctx, targetOwnerId).take(1000)).length);
+        if (own.filter((d) => !d.branchOf).length >= maxDesigns) {
           throw new ConvexError(
             `You’ve reached your ${ownerPlan.name} plan limit of ${maxDesigns} designs. Delete some designs or upgrade your plan.`,
           );
@@ -352,9 +356,11 @@ export const save = mutation({
   },
 });
 
-async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: string): Promise<void> {
+export async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: string): Promise<void> {
   const design = await findDesign(ctx, ownerId, clientId);
   if (!design) return;
+  if (!design.branchOf) for (const b of await ctx.db.query('designs').withIndex('by_owner_branchOf', (q) => q.eq('ownerId', ownerId).eq('branchOf', clientId)).collect()) await deleteDesign(ctx, ownerId, b.clientId);
+  for (const row of await ctx.db.query('designBranchBases').withIndex('by_owner_design_part', (q) => q.eq('ownerId', ownerId).eq('designId', clientId)).collect()) await ctx.db.delete(row._id);
   const parts = await partsOf(ctx, ownerId, clientId);
   const fonts = design.fontFamilies ?? collectFontFamilies(parts.map((p) => p.data).join(''));
   for (const row of parts) await ctx.db.delete(row._id);
@@ -423,7 +429,7 @@ export const uploadUrl = mutation({
       ctx.db.query('userFiles').withIndex('by_ownerId', (q) => q.eq('ownerId', user.userId)).collect(),
     ]);
     const { maxFiles, maxStorageMb } = plan.limits;
-    const bytes = files.reduce((sum, f) => sum + f.sizeBytes, 0);
+    const bytes = files.reduce((sum, f) => sum + f.sizeBytes, 0) + await branchBytes(ctx, user.userId);
     if ((maxFiles !== null && countPhotos(files) >= maxFiles) || (maxStorageMb !== null && bytes >= maxStorageMb * 1024 * 1024)) {
       throw new ConvexError(storageLimitError(plan));
     }
@@ -450,7 +456,10 @@ export const imageUrl = query({
       }
     }
     const shared = shareToken ? await findSharedDesign(ctx, shareToken) : null;
-    return shared?.design.imageStorageIds.includes(storageId) ? await ctx.storage.getUrl(storageId) : null;
+    if (!shared) return null;
+    // Someone who may edit also opens its branches.
+    const pictures = shared.access === 'edit' ? await picturesAround(ctx, shared.design) : shared.design.imageStorageIds;
+    return pictures.includes(storageId) ? await ctx.storage.getUrl(storageId) : null;
   },
 });
 
@@ -987,7 +996,7 @@ export const listOwnedForBackup = query({
       })),
     );
     return {
-      designs: designs.map((d) => ({
+      designs: designs.filter((d) => !d.branchOf).map((d) => ({
         id: d.clientId,
         spaceId: d.spaceId,
         name: d.name,
@@ -1161,8 +1170,8 @@ export const restoreDesignFromBackup = mutation({
         const own = await ctx.db
           .query('designs')
           .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
-          .take(maxDesigns + 1);
-        if (own.length >= maxDesigns) {
+          .take(maxDesigns + 1 + (await branchesOwnedBy(ctx, userId).take(1000)).length);
+        if (own.filter((d) => !d.branchOf).length >= maxDesigns) {
           throw new ConvexError(
             `You’ve reached your ${ownerPlan.name} plan limit of ${maxDesigns} designs. Delete some designs or upgrade your plan.`,
           );
@@ -1490,7 +1499,7 @@ export const registerSpaceFont = mutation({
     const existing = existingFonts.find((r) => r.clientId === cleanId && r.spaceId === spaceId);
     // Replacing a font gives its old space back.
     const replaced = existing ? userFiles.find((f) => f.storageId === existing.storageId)?.sizeBytes ?? 0 : 0;
-    const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0) - replaced;
+    const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0) - replaced + await branchBytes(ctx, user.userId);
     if (
       (plan.limits.maxStorageMb !== null && totalBytes + actualSize > plan.limits.maxStorageMb * 1024 * 1024)
     ) {

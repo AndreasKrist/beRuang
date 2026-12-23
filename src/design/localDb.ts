@@ -21,6 +21,8 @@ export interface LocalDesign {
   base?: DesignDocument;
   /** The change that was sent while the tab closed. When the server has it, there is nothing left to send. */
   farewell?: string;
+  /** A branch: the design it belongs to. */
+  branchOf?: string;
   /** Name of a save that was sent but never answered. */
   lastTry?: string;
 }

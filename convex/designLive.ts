@@ -5,6 +5,7 @@ import { mustReachDesign, reachDesign } from './designAccess';
 import { addOp, liveOf, logAfter } from './designLog';
 import { claimImages } from './designs';
 import { enforceRateLimit } from './rateLimit';
+import { picturesAround } from './storageUse';
 
 /*
  * Editing a design together: small changes in one order for everyone, and who is there. Each call checks the
@@ -34,7 +35,7 @@ export const push = mutation({
     if (known) return { ok: true as const, seq: known.seq, missing: [] };
 
     const fresh = [...new Set(images)].filter((i) => !design.imageStorageIds.includes(i)).slice(0, 50);
-    const missing = fresh.length ? await claimImages(ctx, user, spaceOwnerId, design.spaceId, fresh, guest ? design.imageStorageIds : undefined) : [];
+    const missing = fresh.length ? await claimImages(ctx, user, spaceOwnerId, design.spaceId, fresh, guest ? await picturesAround(ctx, design) : undefined) : [];
     const claimed = fresh.filter((i) => !missing.includes(i));
     const now = Date.now();
     // The row of a design is big because of its picture, so it isn't written for every change.

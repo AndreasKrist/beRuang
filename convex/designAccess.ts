@@ -93,8 +93,11 @@ export async function reachDesign(ctx: QueryCtx, userId: string, designId: strin
   if (own) return { design: own.design, spaceOwnerId: own.spaceOwnerId, guest: false };
   if (!shareToken) return null;
   const shared = await findSharedDesign(ctx, shareToken);
-  if (!shared || shared.share.designId !== designId || LEVEL[shared.access] < LEVEL[need]) return null;
-  return { design: shared.design, spaceOwnerId: shared.share.ownerId, guest: true };
+  if (!shared || LEVEL[shared.access] < LEVEL[need]) return null;
+  if (shared.share.designId === designId) return { design: shared.design, spaceOwnerId: shared.share.ownerId, guest: true };
+  // A link that lets someone edit a design lets them do the same in its branches. Others never hear of those.
+  const branch = shared.access === 'edit' ? await findDesign(ctx, shared.share.ownerId, designId) : null;
+  return branch?.branchOf === shared.share.designId ? { design: branch, spaceOwnerId: shared.share.ownerId, guest: true } : null;
 }
 
 export async function mustReachDesign(ctx: QueryCtx, userId: string, designId: string, shareToken: string | undefined, need: ShareAccess): Promise<Reached> {

@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronDown, Circle, Code2, Combine, Download, Eraser, Frame, Hand, History, Image as ImageIcon, Lasso, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, PaintBucket, Paintbrush, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Scissors, Shapes, Share2, Slice, SlidersHorizontal, Spline, Square, Star, Triangle, Type, Undo2, Waypoints, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Circle, Code2, Combine, Download, Eraser, Frame, GitBranch, Hand, History, Image as ImageIcon, Lasso, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, PaintBucket, Paintbrush, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Scissors, Shapes, Share2, Slice, SlidersHorizontal, Spline, Square, Star, Triangle, Type, Undo2, Waypoints, X } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
 import { Editor, type Tool } from '../editorStore';
@@ -8,7 +8,7 @@ import { registerCustomFonts } from '../engine/fonts';
 import type { CustomFontRecord } from '../model/customFonts';
 import { readSvg, resolveSvgImages } from '../engine/svgImport';
 import { drawPicture } from '../engine/picture';
-import type { ShareAccess, DesignShareLink, DesignVersionSummary, SpaceTokensSnapshot } from '../files';
+import type { BranchesApi, BranchInfo, ShareAccess, DesignShareLink, DesignVersionSummary, SpaceTokensSnapshot } from '../files';
 import type { SpaceComponentLibrary } from '../model/library';
 import { extractFrameTemplate, type DesignTemplate } from '../model/templates';
 import { friendlyError } from '../../utils/friendlyError';
@@ -87,6 +87,10 @@ export interface DesignHost {
     load: (versionId: string) => Promise<DesignDocument | null>;
     remove: (versionId: string) => Promise<void>;
   };
+  /** Branches: a copy to try something in, and merging it back. */
+  branches?: BranchesApi;
+  /** When the open one is a branch: of what. */
+  branch?: BranchInfo;
   /** Pinned canvas comments APIs for this design. */
   comments?: CommentsApi;
   /** Share link APIs for this design. */
@@ -142,6 +146,7 @@ const SECONDARY_TOOLS = TOOLBAR.filter((t) => !t.primary);
 
 const ResizeDialog = lazy(() => import('./ResizeDialog'));
 const ImportDialog = lazy(() => import('./ImportDialog'));
+const BranchesDialog = lazy(() => import('./BranchesDialog'));
 
 export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const say = useSay();
@@ -163,6 +168,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [branching, setBranching] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('none');
@@ -471,6 +477,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'tool-comment', label: say('comment'), group: say('tools'), keys: 'C', disabled: devMode, run: () => actions.setTool('comment') },
       ...(['polygon', 'star', 'line', 'arrow', 'brush', 'eraser', 'lasso', 'width-tool', 'shape-builder', 'knife', 'scissors', 'bucket'] as const).map((t) => ({ id: `tool-${t}`, label: say(t), group: say('tools'), keys: TOOLBAR.find((k) => k.tool === t)!.key || undefined, disabled: devMode, run: () => actions.setTool(t) })),
       { id: 'pivot', label: say('pivot'), group: say('transform'), disabled: editor.state.selection.length !== 1 || devMode, run: () => editor.set({ showPivot: true, tool: 'select' }) },
+      ...(host.branches ? [{ id: 'branches', label: say('branches'), group: say('fileName'), find: 'branch merge diff cabang gabung bandingkan', disabled: devMode, run: () => setBranching(true) }] : []),
       { id: 'import-html', label: say('importMenu'), group: say('importTitle'), find: 'html css web website code kode', disabled: devMode, run: () => setImporting({ tab: 'html' }) },
       { id: 'import-figma', label: say('importFigmaMenu'), group: say('importTitle'), find: 'fig link token', disabled: devMode, run: () => setImporting({ tab: 'figma' }) },
       { id: 'auto-layout', label: say('addLayout'), group: say('autoLayout'), keys: 'Shift+A', disabled: none || devMode, run: actions.autoLayout },
@@ -675,6 +682,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               </h1>
               <div className="de-status-row">
                 <p data-status={status}>{statusText}</p>
+                {host.branch && <button type="button" className="de-branch" title={say('branchPill', { name: host.branch.name })} onClick={() => setBranching(true)}><GitBranch size={11} aria-hidden="true" /><span>{host.branch.name}</span></button>}
                 {canRetry && (
                   <button type="button" className="de-retry-btn" onClick={() => host.onRetry?.()}>
                     <RotateCw size={11} />
@@ -683,6 +691,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
                 )}
               </div>
             </div>
+            {host.branches && <IconButton label={say('branches')} onClick={() => setBranching(true)}><GitBranch size={16} /></IconButton>}
           </header>
           <div className="de-sheet-head">
             <strong>{say('layersPanel')}</strong>
@@ -938,6 +947,12 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
         </Suspense>
       )}
 
+      {branching && host.branches && (
+        <Suspense fallback={null}>
+          <BranchesDialog editor={editor} api={host.branches} loadImage={(image) => hostRef.current.loadImage(image)} onNotice={host.onNotice} onClose={() => setBranching(false)} />
+        </Suspense>
+      )}
+
       {importing && (
         <Suspense fallback={null}>
           <ImportDialog editor={editor} start={importing.tab} html={importing.html} addImage={(f) => hostRef.current.addImage(f)} onClose={() => setImporting(null)} />
@@ -972,6 +987,10 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             ...(host.versions ? [{
               label: say('versions'),
               run: () => { setMobileSheet(null); setVersionsOpen(true); },
+            }] : []),
+            ...(host.branches ? [{
+              label: say('branches'),
+              run: () => { setMobileSheet(null); setBranching(true); },
             }] : []),
             ...(host.share ? [{
               label: say('shareDesign'),

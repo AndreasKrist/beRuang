@@ -6,7 +6,7 @@ Panduan jangka panjang untuk editor desain ala Figma di dalam beRuang, dari fond
 
 **✅ berarti fondasinya jalan, bukan berarti sudah mentok.** Ide untuk mengembangkan fitur yang sudah ada, referensi dari Figma, dan peta kodenya ada di [design-editor-improvements.md](./design-editor-improvements.md). Rencana detail untuk Design System per-space, Developer Handoff (Inspect/Dev mode, export token, Copy for AI terstruktur), dan MCP server ada di [design-system-and-handoff.md](./design-system-and-handoff.md). Rencana paket harga, kuota Bear AI, visibilitas pemakaian, dan kontrol admin production ada di [pricing-plans-and-ai-limits.md](./pricing-plans-and-ai-limits.md).
 
-Terakhir diupdate: 2026-12-23. Tahap **kelengkapan desain** (1.46–1.52, 2.16–2.19, 3.17–3.39, 4.09–4.20), sisa Fase 1–5 (1.45, 3.25, 3.31, 3.33, 3.35, 3.36, 4.18, 4.19, 5.06, 6.04), dan **edit bareng** (6.06–6.08) sudah dibuat dan perlu dites designer. Sumber dan lisensi aset pihak ketiga: [THIRD_PARTY_ASSETS.md](./THIRD_PARTY_ASSETS.md). Lolos dites langsung di design.getberuang.com pada 2026-12-23: 1.45, 3.25, 3.31, 3.33–3.36, 3.38, 3.39, 4.18, 4.19, 5.06; sepuluh temuannya sudah dibetulkan. Tiga temuan putaran kedua juga: gunting pada bentuk tertutup, pesan saat panel dimuat, dan nama di daftar Teks di garis.
+Terakhir diupdate: 2026-12-23. Tahap **kelengkapan desain** (1.46–1.52, 2.16–2.19, 3.17–3.39, 4.09–4.20), sisa Fase 1–5 (1.45, 3.25, 3.31, 3.33, 3.35, 3.36, 4.18, 4.19, 5.06, 6.04), dan **edit bareng** (6.06–6.08) sudah dibuat dan perlu dites designer. Sumber dan lisensi aset pihak ketiga: [THIRD_PARTY_ASSETS.md](./THIRD_PARTY_ASSETS.md). Lolos dites langsung di design.getberuang.com pada 2026-12-23: 1.45, 3.25, 3.31, 3.33–3.36, 3.38, 3.39, 4.18, 4.19, 5.06; sepuluh temuannya sudah dibetulkan. Putaran 2026-12-23 kedua menambahkan vector network, impor HTML dan Figma, cabang, tes dua akun, dan aksesibilitas; semuanya lolos tes otomatis di Chrome dan menunggu dicoba langsung (🧪). Tiga temuan putaran kedua juga: gunting pada bentuk tertutup, pesan saat panel dimuat, dan nama di daftar Teks di garis.
 
 ## Status
 
@@ -166,7 +166,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 3.12 Penyesuaian gambar: exposure, kontras, saturasi (Skia ColorMatrix + CSS filter)
 - ✅ 3.13 Pattern, texture, dan noise (fill Noise: intensitas, ukuran, mono/berwarna, opasitas; fill Pattern dari gambar atau frame: skala, jarak ubin, offset X/Y; bisa ditumpuk bersama fill lain di kanvas, prototipe, PNG/PDF, dan export CSS/React `backgroundImage`)
 - ✅ 3.14 Warna OkLCH dan Display P3 (tab OkLCH di color picker dengan input `oklch()`, slider L/C/H, salin `oklch()`, output Display P3 di kanvas Skia & CSS saat layar mendukung dengan fallback sRGB hex otomatis)
-- ✅ 3.15 Vector network, kuas, dan shape builder: satu titik bisa punya tiga garis atau lebih, tiap area tertutup bisa diwarnai sendiri dengan **ember cat** (`Shift+B`, `Alt` mengosongkan; juga di tempat garis hanya bersilangan), dan garis bisa ditekuk (tarik), dipecah (klik), disambung (pilih dua titik), atau dihapus (`Alt`+klik). Pena bisa bercabang dari titik atau garis mana pun. Pisau, gunting, penghapus, boolean, transformasi bebas, SVG, dan PDF mengikuti. Kuas (`B`) dan Shape Builder (`Shift+M`) seperti sebelumnya
+- 🧪 3.15 Vector network, kuas, dan shape builder: satu titik bisa punya tiga garis atau lebih, tiap area tertutup bisa diwarnai sendiri dengan **ember cat** (`Shift+B`, `Alt` mengosongkan; juga di tempat garis hanya bersilangan), dan garis bisa ditekuk (tarik), dipecah (klik), disambung (pilih dua titik), atau dihapus (`Alt`+klik). Pena bisa bercabang dari titik atau garis mana pun. Pisau, gunting, penghapus, boolean, transformasi bebas, SVG, dan PDF mengikuti. Kuas (`B`) dan Shape Builder (`Shift+M`) seperti sebelumnya
 - 🧪 3.16 PDF siap cetak: bleed (`3 mm` / `5 mm`), `/BleedBox`, `/TrimBox`, tanda potong, dan CMYK sungguhan dengan profil FOGRA39 (warna, foto, dan gradien; angkanya sama dengan Little CMS), plus pratinjau warna cetak di canvas. _Belum bersertifikat PDF/X, dan profil lain belum ada_
 - 🧪 3.17 Masking lengkap: beberapa bentuk jadi satu mask tanpa digabung, balik mask, mask menurut terang (luminance), potong ke layer di bawah (`Ctrl+Alt+Shift+M` atau Alt+klik di antara dua layer), matikan mask tanpa menghapus, serta tanda mask di panel Layer. Export SVG `<mask>`, PDF, dan kode
 - 🧪 3.18 Glif dan fitur font: ekor hias (`swsh`, `cswh`), alternatif (`salt`), `calt`, `titl`, `ornm`, `ss01`-`ss20`, `cv01`-`cv99`, berlaku per huruf terpilih; panel Glif menampilkan semua bentuk lain dari satu huruf; huruf penggantinya ikut di PDF. _File Google Fonts dari web sudah dibuang fitur-fiturnya, jadi 8 font lengkap (OFL) dibawa sendiri oleh editor; font unggahan juga bisa_
@@ -249,11 +249,11 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 6.03 Preview prototype dengan bingkai Ponsel, Tablet, Desktop, dan langsung bisa diputar di HP
 - 🧪 6.04 Share link dengan izin lihat, komentar, atau edit: siapa pun bisa melihat; berkomentar dan mengedit perlu masuk akun. Izin dicek server di setiap permintaan, jadi langsung berhenti saat dicabut
 - ✅ 6.05 Komentar pin di kanvas (`C`), balas thread, resolve/reopen, dan hapus (sinkron Convex + ruang bersama)
-- ✅ 6.06 Multiplayer: edit bareng secara real-time untuk pemilik, anggota ruang, dan tamu dengan link edit. Rancangan dan aturannya di [realtime-editing.md](./realtime-editing.md). _Satu teks hanya bisa diketik satu orang pada satu waktu_
-- ✅ 6.07 Kursor dan selection orang lain, dengan nama dan warna, dan daftar siapa yang sedang membuka desain
-- ✅ 6.08 Undo hanya membatalkan perubahan sendiri
+- 🧪 6.06 Multiplayer: edit bareng secara real-time untuk pemilik, anggota ruang, dan tamu dengan link edit. Rancangan dan aturannya di [realtime-editing.md](./realtime-editing.md). _Satu teks hanya bisa diketik satu orang pada satu waktu_
+- 🧪 6.07 Kursor dan selection orang lain, dengan nama dan warna, dan daftar siapa yang sedang membuka desain
+- 🧪 6.08 Undo hanya membatalkan perubahan sendiri
   - Dites otomatis dengan dua akun di dua Chrome dan backend Convex lokal (`npm run test:live`, bagian dari `npm test`): geser, ketik, hapus, ubah bersamaan, offline, buka lagi, dan akses dicabut.
-- ⬜ 6.09 Branch dan merge desain
+- 🧪 6.09 Cabang (branch): salinan desain untuk mencoba sesuatu, dibandingkan berdampingan dengan desainnya (ditambah, dihapus, diubah), lalu digabungkan. Layer yang berubah di dua sisi ditanyakan satu per satu; perubahan yang hanya ikut bergeser karena auto layout atau group tidak dianggap bentrok. Izinnya sama dengan desainnya, dan ukurannya dihitung ke penyimpanan pemilik ruang
 
 ---
 

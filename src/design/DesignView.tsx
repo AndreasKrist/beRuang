@@ -14,7 +14,7 @@ import { useLanguage } from '../i18n/translations';
 import '../styles/design.css';
 import { LiveSaver, LOST } from './live';
 import { Notice } from './ui/Notice';
-import { type ShareAccess, DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
+import { type BranchesApi, type ShareAccess, DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
 import { childrenOf, sortedPages } from './model/document';
 import type { SpaceComponentLibrary } from './model/library';
 import { STARTER_KIT_ITEMS, type StarterKitId } from './model/starterKit';
@@ -425,6 +425,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
           onNotice={setNotice}
           onGone={onDeleted}
           onClose={() => onOpen(null)}
+          onSwitch={onOpen}
           liveNodes={() => liveNodes(openId)}
           buildWorkspaceLinks={buildWorkspaceLinks}
           toCanvas={toCanvas && ((...args) => toCanvas(openId, ...args))}
@@ -436,7 +437,9 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
   );
 }
 
-export function OpenDesign({ guest, files, id, spaceName, references, focusNode, onClose, onNotice, onGone, liveNodes, buildWorkspaceLinks, toCanvas }: {
+export function OpenDesign({ guest, files, id, spaceName, references, focusNode, onClose, onSwitch, onNotice, onGone, liveNodes, buildWorkspaceLinks, toCanvas }: {
+  /** Opens another one instead: a branch, or the design a branch belongs to. */
+  onSwitch?: (id: string) => void;
   /** Came in through a share link: what belongs to the space stays out of reach. */
   guest?: boolean;
   onGone?: (id: string) => void;
@@ -463,6 +466,7 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
       if (!live) return;
       saver = found.live ? new LiveSaver(files, found.doc, found.spaceId, found.revision ?? 0, found.live) : new DesignSaver(files, found.doc, found.spaceId, found.revision);
       saver.copyName = (name) => words.current('copyOf', { name });
+      if (saver instanceof LiveSaver) saver.branchOf = found.branch?.of;
       if (found.lost) saver.status.setState({ status: 'failed', problem: LOST });
       setOpened({ ...found, saver });
       if (guest) return;
@@ -499,12 +503,12 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
     return () => { root.inert = false; };
   }, []);
 
-  const close = useCallback(async () => {
+  const close = useCallback(async (next?: string) => {
     setClosing(true);
     // Never trap someone here: the design is safe on this device even when the upload drags on.
     if (opened) await Promise.race([opened.saver.close().then(() => drawCards.current?.()), new Promise((r) => setTimeout(r, 6000))]).catch(() => {});
-    onClose();
-  }, [opened, onClose]);
+    if (next && onSwitch) onSwitch(next); else onClose();
+  }, [opened, onClose, onSwitch]);
 
   const onSaveSpaceTokens = useCallback(async (styles: DesignStyles): Promise<SpaceTokensSnapshot | null> => {
     if (!opened) return null;
@@ -526,6 +530,19 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
     load: (versionId: string) => files.loadVersion(opened.doc.id, versionId),
     remove: (versionId: string) => files.deleteVersion(opened.doc.id, versionId),
   } : undefined), [files, opened, guest]);
+
+  const branches = useMemo<BranchesApi | undefined>(() => (opened?.live && files.cloud?.branches && onSwitch ? {
+    openId: opened.doc.id,
+    list: () => files.cloud!.branches!.list(opened.doc.id),
+    create: (name, doc) => files.createBranch(doc, name),
+    open: (next) => void close(next),
+    base: (branchId) => files.branchBase(branchId),
+    load: (other) => files.peek(other),
+    rename: (branchId, name) => files.cloud!.branches!.rename(branchId, name),
+    write: (other, make) => files.write(other, make),
+    merged: (branchId) => files.cloud!.branches!.merged(branchId),
+    ...(guest ? {} : { remove: (branchId: string) => files.cloud!.branches!.remove(branchId) }),
+  } : undefined), [files, opened, guest, onSwitch, close]);
 
   const comments = useMemo(() => (opened ? {
     list: () => files.listComments(opened.doc.id),
@@ -573,6 +590,8 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
     ...(guest ? {} : { onSaveSpaceTokens, onSaveSpaceLibrary }),
     spaceLibrary,
     versions,
+    branches,
+    branch: opened.branch,
     comments,
     share,
     templates: templatesApi,
@@ -604,7 +623,7 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
         return engine.exportNode(doc, first.id, scale, 'webp').catch(() => engine.exportNode(doc, first.id, scale, 'jpg'));
       };
     },
-  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, comments, share, templatesApi, customFontsApi, workspaceLinks, references, guest]);
+  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, branches, comments, share, templatesApi, customFontsApi, workspaceLinks, references, guest]);
 
   if (!opened || !host) {
     return (

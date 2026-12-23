@@ -493,10 +493,22 @@ export default defineSchema({
     preview: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
+    /** Only on branches: the design this one was branched off from. See `designBranches.ts`. */
+    branchOf: v.optional(v.string()),
+    branchName: v.optional(v.string()),
+    branchBy: v.optional(v.string()),
+    /** The branch and the version it started from, together. Counts towards the storage of the owner. */
+    branchBytes: v.optional(v.number()),
+    mergedAt: v.optional(v.number()),
   })
     .index('by_ownerId', ['ownerId'])
     .index('by_owner_clientId', ['ownerId', 'clientId'])
-    .index('by_owner_spaceId', ['ownerId', 'spaceId']),
+    .index('by_owner_spaceId', ['ownerId', 'spaceId'])
+    .index('by_owner_branchOf', ['ownerId', 'branchOf']),
+
+  /** The design as it was when a branch was made, to see at merging who changed what. */
+  designBranchBases: defineTable({ ownerId: v.string(), designId: v.string(), part: v.number(), data: v.string() })
+    .index('by_owner_design_part', ['ownerId', 'designId', 'part']),
 
   designParts: defineTable({
     ownerId: v.string(),

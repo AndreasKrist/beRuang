@@ -2,7 +2,7 @@ import type { LiveNews, PeerRow } from './live';
 import { watchLive } from '../utils/liveClient';
 import { actionConvexOverHttp, cleanConvexArgs, getConvexHttpBaseUrl, mutateConvexOverHttp, queryConvexOverHttp, type ConvexHttpResult } from '../utils/convexHttpFallback';
 import { cutParts } from './model/parts';
-import type { DesignCloud, DesignSummary } from './files';
+import type { BranchInfo, BranchList, DesignCloud, DesignSummary } from './files';
 
 const SLOW = 45_000;
 
@@ -37,8 +37,19 @@ export function connectCloud(sessionToken: string, shareToken?: string): DesignC
   return {
     list: (spaceId) => ask<DesignSummary[]>('list', { spaceId }, 6_500),
     load: async (id) => {
-      const found = await ask<{ spaceId: string; revision: number; parts: string[]; seq?: number; ops?: string[]; farewells?: string[] } | null>('load', { ...link, id }, SLOW);
-      return found && { spaceId: found.spaceId, revision: found.revision, seq: found.seq, ops: found.ops, farewells: found.farewells, doc: JSON.parse(found.parts.join('')) as unknown };
+      const found = await ask<{ spaceId: string; revision: number; parts: string[]; seq?: number; ops?: string[]; farewells?: string[]; branch?: BranchInfo } | null>('load', { ...link, id }, SLOW);
+      return found && { spaceId: found.spaceId, revision: found.revision, seq: found.seq, ops: found.ops, farewells: found.farewells, branch: found.branch, doc: JSON.parse(found.parts.join('')) as unknown };
+    },
+    branches: {
+      list: async (designId) => unwrap(await queryConvexOverHttp<BranchList | null>('designBranches:list', cleanConvexArgs({ sessionToken, ...link, designId }), 12_000)),
+      create: async ({ doc, ...rest }) => { unwrap(await mutateConvexOverHttp('designBranches:create', cleanConvexArgs({ sessionToken, ...link, ...rest, parts: cutParts(doc) }), SLOW)); },
+      base: async (id) => {
+        const found = unwrap(await queryConvexOverHttp<{ mainId: string; mergedAt: number | null; parts: string[] } | null>('designBranches:base', cleanConvexArgs({ sessionToken, ...link, id }), SLOW));
+        return found && { mainId: found.mainId, mergedAt: found.mergedAt, doc: JSON.parse(found.parts.join('')) as unknown };
+      },
+      rename: async (id, name) => { unwrap(await mutateConvexOverHttp('designBranches:rename', cleanConvexArgs({ sessionToken, ...link, id, name }), SLOW)); },
+      merged: async (id) => { unwrap(await mutateConvexOverHttp('designBranches:merged', cleanConvexArgs({ sessionToken, ...link, id }), SLOW)); },
+      remove: async (id) => { unwrap(await mutateConvexOverHttp('designBranches:remove', cleanConvexArgs({ sessionToken, id }), SLOW)); },
     },
     save: ({ doc, ...rest }) => tell('save', { ...link, ...rest, parts: cutParts(doc) }),
     live: (designId) => {
