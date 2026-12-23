@@ -21,3 +21,13 @@
   Cross-Origin-Opener-Policy: same-origin-allow-popups
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' https://*.convex.cloud wss://*.convex.cloud https://accounts.google.com/gsi/ https://api.fontsource.org https://api.figma.com https://fonts.googleapis.com https://fonts.gstatic.com https://cloudflareinsights.com; frame-src https://accounts.google.com/gsi/ https://www.instagram.com https://www.youtube-nocookie.com https://www.tiktok.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+
+# These addresses hold a secret. Added to the rules above, this keeps the analytics script out, and the
+# next page from learning the address. Pages joins both policies, and a browser obeys each of them.
+/design-share/*
+  Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client
+  Referrer-Policy: strict-origin
+
+/invite/*
+  Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client
+  Referrer-Policy: strict-origin

@@ -48,6 +48,8 @@ export async function serve(convexUrl = NO_CLOUD) {
   const kept = new Map();
   // The rules of the real site, so nothing passes here that is blocked there. Only the backend of the test is let in as well.
   const policy = /Content-Security-Policy: (.+)/.exec(readFileSync('public/_headers', 'utf8'))[1].trim().replace('connect-src ', `connect-src ${convexUrl.trim()} ${convexUrl.trim().replace(/^http/, 'ws')} `);
+  // Pages adds these to the ones for every page.
+  const more = [...readFileSync('public/_headers', 'utf8').replaceAll('\r', '').matchAll(/^(\/.+\/)\*\n(?: {2}.+\n)*? {2}Content-Security-Policy: (.+)$/gm)].map((m) => ({ under: m[1], policy: m[2] }));
   const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     let file = join(root, path.endsWith('.ts') ? `${path}.js` : path);
@@ -55,7 +57,7 @@ export async function serve(convexUrl = NO_CLOUD) {
     if (!file.startsWith(root) || !existsSync(file) || statSync(file).isDirectory()) { if (extname(path) && path !== '/') { res.writeHead(404).end(); return; } file = join(root, 'index.html'); }
     let body = kept.get(file);
     if (!body) { body = readFileSync(file); if (/\.(js|html)$/.test(file)) body = Buffer.from(body.toString('utf8').replaceAll(CLOUD_MARK, convexUrl)); kept.set(file, body); }
-    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', 'Content-Security-Policy': policy }).end(body);
+    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', 'Content-Security-Policy': [policy, ...more.filter((m) => path.startsWith(m.under)).map((m) => m.policy)] }).end(body);
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   return { url: `http://localhost:${server.address().port}`, close: async () => { server.closeAllConnections(); server.close(); if (own) rmSync(own, { recursive: true, force: true }); } };
@@ -82,7 +84,7 @@ export async function openEditor(browser, base, options) {
 
 /** Waits for the editor and makes it `window.ed`. */
 export async function hook(page) {
-  await page.waitForSelector('.de-canvas .de-scene');
+  await page.waitForSelector('.de-canvas .de-scene').catch(async (e) => { throw new Error(`The editor didn’t open. The page says: ${(await page.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 400)}`, { cause: e }); });
   await page.evaluate(() => {
     const el = document.querySelector('.de-canvas');
     let f = el[Object.keys(el).find((k) => k.startsWith('__reactFiber'))];

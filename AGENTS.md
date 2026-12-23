@@ -50,7 +50,7 @@ work.
 
 ### Non-Negotiable Rules
 - Every Convex query/mutation in `convex/workspace.ts` must verify auth via `requireSessionUser` and scope queries strictly by `ownerId` indexes (`by_ownerId`, `by_owner_clientId`, `by_owner_spaceId`, `by_storageId`).
-- Keep `public/_headers` (CSP + security headers) intact.
+- Keep `public/_headers` (CSP + security headers) intact. The extra rules for `/design-share/*` and `/invite/*` keep Cloudflare Web Analytics away from addresses that hold a secret; a new page with a secret in its path needs the same.
 - Keep `public/_redirects` as only `/* /index.html 200`. Never add rules for `/privacy` or `/terms`: Cloudflare Pages already serves `public/privacy.html` and `public/terms.html` at those paths, and a rewrite causes `ERR_TOO_MANY_REDIRECTS`.
 - Never commit `.env.local` or Google `client_secret_*.json` files. `.env.production` only holds public `VITE_*` values.
 

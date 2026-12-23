@@ -187,6 +187,18 @@ inChrome('deleting designs from the list goes on to the next one, and to the hea
   await page.context().close();
 });
 
+inChrome('share and invite pages refuse the analytics script, other pages let it in', async () => {
+  for (const [path, allowed] of [['/', true], [`/design-share/${'x'.repeat(24)}`, false], [`/invite/${'x'.repeat(24)}`, false]]) {
+    const page = await newPage(browser, server.url);
+    await page.route('https://static.cloudflareinsights.com/**', (r) => r.fulfill({ contentType: 'text/javascript', body: 'window.COUNTED = location.href' }));
+    await page.goto(server.url + path);
+    await page.waitForFunction(() => document.querySelector('#root')?.innerText.trim());
+    const got = await page.evaluate(() => new Promise((done) => { const s = document.createElement('script'); s.src = 'https://static.cloudflareinsights.com/beacon.min.js'; s.onload = s.onerror = () => done(!!window.COUNTED); document.head.append(s); }));
+    assert.equal(got, allowed, path);
+    await page.context().close();
+  }
+});
+
 inChrome('read out: what is selected, what undo did, and that there is nothing left to undo', async () => {
   const page = await openEditor(browser, server.url);
   await draw(page);

@@ -174,3 +174,24 @@ test('Cloudflare Web Analytics may load and report, and nothing else was let in'
   assert.ok(rule('connect-src').includes('https://cloudflareinsights.com'));
   assert.ok(!rule('connect-src').some((r) => r === '*' || r === 'https:'));
 });
+
+test('pages with a secret in their address keep the analytics script out, and don’t pass the address on', () => {
+  const blocks = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8').replaceAll('\r', '').split(/\n\s*\n/);
+  for (const path of ['/design-share/*', '/invite/*']) {
+    const at = blocks.findIndex((b) => b.split('\n').includes(path));
+    assert.ok(at > blocks.findIndex((b) => b.startsWith('/*\n')), `${path} comes after the rules for every page`);
+    assert.match(blocks[at], /Content-Security-Policy: script-src 'self'/);
+    assert.doesNotMatch(blocks[at], /cloudflareinsights|unsafe-inline|\*\./);
+    assert.match(blocks[at], /Referrer-Policy: strict-origin$/m);
+  }
+});
+
+test('what a closing tab sends doesn’t have to wait for the service worker', () => {
+  const heard = {};
+  const routes = [];
+  const caches = { open: async () => ({ add: async () => {} }) };
+  new Function('self', 'caches', 'Request', readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'))({ addEventListener: (name, fn) => { heard[name] = fn; }, skipWaiting() {} }, caches, class {});
+  heard.install({ waitUntil() {}, addRoutes: (r) => routes.push(r) });
+  assert.deepEqual(routes, [{ condition: { requestMethod: 'POST' }, source: 'network' }]);
+  heard.install({ waitUntil() {} }); // Browsers that don't know about it do without.
+});
