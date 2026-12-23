@@ -1,7 +1,7 @@
 import { worldMatrix, type Nodes } from './document.ts';
 import { applyTo, invert, localMatrix, multiply, type Matrix } from './geometry.ts';
 import type { DesignNode, Point, Rect, TextPathConfig, VectorPath, VectorPoint } from './types.ts';
-import { outlineOf, segmentsOf, transformPaths } from './vector.ts';
+import { linesOf, segmentsOf, transformPaths } from './vector.ts';
 
 export interface PathPolyline {
   pts: Point[];
@@ -71,7 +71,7 @@ export function resolveTextPathInLocalSpace(nodes: Nodes, textNode: DesignNode):
   if (!cfg?.targetId || cfg.targetId === textNode.id) return null;
   const target = nodes[cfg.targetId];
   if (!isTextPathTarget(target)) return null;
-  const outline = outlineOf(target);
+  const outline = linesOf(target);
   if (!outline?.paths.length) return null;
   const toTextLocal = multiply(invert(worldMatrix(nodes, textNode.id)), worldMatrix(nodes, target.id));
   const [first] = transformPaths([outline.paths[0]], toTextLocal);

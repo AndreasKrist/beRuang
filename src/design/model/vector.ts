@@ -1,4 +1,5 @@
 import { polygonPoints, type Matrix } from './geometry.ts';
+import { fillAt, localNetwork, networkOutline } from './network.ts';
 import type { DesignNode, Point, Rect, VectorPath, VectorPoint, VectorShape } from './types.ts';
 
 /*
@@ -94,10 +95,13 @@ export function localPaths(n: Pick<DesignNode, 'vector' | 'width' | 'height'>): 
 /** How far a handle reaches to make a quarter circle. */
 const ROUND = 0.5522847498;
 
+/** The lines a stroke is drawn along. For most layers that is their outline; where lines branch it is every line once. */
+export const linesOf = (n: DesignNode): { paths: VectorPath[]; evenOdd: boolean } | null => (n.type === 'vector' ? { paths: localPaths(n), evenOdd: !!n.vector!.evenOdd } : outlineOf(n));
+
 /** The outline of any shape layer, in its own space. Null for what has no outline: text, groups and lines. */
 export function outlineOf(n: DesignNode): { paths: VectorPath[]; evenOdd: boolean } | null {
   const { width: w, height: h } = n;
-  if (n.type === 'vector') return { paths: localPaths(n), evenOdd: !!n.vector!.evenOdd };
+  if (n.type === 'vector') return (n.vector!.network && networkOutline(localNetwork(n), !!n.vector!.evenOdd)) || { paths: localPaths(n), evenOdd: !!n.vector!.evenOdd };
   if (n.type === 'polygon') return { evenOdd: false, paths: [{ closed: true, points: polygonPoints(w, h, n.sides ?? 3, n.starRatio) }] };
   if (n.type === 'ellipse') {
     const cx = w / 2;
@@ -348,6 +352,7 @@ export function touchesVector(n: DesignNode, p: Point, reach: number, filled: bo
       if (at.x < ((b.x - a.x) * (at.y - a.y)) / (b.y - a.y) + a.x) { crossings++; winding += b.y > a.y ? 1 : -1; }
     }
   }
+  if (s.network) { const what = fillAt(s, at); return Array.isArray(what) || (what === 'layer' && filled); }
   return filled && (s.evenOdd ? crossings % 2 === 1 : winding !== 0);
 }
 

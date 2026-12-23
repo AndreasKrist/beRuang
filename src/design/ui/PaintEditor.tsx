@@ -10,6 +10,7 @@ import { GRADIENTS, gradientStops } from '../model/colorPresets';
 import { round } from '../model/geometry';
 import type { GradientPaint, Paint } from '../model/types';
 import { safeHttpUrl } from '../../utils/safeUrl';
+import { ownFills } from '../model/network';
 import { useSay, shownName, type StringKey } from '../strings';
 import { IconButton, NumberField, SelectField } from './controls';
 
@@ -229,7 +230,7 @@ export function useUsedColors(editor: Editor): string[] {
     const count = new Map<string, number>();
     const { nodes } = editor.state.doc;
     for (const n of Object.values(nodes)) {
-      for (const p of [...n.fills, ...n.strokes]) if (p.type === 'solid') count.set(p.color.toUpperCase(), (count.get(p.color.toUpperCase()) ?? 0) + 1);
+      for (const p of [...n.fills, ...n.strokes, ...ownFills(n)]) if (p.type === 'solid') count.set(p.color.toUpperCase(), (count.get(p.color.toUpperCase()) ?? 0) + 1);
     }
     return [...count].sort((a, b) => b[1] - a[1]).slice(0, 18).map(([c]) => c);
   }, [editor]);

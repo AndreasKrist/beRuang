@@ -66,7 +66,7 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 ### Vector & file
 | No | Sekarang | Bisa dikembangkan jadi | Dampak |
 |---|---|---|---|
-| 3.01 | Pen tool, pilih banyak titik, laso, penghapus, lebar per titik, pisau, gunting | Tekuk garis langsung | 👍 |
+| 3.01 | Pen tool, pilih banyak titik, laso, penghapus, lebar per titik, pisau, gunting, bercabang, tekuk garis | Gradien dan foto untuk satu area, bukan hanya warna | 👍 |
 | 3.03 | Boolean non-destruktif (bentuk asal tetap bisa diedit di dalam grup boolean, bisa ganti operasi live + Flatten) | — | 👍 |
 | 3.06 | Flatten, teks jadi path, stroke jadi bentuk | Satu bentuk per huruf | 💭 |
 | 3.10 | SVG masuk sebagai bentuk, teks (gaya per `<tspan>`), dan gambar; keluar dengan teks jadi bentuk | Baca mask dan efek dari SVG | 👍 |
@@ -148,6 +148,7 @@ Hal yang tidak dikejar tool lain, jadi nilainya paling besar untuk produk ini:
 | Pustaka (template, bentuk, ikon, emoji, tekstur) | `src/design/ui/Library.tsx`, `src/design/libraryActions.ts`, `src/design/gallery.ts`; cara membuat isinya di `design/templates/README.md` |
 | Export SVG, PDF, dan kode | `svgExport.ts`, `pdf.ts`, `codeExport.ts` di folder yang sama |
 | Menggambar dengan CanvasKit | `src/design/engine/engine.ts` |
+| Garis bercabang dan warna per area | `src/design/model/network.ts` (data dan hitungan), `bucket.ts` (ember cat). Bentuk biasa disimpan tanpa `network`; `paths` selalu ada untuk garis dan untuk versi editor yang lebih lama |
 | Mouse, pena, dan garis bantu | `src/design/ui/pointer.ts`, `pen.ts`, `drawOverlay.ts` |
 | Panel dan teks dua bahasa | `src/design/ui/`, `src/design/words.ts` |
 | Simpan lokal dan cloud | `src/design/files.ts`, `localDb.ts`, `cloud.ts`, `convex/designs.ts` |

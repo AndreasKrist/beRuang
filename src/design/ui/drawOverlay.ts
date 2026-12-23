@@ -197,6 +197,20 @@ export function drawOverlay(
     c.beginPath(); c.arc(p.x, p.y, 1.5, 0, Math.PI * 2); c.fillStyle = ACCENT; c.fill();
     c.restore();
   }
+  if (overlay.area && tool === 'bucket') {
+    c.beginPath();
+    for (const path of overlay.area) {
+      segmentsOf(path).forEach((s, i) => { const [p, q, r, e] = s.map((v) => applyTo(cam, v)); if (!i) c.moveTo(p.x, p.y); c.bezierCurveTo(q.x, q.y, r.x, r.y, e.x, e.y); });
+      c.closePath();
+    }
+    c.globalAlpha = 0.35;
+    c.fillStyle = editor.state.bucketColor;
+    c.fill('evenodd');
+    c.globalAlpha = 1;
+    c.strokeStyle = ACCENT;
+    c.lineWidth = 2;
+    c.stroke();
+  }
   if (overlay.spot && tool === 'scissors') {
     const p = applyTo(cam, overlay.spot);
     c.save();
@@ -528,28 +542,28 @@ function drawPen(c: CanvasRenderingContext2D, pen: PenView, cam: Matrix): void {
     c.stroke();
     c.globalAlpha = 1;
   }
+  for (const h of pen.handles) {
+    const [a, b] = [at(h.from), at(h.to)];
+    c.beginPath();
+    c.moveTo(a.x, a.y);
+    c.lineTo(b.x, b.y);
+    c.stroke();
+    c.beginPath();
+    c.arc(b.x, b.y, 3.5, 0, Math.PI * 2);
+    c.fillStyle = '#FFFFFF';
+    c.fill();
+    c.stroke();
+  }
+  // Where three or more lines meet isn't a loose end, although every run of lines stops there.
+  const spots = new Map<string, number>();
+  const spot = (p: Point) => `${Math.round(p.x * 100)},${Math.round(p.y * 100)}`;
+  for (const path of pen.paths) if (!path.closed) for (const p of [path.points[0], path.points[path.points.length - 1]]) spots.set(spot(p), (spots.get(spot(p)) ?? 0) + 1);
   pen.paths.forEach((path, pi) => path.points.forEach((p, i) => {
     const on = (pen.selected?.path === pi && pen.selected.index === i) || hasPoint(pen.points, { path: pi, index: i });
-    const alone = pen.points.length < 2;
     const a = at(p);
-    if (on && alone) {
-      for (const h of [p.in, p.out]) {
-        if (!h) continue;
-        const b = at({ x: p.x + h.x, y: p.y + h.y });
-        c.beginPath();
-        c.moveTo(a.x, a.y);
-        c.lineTo(b.x, b.y);
-        c.stroke();
-        c.beginPath();
-        c.arc(b.x, b.y, 3.5, 0, Math.PI * 2);
-        c.fillStyle = '#FFFFFF';
-        c.fill();
-        c.stroke();
-      }
-    }
     const size = pen.closing && i === 0 ? 6 : 4;
     // Loose ends get a ring, so a line that was cut looks cut even while its ends still touch.
-    if (!pen.next && !path.closed && (i === 0 || i === path.points.length - 1)) {
+    if (!pen.next && !path.closed && (i === 0 || i === path.points.length - 1) && (spots.get(spot(p)) ?? 0) < 3) {
       c.save();
       c.strokeStyle = GUIDE;
       c.lineWidth = 1.5;

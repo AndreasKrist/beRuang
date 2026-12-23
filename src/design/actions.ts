@@ -2,7 +2,7 @@ import type { Editor, Tool } from './editorStore';
 import { shownName } from './strings';
 import { turnTo,
   flattenRepeat, setSize,
-  addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setPaths, setText, tidyUpSelection, toVector, arrange, canClipBelow, distribute, duplicate, isInFlow, maskTogether, toggleClipBelow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
+  addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setNetwork, setPaths, setText, tidyUpSelection, toVector, arrange, canClipBelow, distribute, duplicate, isInFlow, maskTogether, toggleClipBelow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
 import { addPointAfter, deleteVectorPoint, joinEnds, localPaths, splitPathAt } from './model/vector';
 import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides, resetSlot, resolveInstanceInsertTarget, toggleSlot } from './model/components';
@@ -10,6 +10,7 @@ import { ancestorsOf, childrenOf, createNode, hasChildren, newId, pageOf, topLev
 import { imageOf } from './model/crop';
 import { canHoldPhoto, fillWithImage, hasPhoto, isWaiting, togglePlaceholder } from './model/photos';
 import { flip, quarterTurn, type FlipAxis } from './model/flip';
+import { connect, deleteSegments, deleteVertices, keepFills, localNetwork, mapOwnFills, mergeVertices, setVertexMode, splitSegment, splitVertex, toChains, type Chains } from './model/network';
 import { flatWarp, warpPoint } from './model/warp';
 import { addVariant, combineVariants } from './model/variants';
 import { applyTo, intersects, invert, unionRects } from './model/geometry';
@@ -17,7 +18,7 @@ import { shownBounds } from './model/repeat';
 import { placeSvg, readSvg, type SvgDrawing } from './engine/svgImport';
 import { frameAt, holdsData } from './model/hit';
 import { alignPoints, deletePoints, movePoints, setPointModes, widenPoints, type PointRef } from './model/points';
-import type { DesignImage, DesignNode, Point, PrintSettings, Repeat, VectorPath } from './model/types';
+import type { DesignImage, DesignNode, Point, PrintSettings, Repeat, VectorNetwork, VectorPath, VectorShape } from './model/types';
 
 const CLIP_PREFIX = 'beruang-design:';
 
@@ -36,7 +37,7 @@ export class Actions {
   get has(): boolean { return this.s.selection.length > 0; }
   private withSelection(run: (ids: string[]) => void): void { if (this.has) run(this.s.selection); }
 
-  setTool = (tool: Tool) => this.editor.set({ tool, editingText: null, editingCrop: null, ...(['select', 'lasso', 'width-tool'].includes(tool) ? {} : { editingVector: null }) });
+  setTool = (tool: Tool) => this.editor.set({ tool, editingText: null, editingCrop: null, ...(['select', 'lasso', 'width-tool', 'pen'].includes(tool) ? {} : { editingVector: null }) });
 
   combineShapes = (op: BooleanOp) => this.withSelection((ids) => {
     this.editor.edit((e) => {
@@ -63,6 +64,40 @@ export class Actions {
   });
 
   // ---- Pen path editing actions (add/delete points, split/join paths, corner/smooth) ----
+  /** The shape being edited as a network, when it is one or is about to become one. */
+  private activeNetwork(): { id: string; net: VectorNetwork; chains: Chains; picked: number[]; before: VectorShape } | null {
+    const v = this.activeVector();
+    if (!v) return null;
+    const n = this.s.doc.nodes[v.id];
+    const net = localNetwork(n);
+    const chains = toChains(net);
+    const list = this.points.length ? this.points : this.s.selectedVectorPoint ? [this.s.selectedVectorPoint] : [];
+    return { id: v.id, net, chains, picked: [...new Set(list.flatMap((p) => chains.vertices[p.path]?.[p.index] ?? []))], before: { ...n.vector!, paths: chains.paths, network: net } };
+  }
+  private writeNetwork(v: { id: string; before: VectorShape }, next: VectorNetwork, vertex?: number): void {
+    this.editor.edit((e) => { if (next.segments.length) setNetwork(e, v.id, keepFills(next, v.before)); else e.remove(v.id); });
+    if (!next.segments.length) { this.editor.set({ editingVector: null, selectedVectorPoint: null }); return; }
+    const chains = toChains(next);
+    const path = vertex === undefined ? -1 : chains.vertices.findIndex((list) => list.includes(vertex));
+    this.editor.set({ editingVector: v.id, selectedVectorPoint: path >= 0 ? { path, index: chains.vertices[path].indexOf(vertex!) } : null });
+  }
+  /** The line between the two selected points, if there is one. */
+  get pickedLine(): number | null {
+    const v = this.s.editingVector ? this.activeNetwork() : null;
+    if (!v || v.picked.length !== 2) return null;
+    const [a, b] = v.picked;
+    return v.net.segments.find((s) => (s.a === a && s.b === b) || (s.a === b && s.b === a))?.id ?? null;
+  }
+  /** Takes away the line between two selected points. */
+  deleteLine = (): void => {
+    const v = this.activeNetwork();
+    const line = this.pickedLine;
+    if (v && line !== null) this.writeNetwork(v, deleteSegments(v.net, [line]));
+  };
+  /** Areas go back to the fill of the whole layer. */
+  clearAreaColors = () => this.withSelection((ids) => this.editor.edit((e) => { for (const id of ids) { const n = e.nodes[id]; if (n.vector?.network) setNetwork(e, id, { ...localNetwork(n), regions: localNetwork(n).regions.filter((r) => !r.fills.length) }); } }));
+  setAreaColor = (from: string, to: string) => this.withSelection((ids) => this.editor.edit((e) => { for (const id of ids) { const n = e.nodes[id]; if (n.vector?.network) e.patch(id, { vector: mapOwnFills(n.vector, (p) => (p.type === 'solid' && p.color === from ? { ...p, color: to } : p)) }); } }, `area:${ids}`));
+
   private activeVector(): { id: string; paths: ReturnType<typeof localPaths>; sel: { path: number; index: number } } | null {
     const { doc, editingVector, selection, selectedVectorPoint } = this.s;
     const id = editingVector ?? (selection.length === 1 ? selection[0] : null);
@@ -81,6 +116,15 @@ export class Actions {
     const v = this.activeVector();
     const list = this.points;
     if (!v || !list.length) return false;
+    const w = this.activeNetwork();
+    if (w && this.s.doc.nodes[w.id].vector!.network) {
+      // Worked out on the lines as they are drawn, and put back on the points they belong to.
+      const all = w.chains.vertices.flatMap((ids, path) => ids.flatMap((id, index) => (w.picked.includes(id) ? [{ path, index }] : [])));
+      const moved = change(w.chains.paths, all);
+      const now = new Map(w.chains.vertices.flatMap((ids, path) => ids.map((id, index) => [id, moved[path].points[index]] as const)));
+      this.editor.edit((e) => setNetwork(e, w.id, { ...w.net, vertices: w.net.vertices.map((x) => { const p = now.get(x.id)!; return { id: x.id, x: p.x, y: p.y, ...(p.w === undefined ? {} : { w: p.w }) }; }) }), key);
+      return true;
+    }
     this.editor.edit((e) => setPaths(e, v.id, change(v.paths, list)), key);
     return true;
   }
@@ -112,6 +156,14 @@ export class Actions {
   flattenRepeat = () => this.withSelection((ids) => this.editor.edit((e) => ids.map((id) => flattenRepeat(e, id) ?? id)));
 
   addVectorPoint = () => {
+    const w = this.activeNetwork();
+    if (w && this.s.doc.nodes[w.id].vector!.network) {
+      const { path, index } = this.s.selectedVectorPoint ?? { path: 0, index: 0 };
+      const line = this.pickedLine ?? w.chains.segments[path]?.[Math.min(index, w.chains.segments[path].length - 1)] ?? w.net.segments[0].id;
+      const { net, vertex } = splitSegment(w.net, line, 0.5);
+      this.writeNetwork(w, net, vertex);
+      return;
+    }
     const v = this.activeVector();
     if (!v) return;
     const { path: nextPath, insertedIndex } = addPointAfter(v.paths[v.sel.path], v.sel.index);
@@ -121,6 +173,12 @@ export class Actions {
   };
 
   deleteVectorPoint = () => {
+    const w = this.activeNetwork();
+    if (w && this.s.doc.nodes[w.id].vector!.network) {
+      const next = deleteVertices(w.net, w.picked.length ? w.picked : [w.net.vertices[0].id]);
+      this.writeNetwork(w, next, next.vertices[0]?.id);
+      return;
+    }
     const v = this.activeVector();
     if (!v) return;
     const next = this.points.length > 1 ? deletePoints(v.paths, this.points) : deleteVectorPoint(v.paths, v.sel.path, v.sel.index);
@@ -132,6 +190,11 @@ export class Actions {
   };
 
   setVectorPointMode = (mode: 'corner' | 'smooth') => {
+    const w = this.activeNetwork();
+    if (w && this.s.doc.nodes[w.id].vector!.network) {
+      this.editor.edit((e) => setNetwork(e, w.id, w.picked.reduce((net, id) => setVertexMode(net, id, mode), w.net)));
+      return;
+    }
     const v = this.activeVector();
     if (!v) return;
     const next = setPointModes(v.paths, this.points.length ? this.points : [v.sel], mode);
@@ -146,6 +209,13 @@ export class Actions {
       if (v) this.editor.set({ editingVector: v.id, selectedVectorPoint: null });
       return 'pick-point';
     }
+    const w = this.activeNetwork();
+    if (w && this.s.doc.nodes[w.id].vector!.network && w.picked.length) {
+      const cut = splitVertex(w.net, w.picked[w.picked.length - 1]);
+      if (!cut) return 'end-point';
+      this.writeNetwork(w, cut.net, cut.vertex);
+      return 'split';
+    }
     const wasClosed = v.paths[v.sel.path].closed;
     const next = splitPathAt(v.paths, v.sel.path, v.sel.index);
     if (next === v.paths) return 'end-point';
@@ -156,6 +226,17 @@ export class Actions {
   };
 
   joinVectorPaths = (): 'joined' | 'nothing' => {
+    const w = this.activeNetwork();
+    // Two points: a line between them, or one point when they are on the same spot.
+    if (w && w.picked.length === 2) {
+      const [a, b] = w.picked;
+      const [p, q] = [a, b].map((id) => w.net.vertices.find((x) => x.id === id)!);
+      const next = Math.hypot(p.x - q.x, p.y - q.y) < 0.01 ? mergeVertices(w.net, a, b) : connect(w.net, a, b);
+      if (!next) return 'nothing';
+      this.writeNetwork(w, next, b);
+      return 'joined';
+    }
+    if (w && this.s.doc.nodes[w.id].vector!.network) return 'nothing';
     const v = this.activeVector();
     const joined = v && joinEnds(v.paths, this.s.selectedVectorPoint);
     if (!v || !joined) return 'nothing';

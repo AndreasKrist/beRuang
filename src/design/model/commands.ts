@@ -11,7 +11,8 @@ import { moveRuns } from './richText.ts';
 import { clipBase } from './runs.ts';
 import { warpPaths } from './warp.ts';
 import { outlineOf, shapeFrom, transformPaths } from './vector.ts';
-import type { AutoLayout, DesignImage, DesignNode, Effect, Point, Rect, TextRun, VectorPath } from './types.ts';
+import type { AutoLayout, DesignImage, DesignNode, Effect, Point, Rect, TextRun, VectorNetwork, VectorPath } from './types.ts';
+import { bendNetwork, localNetwork, mapOwnFills, ownFills, shapeOfNetwork } from './network.ts';
 
 /* Every function here takes an Edit and changes it. Ids are trusted to exist on the same page. */
 
@@ -225,13 +226,14 @@ export function replaceColorAcrossDoc(edit: Edit, fromHex: string, toHex: string
       });
     const fills = swap(n.fills);
     const strokes = swap(n.strokes);
+    const own = ownFills(n).length ? mapOwnFills(n.vector!, (p) => swap([p])[0]) : undefined;
     let runs = n.runs;
     if (runs?.some((r) => r.look.color?.toLowerCase() === src)) {
       changed = true;
       runs = runs.map((r) => (r.look.color?.toLowerCase() === src ? { ...r, look: { ...r.look, color: dst } } : r));
     }
     if (changed) {
-      edit.patch(n.id, { fills, strokes, ...(runs !== n.runs ? { runs } : {}) });
+      edit.patch(n.id, { fills, strokes, ...(own ? { vector: own } : {}), ...(runs !== n.runs ? { runs } : {}) });
       count++;
     }
   }
@@ -584,6 +586,13 @@ export function setPaths(edit: Edit, id: string, paths: VectorPath[], evenOdd = 
   edit.patch(id, { vector: shape, sizeX: undefined, sizeY: undefined });
 }
 
+/** The same for a shape as a network, where lines may branch and areas have colors of their own. */
+export function setNetwork(edit: Edit, id: string, net: VectorNetwork, evenOdd = edit.nodes[id].vector?.evenOdd): void {
+  const { shape, box } = shapeOfNetwork(net, evenOdd);
+  placeLocalBox(edit, id, box);
+  edit.patch(id, { vector: shape, sizeX: undefined, sizeY: undefined });
+}
+
 /** Turns a basic shape into a drawn one, so its points can be edited. */
 export function toVector(edit: Edit, id: string): boolean {
   const n = edit.nodes[id];
@@ -761,8 +770,9 @@ export function bakeWarp(edit: Edit, id: string): boolean {
   const outline = n.warp && n.type !== 'frame' ? outlineOf(n) : null;
   if (!outline || isInsideInstance(edit.nodes, id)) return false;
   const paths = warpPaths(n, outline.paths);
+  const net = n.vector?.network && bendNetwork(localNetwork(n), (list) => warpPaths(n, list));
   edit.patch(id, { type: 'vector', radius: [0, 0, 0, 0], sides: undefined, starRatio: undefined, arc: undefined, warp: undefined });
-  setPaths(edit, id, paths, outline.evenOdd);
+  if (net) setNetwork(edit, id, net, outline.evenOdd); else setPaths(edit, id, paths, outline.evenOdd);
   return true;
 }
 

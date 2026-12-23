@@ -441,7 +441,15 @@ export interface VectorShape {
   height: number;
   paths: VectorPath[];
   evenOdd?: boolean;
+  /** Only there when `paths` can't say it: points where lines branch, or areas with a color of their own. See `network.ts`. */
+  network?: VectorNetwork;
 }
+export interface NetVertex { id: number; x: number; y: number; /** As in `VectorPoint`. */ w?: number }
+/** A line between two points. The curve handles are offsets from the point at that end. */
+export interface NetSegment { id: number; a: number; b: number; ao?: Point; bo?: Point }
+/** A closed area, known by the lines around it. An empty list of fills leaves it open. */
+export interface NetRegion { around: number[]; fills: Paint[] }
+export interface VectorNetwork { vertices: NetVertex[]; segments: NetSegment[]; regions: NetRegion[] }
 
 export interface PageGuide { id: string; axis: 'x' | 'y'; at: number }
 export interface DesignPage { id: string; name: string; order: string; background: string; guides?: PageGuide[] }

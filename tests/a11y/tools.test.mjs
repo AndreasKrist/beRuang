@@ -44,6 +44,49 @@ inChrome('scissors: Shift+C, then a click on an edge or a line, and Ctrl+Z', asy
   await page.context().close();
 });
 
+inChrome('vector network: branch off with the pen, fill one side with the paint bucket, bend a line, and undo it all', async () => {
+  const page = await openEditor(browser, server.url);
+  const [box] = await add(page, [{ type: 'rectangle', x: 100, y: 50, width: 200, height: 200, color: '#FFC928' }]);
+  await page.evaluate((id) => { ed.select([id]); }, box);
+  await page.locator('.de-canvas').focus();
+  await page.keyboard.press('Control+e');
+  await page.getByRole('button', { name: 'Edit points', exact: true }).click();
+  await page.locator('.de-canvas').focus();
+  await page.keyboard.press('p');
+  const click = async (x, y) => page.mouse.click(...await at(page, x, y));
+  await click(100, 50);
+  await click(300, 250);
+  let n = await node(page, box);
+  assert.deepEqual([n.type, n.vector.network?.segments.length], ['vector', 5], 'a line from corner to corner in the same shape');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Shift+B');
+  assert.equal(await page.evaluate(() => ed.state.tool), 'bucket');
+  await page.mouse.move(...await at(page, 250, 100));
+  await click(250, 100);
+  n = await node(page, box);
+  assert.deepEqual(n.vector.network.regions.map((r) => r.fills[0].color), ['#2653F5']);
+  // What is on the screen: the poured color on one side, the old one on the other.
+  await page.keyboard.press('v');
+  await page.evaluate(() => ed.select([]));
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(500);
+  const shot = await page.screenshot();
+  const seen = await page.evaluate(async ([b64, spots]) => { const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob()); const c = new OffscreenCanvas(img.width, img.height).getContext('2d'); c.drawImage(img, 0, 0); return spots.map(([x, y]) => [...c.getImageData(Math.round(x), Math.round(y), 1, 1).data].slice(0, 3)); }, [shot.toString('base64'), [await at(page, 250, 100), await at(page, 150, 200)]]);
+  assert.deepEqual(seen, [[38, 83, 245], [255, 201, 40]]);
+  await page.evaluate((id) => { ed.select([id]); ed.set({ editingVector: id }); }, box);
+  await page.mouse.move(...await at(page, 200, 50));
+  await page.mouse.down();
+  await page.mouse.move(...await at(page, 200, 20), { steps: 5 });
+  await page.mouse.up();
+  n = await node(page, box);
+  assert.ok(n.height > 215 && n.vector.network.regions.length === 1, 'bent upwards, and still colored');
+  await page.locator('.de-canvas').focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Control+z'); // bend, color, line, shape
+  assert.equal((await node(page, box)).type, 'rectangle');
+  await page.context().close();
+});
+
 inChrome('a photo is called an image, and the turning point goes off with another layer', async () => {
   const page = await openEditor(browser, server.url);
   const fills = [{ id: 'f', type: 'image', imageId: 'x', fit: 'fill', zoom: 1, panX: 0, panY: 0, opacity: 1, visible: true }];

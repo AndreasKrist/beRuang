@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronDown, Circle, Code2, Combine, Download, Eraser, Frame, Hand, History, Image as ImageIcon, Lasso, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, Paintbrush, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Scissors, Shapes, Share2, Slice, SlidersHorizontal, Spline, Square, Star, Triangle, Type, Undo2, Waypoints, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Circle, Code2, Combine, Download, Eraser, Frame, Hand, History, Image as ImageIcon, Lasso, Layers, Maximize2, MessageSquare, Minus, MoreHorizontal, MousePointer2, MoveRight, PaintBucket, Paintbrush, Pencil, PenTool, Play, Plus, Redo2, RotateCw, Scaling, Scissors, Shapes, Share2, Slice, SlidersHorizontal, Spline, Square, Star, Triangle, Type, Undo2, Waypoints, X } from 'lucide-react';
 import { useStore } from 'zustand';
 import { Actions, layerName } from '../actions';
 import { Editor, type Tool } from '../editorStore';
@@ -134,6 +134,7 @@ const TOOLBAR: { tool: Tool; icon: typeof Square; key: string; primary?: boolean
   { tool: 'shape-builder', icon: Combine, key: 'Shift+M' },
   { tool: 'knife', icon: Slice, key: 'Shift+K', rare: true },
   { tool: 'scissors', icon: Scissors, key: 'Shift+C', rare: true },
+  { tool: 'bucket', icon: PaintBucket, key: 'Shift+B', rare: true },
   { tool: 'text', icon: Type, key: 'T', primary: true },
   { tool: 'comment', icon: MessageSquare, key: 'C' },
 ];
@@ -465,7 +466,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'tool-pencil', label: say('pencil'), group: say('tools'), keys: 'Shift+P', disabled: devMode, run: () => actions.setTool('pencil') },
       { id: 'tool-text', label: say('text'), group: say('tools'), keys: 'T', disabled: devMode, run: () => actions.setTool('text') },
       { id: 'tool-comment', label: say('comment'), group: say('tools'), keys: 'C', disabled: devMode, run: () => actions.setTool('comment') },
-      ...(['polygon', 'star', 'line', 'arrow', 'brush', 'eraser', 'lasso', 'width-tool', 'shape-builder', 'knife', 'scissors'] as const).map((t) => ({ id: `tool-${t}`, label: say(t), group: say('tools'), keys: TOOLBAR.find((k) => k.tool === t)!.key || undefined, disabled: devMode, run: () => actions.setTool(t) })),
+      ...(['polygon', 'star', 'line', 'arrow', 'brush', 'eraser', 'lasso', 'width-tool', 'shape-builder', 'knife', 'scissors', 'bucket'] as const).map((t) => ({ id: `tool-${t}`, label: say(t), group: say('tools'), keys: TOOLBAR.find((k) => k.tool === t)!.key || undefined, disabled: devMode, run: () => actions.setTool(t) })),
       { id: 'pivot', label: say('pivot'), group: say('transform'), disabled: editor.state.selection.length !== 1 || devMode, run: () => editor.set({ showPivot: true, tool: 'select' }) },
       { id: 'auto-layout', label: say('addLayout'), group: say('autoLayout'), keys: 'Shift+A', disabled: none || devMode, run: actions.autoLayout },
       { id: 'group', label: say('groupIt'), group: say('layer'), keys: 'Ctrl+G', disabled: none || devMode, run: actions.group },

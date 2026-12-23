@@ -9,7 +9,8 @@ import type { BlendMode, DesignDocument, DesignNode, Effect, GradientPaint, Imag
 import { imageBox, imageOf } from '../model/crop';
 import { piecesOf, styleWith } from '../model/richText';
 import { applyTextCase } from '../model/contrast';
-import { fromPathText, isStraight, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
+import { fromPathText, isStraight, linesOf, localPaths, outlineOf, segmentsOf, transformPaths } from '../model/vector';
+import { areasOf } from '../model/network';
 import { printProfile } from './print';
 import { hasParagraphs, markNode, paraNode, parasOf, plainStyle } from '../model/paragraphs';
 import { buildPathPolyline, isOnPath, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from '../model/textPath';
@@ -616,21 +617,30 @@ export class Engine {
     return path;
   }
 
-  /** The filled shape of a stroke that gets thicker and thinner. */
-  private widthPath(n: DesignNode): Path {
-    const key = `${n.width},${n.height},${n.strokeWidth},${n.strokeCap ?? ''}`;
-    const id = `${n.id}:width`;
+  /** A path that belongs to a drawn layer, made again only when the layer changed. */
+  private keptPath(n: DesignNode, what: string, key: string, make: () => Path): Path {
+    const id = `${n.id}:${what}`;
     const old = this.paths.get(id);
     if (old?.key === key && old.shape === n.vector) return old.path;
     old?.path.delete();
-    const path = this.tracePaths(widthOutline(n), false);
+    const path = make();
     this.paths.set(id, { key, path, shape: n.vector });
     return path;
+  }
+  /** The filled shape of a stroke that gets thicker and thinner. */
+  private widthPath(n: DesignNode): Path {
+    return this.keptPath(n, 'width', `${n.width},${n.height},${n.strokeWidth},${n.strokeCap ?? ''}`, () => this.tracePaths(widthOutline(n), false));
+  }
+  private bendKey = (n: DesignNode): string => `${n.width},${n.height},${n.warp && bendsAsPath(n) ? JSON.stringify(n.warp.points) : ''}`;
+  private bentPaths = (n: DesignNode, paths: VectorPath[]): VectorPath[] => (n.warp && !isPerspective(n.warp) && bendsAsPath(n) ? warpPaths(n, paths) : paths);
+  /** Every line of a shape whose lines branch. Its outline alone would leave the inner ones out. */
+  private linePath(n: DesignNode): Path {
+    return this.keptPath(n, 'lines', this.bendKey(n), () => this.tracePaths(this.bentPaths(n, localPaths(n)), !!n.vector!.evenOdd));
   }
 
   private makePath(n: DesignNode): Path {
     const { ck } = this;
-    if (n.type === 'vector') return this.tracePaths(localPaths(n), !!n.vector!.evenOdd);
+    if (n.type === 'vector') { const o = outlineOf(n)!; return this.tracePaths(o.paths, o.evenOdd); }
     if (n.type === 'ellipse' && n.arc && (n.arc.sweep < 360 || n.arc.innerRatio > 0)) {
       const o = outlineOf(n)!;
       return this.tracePaths(o.paths, o.evenOdd);
@@ -692,7 +702,8 @@ export class Engine {
       const shape = { paths: widthOutline(n), evenOdd: false };
       return this.combine([shape, shape], 'union');
     }
-    const base = this.makePath(n);
+    const lines = n.vector?.network ? linesOf(n) : null;
+    const base = lines ? this.tracePaths(lines.paths, lines.evenOdd) : this.makePath(n);
     const cap = { butt: ck.StrokeCap.Butt, round: ck.StrokeCap.Round, square: ck.StrokeCap.Square }[n.strokeCap ?? 'butt'];
     const join = { miter: ck.StrokeJoin.Miter, round: ck.StrokeJoin.Round, bevel: ck.StrokeJoin.Bevel }[n.strokeJoin ?? 'miter'];
     const stroked = base.makeStroked({ width: n.strokeWidth, cap, join, miter_limit: 4 });
@@ -1174,8 +1185,14 @@ export class Engine {
   }
 
   private drawFills(c: Canvas, doc: DesignDocument, n: DesignNode, path: Path): void {
+    const areas = areasOf(n);
+    if (!areas) { this.drawFillsIn(c, doc, n, n.fills, path); return; }
+    areas.forEach((a, i) => this.drawFillsIn(c, doc, n, a.fills ?? n.fills, this.keptPath(n, `area${i}`, this.bendKey(n), () => this.tracePaths(this.bentPaths(n, a.paths), a.evenOdd))));
+  }
+
+  private drawFillsIn(c: Canvas, doc: DesignDocument, n: DesignNode, paints: Paint[], path: Path): void {
     const { ck } = this;
-    const fills = visiblePaints(n.fills);
+    const fills = visiblePaints(paints);
     // Fills mix with each other, never with what is behind the layer. That is also how CSS does it.
     const mixes = fills.some((p) => p.blendMode && p.blendMode !== 'normal');
     if (mixes) c.saveLayer();
@@ -1586,7 +1603,7 @@ export class Engine {
       this.drawList(c, doc, kids, world, n.warp ? null : view, skip);
       c.restore();
     }
-    if (path) this.drawStrokes(c, n, path);
+    if (path) this.drawStrokes(c, n, n.vector?.network && !hasWidths(n) ? this.linePath(n) : path);
     finish();
   }
 

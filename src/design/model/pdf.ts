@@ -11,7 +11,8 @@ import { warpPaths } from './warp.ts';
 import type { TextLine } from './svgExport.ts';
 import { buildPathPolyline, isOnPath, layoutCharsOnPath, resolveTextPathInLocalSpace, splitGraphemes } from './textPath.ts';
 import type { BlendMode, DesignDocument, DesignNode, GradientPaint, Paint, Rect, VectorPath, VectorShape } from './types.ts';
-import { isStraight, outlineOf, segmentsOf, transformPaths } from './vector.ts';
+import { areasOf } from './network.ts';
+import { isStraight, linesOf, outlineOf, segmentsOf, transformPaths } from './vector.ts';
 
 /** One raster page: a JPEG that fills a page of this many points (1/72 inch). */
 export interface PdfPage {
@@ -512,10 +513,12 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
       if (drawn && (kind === 'all' || !kids.length)) return;
 
       if (!drawn && shapeOutline && shapeOutline.paths.length) {
-        const dOps = pathOps(shapeOutline.paths);
-        if (dOps) {
+        for (const area of areasOf(n)?.map((a) => ({ ...a, paths: warpPaths(n, a.paths) })) ?? [{ ...shapeOutline, fills: undefined }]) {
+          const dOps = pathOps(area.paths);
+          const shapeOutline = area;
+          if (!dOps) continue;
           // Fills
-          for (const p of visible(n.fills)) {
+          for (const p of visible(area.fills ?? n.fills)) {
             if (p.type === 'solid') {
               ops.push('q', `/${gsFor(p)} gs`, fillColorOp(p.color), dOps, shapeOutline.evenOdd ? 'f*' : 'f', 'Q');
             } else if (p.type === 'linear') {
@@ -640,7 +643,7 @@ export function writeVectorPdf(pages: VectorPdfPageInput[], help: VectorPdfHelp,
           } else if (hasWidths(n)) {
             for (const sp of strokePaints) ops.push('q', `/${gsFor(sp)} gs`, fillColorOp(sp.color), pathOps(widthOutline(n)), 'f', 'Q');
           } else {
-            const dOps = pathOps(shapeOutline.paths);
+            const dOps = pathOps(n.vector?.network ? warpPaths(n, linesOf(n)!.paths) : shapeOutline.paths);
             if (dOps) {
               const cap = { butt: 0, round: 1, square: 2 }[n.strokeCap ?? (n.type === 'vector' ? 'round' : 'butt')];
               const join = { miter: 0, round: 1, bevel: 2 }[n.strokeJoin ?? (n.type === 'vector' ? 'round' : 'miter')];

@@ -5,7 +5,8 @@ import { childrenOf, worldMatrix } from './document.ts';
 import { localMatrix, multiply, type Matrix } from './geometry.ts';
 import { piecesOf } from './richText.ts';
 import type { DesignDocument, DesignNode, GradientPaint, OpenTypeFeatures, Paint, Rect, TextRunLook, VectorPath } from './types.ts';
-import { outlineOf, toPathText } from './vector.ts';
+import { areasOf, type FillGroup } from './network.ts';
+import { linesOf, outlineOf, toPathText } from './vector.ts';
 import { isOnPath, resolveTextPathInLocalSpace } from './textPath.ts';
 import { bendsAsPath, jobKey, needsPicture } from './fallback.ts';
 import { isPlainList, runsOf } from './runs.ts';
@@ -71,6 +72,7 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
   };
 
   /** The shape as an element without its ending, so paint attributes can follow. */
+  const path = (n: DesignNode, o: { paths: VectorPath[]; evenOdd: boolean }): string => `<path d="${toPathText(bendsAsPath(n) ? warpPaths(n, o.paths) : o.paths)}"${o.evenOdd ? ' fill-rule="evenodd" clip-rule="evenodd"' : ''}`;
   const shape = (n: DesignNode): string => {
     if (bendsAsPath(n)) {
       const flat = outlineOf(n)!;
@@ -86,14 +88,14 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
     const o = outlineOf(n)!;
     return `<path d="${toPathText(o.paths)}"${o.evenOdd ? ' fill-rule="evenodd" clip-rule="evenodd"' : ''}`;
   };
-  const clip = (n: DesignNode): string => define((name) => `<clipPath id="${name}">${shape(n)}/></clipPath>`);
+  const clip = (n: DesignNode, area?: FillGroup | null): string => define((name) => `<clipPath id="${name}">${area ? path(n, area) : shape(n)}/></clipPath>`);
 
-  const picture = (p: Extract<Paint, { type: 'image' }>, n: DesignNode): string => {
+  const picture = (p: Extract<Paint, { type: 'image' }>, n: DesignNode, area?: FillGroup | null): string => {
     const data = help.image(p.imageId);
     if (!data) return '';
     const b = help.imageBox(p, data.width, data.height, n.width, n.height);
     const turn = p.flipX || p.flipY ? ` transform="translate(${num(p.flipX ? b.x * 2 + b.width : 0)} ${num(p.flipY ? b.y * 2 + b.height : 0)}) scale(${p.flipX ? -1 : 1} ${p.flipY ? -1 : 1})"` : '';
-    return `<g clip-path="url(#${clip(n)})"><image${turn} href="${data.href}" x="${num(b.x)}" y="${num(b.y)}" width="${num(b.width)}" height="${num(b.height)}" preserveAspectRatio="none"${p.opacity < 1 ? ` opacity="${num(p.opacity)}"` : ''}/></g>`;
+    return `<g clip-path="url(#${clip(n, area)})"><image${turn} href="${data.href}" x="${num(b.x)}" y="${num(b.y)}" width="${num(b.width)}" height="${num(b.height)}" preserveAspectRatio="none"${p.opacity < 1 ? ` opacity="${num(p.opacity)}"` : ''}/></g>`;
   };
 
   const typeCss = (ot: OpenTypeFeatures | undefined, axes?: Record<string, number>): string => {
@@ -166,7 +168,8 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
       const caps = (join !== 'miter' ? ` stroke-linejoin="${join}"` : '') + (cap !== 'butt' ? ` stroke-linecap="${cap}"` : '');
       const line = `${ink(p, n, 'stroke')} stroke-width="${num(center ? n.strokeWidth : n.strokeWidth * 2)}"${dash}${caps} fill="none"`;
       if (n.type === 'text') return words(n, line);
-      let out = `${shape(n)}${line}/>`;
+      // Where lines branch, a stroke runs along every line, not only around the outside.
+      let out = `${n.vector?.network ? path(n, linesOf(n)!) : shape(n)}${line}/>`;
       if (n.type === 'line') {
         const size = n.strokeWidth * 4;
         const head = (tip: number, dir: number) => `<path d="M${num(tip - dir * size)} ${num(-size * 0.8)}L${num(tip)} 0L${num(tip - dir * size)} ${num(size * 0.8)}"${ink(p, n, 'stroke')} stroke-width="${num(n.strokeWidth)}" fill="none"/>`;
@@ -259,7 +262,7 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
     else {
       const fills = visible(n.fills);
       if (n.type === 'text') body = fills.filter((p) => p.type !== 'image').map((p, _i, all) => mixed(p, words(n, ink(p, n, 'fill'), all.length === 1 && p.type === 'solid'))).join('');
-      else if (n.type !== 'group' && n.type !== 'line') body = fills.map((p) => mixed(p, p.type === 'image' ? picture(p, n) : `${shape(n)}${ink(p, n, 'fill')}/>`)).join('');
+      else if (n.type !== 'group' && n.type !== 'line') body = (areasOf(n) ?? [null]).map((area) => visible(area?.fills ?? n.fills).map((p) => mixed(p, p.type === 'image' ? picture(p, n, area) : `${area ? path(n, area) : shape(n)}${ink(p, n, 'fill')}/>`)).join('')).join('');
       if (body && fills.some((p) => p.blendMode && p.blendMode !== 'normal')) body = `<g style="isolation:isolate">${body}</g>`;
     }
     if (kids.length && !(drawn && kind === 'all')) {

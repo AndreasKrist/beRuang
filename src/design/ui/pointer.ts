@@ -19,7 +19,8 @@ import { PenTool } from './pen';
 import { frameAt, hitPath, homeOf, inPolygon, marqueePick, pickFrom } from '../model/hit';
 import { flatWarp, tidyWarp, warpPoint } from '../model/warp';
 import { columnsOf, guidesFor, snapEdges, snapMove, type Gap, type Guide } from '../model/snap';
-import type { DesignNode, NodeType, Point, Rect } from '../model/types';
+import { areaAt, pourAt } from '../model/bucket';
+import type { DesignNode, NodeType, Point, Rect, VectorPath } from '../model/types';
 
 /** Passing things drawn over the design while a gesture runs. */
 export interface Overlay {
@@ -40,9 +41,11 @@ export interface Overlay {
   /** Live prototype connector drag in page coordinates. */
   /** Where the scissors would cut, on the page. */
   spot: Point | null;
+  /** What the paint bucket would fill, on the page. */
+  area: VectorPath[] | null;
   protoDrag: { fromId: string; from: Point; to: Point; targetFrameId: string | null } | null;
 }
-export const emptyOverlay = (): Overlay => ({ marquee: null, guides: [], gaps: [], badge: null, target: null, measure: false, labels: [], pencil: null, wide: null, loop: false, spot: null, protoDrag: null });
+export const emptyOverlay = (): Overlay => ({ marquee: null, guides: [], gaps: [], badge: null, target: null, measure: false, labels: [], pencil: null, wide: null, loop: false, spot: null, area: null, protoDrag: null });
 export const RULER_SIZE = 20;
 
 /** Page-space endpoints of a node's linear gradient for on-canvas dragging. */
@@ -262,6 +265,7 @@ export class PointerTools {
     }
     if (tool === 'pen') this.pen.hover(p);
     if (tool === 'scissors') { const { doc, pageId, camera } = this.editor.state; this.overlay.spot = pathNear(doc.nodes, pageId, this.toPage(p), 9 / camera.zoom)?.at ?? null; }
+    if (tool === 'bucket') { const { doc, pageId } = this.editor.state; this.overlay.area = areaAt(doc.nodes, pageId, this.toPage(p))?.paths ?? null; }
     const id = (tool === 'select' || tool === 'scale') && !this.space ? this.pick(p) : null;
     this.overlay.measure = p.alt;
     if (id !== hover) this.editor.set({ hover: id });
@@ -306,6 +310,7 @@ export class PointerTools {
     else if (tool === 'width-tool') this.gesture = this.widening(p, !!options.double);
     else if (tool === 'knife') this.gesture = this.knifing(p);
     else if (tool === 'scissors') this.snip(p, options.touch);
+    else if (tool === 'bucket') this.pour(p);
     else if (tool === 'shape-builder') this.gesture = this.shapeBuilderGesture(p);
     else if (tool === 'text') this.gesture = this.drawing(p, 'text');
     else if (tool !== 'select' && tool !== 'scale') this.gesture = this.drawing(p, tool);
@@ -566,6 +571,14 @@ export class PointerTools {
     editor.edit((e) => { made = cutAt(e, pageId, this.toPage(p), (touch ? 20 : 9) / camera.zoom); return made.length ? made : selection; });
     this.overlay.spot = null;
     this.redraw();
+  }
+
+  /** Paint bucket (Shift+B): fills the area under the pointer. Alt empties it. */
+  private pour(p: Pointer): void {
+    const { editor } = this;
+    const { pageId, bucketColor } = editor.state;
+    editor.edit((e) => { const id = pourAt(e, pageId, this.toPage(p), p.alt ? null : bucketColor); return id ? [id] : undefined; });
+    this.hover(p);
   }
 
   private overPivot(p: Point, touch = false): boolean {

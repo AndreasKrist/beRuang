@@ -1,12 +1,13 @@
 import { brushStrokeToVector } from './brush.ts';
-import { setPaths, type CombineShapes } from './commands.ts';
+import { setNetwork, setPaths, type CombineShapes } from './commands.ts';
 import { isInsideInstance } from './components.ts';
 import { cropTo, imageBox } from './crop.ts';
 import { ancestorsOf, childrenOf, createNode, hasChildren, worldBounds, worldMatrix, type Edit, type Nodes } from './document.ts';
 import { applyTo, boundsOf, intersects, invert, localMatrix, normalizeAngle } from './geometry.ts';
+import { cutNetwork, hasFill, keepFills, localNetwork, partsOf, piecesOf, splitSegment, splitVertex, toChains } from './network.ts';
 import { ordersBetween } from './order.ts';
-import type { DesignNode, ImagePaint, Paint, Point, VectorPath } from './types.ts';
-import { boundsOfPaths, isStraight, nearestOn, outlineOf, pointOn, segmentsOf, splitAt, transformPaths } from './vector.ts';
+import type { DesignNode, ImagePaint, Paint, Point, VectorNetwork, VectorPath } from './types.ts';
+import { boundsOfPaths, isStraight, linesOf, nearestOn, outlineOf, pointOn, segmentsOf, splitAt, transformPaths } from './vector.ts';
 
 /*
  * The knife draws a line and everything it crosses falls apart along it. The scissors open a path at one
@@ -15,14 +16,15 @@ import { boundsOfPaths, isStraight, nearestOn, outlineOf, pointOn, segmentsOf, s
 
 const CUTTABLE = ['rectangle', 'ellipse', 'polygon', 'line', 'vector'];
 type Shape = { paths: VectorPath[]; evenOdd: boolean };
+const shapeOf = (net: VectorNetwork, evenOdd = false): Shape & { net: VectorNetwork } => ({ paths: toChains(net).paths, evenOdd, net });
 /** A spot on a path. `t` 0 is the point the segment starts at. */
 interface Spot { segment: number; t: number }
 
 function leaves(nodes: Nodes, parentId: string): DesignNode[] {
   return childrenOf(nodes, parentId).filter((n) => n.visible && !n.locked).flatMap((n) => (hasChildren(n) ? leaves(nodes, n.id) : [n]));
 }
-const usable = (nodes: Nodes, pageId: string): DesignNode[] => leaves(nodes, pageId).filter((n) => CUTTABLE.includes(n.type) && !n.warp && !isInsideInstance(nodes, n.id));
-const isFilled = (n: DesignNode): boolean => n.type !== 'line' && n.fills.some((p) => p.visible && p.opacity > 0) && !!outlineOf(n)?.paths.some((p) => p.closed);
+export const usableShapes = (nodes: Nodes, pageId: string): DesignNode[] => leaves(nodes, pageId).filter((n) => CUTTABLE.includes(n.type) && !n.warp && !isInsideInstance(nodes, n.id));
+const isFilled = (n: DesignNode): boolean => n.type !== 'line' && hasFill(n) && !!outlineOf(n)?.paths.some((p) => p.closed);
 
 // ---------------------------------------------------------------- pieces
 
@@ -37,7 +39,7 @@ function keepPictures(edit: Edit, before: DesignNode, x: number, y: number, widt
 }
 
 /** Swaps a layer for several, each with some of its paths (in the space of the layer). The first keeps the id. */
-function toPieces(edit: Edit, n: DesignNode, pieces: Shape[]): string[] {
+function toPieces(edit: Edit, n: DesignNode, pieces: (Shape & { net?: VectorNetwork })[]): string[] {
   const siblings = edit.children(n.parentId);
   const orders = ordersBetween(n.order, siblings[siblings.findIndex((k) => k.id === n.id) + 1]?.order ?? null, pieces.length - 1);
   const { id: _id, type: _type, ...look } = n;
@@ -46,7 +48,7 @@ function toPieces(edit: Edit, n: DesignNode, pieces: Shape[]): string[] {
     const id = i === 0 ? n.id : edit.insert(createNode('vector', { ...look, order: orders[i - 1], name: `${n.name} ${i + 1}` })).id;
     edit.patch(id, { type: 'vector', ...plain });
     const b = boundsOfPaths(shape.paths);
-    setPaths(edit, id, shape.paths, shape.evenOdd);
+    if (shape.net) setNetwork(edit, id, shape.net, shape.evenOdd); else setPaths(edit, id, shape.paths, shape.evenOdd);
     edit.patch(id, { fills: keepPictures(edit, n, b.x, b.y, Math.max(1, b.width), Math.max(1, b.height)) });
     return id;
   });
@@ -165,7 +167,7 @@ export function cutAlong(edit: Edit, pageId: string, selection: string[], trail:
   const chosen = new Set(selection);
   const swept = boundsOf(trail);
   const area = { x: swept.x - 1, y: swept.y - 1, width: swept.width + 2, height: swept.height + 2 };
-  const targets = usable(edit.nodes, pageId).filter((n) => (!chosen.size || chosen.has(n.id) || ancestorsOf(edit.nodes, n.id).some((a) => chosen.has(a))) && intersects(area, worldBounds(edit.nodes, n.id)));
+  const targets = usableShapes(edit.nodes, pageId).filter((n) => (!chosen.size || chosen.has(n.id) || ancestorsOf(edit.nodes, n.id).some((a) => chosen.has(a))) && intersects(area, worldBounds(edit.nodes, n.id)));
   const made: string[] = [];
   for (const n of targets) {
     const back = invert(worldMatrix(edit.nodes, n.id));
@@ -178,6 +180,18 @@ export function cutAlong(edit: Edit, pageId: string, selection: string[], trail:
     const outline = outlineOf(n);
     if (!outline?.paths.length) continue;
     if (!isFilled(n)) {
+      if (n.vector?.network) {
+        // Every crossing becomes an end on both sides.
+        let net = localNetwork(n);
+        const { paths, segments, vertices } = toChains(net);
+        const spots = new Map<number, number[]>();
+        paths.forEach((p, i) => crossings(p, line).forEach((c) => { const id = segments[i][c.segment]; const s = net.segments.find((o) => o.id === id)!; spots.set(id, [...(spots.get(id) ?? []), s.a === vertices[i][c.segment] ? c.t : 1 - c.t]); }));
+        if (!spots.size) continue;
+        for (const [id, ts] of spots) { let end = 1; for (const t of ts.sort((a, b) => b - a)) { const cut = splitSegment(net, id, t / end); net = splitVertex(cut.net, cut.vertex)?.net ?? cut.net; end = t; } }
+        const pieces = partsOf(keepFills(net, { paths, network: localNetwork(n), evenOdd: n.vector.evenOdd }));
+        if (pieces.length > 1) made.push(...toPieces(edit, n, pieces.map((p) => shapeOf(p, !!n.vector!.evenOdd)))); else setNetwork(edit, n.id, net);
+        continue;
+      }
       const parts = outline.paths.map((p) => cutPath(p, crossings(p, line)));
       if (parts.every((list, i) => list[0] === outline.paths[i])) continue;
       made.push(...toPieces(edit, n, parts.flat().map((p) => ({ paths: [p], evenOdd: false }))));
@@ -187,6 +201,14 @@ export function cutAlong(edit: Edit, pageId: string, selection: string[], trail:
     if (!combine([outline, { paths: [brushStrokeToVector(line, 0.5, 0.2)], evenOdd: false }], 'intersect')?.paths.length) continue;
     const reach = Math.hypot(n.width, n.height) * 2 + Math.hypot(boundsOf(line).width, boundsOf(line).height);
     const half = { paths: [sideOf(line, reach)], evenOdd: false };
+    if (n.vector?.network) {
+      const net = localNetwork(n);
+      const halves = (['inside', 'outside'] as const).map((keep) => cutNetwork(net, !!n.vector!.evenOdd, half, keep, combine));
+      if (!halves[0] || !halves[1]) continue;
+      const whole = piecesOf(net).length === 1;
+      made.push(...toPieces(edit, n, halves.flatMap((h) => (whole ? piecesOf(h!) : [h!])).map((p) => shapeOf(p, !!n.vector!.evenOdd))));
+      continue;
+    }
     const [one, two] = [combine([outline, half], 'intersect'), combine([outline, half], 'subtract')];
     if (!one?.paths.length || !two?.paths.length) continue;
     // A word turned into shapes falls into two halves, not into every letter it is made of.
@@ -202,9 +224,9 @@ export function cutAlong(edit: Edit, pageId: string, selection: string[], trail:
 export function pathNear(nodes: Nodes, pageId: string, p: Point, reach: number): { id: string; path: number; spot: Spot; at: Point } | null {
   let best: { id: string; path: number; spot: Spot; at: Point; distance: number } | null = null;
   const near = { x: p.x - reach, y: p.y - reach, width: reach * 2, height: reach * 2 };
-  for (const n of usable(nodes, pageId).reverse()) {
+  for (const n of usableShapes(nodes, pageId).reverse()) {
     if (!intersects(near, worldBounds(nodes, n.id))) continue;
-    const paths = transformPaths(n.type === 'line' ? [{ closed: false, points: [{ x: 0, y: 0 }, { x: n.width, y: 0 }] }] : outlineOf(n)?.paths ?? [], worldMatrix(nodes, n.id));
+    const paths = transformPaths(n.type === 'line' ? [{ closed: false, points: [{ x: 0, y: 0 }, { x: n.width, y: 0 }] }] : linesOf(n)?.paths ?? [], worldMatrix(nodes, n.id));
     const hit = nearestOn(paths, p);
     if (!hit) continue;
     const s = segmentsOf(paths[hit.path])[hit.segment];
@@ -225,6 +247,18 @@ export function cutAt(edit: Edit, pageId: string, p: Point, reach: number): stri
   if (n.type === 'line') {
     const along = hit.spot.t;
     return along > 1e-3 && along < 1 - 1e-3 ? cutLine(edit, n, [along]) : [];
+  }
+  if (n.vector?.network) {
+    const net = localNetwork(n);
+    const { segments, vertices } = toChains(net);
+    const line = net.segments.find((s) => s.id === segments[hit.path][hit.spot.segment])!;
+    const t = line.a === vertices[hit.path][hit.spot.segment] ? hit.spot.t : 1 - hit.spot.t;
+    const at = t <= 1e-4 ? { net, vertex: line.a } : t >= 1 - 1e-4 ? { net, vertex: line.b } : splitSegment(net, line.id, t);
+    const cut = splitVertex(at.net, at.vertex);
+    if (!cut) return [];
+    const open = keepFills(cut.net, { paths: [], network: net, evenOdd: n.vector.evenOdd });
+    if (partsOf(open).length === partsOf(net).length) { setNetwork(edit, n.id, open); return [n.id]; }
+    return toPieces(edit, n, piecesOf(open).map((p) => shapeOf(p, !!n.vector!.evenOdd)));
   }
   const outline = outlineOf(n)!;
   const path = outline.paths[hit.path];

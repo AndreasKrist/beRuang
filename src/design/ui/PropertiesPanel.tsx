@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
+import type { Editor } from '../editorStore';
 import { findFont, hasItalic } from '../engine/fonts';
 import { hasPhoto, isWaiting } from '../model/photos';
 import { tableAbove } from '../model/table';
@@ -27,6 +28,7 @@ import { isInFlow, setSize, setBooleanOp } from '../model/commands';
 import { canMarkSlot, isInstanceSlot, slotsInInstance, isInsideInstance } from '../model/components';
 import { newId, pageOf } from '../model/document';
 import { imageOf } from '../model/crop';
+import { ownFills } from '../model/network';
 import { isTextPathTarget, pathNames } from '../model/textPath';
 import { normalizeAngle } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
@@ -60,10 +62,11 @@ export function PropertiesPanel({ actions, onPickImage, onTrace, customFonts, on
   const selection = useStore(editor.store, (s) => s.selection);
   const tool = useStore(editor.store, (s) => s.tool);
   const brushWidth = useStore(editor.store, (s) => s.brushWidth);
+  const bucketColor = useStore(editor.store, (s) => s.bucketColor);
   const nodes = useMemo(() => selection.map((id) => nodeMap[id]).filter(Boolean), [nodeMap, selection]);
 
   // These tools show their own settings instead of those of a layer.
-  const drawing = tool === 'brush' || tool === 'eraser' || tool === 'shape-builder' || tool === 'knife' || tool === 'scissors';
+  const drawing = tool === 'brush' || tool === 'eraser' || tool === 'shape-builder' || tool === 'knife' || tool === 'scissors' || tool === 'bucket';
   if (tool === 'frame' || drawing || !nodes.length) {
     return (
       <div className="de-props">
@@ -86,6 +89,12 @@ export function PropertiesPanel({ actions, onPickImage, onTrace, customFonts, on
           </Section>
         )}
         {TOOL_HINTS[tool] && <Section title={say(tool as 'lasso')}><p className="de-hint">{say(TOOL_HINTS[tool]!)}</p></Section>}
+        {tool === 'bucket' && (
+          <Section title={say('bucket')}>
+            <ColorRow editor={editor} label={say('bucketColor')} color={bucketColor} onChange={(c) => editor.set({ bucketColor: c })} />
+            <p className="de-hint">{say('bucketHint')}</p>
+          </Section>
+        )}
         {tool === 'shape-builder' && (
           <Section title={say('shape-builder')}>
             <p className="de-hint">{say('shapeBuilderHint')}</p>
@@ -316,6 +325,7 @@ function VectorPathSettings({ actions, nodes, say, onNotice }: Part & { onNotice
   if (n.type !== 'vector' && !isEditing) return null;
   const pathCount = n.vector?.paths.length ?? 0;
   const hasOpen = Boolean(n.vector?.paths.some((p) => !p.closed));
+  const own = [...new Set(ownFills(n).flatMap((p) => (p.type === 'solid' ? [p.color] : [])))];
   return (
     <Section
       title={say('pathEditing')}
@@ -331,8 +341,16 @@ function VectorPathSettings({ actions, nodes, say, onNotice }: Part & { onNotice
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.setVectorPointMode('corner')}>{say('pointCorner')}</button>
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.setVectorPointMode('smooth')}>{say('pointSmooth')}</button>
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => onNotice(say(({ split: 'splitDone', 'pick-point': 'splitPick', 'end-point': 'splitEnd' } as const)[actions.splitVectorPath()]))}>{say('splitPath')}</button>
-        <button type="button" className="btn btn--secondary btn--sm" disabled={!hasOpen && pathCount < 2} onClick={() => onNotice(say(actions.joinVectorPaths() === 'joined' ? 'joinDone' : 'joinNothing'))}>{say('joinPath')}</button>
+        <button type="button" className="btn btn--secondary btn--sm" disabled={!hasOpen && pathCount < 2 && points.length !== 2} onClick={() => onNotice(say(actions.joinVectorPaths() === 'joined' ? 'joinDone' : 'joinNothing'))}>{say('joinPath')}</button>
+        {isEditing && points.length === 2 && <button type="button" className="btn btn--secondary btn--sm" disabled={actions.pickedLine === null} onClick={actions.deleteLine}>{say('deleteLine')}</button>}
       </div>
+      {isEditing && tool !== 'width-tool' && <p className="de-hint">{say('networkHint')}</p>}
+      {own.length > 0 && (
+        <div role="group" aria-label={say('areaColors')} style={{ display: 'grid', gap: 6 }}>
+          {own.map((c, i) => <ColorRow key={i} editor={actions.editor} label={say('areaColor', { n: i + 1 })} color={c} onChange={(to) => actions.setAreaColor(c, to)} />)}
+          <button type="button" className="btn btn--secondary btn--sm" onClick={actions.clearAreaColors}>{say('areaClear')}</button>
+        </div>
+      )}
       {tool === 'width-tool' && <p className="de-hint">{say('widthHint')}</p>}
       {isEditing && points.length > 1 && <p className="de-hint" role="status">{say('pointsPicked', { count: points.length })}</p>}
       {isEditing && points.length > 0 && n.strokeWidth > 0 && n.strokes.length > 0 && (
@@ -439,6 +457,20 @@ function OverrideChips({ actions, nodes, say }: Part) {
           <RotateCw size={10} aria-hidden="true" />
         </button>
       ))}
+    </div>
+  );
+}
+
+/** A color with its picker. */
+function ColorRow({ editor, label, color, onChange }: { editor: Editor; label: string; color: string; onChange: (color: string) => void }) {
+  const say = useSay();
+  const used = useUsedColors(editor);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  return (
+    <div className="de-paint-row">
+      <button type="button" className="de-chip" aria-label={say('editColor', { name: label })} aria-expanded={!!anchor} style={{ background: color }} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} />
+      <HexField value={color} label={label} onChange={onChange} />
+      {anchor && <Popover anchor={anchor} label={label} onClose={() => setAnchor(null)}><ColorArea color={color} opacity={1} used={used} onChange={onChange} /></Popover>}
     </div>
   );
 }

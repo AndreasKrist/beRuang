@@ -106,6 +106,7 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
         if (key === 'w') return on(() => actions.setTool('width-tool'));
         if (key === 'k') return on(() => actions.setTool('knife'));
         if (key === 'c') return on(() => actions.setTool('scissors'));
+        if (key === 'b') return on(() => actions.setTool('bucket'));
         if (key === 'a') return on(actions.autoLayout);
         if (key === 'h') return on(() => actions.flip('x'));
         if (key === 'v') return on(() => actions.flip('y'));

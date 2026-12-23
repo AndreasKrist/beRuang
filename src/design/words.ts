@@ -851,6 +851,14 @@ const en = {
   rowMask: 'mask',
   treeKeys: 'Arrow keys move through the layers. Enter renames, Space hides or shows, Shift with an arrow key selects more.',
   screenNow: '{name}, screen {at} of {count}',
+  bucket: 'Paint bucket',
+  bucketHint: 'Click a closed area to fill it, also where lines only cross. Alt+click empties it.',
+  bucketColor: 'Bucket color',
+  areaColors: 'Area colors',
+  areaColor: 'Area color {n}',
+  areaClear: 'Use one fill for all areas',
+  deleteLine: 'Remove line',
+  networkHint: 'Drag a line to bend it, click it to add a point, Alt+click to remove it. With the pen, start on any point or line to branch off. Select two points and press Join / Close to connect them.',
 };
 
 export type StringKey = keyof typeof en;
@@ -1696,6 +1704,14 @@ const id: Record<StringKey, string> = {
   rowMask: 'masker',
   treeKeys: 'Tombol panah berpindah antar layer. Enter mengganti nama, Spasi menyembunyikan atau menampilkan, Shift dengan tombol panah memilih lebih banyak.',
   screenNow: '{name}, layar {at} dari {count}',
+  bucket: 'Ember cat',
+  bucketHint: 'Klik area tertutup untuk mengisinya, juga di tempat garis hanya bersilangan. Alt+klik mengosongkannya.',
+  bucketColor: 'Warna ember',
+  areaColors: 'Warna area',
+  areaColor: 'Warna area {n}',
+  areaClear: 'Pakai satu isian untuk semua area',
+  deleteLine: 'Hapus garis',
+  networkHint: 'Tarik garis untuk menekuknya, klik untuk menambah titik, Alt+klik untuk menghapusnya. Dengan pena, mulai dari titik atau garis mana pun untuk bercabang. Pilih dua titik lalu tekan Sambung / Tutup untuk menghubungkannya.',
 };
 
 export const tables = { en, id };

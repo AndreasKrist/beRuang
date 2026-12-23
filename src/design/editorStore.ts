@@ -9,7 +9,7 @@ import { applyPatch, diffDocs, type DocPatch } from './model/patch';
 import { shownBounds } from './model/repeat';
 import type { DesignDocument, DesignNode, Rect, ToneChannel, VectorPath } from './model/types';
 
-export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil' | 'brush' | 'eraser' | 'lasso' | 'width-tool' | 'shape-builder' | 'knife' | 'scissors' | 'comment';
+export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil' | 'brush' | 'eraser' | 'lasso' | 'width-tool' | 'shape-builder' | 'knife' | 'scissors' | 'bucket' | 'comment';
 
 interface Snapshot { doc: DesignDocument; selection: string[]; pageId: string; /** How many changes of others it already has. */ seen: number }
 
@@ -52,6 +52,8 @@ export interface EditorState {
   proof: boolean;
   /** Brush stroke thickness in px when using the Brush tool (3.15). */
   brushWidth: number;
+  /** What the paint bucket fills with. */
+  bucketColor: string;
   /** Other people who have this design open right now. */
   peers: Peer[];
   canUndo: boolean;
@@ -89,7 +91,7 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, showPivot: false, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, proof: false, brushWidth: 14, peers: [], canUndo: false, canRedo: false, userChangeVersion: 0,
+      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, showPivot: false, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, proof: false, brushWidth: 14, bucketColor: '#2653F5', peers: [], canUndo: false, canRedo: false, userChangeVersion: 0,
     }));
   }
 

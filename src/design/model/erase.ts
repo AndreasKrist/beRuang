@@ -1,9 +1,10 @@
 import { brushStrokeToVector } from './brush.ts';
-import { outlineStroke, setPaths, type CombineShapes, type OutlineStroke } from './commands.ts';
+import { outlineStroke, setNetwork, setPaths, type CombineShapes, type OutlineStroke } from './commands.ts';
 import { isInsideInstance } from './components.ts';
 import { ancestorsOf, childrenOf, hasChildren, worldBounds, worldMatrix, type Edit, type Nodes } from './document.ts';
 import { applyTo, containsRect, intersects, invert } from './geometry.ts';
 import { inPolygon } from './hit.ts';
+import { cutNetwork, hasFill, localNetwork } from './network.ts';
 import type { DesignNode, Point, Rect } from './types.ts';
 import { outlineOf, transformPaths } from './vector.ts';
 
@@ -26,13 +27,18 @@ export function eraseAlong(edit: Edit, pageId: string, selection: string[], trai
   for (const { id } of targets) {
     const n = edit.nodes[id];
     const cut = { paths: transformPaths([rub], invert(worldMatrix(edit.nodes, id))), evenOdd: false };
-    const filled = n.type !== 'line' && n.fills.some((p) => p.visible && p.opacity > 0);
+    const filled = n.type !== 'line' && hasFill(n);
     const before = filled ? outlineOf(n) : toStroke(n);
     // A line that the eraser never touched stays a line.
     if (!before?.paths.length || !combine([before, cut], 'intersect')?.paths.length) continue;
     if (!filled) outlineStroke(edit, [id], toStroke);
     const now = edit.nodes[id];
     const here = { paths: transformPaths([rub], invert(worldMatrix(edit.nodes, id))), evenOdd: false };
+    if (now.vector?.network) {
+      const net = cutNetwork(localNetwork(now), !!now.vector.evenOdd, here, 'outside', combine);
+      if (net) { setNetwork(edit, id, net); left.push(id); } else edit.remove(id);
+      continue;
+    }
     const rest = combine([outlineOf(now)!, here], 'subtract');
     if (!rest?.paths.length) { edit.remove(id); continue; }
     if (now.type !== 'vector') edit.patch(id, { type: 'vector', radius: [0, 0, 0, 0], sides: undefined, starRatio: undefined, arc: undefined, strokeSides: undefined });

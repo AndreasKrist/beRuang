@@ -1,9 +1,11 @@
 import { moveBy, pivotOf, rotateBy, toVector } from './commands.ts';
 import { isInsideInstance } from './components.ts';
 import { hasChildren, topLevel, worldBounds, worldRotation, type Edit } from './document.ts';
-import { normalizeAngle, unionRects } from './geometry.ts';
+import { normalizeAngle, unionRects, type Matrix } from './geometry.ts';
+import { mapOwnFills, remapShape } from './network.ts';
 import { ordersBetween } from './order.ts';
 import type { DesignNode, HConstraint, Paint, VConstraint } from './types.ts';
+import { transformPaths } from './vector.ts';
 
 export type FlipAxis = 'x' | 'y';
 
@@ -34,13 +36,8 @@ function mirrorInside(edit: Edit, id: string, axis: FlipAxis): void {
     const v = n.vector;
     const sx = axis === 'x' ? -1 : 1;
     const sy = axis === 'y' ? -1 : 1;
-    const turn = (p?: { x: number; y: number }) => p && { x: p.x * sx || 0, y: p.y * sy || 0 };
-    change.vector = {
-      ...v, paths: v.paths.map((path) => ({
-        closed: path.closed,
-        points: path.points.map((p) => ({ x: axis === 'x' ? v.width - p.x : p.x, y: axis === 'y' ? v.height - p.y : p.y, ...(p.in ? { in: turn(p.in) } : {}), ...(p.out ? { out: turn(p.out) } : {}) })),
-      })),
-    };
+    const m: Matrix = [sx, 0, 0, sy, axis === 'x' ? v.width : 0, axis === 'y' ? v.height : 0];
+    change.vector = v.network ? remapShape({ ...v, network: mapOwnFills(v, (p) => mirrorPaint(p, axis)).network }, m) : { ...v, paths: transformPaths(v.paths, m) };
   }
   if (n.layout) {
     const [t, r, bottom, l] = n.layout.padding;
