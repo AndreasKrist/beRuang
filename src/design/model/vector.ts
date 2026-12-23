@@ -23,9 +23,12 @@ export function segmentsOf(path: VectorPath): Segment[] {
   return out;
 }
 
-export const isStraight = (a: VectorPoint, b: VectorPoint): boolean => !a.out && !b.in;
+const none = (o?: Point): boolean => !o || (o.x === 0 && o.y === 0);
+export const isStraight = (a: VectorPoint, b: VectorPoint): boolean => none(a.out) && none(b.in);
 
+/** A spot on a piece. On a straight one `t` is how far along it is, as everywhere else, and not the slow start and end a curve has. */
 export function pointOn([a, b, c, d]: Segment, t: number): Point {
+  if (a.x === b.x && a.y === b.y && c.x === d.x && c.y === d.y) return { x: a.x + (d.x - a.x) * t, y: a.y + (d.y - a.y) * t };
   const u = 1 - t;
   const f = (p: number, q: number, r: number, s: number) => u * u * u * p + 3 * u * u * t * q + 3 * u * t * t * r + t * t * t * s;
   return { x: f(a.x, b.x, c.x, d.x), y: f(a.y, b.y, c.y, d.y) };
@@ -352,11 +355,15 @@ export function touchesVector(n: DesignNode, p: Point, reach: number, filled: bo
 export function nearestOn(paths: VectorPath[], p: Point): { path: number; segment: number; t: number; distance: number } | null {
   let best: { path: number; segment: number; t: number; distance: number } | null = null;
   paths.forEach((path, pi) => segmentsOf(path).forEach((s, si) => {
-    for (let k = 1; k < 40; k++) {
-      const q = pointOn(s, k / 40);
-      const distance = Math.hypot(q.x - p.x, q.y - p.y);
-      if (!best || distance < best.distance) best = { path: pi, segment: si, t: k / 40, distance };
-    }
+    const far = (t: number) => { const q = pointOn(s, t); return Math.hypot(q.x - p.x, q.y - p.y); };
+    let near = 0;
+    for (let k = 1; k <= 40; k++) if (far(k / 40) < far(near)) near = k / 40;
+    // Closer and closer around the best of those spots.
+    let [lo, hi] = [Math.max(0, near - 1 / 40), Math.min(1, near + 1 / 40)];
+    for (let i = 0; i < 24; i++) { const [a, b] = [lo + (hi - lo) / 3, hi - (hi - lo) / 3]; if (far(a) < far(b)) hi = b; else lo = a; }
+    const t = (lo + hi) / 2;
+    const distance = far(t);
+    if (!best || distance < best.distance) best = { path: pi, segment: si, t, distance };
   }));
   return best;
 }

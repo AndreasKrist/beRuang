@@ -54,7 +54,7 @@ export function PeepsLibrary({ actions, readOnly }: { actions: Actions; readOnly
   }, [pose]);
   const crowd = useMemo(() => (set ? Array.from({ length: Math.max(12, set.body.length) }, (_, i) => somePeep(set, i + 1 + round * 97, i % set.body.length)) : []), [set, round]);
   if (failed) return <div className="de-library"><p className="de-hint" role="alert">{say('libraryLoadFailed')}</p></div>;
-  if (!set || !peep) return <div className="de-library"><p className="de-hint" role="status">{say('loading')}</p></div>;
+  if (!set || !peep) return <div className="de-library"><p className="de-hint" role="status">{say('waitPeople')}</p></div>;
   const step = (part: PeepPart, by: number) => {
     // Beards and glasses can also be left out.
     const [first, count] = [part === 'beard' || part === 'glasses' ? -1 : 0, set[part].length];

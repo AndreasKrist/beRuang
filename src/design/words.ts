@@ -824,6 +824,20 @@ const en = {
   commentsTitle: 'Comments',
   commentsEmpty: 'No comments on this page yet. Click a spot in the design to leave one.',
   commentReplies: '{count} {count|reply|replies}',
+  loadingPlain: 'Loading…',
+  waitElements: 'Loading elements…',
+  waitIcons: 'Loading icons…',
+  waitTextures: 'Loading textures…',
+  waitText: 'Loading font pairs…',
+  waitBrand: 'Loading your brand…',
+  waitPhotos: 'Opening the photo search…',
+  searchingPhotos: 'Searching photos…',
+  waitPeople: 'Loading people…',
+  waitEmoji: 'Loading emoji…',
+  waitData: 'Loading charts…',
+  waitTemplates: 'Loading templates…',
+  waitMockups: 'Loading mockups…',
+  waitVersions: 'Loading versions…',
 };
 
 export type StringKey = keyof typeof en;
@@ -1642,6 +1656,20 @@ const id: Record<StringKey, string> = {
   commentsTitle: 'Komentar',
   commentsEmpty: 'Belum ada komentar di halaman ini. Klik satu titik di desain untuk menulis.',
   commentReplies: '{count} balasan',
+  loadingPlain: 'Memuat…',
+  waitElements: 'Memuat elemen…',
+  waitIcons: 'Memuat ikon…',
+  waitTextures: 'Memuat tekstur…',
+  waitText: 'Memuat pasangan font…',
+  waitBrand: 'Memuat merek…',
+  waitPhotos: 'Membuka pencarian foto…',
+  searchingPhotos: 'Mencari foto…',
+  waitPeople: 'Memuat gambar orang…',
+  waitEmoji: 'Memuat emoji…',
+  waitData: 'Memuat grafik…',
+  waitTemplates: 'Memuat template…',
+  waitMockups: 'Memuat mockup…',
+  waitVersions: 'Memuat versi…',
 };
 
 export const tables = { en, id };

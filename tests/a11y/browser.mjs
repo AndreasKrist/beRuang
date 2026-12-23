@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { basename } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 
@@ -18,9 +19,17 @@ export async function openBrowser(args = []) {
 
 export async function serve() {
   process.env.VITE_CONVEX_URL = ' ';
-  const server = await createServer({ logLevel: 'error', cacheDir: 'node_modules/.vite-a11y', server: { port: 0, strictPort: false } });
+  // Test files run side by side: with one shared cache their servers wait for each other for ever.
+  const server = await createServer({ logLevel: 'error', cacheDir: `node_modules/.vite-a11y/${basename(process.argv[1], '.test.mjs')}`, server: { port: 0, strictPort: false } });
   await server.listen();
   return { url: `http://localhost:${server.httpServer.address().port}`, close: () => server.close() };
+}
+
+/** Opens the editor once, so the server has every file ready before several pages ask for them together. */
+export async function warm(browser, server) {
+  if (!browser) return;
+  const page = await openEditor(browser, server.url);
+  await page.context().close();
 }
 
 export async function newPage(browser, url, { lang = 'en', width = 1440, height = 900, dark = false } = {}) {
@@ -28,7 +37,7 @@ export async function newPage(browser, url, { lang = 'en', width = 1440, height 
   await context.addInitScript(([l]) => { localStorage.setItem('beruang:lang', l); localStorage.setItem('beruang:onboarding-done', '1'); }, [lang]);
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
   return page;
 }
 

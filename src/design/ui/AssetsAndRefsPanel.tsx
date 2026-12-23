@@ -8,13 +8,18 @@ import { extractSpaceLibrary, insertLibraryComponent, type LibraryComponentEntry
 import { insertStarterKitItem, STARTER_KIT_ITEMS, type StarterKitId } from '../model/starterKit';
 import { insertTemplate, type DesignTemplate } from '../model/templates';
 import { importPaletteColors } from '../model/styles';
-import { useSay, kitSize, KIT_NAMES, shownName } from '../strings';
+import { useSay, kitSize, KIT_NAMES, shownName, type StringKey } from '../strings';
 import { EditableName, focusCanvas, IconButton, Section } from './controls';
 import type { BrandInUse, LibraryPart } from './Library';
 import type { PhotoSource } from './StockPhotos';
 
 const Library = lazy(() => import('./Library').then((m) => ({ default: m.Library })));
 export type AssetsPart = 'components' | LibraryPart;
+/** Shown while a part is still on its way. */
+const WAIT: Record<LibraryPart, StringKey> = {
+  templates: 'waitTemplates', text: 'waitText', elements: 'waitElements', icons: 'waitIcons', emoji: 'waitEmoji', photos: 'waitPhotos',
+  people: 'waitPeople', textures: 'waitTextures', mockups: 'waitMockups', data: 'waitData', brand: 'waitBrand',
+};
 const PARTS = [['components', 'partComponents'], ['brand', 'partBrand'], ['templates', 'templates'], ['text', 'text'], ['elements', 'partElements'], ['icons', 'partIcons'], ['emoji', 'partEmoji'], ['photos', 'partPhotos'], ['people', 'partPeople'], ['textures', 'partTextures'], ['mockups', 'partMockups'], ['data', 'partData']] as const;
 
 export interface SpaceRefImage {
@@ -182,7 +187,7 @@ export function AssetsPanel({
         )}
       </div>
 
-      {part !== 'components' && <Suspense fallback={<p className="de-hint de-library">{say('loading')}</p>}><Library part={part} query={query} onQuery={setQuery} actions={actions} brand={brand} photos={photos} onNotice={onNotice} readOnly={readOnly} /></Suspense>}
+      {part !== 'components' && <Suspense fallback={<p className="de-hint de-library" role="status">{say(part === 'photos' && query.trim() ? 'searchingPhotos' : WAIT[part])}</p>}><Library part={part} query={query} onQuery={setQuery} actions={actions} brand={brand} photos={photos} onNotice={onNotice} readOnly={readOnly} /></Suspense>}
       {part === 'components' && <Section title={say('fileComponents')}>
         {items.length === 0 ? (
           <p className="de-hint">{say('noAssetsHint')}</p>

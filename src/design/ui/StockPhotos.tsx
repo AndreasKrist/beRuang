@@ -122,7 +122,7 @@ export function StockPhotos({ actions, source, query, onQuery, onNotice, readOnl
         </>
       )}
       {problem && <p className="de-hint" role="alert">{problem} <button type="button" className="de-link" onClick={() => void look(0)}>{say('retry')}</button></p>}
-      {busy && !found && <p className="de-hint" role="status">{say('loading')}</p>}
+      {busy && !found && <p className="de-hint" role="status">{say('searchingPhotos')}</p>}
       {found && !busy && !found.photos.length && !problem && <p className="de-hint" role="status">{say('nothingFound')}</p>}
       <ul className="de-photos">
         {found?.photos.map((p) => (

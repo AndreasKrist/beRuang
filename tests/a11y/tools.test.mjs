@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { openBrowser, openEditor, serve } from './browser.mjs';
+import { openBrowser, openEditor, serve, warm } from './browser.mjs';
 
 /* Things that only show in a real browser: tools used with keys and mouse, and whether the page keeps answering. */
 
 describe('design tools in Chrome', { concurrency: 3 }, () => {
 let browser; let slow; let server;
-before(async () => { [browser, slow, server] = await Promise.all([openBrowser(), openBrowser(['--disable-gpu', '--disable-3d-apis']), serve()]); });
+before(async () => { [browser, slow, server] = await Promise.all([openBrowser(), openBrowser(['--disable-gpu', '--disable-3d-apis']), serve()]); await warm(browser, server); });
 after(async () => { await Promise.all([browser?.close(), slow?.close()]); await server?.close(); });
 const inChrome = (name, fn) => test(name, async (t) => (browser && slow ? fn(t) : t.skip('needs Chrome or Edge')));
 

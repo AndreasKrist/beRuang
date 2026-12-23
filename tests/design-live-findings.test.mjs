@@ -3,10 +3,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import test, { mock } from 'node:test';
 import { Editor } from './helpers/editor.mjs';
 import { cutAt, pathNear } from '../src/design/model/cut.ts';
-import { createDocument, createNode, Edit, solid } from '../src/design/model/document.ts';
+import { createDocument, createNode, Edit, solid, worldMatrix } from '../src/design/model/document.ts';
+import { applyTo } from '../src/design/model/geometry.ts';
 import { lensBlur, lensSize, LENS_FINE, LENS_QUICK } from '../src/design/model/lens.ts';
-import { peepHeight } from '../src/design/model/peeps.ts';
+import { insertPeep, peepHeight } from '../src/design/model/peeps.ts';
 import { pathNames } from '../src/design/model/textPath.ts';
+import { localPaths, nearestOn, outlineOf, splitAt } from '../src/design/model/vector.ts';
 import { layoutVertical, turnText } from '../src/design/model/verticalText.ts';
 import { warpPoint } from '../src/design/model/warp.ts';
 import { presetWarp } from '../src/design/model/warpPresets.ts';
@@ -133,7 +135,7 @@ test('people fit in the frame, tall ones by their height and wide ones by their 
   assert.deepEqual([wide, wide * 2], [150, 300]);
 });
 
-test('text on a path: copies with the same name say which frame they are in', () => {
+test('text on a path: copies with the same name say what they are part of', () => {
   const [doc, ids] = start((e, p) => {
     const add = (type, parentId, name) => e.insert(createNode(type, { parentId, order: e.topOrder(parentId), name })).id;
     const [post, story] = [add('frame', p, 'Post'), add('frame', p, 'Story')];
@@ -141,7 +143,63 @@ test('text on a path: copies with the same name say which frame they are in', ()
     return [add('ellipse', post, 'Jan key'), add('ellipse', chart, 'Jan key'), add('ellipse', story, 'Jan key'), add('ellipse', story, 'Jan key'), add('ellipse', p, 'Ring')];
   });
   const names = pathNames(doc.nodes, ids.map((id) => doc.nodes[id]), (n) => n.name);
-  assert.deepEqual(ids.map((id) => names.get(id)), ['Jan key · Post', 'Jan key · Chart · Story', 'Jan key · Story 1', 'Jan key · Story 2', 'Ring']);
+  assert.deepEqual(ids.map((id) => names.get(id)), ['Jan key · Post', 'Jan key · Chart', 'Jan key · Story 1', 'Jan key · Story 2', 'Ring']);
+});
+
+test('text on a path: the parts of two people say whose they are', () => {
+  const [doc, page] = start((e, p) => {
+    const post = e.insert(createNode('frame', { parentId: p, order: 'A', name: 'Post', width: 800, height: 800 })).id;
+    const drawing = (d) => ({ paths: d.map(([c, x]) => ({ color: c, d: `M${x} 0L${x + 20} 0L${x + 20} 40L${x} 40Z` })) });
+    const set = { body: [drawing([['f', 0], ['l', 5]])], hair: [drawing([['f', 0], ['l', 5]])], face: [drawing([['f', 0]])], beard: [], glasses: [] };
+    const peep = { body: 0, hair: 0, face: 0, beard: -1, glasses: -1 };
+    insertPeep(e, set, peep, {}, post, 0, 0, 200);
+    insertPeep(e, set, peep, {}, post, 300, 0, 200);
+    return p;
+  });
+  const parts = Object.values(doc.nodes).filter((n) => n.type === 'vector');
+  const names = [...pathNames(doc.nodes, parts, (n) => n.name).values()];
+  assert.equal(new Set(names).size, names.length, 'no two are called the same');
+  for (const name of ['Face · Person', 'Face · Person 2', 'Fill · Hair · Person', 'Fill · Body · Person 2']) assert.ok(names.includes(name), `${name} in ${names}`);
+  assert.ok(page);
+});
+
+test('scissors: closed shapes open within half a pixel of the click, turned and in a scaled view too', () => {
+  const [doc, ids, page] = start((e, p) => {
+    const frame = e.insert(createNode('frame', { parentId: p, order: 'A', x: 1000, y: 0, width: 600, height: 600, rotation: 20 })).id;
+    return {
+      box: e.insert(createNode('rectangle', { parentId: p, order: 'B', width: 300, height: 300 })).id,
+      round: e.insert(createNode('rectangle', { parentId: p, order: 'C', x: 400, width: 300, height: 300, radius: [40, 40, 40, 40] })).id,
+      oval: e.insert(createNode('ellipse', { parentId: p, order: 'D', y: 400, width: 300, height: 200, rotation: 25 })).id,
+      star: e.insert(createNode('polygon', { parentId: p, order: 'E', x: 400, y: 400, width: 300, height: 300, sides: 5, starRatio: 0.5, rotation: -10 })).id,
+      inFrame: e.insert(createNode('rectangle', { parentId: frame, order: 'A', x: 100, y: 100, width: 300, height: 300, rotation: 33 })).id,
+    };
+  });
+  const at = (id, spot) => { const editor = new Editor(doc); const p = applyTo(worldMatrix(doc.nodes, id), spot); return { p, cut: (reach) => { let made = []; editor.edit((e) => { made = cutAt(e, page, p, reach); return made; }); assert.deepEqual(made, [id]); const { nodes } = editor.state.doc; const [path] = localPaths(nodes[id]); const m = worldMatrix(nodes, id); return { path, ends: [path.points[0], path.points.at(-1)].map((q) => applyTo(m, q)) }; } }; };
+  const spots = {
+    box: [{ x: 0, y: 39 }, { x: 300, y: 39 }, { x: 77, y: 0 }, { x: 211, y: 300 }], round: [{ x: 0, y: 61 }, { x: 300, y: 222 }],
+    oval: [{ x: 150 + 150 * Math.cos(0.7), y: 100 + 100 * Math.sin(0.7) }, { x: 150 + 150 * Math.cos(3.9), y: 100 + 100 * Math.sin(3.9) }],
+    inFrame: [{ x: 0, y: 39 }, { x: 260, y: 300 }],
+  };
+  const [a, b] = outlineOf(doc.nodes[ids.star]).paths[0].points;
+  spots.star = [0.2, 0.7].map((t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }));
+  // A click reaches 9 px on the screen: less of the design when zoomed in, more when zoomed out.
+  for (const [name, list] of Object.entries(spots)) for (const spot of list) for (const zoom of [0.5, 1, 4]) {
+    const { p, cut } = at(ids[name], spot);
+    const { path, ends } = cut(9 / zoom);
+    assert.equal(path.closed, false);
+    for (const end of ends) assert.ok(Math.hypot(end.x - p.x, end.y - p.y) < 0.5, `${name} at ${zoom}: ${JSON.stringify(end)} instead of ${JSON.stringify(p)}`);
+  }
+});
+
+test('pen: a point added on a straight side lands where it was clicked', () => {
+  const [path] = outlineOf(createNode('rectangle', { parentId: 'p', order: 'A', width: 300, height: 300 })).paths;
+  const hit = nearestOn([path], { x: 39, y: 2 });
+  const point = splitAt(path, hit.segment, hit.t).points[hit.segment + 1];
+  assert.ok(Math.hypot(point.x - 39, point.y) < 0.01, JSON.stringify(point));
+});
+
+test('only the editor itself says that the editor is opening', () => {
+  for (const file of readdirSync('src/design/ui').filter((f) => f.endsWith('.tsx') && f !== 'DesignEditor.tsx')) assert.ok(!readFileSync(`src/design/ui/${file}`, 'utf8').includes("say('loading')"), file);
 });
 
 test('twist: the middle turns while both ends keep their height, which a taper doesn’t do', () => {

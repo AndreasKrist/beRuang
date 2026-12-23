@@ -298,7 +298,7 @@ function SharedViewer({
               {comments && <DesignComments editor={editor} api={comments} draftAt={draft} onDraftDone={noDraft} onNotice={onNotice} list={commenting ? commentList : null} />}
             </>
           ) : (
-            <div className="de-wait" role="status">{say('loading')}</div>
+            <div className="de-wait" role="status">{say('shareLoading')}</div>
           )}
         </main>
         {commenting && (

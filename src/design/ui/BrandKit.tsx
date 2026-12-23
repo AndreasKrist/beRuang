@@ -111,7 +111,7 @@ export default function BrandKit({ files, spaceId, spaceName, templates, onUse, 
           <IconButton label={say('close')} onClick={onClose}><X size={18} /></IconButton>
         </header>
         <div className="new-design__body" aria-busy={!ready}>
-          {!ready ? <p className="de-hint">{say('loading')}</p> : (
+          {!ready ? <p className="de-hint">{say('waitBrand')}</p> : (
             <>
               <section>
                 <div className="brand-kit__head"><h3>{say('brandLogos')}</h3><button type="button" className="btn btn--secondary btn--sm" disabled={busy || brand.logos.length >= 8} onClick={() => pick.current?.click()}><Upload size={14} /><span>{say('brandAddLogo')}</span></button></div>

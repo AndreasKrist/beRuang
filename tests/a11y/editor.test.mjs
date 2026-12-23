@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { newPage, openBrowser, openEditor, serve, violations } from './browser.mjs';
+import { newPage, openBrowser, openEditor, serve, violations, warm } from './browser.mjs';
 
 /*
  * The design editor checked by axe-core in a real Chrome, in every panel, and used with nothing but a keyboard.
@@ -9,7 +9,7 @@ import { newPage, openBrowser, openEditor, serve, violations } from './browser.m
 
 describe('design editor', { concurrency: 5 }, () => {
 let browser; let server;
-before(async () => { [browser, server] = await Promise.all([openBrowser(), serve()]); });
+before(async () => { [browser, server] = await Promise.all([openBrowser(), serve()]); await warm(browser, server); });
 after(async () => { await browser?.close(); await server?.close(); });
 const inChrome = (name, fn) => test(name, async (t) => (browser ? fn(t) : t.skip('needs Chrome or Edge')));
 

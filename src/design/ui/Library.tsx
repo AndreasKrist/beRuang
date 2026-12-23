@@ -163,7 +163,7 @@ function Icons({ query, readOnly, onPick }: { query: string; readOnly?: boolean;
         {(Object.keys(ICON_SETS) as IconSet[]).map((s) => <button key={s} type="button" aria-pressed={set === s} onClick={() => setSet(s)}>{ICON_SETS[s].name}</button>)}
       </div>
       {failed && <p className="de-hint" role="alert">{say('libraryLoadFailed')} <button type="button" className="de-link" onClick={() => setAttempt((n) => n + 1)}>{say('tryAgain')}</button></p>}
-      {!icons && !failed && <p className="de-hint" role="status">{say('loading')}</p>}
+      {!icons && !failed && <p className="de-hint" role="status">{say('waitIcons')}</p>}
       {icons && !found.length && <p className="de-hint">{say('nothingFound')}</p>}
       <ul className="de-tiles de-tiles--icons">
         {found.slice(0, most).map((icon) => (

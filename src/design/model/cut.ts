@@ -209,11 +209,8 @@ export function pathNear(nodes: Nodes, pageId: string, p: Point, reach: number):
     if (!hit) continue;
     const s = segmentsOf(paths[hit.path])[hit.segment];
     const far = (t: number) => { const q = pointOn(s, t); return Math.hypot(q.x - p.x, q.y - p.y); };
-    let [lo, hi] = [Math.max(0, hit.t - 1 / 40), Math.min(1, hit.t + 1 / 40)];
-    for (let i = 0; i < 24; i++) { const [a, b] = [lo + (hi - lo) / 3, hi - (hi - lo) / 3]; if (far(a) < far(b)) hi = b; else lo = a; }
-    let t = (lo + hi) / 2;
     // A click close to a point means that point.
-    for (const end of [0, 1]) { const q = pointOn(s, end); if (Math.hypot(q.x - p.x, q.y - p.y) < reach * 0.75) t = end; }
+    const t = [0, 1].find((end) => far(end) < reach * 0.75) ?? hit.t;
     const distance = far(t);
     if (distance <= reach && (!best || distance < best.distance - 1e-6)) best = { id: n.id, path: hit.path, spot: { segment: hit.segment, t }, at: pointOn(s, t), distance };
   }
@@ -226,8 +223,7 @@ export function cutAt(edit: Edit, pageId: string, p: Point, reach: number): stri
   if (!hit) return [];
   const n = edit.nodes[hit.id];
   if (n.type === 'line') {
-    // How far along the line the spot is. `t` belongs to a curve, which is slower near its ends.
-    const along = applyTo(invert(worldMatrix(edit.nodes, n.id)), hit.at).x / (n.width || 1);
+    const along = hit.spot.t;
     return along > 1e-3 && along < 1 - 1e-3 ? cutLine(edit, n, [along]) : [];
   }
   const outline = outlineOf(n)!;

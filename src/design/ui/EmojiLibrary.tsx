@@ -48,7 +48,7 @@ export function EmojiLibrary({ actions, query, readOnly }: { actions: Actions; q
         </div>
       )}
       {failed && <p className="de-hint" role="alert">{say('libraryLoadFailed')}</p>}
-      {!list && !failed && <p className="de-hint" role="status">{say('loading')}</p>}
+      {!list && !failed && <p className="de-hint" role="status">{say('waitEmoji')}</p>}
       {list && !found.length && <p className="de-hint">{say('nothingFound')}</p>}
       <ul className="de-tiles de-tiles--icons">
         {found.map((e) => (

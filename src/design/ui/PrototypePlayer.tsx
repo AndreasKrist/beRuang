@@ -152,7 +152,7 @@ export function PrototypePlayer({ doc, pageId, engine, initialFrameId, device, o
               {renders[currentFrame.id] ? (
                 <img src={renders[currentFrame.id]} alt={currentFrame.name} draggable={false} />
               ) : (
-                <div className="de-player__loading">{say('loading')}</div>
+                <div className="de-player__loading">{say('loadingPlain')}</div>
               )}
               {hotspots.map((hs, i) => (
                 <button

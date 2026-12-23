@@ -117,7 +117,7 @@ export function VersionHistoryModal({
 
         <div className="de-versions__body">
           {versions === null ? (
-            <p className="de-hint">{say('loading')}</p>
+            <p className="de-hint">{say('waitVersions')}</p>
           ) : versions.length === 0 ? (
             <p className="de-hint">{say('versionEmpty')}</p>
           ) : (
