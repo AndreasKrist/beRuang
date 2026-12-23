@@ -574,6 +574,29 @@ export default defineSchema({
     .index('by_token', ['token'])
     .index('by_owner_design', ['ownerId', 'designId']),
 
+  /** Editing together (design/realtime-editing.md): the last change of a design, and the last one its full copy has. */
+  designLive: defineTable({ ownerId: v.string(), designId: v.string(), seq: v.number(), savedSeq: v.number(), updatedAt: v.number(), /** Changes sent by tabs while they closed. They never heard that these arrived. */ farewells: v.optional(v.array(v.string())) })
+    .index('by_owner_design', ['ownerId', 'designId'])
+    .index('by_updatedAt', ['updatedAt']),
+
+  /** Small changes in the order everyone applies them. Without a patch: the full copy was replaced. */
+  designOps: defineTable({
+    ownerId: v.string(), designId: v.string(), seq: v.number(), clientId: v.string(), opId: v.string(),
+    patch: v.optional(v.string()), images: v.optional(v.array(v.id('_storage'))), createdAt: v.number(),
+  })
+    .index('by_owner_design_seq', ['ownerId', 'designId', 'seq'])
+    .index('by_owner_design_op', ['ownerId', 'designId', 'opId']),
+
+  /** One row for every tab that has a design open. Short-lived. */
+  designPeers: defineTable({
+    ownerId: v.string(), designId: v.string(), clientId: v.string(), userId: v.string(), name: v.string(), pageId: v.string(),
+    cursor: v.array(v.number()), selection: v.array(v.string()), editing: v.optional(v.string()), seenAt: v.number(),
+  })
+    .index('by_owner_design', ['ownerId', 'designId'])
+    .index('by_clientId', ['clientId'])
+    .index('by_userId', ['userId'])
+    .index('by_seenAt', ['seenAt']),
+
   /** Answers of the free photo search, for everyone. No personal data. */
   stockSearches: defineTable({ key: v.string(), photos: v.string(), createdAt: v.number() })
     .index('by_key', ['key'])

@@ -35,6 +35,7 @@ import { shownName, useSay, type Say, type StringKey } from '../strings';
 import { AssetsPanel, type AssetsPart, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { Announcer } from './Announcer';
+import { PeerCursors, PeopleHere } from './Peers';
 import { DesignComments, type CommentsApi } from './DesignComments';
 import { LayerLinksOverlay, type WorkspaceLinksApi } from './LayerLinksOverlay';
 import { moveInRow, EditableName, focusCanvas, IconButton, Menu, Section, SelectField, type MenuItem } from './controls';
@@ -761,6 +762,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             {host.workspaceLinks && (
               <LayerLinksOverlay editor={editor} workspaceLinks={host.workspaceLinks} />
             )}
+            <PeerCursors editor={editor} />
             {host.comments && <DesignComments editor={editor} api={host.comments} draftAt={commentDraft} onDraftDone={noDraft} onNotice={host.onNotice} />}
           </>
         ) : (
@@ -892,6 +894,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               )}
             </div>
             {proof && <button type="button" className="de-proof" aria-label={say('proofOff')} title={say('proofOff')} onClick={() => editor.set({ proof: false })}>CMYK</button>}
+            <PeopleHere editor={editor} />
             <button type="button" aria-haspopup="menu" aria-label={`${say('zoom')} ${Math.round(zoom * 100)}%`} onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               setZoomMenu({ x: r.left, y: r.bottom + 4 });

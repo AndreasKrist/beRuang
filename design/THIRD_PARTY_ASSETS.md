@@ -77,4 +77,6 @@ Added in this stage. Loaded only when the feature is used.
 | culori | 4.0.2 | https://github.com/Evercoder/culori | MIT | Palettes from one color |
 | d3-shape (and d3-path) | 3.2.1 | https://github.com/d3/d3-shape | ISC | Charts |
 
+Only for tests, never in the app: `axe-core` 4.14.1 (MPL 2.0) and `playwright-core` 1.66.1 (Apache 2.0).
+
 Already used by the editor: `canvaskit-wasm` (BSD-3-Clause), `fontkit` (MIT), `lucide-react` (ISC), `zustand` (MIT).

@@ -95,8 +95,9 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 ### Simpan & kualitas
 | No | Sekarang | Bisa dikembangkan jadi | Dampak |
 |---|---|---|---|
-| 1.32 | Seluruh dokumen dikirim tiap simpan | Kirim hanya layer yang berubah; ini juga langkah awal multiplayer | 🔥 |
-| 1.33 | Bentrok dua perangkat jadi salinan | Tampilkan bedanya dan gabungkan | 👍 |
+| 1.32 | Hanya perubahan yang dikirim; file lengkap disimpan sesekali | Kirim file lengkap terkompresi | 💭 |
+| 1.33 | Dua perangkat digabung per kolom layer | Tampilkan apa yang berubah selama kamu pergi | 👍 |
+| 6.06 | Edit bareng, satu orang per teks | Mengetik bareng di satu teks, ikuti layar orang lain, yang hanya boleh melihat ikut melihat langsung | 👍 |
 | 1.38 | Lancar di 3.000 layer pada RTX 2060 | Uji di laptop tanpa GPU dan HP, cache gambar per frame | 👍 |
 | 1.40 | Semua kontrol bisa dipakai lewat keyboard, dicek axe-core | Tes screen reader sungguhan (daftarnya di roadmap), mode kontras tinggi | 👍 |
 
@@ -150,6 +151,9 @@ Hal yang tidak dikejar tool lain, jadi nilainya paling besar untuk produk ini:
 | Mouse, pena, dan garis bantu | `src/design/ui/pointer.ts`, `pen.ts`, `drawOverlay.ts` |
 | Panel dan teks dua bahasa | `src/design/ui/`, `src/design/words.ts` |
 | Simpan lokal dan cloud | `src/design/files.ts`, `localDb.ts`, `cloud.ts`, `convex/designs.ts` |
+| Edit bareng | `src/design/live.ts`, `src/design/model/patch.ts`, `convex/designLive.ts`; lihat [realtime-editing.md](./realtime-editing.md) |
+| Izin desain dan link | `convex/designAccess.ts` |
+| Warna cetak | `src/design/model/icc.ts`, `src/design/engine/print.ts` |
 | Tes | `tests/design-*.test.mjs`, `tests/convex/designs.test.ts` |
 
 **Yang harus dijaga saat mengembangkan**

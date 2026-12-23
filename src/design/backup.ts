@@ -12,6 +12,7 @@ import type {
 import { FONT_MIME_BY_FORMAT, SAFE_FONT_DATA_URL_RE, type CustomFontFormat } from './model/customFonts';
 import { skip } from '../utils/backupClean';
 import { saveOne } from '../utils/restoreRunner';
+import { assemble } from './live';
 import { connectCloud } from './cloud';
 import { DesignFiles, type DesignCloud } from './files';
 import { pictureKey } from './link';
@@ -233,7 +234,7 @@ export async function collectDesignBackup(options: {
         if (!bundle) continue;
         let doc: DesignDocument;
         try {
-          doc = parseDocument(JSON.parse(bundle.parts.join('')));
+          doc = assemble(JSON.parse(bundle.parts.join('')), bundle.ops);
         } catch {
           continue;
         }

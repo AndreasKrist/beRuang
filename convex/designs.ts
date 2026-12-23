@@ -3,6 +3,7 @@ import { ConvexError, v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { requireSessionUser, type SessionUser } from './auth';
+import { addOp, dropLive, liveOf, logAfter, markSaved } from './designLog';
 import { collectFontFamilies, deleteFont, planFontSweep } from './fontCleanup';
 import { countPhotos, resolveEffectivePlanForUser, storageLimitError } from './plansHelper';
 import { enforceRateLimit } from './rateLimit';
@@ -142,6 +143,14 @@ export const listAll = query({
   },
 });
 
+/** What the full copy doesn't have yet: apply `ops` to it, in this order, to get the design as it is. */
+async function logOf(ctx: QueryCtx, ownerId: string, id: string): Promise<{ seq: number; ops: string[]; farewells: string[] }> {
+  const live = await liveOf(ctx, ownerId, id);
+  if (!live || live.seq <= live.savedSeq) return { seq: live?.seq ?? 0, ops: [], farewells: live?.farewells ?? [] };
+  const ops = await logAfter(ctx, ownerId, id, live.savedSeq).take(2000);
+  return { seq: ops[ops.length - 1]?.seq ?? live.savedSeq, ops: ops.flatMap((o) => (o.patch === undefined ? [] : [o.patch])), farewells: live.farewells ?? [] };
+}
+
 export const load = query({
   args: { sessionToken: v.string(), id: v.string(), shareToken: vShareToken },
   handler: async (ctx, { sessionToken, id, shareToken }) => {
@@ -153,6 +162,7 @@ export const load = query({
       spaceId: design.spaceId,
       revision: design.revision,
       parts: (await partsOf(ctx, spaceOwnerId, id)).map((p) => p.data),
+      ...await logOf(ctx, spaceOwnerId, id),
     };
   },
 });
@@ -172,7 +182,7 @@ async function isImageInSpaceDesigns(
 }
 
 /** Checks uploads the first time a design uses them, and counts them towards the plan. Returns the ones that are gone. */
-async function claimImages(
+export async function claimImages(
   ctx: MutationCtx,
   user: SessionUser,
   spaceOwnerId: string,
@@ -258,6 +268,10 @@ export const save = mutation({
     imageStorageIds: v.array(v.id('_storage')),
     preview: v.optional(v.string()),
     shareToken: vShareToken,
+    /** Editing together: this copy has every change up to this number, and no others. */
+    seq: v.optional(v.number()),
+    /** ... and more that was too big to send as a change. Only when nobody was faster. */
+    replaces: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
@@ -280,14 +294,22 @@ export const save = mutation({
       throw new ConvexError('Space not found.');
     }
     if (!existing && args.base > 0) return { ok: false as const, reason: 'deleted' as const };
-    if (existing && existing.revision !== args.base && (!args.previousSaveId || existing.saveId !== args.previousSaveId)) {
+    const live = existing ? await liveOf(ctx, targetOwnerId, args.id) : null;
+    if (args.seq !== undefined && existing) {
+      const last = live?.seq ?? 0;
+      if (args.replaces ? args.seq !== last : args.seq > last) return { ok: false as const, reason: 'behind' as const };
+      // Someone else already saved this one or a newer one.
+      if (!args.replaces && live && !args.preview && args.seq <= live.savedSeq) return { ok: true as const, revision: existing.revision, missing: [] };
+    } else if (existing && ((live && live.seq > live.savedSeq) || (existing.revision !== args.base && (!args.previousSaveId || existing.saveId !== args.previousSaveId)))) {
       return { ok: false as const, reason: 'conflict' as const };
     }
     const spaceId = existing?.spaceId ?? args.spaceId;
 
     const images = [...new Set(args.imageStorageIds)].slice(0, 500);
     const missing = await claimImages(ctx, user, targetOwnerId, spaceId, images, guest ? existing?.imageStorageIds ?? [] : undefined);
-    const imageStorageIds = images.filter((i) => !missing.includes(i));
+    // Pictures of changes that came after this copy are in use too.
+    const later = live && args.seq !== undefined ? (await logAfter(ctx, targetOwnerId, args.id, args.seq).take(500)).flatMap((o) => o.images ?? []) : [];
+    const imageStorageIds = [...new Set([...images.filter((i) => !missing.includes(i)), ...later])];
     const preview = args.preview && args.preview.length <= MAX_LIST_PICTURE_CHARS && PICTURE_RE.test(args.preview) ? args.preview : existing?.preview;
     const fields = {
       name: args.name.trim().slice(0, 120) || 'Untitled',
@@ -324,6 +346,8 @@ export const save = mutation({
       else if (!old[i]) await ctx.db.insert('designParts', { ownerId: targetOwnerId, designId: args.id, part: i, data: args.parts[i] });
       else if (old[i].data !== args.parts[i]) await ctx.db.patch(old[i]._id, { data: args.parts[i] });
     }
+    // Whoever has it open reads it again when it was replaced as a whole.
+    if (args.seq === undefined || args.replaces) { if (live || args.replaces) await addOp(ctx, targetOwnerId, args.id, live, { clientId: args.replaces ?? 'save', opId: args.saveId }); } else await markSaved(ctx, live, args.seq);
     return { ok: true as const, revision: fields.revision, missing };
   },
 });
@@ -350,6 +374,7 @@ async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: string)
     .withIndex('by_owner_design', (q) => q.eq('ownerId', ownerId).eq('designId', clientId))
     .collect();
   for (const row of shares) await ctx.db.delete(row._id);
+  await dropLive(ctx, ownerId, clientId);
   await ctx.db.delete(design._id);
   // Links from tasks, notes and cards would lead nowhere.
   const links = await Promise.all([
@@ -934,6 +959,7 @@ export const getPublicSharedDesign = query({
       access,
       updatedAt: design.updatedAt,
       parts,
+      ops: (await logOf(ctx, share.ownerId, share.designId)).ops,
       imageUrls,
     };
   },
@@ -1008,6 +1034,7 @@ export const exportDesignForBackup = query({
       createdAt: design.createdAt,
       updatedAt: design.updatedAt,
       parts: parts.sort((a, b) => a.part - b.part).map((p) => p.data),
+      ops: (await logOf(ctx, userId, id)).ops,
       versions: versions
         .sort((a, b) => a.createdAt - b.createdAt)
         .map((ver) => ({
@@ -1122,6 +1149,8 @@ export const restoreDesignFromBackup = mutation({
       updatedAt: args.updatedAt && Number.isFinite(args.updatedAt) ? args.updatedAt : now,
     };
 
+    const live = existing ? await liveOf(ctx, userId, args.id) : null;
+    if (live) await addOp(ctx, userId, args.id, live, { clientId: 'restore', opId: `restore-${now}` });
     if (existing) {
       await ctx.db.patch(existing._id, fields);
       await releaseImages(ctx, userId, existing.imageStorageIds.filter((i) => !imageStorageIds.includes(i)), args.id);

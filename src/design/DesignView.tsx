@@ -12,6 +12,7 @@ import {
 } from '../utils/lazyRetry';
 import { useLanguage } from '../i18n/translations';
 import '../styles/design.css';
+import { LiveSaver } from './live';
 import { type ShareAccess, DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
 import { childrenOf, sortedPages } from './model/document';
 import type { SpaceComponentLibrary } from './model/library';
@@ -451,7 +452,7 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
   files: DesignFiles; liveNodes: () => string[]; buildWorkspaceLinks?: (designId: string, designName: string) => WorkspaceLinksApi; id: string; spaceName?: string; references?: SpaceReferences; focusNode: string | null; onClose: () => void; onNotice: (text: string) => void; toCanvas?: DesignHost['toCanvas'];
 }) {
   const say = useSay();
-  const [opened, setOpened] = useState<(OpenedDesign & { saver: DesignSaver }) | null>(null);
+  const [opened, setOpened] = useState<(OpenedDesign & { saver: DesignSaver | LiveSaver }) | null>(null);
   const [spaceTokens, setSpaceTokens] = useState<SpaceTokensSnapshot | null>(null);
   const [spaceLibrary, setSpaceLibrary] = useState<SpaceComponentLibrary | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -466,10 +467,10 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
 
   useEffect(() => {
     let live = true;
-    let saver: DesignSaver | null = null;
+    let saver: DesignSaver | LiveSaver | null = null;
     files.open(id).then((found) => {
       if (!live) return;
-      saver = new DesignSaver(files, found.doc, found.spaceId, found.revision);
+      saver = found.live ? new LiveSaver(files, found.doc, found.spaceId, found.revision ?? 0, found.live) : new DesignSaver(files, found.doc, found.spaceId, found.revision);
       saver.copyName = (name) => words.current('copyOf', { name });
       setOpened({ ...found, saver });
       if (guest) return;
@@ -483,15 +484,18 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
     });
     const flush = () => saver?.flush();
     const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
-    window.addEventListener('pagehide', flush);
+    const bye = () => (saver instanceof LiveSaver ? saver.goodbye() : flush());
+    window.addEventListener('pagehide', bye);
     window.addEventListener('online', flush);
     document.addEventListener('visibilitychange', onHide);
     return () => {
       live = false;
-      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('pagehide', bye);
       window.removeEventListener('online', flush);
       document.removeEventListener('visibilitychange', onHide);
       flush();
+      // Closing waits for the last changes by itself; this is for when the page goes some other way.
+      if (saver instanceof LiveSaver) { const last = saver; window.setTimeout(() => last.end(), 8_000); }
     };
   }, [files, id, guest]);
 
@@ -594,6 +598,10 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
         for (const nodeId of nodes) pictures.push({ nodeId, picture: await drawPicture(engine, doc, nodeId) });
         await files.savePictures(doc.id, pictures);
       };
+      if (opened.saver instanceof LiveSaver) {
+        opened.saver.onTextTaken = (name) => onNotice(words.current('textTaken', { name }));
+        opened.saver.attach(editor);
+      }
       opened.saver.onImageStored = (imageId, storageId) => editor.setImageStorage(imageId, storageId);
       opened.saver.drawPreview = async () => {
         const { doc } = editor.state;
@@ -622,7 +630,7 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
 }
 
 function WithStatus({ opened, host, focusNode, closing, onNotice }: {
-  opened: OpenedDesign & { saver: DesignSaver }; host: DesignHost; focusNode: string | null; closing: boolean; onNotice: (text: string) => void;
+  opened: OpenedDesign & { saver: DesignSaver | LiveSaver }; host: DesignHost; focusNode: string | null; closing: boolean; onNotice: (text: string) => void;
 }) {
   const say = useSay();
   const status = useStore(opened.saver.status, (s) => s.status);

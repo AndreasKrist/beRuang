@@ -1,15 +1,17 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { Camera } from './engine/engine';
+import type { Peer } from './live';
 import { copyNodes, type Clip, type CombineShapes, type OutlineStroke } from './model/commands';
 import { imageOf } from './model/crop';
 import { Edit, pageOf, sortedPages, type TextMeasure } from './model/document';
 import { unionRects } from './model/geometry';
+import { applyPatch, diffDocs, type DocPatch } from './model/patch';
 import { shownBounds } from './model/repeat';
 import type { DesignDocument, DesignNode, Rect, ToneChannel, VectorPath } from './model/types';
 
 export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil' | 'brush' | 'eraser' | 'lasso' | 'width-tool' | 'shape-builder' | 'knife' | 'scissors' | 'comment';
 
-interface Snapshot { doc: DesignDocument; selection: string[]; pageId: string }
+interface Snapshot { doc: DesignDocument; selection: string[]; pageId: string; /** How many changes of others it already has. */ seen: number }
 
 export interface EditorState {
   doc: DesignDocument;
@@ -50,6 +52,8 @@ export interface EditorState {
   proof: boolean;
   /** Brush stroke thickness in px when using the Brush tool (3.15). */
   brushWidth: number;
+  /** Other people who have this design open right now. */
+  peers: Peer[];
   canUndo: boolean;
   canRedo: boolean;
   /** Increments ONLY when the user edits, undoes, redoes, or restores the document (not on font refit, selection, zoom, or pan). */
@@ -70,16 +74,20 @@ export class Editor {
   outlineStroke?: OutlineStroke;
   /** How often every brightness occurs in a picture, once it is loaded. */
   histogram?: (imageId: string) => Record<ToneChannel, number[]> | null;
+  /** Where the mouse is on the page, for the others to see. Null when it isn't over the canvas. */
+  pointer: { x: number; y: number } | null = null;
   private past: Snapshot[] = [];
   private future: Snapshot[] = [];
   private merge: { key: string; at: number } | null = null;
   private start: Snapshot | null = null;
+  /** What other people changed, for the older states in the history that don't know about it yet. */
+  private others: DocPatch[] = [];
 
   constructor(doc: DesignDocument) {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, showPivot: false, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, proof: false, brushWidth: 14, canUndo: false, canRedo: false, userChangeVersion: 0,
+      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, showPivot: false, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, proof: false, brushWidth: 14, peers: [], canUndo: false, canRedo: false, userChangeVersion: 0,
     }));
   }
 
@@ -121,7 +129,29 @@ export class Editor {
 
   private snapshot(): Snapshot {
     const { doc, selection, pageId } = this.state;
-    return { doc, selection, pageId };
+    return { doc, selection, pageId, seen: this.others.length };
+  }
+
+  /** An older state with everything others did since. Undoing then only takes back what this person did. */
+  private upToDate(s: Snapshot): Snapshot {
+    return s.seen >= this.others.length ? s : { ...s, doc: this.others.slice(s.seen).reduce(applyPatch, s.doc), seen: this.others.length };
+  }
+
+  /** Something another person changed. Never an undo step, also not in the middle of a drag. */
+  applyRemote(patch: DocPatch): void {
+    this.others.push(patch);
+    if (this.start) this.start = this.upToDate(this.start);
+    if (this.others.length > 1500) {
+      this.past = this.past.map((s) => this.upToDate(s));
+      this.future = this.future.map((s) => this.upToDate(s));
+      this.others = [];
+      for (const s of [...this.past, ...this.future, ...(this.start ? [this.start] : [])]) s.seen = 0;
+    }
+    this.merge = null;
+    const { editingText, hover } = this.state;
+    const doc = applyPatch(this.state.doc, patch);
+    this.apply(doc);
+    this.set({ ...(editingText && !doc.nodes[editingText] ? { editingText: null, textRange: null } : {}), ...(hover && !doc.nodes[hover] ? { hover: null } : {}) });
   }
 
   private run(base: DesignDocument, change: (edit: Edit) => string[] | void): { doc: DesignDocument; selection?: string[] } {
@@ -202,7 +232,8 @@ export class Editor {
     const { start } = this;
     if (!start) return;
     this.start = null;
-    this.set({ ...start, busy: false });
+    const { seen: _seen, ...state } = start;
+    this.set({ ...state, busy: false });
   }
 
   undo(): void { this.step(this.past, this.future); }
@@ -210,8 +241,11 @@ export class Editor {
 
   private step(from: Snapshot[], to: Snapshot[]): void {
     if (this.start) { this.cancel(); return; }
-    const target = from.pop();
-    if (!target) return;
+    let found: Snapshot | undefined;
+    // Skips steps that others have made pointless, so every undo does something that can be seen.
+    do { const next = from.pop(); found = next && this.upToDate(next); } while (found && !diffDocs(found.doc, this.state.doc) && from.length);
+    if (!found) return;
+    const { seen: _seen, ...target } = found;
     to.push(this.snapshot());
     this.merge = null;
     const { editingText, editingCrop } = this.state;

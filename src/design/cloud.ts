@@ -1,4 +1,6 @@
-import { actionConvexOverHttp, cleanConvexArgs, mutateConvexOverHttp, queryConvexOverHttp, type ConvexHttpResult } from '../utils/convexHttpFallback';
+import type { LiveNews, PeerRow } from './live';
+import { watchLive } from '../utils/liveClient';
+import { actionConvexOverHttp, cleanConvexArgs, getConvexHttpBaseUrl, mutateConvexOverHttp, queryConvexOverHttp, type ConvexHttpResult } from '../utils/convexHttpFallback';
 import { cutParts } from './model/parts';
 import type { DesignCloud, DesignSummary } from './files';
 
@@ -12,6 +14,11 @@ export const stockSearch = (sessionToken: string): StockSearch => async (query, 
   const r = await actionConvexOverHttp<{ photos: StockPhoto[]; more: boolean }>('stockPhotos:search', { sessionToken, query, page });
   if (!r.ok || !r.value) throw new Error(r.error || 'Network error');
   return r.value;
+};
+
+/** A request that is allowed to outlive the page that sends it. */
+const goodbye = (path: string, args: Record<string, unknown>): void => {
+  void fetch(`${getConvexHttpBaseUrl()}/api/mutation`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: `designLive:${path}`, args, format: 'json' }) }).catch(() => {});
 };
 
 /** Plain requests instead of live queries: a design is only read when opened, so nothing is re-sent while drawing. */
@@ -30,10 +37,22 @@ export function connectCloud(sessionToken: string, shareToken?: string): DesignC
   return {
     list: (spaceId) => ask<DesignSummary[]>('list', { spaceId }, 6_500),
     load: async (id) => {
-      const found = await ask<{ spaceId: string; revision: number; parts: string[] } | null>('load', { ...link, id }, SLOW);
-      return found && { spaceId: found.spaceId, revision: found.revision, doc: JSON.parse(found.parts.join('')) as unknown };
+      const found = await ask<{ spaceId: string; revision: number; parts: string[]; seq?: number; ops?: string[]; farewells?: string[] } | null>('load', { ...link, id }, SLOW);
+      return found && { spaceId: found.spaceId, revision: found.revision, seq: found.seq, ops: found.ops, farewells: found.farewells, doc: JSON.parse(found.parts.join('')) as unknown };
     },
     save: ({ doc, ...rest }) => tell('save', { ...link, ...rest, parts: cutParts(doc) }),
+    live: (designId) => {
+      const place = { sessionToken, designId, ...link };
+      const send = async <T>(path: string, args: Record<string, unknown>, timeout: number) => unwrap(await mutateConvexOverHttp<T>(`designLive:${path}`, cleanConvexArgs({ ...place, ...args }), timeout));
+      return {
+        push: (op) => send('push', op, SLOW),
+        changes: (after, onData, onError) => watchLive<LiveNews | null>('designLive:changes', { ...place, after }, onData, onError),
+        people: (onData) => watchLive<PeerRow[]>('designLive:people', place, onData, () => {}),
+        here: async (me) => { await send('here', me, 5_000); },
+        pushLast: (op) => goodbye('push', { ...place, ...op, last: true }),
+        leave: (clientId) => goodbye('leave', { sessionToken, clientId }),
+      };
+    },
     remove: async (id) => { await tell('remove', { id }); },
     uploadImage: async (blob) => {
       const url = await tell<string>('uploadUrl', {});

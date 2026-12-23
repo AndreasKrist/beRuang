@@ -152,6 +152,7 @@ export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDro
     };
     const onMove = (e: PointerEvent) => {
       const p = at(e);
+      editor.pointer = tools.toPage(p);
       if (touches.has(e.pointerId)) touches.set(e.pointerId, p);
       if (pinch && touches.size === 2) {
         const [a, b] = [...touches.values()];
@@ -185,7 +186,7 @@ export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDro
       queued = null;
       tools.cancel();
     };
-    const onLeave = () => { tools.over = false; if (!tools.active) editor.set({ hover: null }); };
+    const onLeave = () => { tools.over = false; editor.pointer = null; if (!tools.active) editor.set({ hover: null }); };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       userMovedCamera = true;

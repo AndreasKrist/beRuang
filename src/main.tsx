@@ -7,6 +7,7 @@ import { ConvexWorkspaceProvider, LocalWorkspaceProvider } from './store/Workspa
 import { initSyncDebug, syncMonitor } from './utils/syncMonitor';
 import { shouldAttemptChunkReload } from './utils/lazyRetry';
 import { purgeAfterSignOut, signedOutSinceCleaning } from './utils/deviceData';
+import { setLiveClient } from './utils/liveClient';
 import { initTheme } from './utils/theme';
 import './styles/base.css';
 import './styles/app.css';
@@ -58,6 +59,8 @@ const ConvexRoot: React.FC<{ url: string }> = ({ url }) => {
   const [client, setClient] = useState(() => openClient(url));
   const clientRef = useRef(client);
   clientRef.current = client;
+
+  useEffect(() => { setLiveClient(client.convex); }, [client]);
 
   const reconnectClient = useCallback(() => {
     const old = clientRef.current;

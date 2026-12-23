@@ -55,5 +55,9 @@ work.
 - Never commit `.env.local` or Google `client_secret_*.json` files. `.env.production` only holds public `VITE_*` values.
 
 ### Design Editor (`src/design/`)
+- **Designs are edited live.** Small changes go through `convex/designLive.ts` and the full copy in `designParts` lags behind, so anything that reads a design must apply its `ops` too (`assemble()` in `src/design/live.ts`). Rules and reasons: `design/realtime-editing.md`.
+- **Who may open or change a design** is decided only in `convex/designAccess.ts` (`reachDesign`): owner, space member, or a signed-in person with a share link that allows it.
+- **Accessibility:** `npm run test:a11y` checks every panel with axe-core in Chrome or Edge (part of `npm test`). Give new controls a label and keep them reachable by keyboard.
+- **Free photos** come from Wikimedia Commons through `convex/stockPhotos.ts`, CC0 and CC BY only. New assets and packages go in `design/THIRD_PARTY_ASSETS.md`.
 - Status and what to build next: `design/design-editor-roadmap.md`. Update its marks whenever a feature changes.
 - How finished features could still grow, ideas from Figma, a code map and the rules to keep: `design/design-editor-improvements.md`. Read it when asked to improve or extend the editor. It is background knowledge, not approved work.

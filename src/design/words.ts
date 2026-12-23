@@ -814,6 +814,11 @@ const en = {
   nothingPicked: 'Nothing selected',
   pickedOne: '{name} selected',
   pickedMany: '{count} layers selected',
+  textTaken: '{name} is typing in this text. Try again when they’re done.',
+  peopleHere: 'Also here',
+  peerGo: 'Go to {name}',
+  peerCame: '{name} opened this design',
+  peerLeft: '{name} left',
 };
 
 export type StringKey = keyof typeof en;
@@ -1622,6 +1627,11 @@ const id: Record<StringKey, string> = {
   nothingPicked: 'Tidak ada yang dipilih',
   pickedOne: '{name} dipilih',
   pickedMany: '{count} layer dipilih',
+  textTaken: '{name} sedang mengetik di teks ini. Coba lagi setelah selesai.',
+  peopleHere: 'Juga di sini',
+  peerGo: 'Ke tempat {name}',
+  peerCame: '{name} membuka desain ini',
+  peerLeft: '{name} keluar',
 };
 
 export const tables = { en, id };

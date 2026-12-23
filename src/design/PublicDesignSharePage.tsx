@@ -9,7 +9,7 @@ import { Actions } from './actions';
 import { connectCloud } from './cloud';
 import { Editor } from './editorStore';
 import { Engine } from './engine/engine';
-import { parseDocument } from './model/document';
+import { assemble } from './live';
 import type { ShareAccess } from './files';
 import type { DesignDocument, Point } from './model/types';
 import { useSay } from './strings';
@@ -28,6 +28,8 @@ interface SharedPayload {
   access?: ShareAccess;
   updatedAt: number;
   parts: string[];
+  /** Changes the saved parts don't have yet. */
+  ops?: string[];
   imageUrls: Record<string, string>;
 }
 
@@ -61,7 +63,7 @@ export default function PublicDesignSharePage({ token, visitor, onSignIn, onOpen
       if (!live) return;
       if (res.ok && res.value && Array.isArray(res.value.parts) && res.value.parts.length) {
         try {
-          const parsed = parseDocument(JSON.parse(res.value.parts.join('')));
+          const parsed = assemble(JSON.parse(res.value.parts.join('')), res.value.ops);
           setPayload({ id: res.value.id ?? parsed.id, doc: parsed, mode: res.value.mode, access: res.value.access ?? 'view', imageUrls: res.value.imageUrls ?? {} });
         } catch {
           setPayload(null);

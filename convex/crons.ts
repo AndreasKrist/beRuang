@@ -15,4 +15,6 @@ crons.daily('font-and-delete-mark-cleanup', { hourUTC: 3, minuteUTC: 20 }, inter
 
 crons.daily('old-photo-searches', { hourUTC: 3, minuteUTC: 40 }, internal.stockPhotos.clean, {});
 
+crons.interval('design-live-cleanup', { minutes: 10 }, internal.designLive.clean, {});
+
 export default crons;

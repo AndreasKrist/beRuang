@@ -7,6 +7,8 @@ import { localDesigns, localImages, type LocalDesign } from './localDb';
 import { pictureKey } from './link';
 import { createDocument, Edit, newId, packDocument, parseDocument } from './model/document';
 import type { StockSearch } from './cloud';
+import { assemble, type LiveLink, type LiveStart } from './live';
+import { applyPatch, diffDocs } from './model/patch';
 import type { SpaceComponentLibrary } from './model/library';
 import { createDocumentFromTemplate, type DesignTemplate } from './model/templates';
 import {
@@ -78,11 +80,13 @@ export interface DesignSummary {
 /** The account's copy. Not there when the app runs without a backend. */
 export interface DesignCloud {
   list: (spaceId: string) => Promise<DesignSummary[]>;
-  load: (id: string) => Promise<{ doc: unknown; revision: number; spaceId: string } | null>;
+  load: (id: string) => Promise<{ doc: unknown; revision: number; spaceId: string; seq?: number; ops?: string[]; farewells?: string[] } | null>;
+  /** Editing together. Missing where the server can't. */
+  live?: (designId: string) => LiveLink;
   /** `base` is the revision this version grew from; the cloud refuses when it has moved on. */
   save: (design: {
-    id: string; spaceId: string; name: string; doc: string; base: number; saveId: string; previousSaveId?: string; imageStorageIds: string[]; preview?: string;
-  }) => Promise<{ ok: true; revision: number; missing: string[] } | { ok: false; reason: 'conflict' | 'deleted' | 'too-large' }>;
+    id: string; spaceId: string; name: string; doc: string; base: number; saveId: string; previousSaveId?: string; imageStorageIds: string[]; preview?: string; seq?: number; replaces?: string;
+  }) => Promise<{ ok: true; revision: number; missing: string[] } | { ok: false; reason: 'conflict' | 'deleted' | 'too-large' | 'behind' }>;
   remove: (id: string) => Promise<void>;
   uploadImage: (blob: Blob) => Promise<string>;
   imageUrl: (storageId: string) => Promise<string | null>;
@@ -117,6 +121,7 @@ export interface DesignCloud {
     createdAt: number;
     updatedAt: number;
     parts: string[];
+    ops?: string[];
     versions: { name: string; docJson: string; createdByName?: string; createdAt: number }[];
     comments: { pageId: string; x: number; y: number; text: string; authorName: string; resolved: boolean; replies: { id: string; text: string; authorName: string; createdAt: number }[]; createdAt: number }[];
     pictures: { nodeId: string; data: string }[];
@@ -147,7 +152,7 @@ export interface DesignCloud {
   searchPhotos?: StockSearch;
 }
 
-export interface OpenedDesign { doc: DesignDocument; spaceId: string; revision?: number }
+export interface OpenedDesign { doc: DesignDocument; spaceId: string; revision?: number; /** There when it can be edited together with others. */ live?: LiveStart }
 
 const LOCAL_DELAY = 250;
 const CLOUD_DELAY = 650;
@@ -253,36 +258,78 @@ export class DesignFiles {
     return doc;
   }
 
-  private keep(doc: DesignDocument, spaceId: string, revision: number, dirty: boolean, preview: Blob | null = null): Promise<unknown> {
-    return localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: Date.now(), doc, preview, dirty, revision });
+  private keep(doc: DesignDocument, spaceId: string, revision: number, dirty: boolean, preview: Blob | null = null, seq?: number): Promise<unknown> {
+    return localDesigns.put({ id: doc.id, owner: this.owner, spaceId, name: doc.name, updatedAt: Date.now(), doc, preview, dirty, revision, ...(seq === undefined ? {} : { seq }) });
   }
 
   /** The newest version: this device's when it has unsent changes, otherwise the cloud's. */
   async open(id: string): Promise<OpenedDesign> {
     const found = await localDesigns.get(id).catch(() => undefined);
     const local = found?.owner === this.owner ? found : undefined;
-    if (this.cloud && !local?.dirty) {
+    const together = !!this.cloud?.live;
+    if (this.cloud && (!local?.dirty || (together && local.revision > 0))) {
       try {
         const remote = await this.cloud.load(id);
-        if (remote && (!local || remote.revision !== local.revision)) {
-          const doc = parseDocument(remote.doc);
-          await this.keep(doc, remote.spaceId, remote.revision, false, local?.preview ?? null).catch(() => {});
-          return { doc, spaceId: remote.spaceId, revision: remote.revision };
+        if (remote) {
+          const base = assemble(remote.doc, remote.ops);
+          const seq = remote.seq ?? 0;
+          const live = together ? { live: { base, seq } } : {};
+          if (!local?.dirty || (local.farewell && remote.farewells?.includes(local.farewell))) {
+            await this.keep(base, remote.spaceId, remote.revision, false, local?.preview ?? null, seq).catch(() => {});
+            return { doc: base, spaceId: remote.spaceId, revision: remote.revision, ...live };
+          }
+          // Changed here while offline: that goes on top of whatever the others did meanwhile.
+          const before = local.base ?? (local.revision === remote.revision && !remote.ops?.length ? base : null);
+          if (before) {
+            const own = diffDocs(before, parseDocument(local.doc));
+            return { doc: own ? applyPatch(base, own) : base, spaceId: remote.spaceId, revision: remote.revision, ...live };
+          }
         }
-        if (!remote && local?.revision) {
+        if (!remote && local?.revision && !local.dirty) {
           await localDesigns.remove(id);
           throw new Error('design-gone');
         }
       } catch (e) {
         if (!local || (e instanceof Error && (e.message === 'newer-version' || e.message === 'design-gone'))) throw e;
+        // Offline. What is here is a fine place to go on from, and the rest comes when there is a connection.
+        if (together && local.seq !== undefined) {
+          const doc = parseDocument(local.doc);
+          return { doc, spaceId: local.spaceId, revision: local.revision, live: { base: local.base ? parseDocument(local.base) : doc, seq: local.seq } };
+        }
       }
     }
     if (!local) throw new Error('design-gone');
     return { doc: parseDocument(local.doc), spaceId: local.spaceId, revision: local.revision };
   }
 
+  /** Sends what is only on this device as a change, so nobody's work in between is touched. */
+  private async sendMerged({ doc, spaceId, revision = 0, live }: OpenedDesign & { live: LiveStart }): Promise<void> {
+    const cloud = this.cloud!;
+    let next = doc;
+    for (const id of usedImages(doc)) {
+      const image = next.images[id];
+      if (!image || image.storageId || image.asset) continue;
+      const blob = await localImages.get(id);
+      if (blob) next = { ...next, images: { ...next.images, [id]: { ...image, storageId: await cloud.uploadImage(blob) } } };
+    }
+    const patch = diffDocs(live.base, next);
+    let { seq } = live;
+    if (patch) {
+      const used = usedImages(next);
+      const images = Object.values(next.images).flatMap((i) => (i.storageId && used.has(i.id) && !live.base.images[i.id]?.storageId ? [i.storageId] : []));
+      const answer = await cloud.live!(doc.id).push({ clientId: newId(), opId: newId(), patch: JSON.stringify(patch), images });
+      // Too big for one change. Opening the design sends it.
+      if (!answer.ok) return;
+      seq = answer.seq;
+    }
+    // Others may have been at it meanwhile: the next time it is opened, it is read again anyway.
+    await this.keep(next, spaceId, revision, false, (await localDesigns.get(doc.id).catch(() => undefined))?.preview ?? null, seq).catch(() => {});
+  }
+
   async rename(id: string, name: string): Promise<void> {
-    const { doc, spaceId } = await this.open(id);
+    const opened = await this.open(id);
+    const { doc, spaceId, live } = opened;
+    if (live && navigator.onLine) { await this.sendMerged({ ...opened, live, doc: { ...doc, name } }); return; }
     const save = new DesignSaver(this, doc, spaceId);
     save.change({ ...doc, name });
     await save.close();
@@ -372,6 +419,12 @@ export class DesignFiles {
     );
     let synced = 0;
     for (const d of waiting) {
+      if (this.cloud.live && d.revision > 0 && (d.base || d.seq !== undefined)) {
+        const opened = await this.open(d.id).catch(() => null);
+        const done = opened?.live && await this.sendMerged({ ...opened, live: opened.live }).then(() => true, () => false);
+        if (done) synced += 1;
+        continue;
+      }
       const save = new DesignSaver(this, d.doc, d.spaceId);
       save.push();
       await save.close();

@@ -177,6 +177,14 @@ export function drawOverlay(
     }
   }
 
+  // What the others have selected, in their colors.
+  for (const p of editor.state.peers) {
+    if (p.pageId !== pageId) continue;
+    c.strokeStyle = p.color;
+    c.lineWidth = 1.5;
+    for (const id of p.selection) if (nodes[id] && !selection.includes(id)) { trace(c, outline(id)); c.stroke(); }
+  }
+
   const pivot = overlay.marquee ? null : shownPivot(editor);
   if (pivot) {
     const p = applyTo(cam, pivot.at);

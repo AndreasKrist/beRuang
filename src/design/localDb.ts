@@ -16,6 +16,11 @@ export interface LocalDesign {
   dirty: boolean;
   /** Cloud revision these changes started from; 0 when it was never uploaded. */
   revision: number;
+  /** Number of the last change of others that is in here, and the server's version our own changes came on top of. */
+  seq?: number;
+  base?: DesignDocument;
+  /** The change that was sent while the tab closed. When the server has it, there is nothing left to send. */
+  farewell?: string;
   /** Name of a save that was sent but never answered. */
   lastTry?: string;
 }
