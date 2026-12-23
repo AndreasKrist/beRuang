@@ -56,6 +56,18 @@ export default function BranchesDialog({ editor, api, loadImage, onNotice, onClo
   const comparing = !!three;
   useEffect(() => { if (document.activeElement === document.body || document.activeElement === box.current) title.current?.focus(); }, [comparing]);
 
+  // Whatever was deleted took the focus with it: on to the branch that is in its place now, or the last one, or the title.
+  const items = useRef<HTMLUListElement>(null);
+  const gone = useRef<number | null>(null);
+  useEffect(() => {
+    if (busy || gone.current === null) return;
+    const rows = [...(items.current?.querySelectorAll('li') ?? [])].slice(1);
+    const row = rows[Math.min(gone.current, rows.length - 1)];
+    gone.current = null;
+    if (document.activeElement !== document.body && document.activeElement !== box.current) return;
+    (row?.querySelector<HTMLElement>('button:not(:disabled)') ?? title.current)?.focus();
+  }, [busy, list]);
+
   const attempt = async (what: string, work: () => Promise<void>) => {
     if (busy) return;
     setBusy(what);
@@ -94,8 +106,16 @@ export default function BranchesDialog({ editor, api, loadImage, onNotice, onClo
               if (now.mergedAt) { setThree(now); return; }
               if (compareDocs(now.base, now.main, now.branch).conflicts.some((c) => !picks[itemKey(c)])) { setThree(now); setProblem(say('branchMoved')); return; }
               const make = (main: DesignDocument) => mergeDocs(now.base, main, now.branch, picks, editor.measure);
-              if (api.openId === three.id) await api.write(now.main.id, make); else editor.adopt(make(editor.state.doc), []);
-              await api.merged(three.id);
+              if (api.openId === three.id) await api.write(now.main.id, make); else {
+                // Undoing the merge makes the branch one that isn't merged again, one after the other in the order it happened.
+                let last = Promise.resolve();
+                let at: number | null = null;
+                const { id } = three;
+                const note = (there: boolean) => { last = last.catch(() => {}).then(async () => { if (there) at = await api.merged(id); else if (at !== null) { await api.unmerged(id, at); at = null; } }); return last; };
+                editor.adopt(make(editor.state.doc), [], (there) => { note(there).catch((e) => { if (!there) onNotice(friendlyError(e, say('branchFailed'))); }); });
+                await note(true);
+              }
+              if (api.openId === three.id) await api.merged(three.id);
               onNotice(say('branchMerged', { name: three.name }));
               onClose();
               if (api.openId === three.id) api.open(now.main.id);
@@ -106,12 +126,12 @@ export default function BranchesDialog({ editor, api, loadImage, onNotice, onClo
             <p className="de-hint">{say('branchHint')}</p>
             {!list && !problem && <p className="de-hint" role="status">{say('branchReading')}</p>}
             {list && (
-              <ul className="branches__list">
+              <ul className="branches__list" ref={items}>
                 <li aria-current={!here || undefined}>
                   <div><strong>{list.main.name}</strong><small>{say('branchMain')} · {when(list.main.updatedAt)}</small></div>
                   {here ? <button type="button" className="btn btn--secondary btn--sm" disabled={!!busy} onClick={() => api.open(list.main.id)}>{say('branchOpen')}</button> : <span className="branches__here">{say('branchHere')}</span>}
                 </li>
-                {list.branches.map((b) => (
+                {list.branches.map((b, i) => (
                   <li key={b.id} aria-current={b.id === api.openId || undefined}>
                     <GitBranch size={15} aria-hidden="true" />
                     <div>
@@ -121,7 +141,7 @@ export default function BranchesDialog({ editor, api, loadImage, onNotice, onClo
                     {b.id === api.openId ? <span className="branches__here">{say('branchHere')}</span> : <button type="button" className="btn btn--secondary btn--sm" disabled={!!busy} onClick={() => api.open(b.id)}>{say('branchOpen')}</button>}
                     {!b.mergedAt && <button type="button" className="btn btn--secondary btn--sm" disabled={!!busy} onClick={() => void compare(b.id, b.name)}><GitMerge size={13} /><span>{say('branchCompare')}</span></button>}
                     {api.remove && b.id !== api.openId && (deleting === b.id
-                      ? <button type="button" className="btn btn--danger btn--sm" autoFocus onBlur={() => setDeleting(null)} disabled={!!busy} onClick={() => void attempt(say('saving'), async () => { setDeleting(null); await api.remove!(b.id); await load(); })}>{say('branchDeleteSure')}</button>
+                      ? <button type="button" className="btn btn--danger btn--sm" autoFocus onBlur={() => setDeleting(null)} disabled={!!busy} onClick={() => void attempt(say('saving'), async () => { gone.current = i; setDeleting(null); await api.remove!(b.id); await load(); })}>{say('branchDeleteSure')}</button>
                       : <IconButton label={say('branchDelete', { name: b.name })} disabled={!!busy} onClick={() => setDeleting(b.id)}><Trash2 size={14} /></IconButton>)}
                   </li>
                 ))}

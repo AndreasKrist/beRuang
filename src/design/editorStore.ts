@@ -1,7 +1,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { Camera } from './engine/engine';
 import type { Peer } from './live';
-import { copyNodes, type Clip, type CombineShapes, type OutlineStroke } from './model/commands';
+import { copyNodes, withPoints, type Clip, type CombineShapes, type OutlineStroke } from './model/commands';
 import { imageOf } from './model/crop';
 import { Edit, pageOf, sortedPages, type TextMeasure } from './model/document';
 import { unionRects } from './model/geometry';
@@ -11,7 +11,7 @@ import type { DesignDocument, DesignNode, Rect, ToneChannel, VectorPath } from '
 
 export type Tool = 'select' | 'scale' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'pen' | 'pencil' | 'brush' | 'eraser' | 'lasso' | 'width-tool' | 'shape-builder' | 'knife' | 'scissors' | 'bucket' | 'comment';
 
-interface Snapshot { doc: DesignDocument; selection: string[]; pageId: string; /** How many changes of others it already has. */ seen: number }
+interface Snapshot { doc: DesignDocument; selection: string[]; pageId: string; /** How many changes of others it already has. */ seen: number; /** Who wants to know when the step after this state is taken back or done again. */ tell?: ((there: boolean) => void)[] }
 
 export interface EditorState {
   doc: DesignDocument;
@@ -172,7 +172,7 @@ export class Editor {
     const pageId = doc.pages[this.state.pageId] ? this.state.pageId : sortedPages(doc)[0].id;
     const same = next.length === this.state.selection.length && next.every((id, i) => id === this.state.selection[i]);
     const { editingVector } = this.state;
-    const stale = !!editingVector && !doc.nodes[editingVector]?.vector;
+    const stale = !!editingVector && !withPoints(doc, editingVector);
     this.set({
       doc,
       pageId,
@@ -209,10 +209,13 @@ export class Editor {
     this.apply(doc, selection, changed);
   }
 
-  /** Takes over a document that was made elsewhere from the one open now, like an import, as one undo step. */
-  adopt(doc: DesignDocument, selection: string[]): void {
+  /**
+   * Takes over a document that was made elsewhere from the one open now, like an import, as one undo step. `tell` hears
+   * about it whenever that step is undone (false) or done again (true).
+   */
+  adopt(doc: DesignDocument, selection: string[], tell?: (there: boolean) => void): void {
     this.commit();
-    this.remember(this.snapshot());
+    this.remember({ ...this.snapshot(), ...(tell ? { tell: [tell] } : {}) });
     this.merge = null;
     this.apply(doc, selection, true);
   }
@@ -257,19 +260,21 @@ export class Editor {
   private step(from: Snapshot[], to: Snapshot[], kind: 'undo' | 'redo'): void {
     if (this.start) { this.cancel(); return; }
     let found: Snapshot | undefined;
+    const tell: NonNullable<Snapshot['tell']> = [];
     // Skips steps that others have made pointless, so every undo does something that can be seen.
-    do { const next = from.pop(); found = next && this.upToDate(next); } while (found && !diffDocs(found.doc, this.state.doc) && from.length);
+    do { const next = from.pop(); if (next?.tell) tell.push(...next.tell); found = next && this.upToDate(next); } while (found && !diffDocs(found.doc, this.state.doc) && from.length);
     if (!found) { this.onStep?.(kind, null); return; }
-    const { seen: _seen, ...target } = found;
+    const { seen: _seen, tell: _tell, ...target } = found;
     const { doc: { nodes: before } } = this.state;
-    to.push(this.snapshot());
+    to.push({ ...this.snapshot(), ...(tell.length ? { tell } : {}) });
     this.merge = null;
     const { editingText, editingCrop } = this.state;
     this.set({
       ...target, editingText: editingText && target.doc.nodes[editingText] ? editingText : null,
-      editingCrop: editingCrop && imageOf(target.doc.nodes[editingCrop]) ? editingCrop : null, editingVector: target.doc.nodes[this.state.editingVector ?? '']?.vector ? this.state.editingVector : null, hover: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0,
+      editingCrop: editingCrop && imageOf(target.doc.nodes[editingCrop]) ? editingCrop : null, editingVector: withPoints(target.doc, this.state.editingVector) ? this.state.editingVector : null, hover: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0,
       userChangeVersion: this.state.userChangeVersion + 1,
     });
+    for (const hear of tell) hear(kind === 'redo');
     if (!this.onStep) return;
     const { nodes } = target.doc;
     // A frame that only got bigger or smaller with what is in it says less than the layer itself.

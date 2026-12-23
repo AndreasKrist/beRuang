@@ -200,6 +200,18 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
     if (!openId) void refreshTemplates();
   }, [openId, refreshTemplates]);
 
+  // A deleted design takes the focus with it: on to the one that is in its place now, or the last one, or the heading.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const grid = useRef<HTMLUListElement>(null);
+  const goneAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (busy || goneAt.current === null) return;
+    const cards = grid.current?.querySelectorAll<HTMLElement>('.design-card__open') ?? [];
+    const next = cards[Math.min(goneAt.current, cards.length - 1)];
+    goneAt.current = null;
+    if (document.activeElement === document.body) (next ?? heading.current)?.focus();
+  }, [busy, designs]);
+
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
     try { await work(); } catch (e) { setNotice(friendlyError(e, say('openFailed'))); }
@@ -316,7 +328,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
       {designs && designs.length > 0 && (
         <div className="designs__head">
           <div className="designs__head-left">
-            <h2>{say('designs')}</h2>
+            <h2 ref={heading} tabIndex={-1}>{say('designs')}</h2>
             {quotaLabel && (
               <span className={`designs__quota${atDesignLimit ? ' is-full' : ''}`} title={quotaTooltip ?? undefined}>
                 {quotaLabel}
@@ -342,7 +354,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
       )}
       {!openId && designs && !designs.length && !failed && (
         <div className="designs__empty">
-          <h2>{say('emptyTitle')}</h2>
+          <h2 ref={heading} tabIndex={-1}>{say('emptyTitle')}</h2>
           <p>{say('emptyHint')}</p>
           {quotaLabel && (
             <span className={`designs__quota${atDesignLimit ? ' is-full' : ''}`} title={quotaTooltip ?? undefined}>{quotaLabel}</span>
@@ -366,7 +378,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
           </Suspense>
         </section>
       )}
-      <ul className="designs__grid">
+      <ul className="designs__grid" ref={grid}>
         {designs?.map((d) => (
           <li key={d.id} className="design-card">
             <button type="button" className="design-card__open" aria-label={say('open', { name: d.name })} onClick={() => onOpen(d.id)}
@@ -410,7 +422,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
       )}
       {deleting && (
         <ConfirmDialog title={say('deleteTitle', { name: deleting.name })} action={say('deleteFile')} onClose={() => setDeleting(null)}
-          onConfirm={() => { const { id } = deleting; setDeleting(null); void act(async () => { await files.remove(id); onDeleted?.(id); onDesignsChanged?.(-1); }); }}>
+          onConfirm={() => { const { id } = deleting; const at = designs?.findIndex((d) => d.id === id) ?? -1; setDeleting(null); void act(async () => { goneAt.current = Math.max(0, at); await files.remove(id); onDeleted?.(id); onDesignsChanged?.(-1); }); }}>
           {say('deleteText')}
         </ConfirmDialog>
       )}
@@ -541,6 +553,7 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
     rename: (branchId, name) => files.cloud!.branches!.rename(branchId, name),
     write: (other, make) => files.write(other, make),
     merged: (branchId) => files.cloud!.branches!.merged(branchId),
+    unmerged: (branchId, at) => files.cloud!.branches!.unmerged(branchId, at),
     ...(guest ? {} : { remove: (branchId: string) => files.cloud!.branches!.remove(branchId) }),
   } : undefined), [files, opened, guest, onSwitch, close]);
 

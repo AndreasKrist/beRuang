@@ -780,6 +780,22 @@ export function looseLines(net: VectorNetwork): VectorNetwork {
   return deleteSegments({ ...net, regions: [] }, [...edges]);
 }
 
+/** Sorts the lines that enclose nothing from the rest. With `open`, an open line counts as one of them, however it is bent. */
+export function linesApart(net: VectorNetwork, open: boolean): { lines: VectorNetwork; rest: VectorNetwork } {
+  const edges = new Set(facesOf(net).filter((f) => !(open && f.open)).flatMap((f) => [f.outer, ...f.holes].flat().map((h) => h.s.id)));
+  return { lines: deleteSegments({ ...net, regions: [] }, [...edges]), rest: deleteSegments(net, net.segments.filter((s) => !edges.has(s.id)).map((s) => s.id)) };
+}
+
+/** Two networks in one, next to each other. */
+export function bothNetworks(a: VectorNetwork, b: VectorNetwork): VectorNetwork {
+  const [v, s] = [nextId(a.vertices), nextId(a.segments)];
+  return {
+    vertices: [...a.vertices, ...b.vertices.map((x) => ({ ...x, id: x.id + v }))],
+    segments: [...a.segments, ...b.segments.map((x) => ({ ...x, id: x.id + s, a: x.a + v, b: x.b + v }))],
+    regions: [...a.regions, ...b.regions.map((r) => ({ ...r, around: r.around.map((id) => id + s) }))],
+  };
+}
+
 /**
  * Cuts something out of every area, or keeps only what is inside it. Each piece keeps its color. Lines that
  * enclose nothing are cut where they meet the edge of the cutter.

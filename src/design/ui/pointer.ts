@@ -3,7 +3,7 @@ import { cutAlong, cutAt, pathNear } from '../model/cut';
 import { eraseAlong, lassoPick } from '../model/erase';
 import type { Editor, Tool } from '../editorStore';
 import type { Camera } from '../engine/engine';
-import { addPageGuide, dropBefore, duplicate, isInFlow, lineToVector, moveBy, movePageGuide, removePageGuide, reparent, resizeLocal, resizeMany, pivotOf, rotateBy, scaleSelection, setPaths, toVector } from '../model/commands';
+import { addPageGuide, dropBefore, duplicate, isInFlow, lineToVector, moveBy, movePageGuide, removePageGuide, reparent, resizeLocal, resizeMany, pivotOf, rotateBy, scaleSelection, setPaths, withPoints } from '../model/commands';
 import { isInsideInstance } from '../model/components';
 import { childrenOf, createNode, newId, solid, worldBounds, worldMatrix, worldRotation, type Edit } from '../model/document';
 import { applyTo, corners, invert, localMatrix, multiply, normalizeAngle, rectFrom, transformRect, unionRects, type Matrix } from '../model/geometry';
@@ -418,7 +418,7 @@ export class PointerTools {
     this.editor.select([id]);
     if (editText) this.editor.set({ editingText: id });
     else if (imageOf(doc.nodes[id]) && (selection.includes(id) || id === path[path.length - 1]) && !childrenOf(doc.nodes, id).length) this.editor.set({ editingCrop: id });
-    else if (doc.nodes[id].type === 'vector' && selection.includes(id) && !isInsideInstance(doc.nodes, id)) this.editor.set({ editingVector: id });
+    else if (selection.includes(id) && withPoints(doc, id)) this.editor.set({ editingVector: id });
   }
 
   private selecting(p: Pointer): Gesture {
@@ -618,7 +618,6 @@ export class PointerTools {
       const n = id ? editor.state.doc.nodes[id] : null;
       const usable = !!n && ['vector', 'line', 'rectangle', 'ellipse', 'polygon'].includes(n.type) && n.strokeWidth > 0 && n.strokes.some((s) => s.visible) && !isInsideInstance(editor.state.doc.nodes, n.id);
       if (usable && n.type === 'line') editor.edit((e) => { lineToVector(e, n.id); });
-      else if (usable && n.type !== 'vector') editor.edit((e) => { toVector(e, n.id); });
       if (usable) editor.select([n.id]);
       editor.set({ editingVector: usable ? n.id : null, selectedVectorPoint: null });
       found = start();

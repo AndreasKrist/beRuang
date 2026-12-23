@@ -24,7 +24,7 @@ import { MaskSettings, TransformSettings } from './MaskAndTransform';
 import { TypeFeatures } from './TypeFeatures';
 import type { CustomFontRecord } from '../model/customFonts';
 import type { WorkspaceLinksApi } from './LayerLinksOverlay';
-import { isInFlow, setSize, setBooleanOp } from '../model/commands';
+import { isInFlow, setSize, setBooleanOp, withPoints } from '../model/commands';
 import { canMarkSlot, isInstanceSlot, slotsInInstance, isInsideInstance } from '../model/components';
 import { newId, pageOf } from '../model/document';
 import { imageOf } from '../model/crop';
@@ -322,7 +322,8 @@ function VectorPathSettings({ actions, nodes, say, onNotice }: Part & { onNotice
   if (nodes.length !== 1) return null;
   const [n] = nodes;
   const isEditing = editingVector === n.id;
-  if (n.type !== 'vector' && !isEditing) return null;
+  const basic = ['rectangle', 'ellipse', 'polygon'].includes(n.type);
+  if (n.type !== 'vector' && !basic || !withPoints(actions.editor.state.doc, n.id) || (basic && isPhoto(n) && !isEditing)) return null;
   const pathCount = n.vector?.paths.length ?? 0;
   const hasOpen = Boolean(n.vector?.paths.some((p) => !p.closed));
   const own = [...new Set(ownFills(n).flatMap((p) => (p.type === 'solid' ? [p.color] : [])))];
@@ -330,12 +331,12 @@ function VectorPathSettings({ actions, nodes, say, onNotice }: Part & { onNotice
     <Section
       title={say('pathEditing')}
       action={(
-        <button type="button" className="btn btn--secondary btn--sm" onClick={actions.toggleEditVector}>
+        <button type="button" className="btn btn--secondary btn--sm" title={basic && !isEditing ? say('editPointsHint') : undefined} onClick={actions.toggleEditVector}>
           {isEditing ? say('done') : say('editPoints')}
         </button>
       )}
     >
-      <div className="de-scale-bar">
+      {(!basic || isEditing) && <div className="de-scale-bar">
         <button type="button" className="btn btn--secondary btn--sm" onClick={actions.addVectorPoint}>{say('addPoint')}</button>
         <button type="button" className="btn btn--secondary btn--sm" disabled={!selPoint && !isEditing} onClick={actions.deleteVectorPoint}>{say('deletePoint')}</button>
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.setVectorPointMode('corner')}>{say('pointCorner')}</button>
@@ -343,7 +344,7 @@ function VectorPathSettings({ actions, nodes, say, onNotice }: Part & { onNotice
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => onNotice(say(({ split: 'splitDone', 'pick-point': 'splitPick', 'end-point': 'splitEnd' } as const)[actions.splitVectorPath()]))}>{say('splitPath')}</button>
         <button type="button" className="btn btn--secondary btn--sm" disabled={!hasOpen && pathCount < 2 && points.length !== 2} onClick={() => onNotice(say(actions.joinVectorPaths() === 'joined' ? 'joinDone' : 'joinNothing'))}>{say('joinPath')}</button>
         {isEditing && points.length === 2 && <button type="button" className="btn btn--secondary btn--sm" disabled={actions.pickedLine === null} onClick={actions.deleteLine}>{say('deleteLine')}</button>}
-      </div>
+      </div>}
       {isEditing && tool !== 'width-tool' && <p className="de-hint">{say('networkHint')}</p>}
       {own.length > 0 && (
         <div role="group" aria-label={say('areaColors')} style={{ display: 'grid', gap: 6 }}>

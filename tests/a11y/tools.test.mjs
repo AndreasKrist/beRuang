@@ -87,6 +87,56 @@ inChrome('vector network: branch off with the pen, fill one side with the paint 
   await page.context().close();
 });
 
+inChrome('points of a rectangle: double-click or the button shows them, the first change makes it a vector, one undo goes back', async () => {
+  const page = await openEditor(browser, server.url);
+  const [box, oval, star] = await add(page, [{ type: 'rectangle', x: 100, y: 50, width: 200, height: 100, color: '#2653F5' }, { type: 'ellipse', x: 100, y: 200, width: 100, height: 100 }, { type: 'polygon', x: 300, y: 200, width: 100, height: 100, rotation: 20 }]);
+  const editing = () => page.evaluate(() => ed.state.editingVector);
+  await page.mouse.dblclick(...await at(page, 200, 100));
+  assert.deepEqual([await editing(), (await node(page, box)).type, await page.evaluate(() => ed.state.canUndo)], [box, 'rectangle', true]);
+  const steps = await page.evaluate(() => { const { doc } = ed.state; window.was = doc; return doc.nodes; });
+  assert.equal(steps[box].vector, undefined);
+  await page.mouse.move(...await at(page, 300, 50));
+  await page.mouse.down();
+  await page.mouse.move(...await at(page, 340, 30), { steps: 5 });
+  await page.mouse.up();
+  const n = await node(page, box);
+  assert.deepEqual([n.type, n.x, n.y, n.width, n.height], ['vector', 100, 30, 240, 120]);
+  await page.locator('.de-canvas').focus();
+  await page.keyboard.press('Control+z');
+  assert.ok(await page.evaluate(() => JSON.stringify(ed.state.doc.nodes) === JSON.stringify(window.was.nodes)), 'one undo, and everything is as it was');
+  await page.keyboard.press('Escape');
+  assert.equal(await editing(), null);
+  for (const id of [oval, star]) {
+    await page.evaluate((i) => ed.select([i]), id);
+    await page.getByRole('button', { name: 'Edit points', exact: true }).click();
+    assert.equal(await editing(), id);
+    await page.getByRole('button', { name: 'Add point', exact: true }).click();
+    assert.equal((await node(page, id)).type, 'vector');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await page.locator('.de-canvas').focus();
+    await page.keyboard.press('Control+z');
+    assert.notEqual((await node(page, id)).type, 'vector');
+  }
+  await page.context().close();
+});
+
+inChrome('Ctrl+E on shapes with an open pen line between them keeps the line on the page', async () => {
+  const page = await openEditor(browser, server.url);
+  await add(page, [{ type: 'rectangle', x: 100, y: 50, width: 100, height: 100, color: '#2653F5' }, { type: 'ellipse', x: 150, y: 50, width: 100, height: 100, color: '#2653F5' }]);
+  await page.locator('.de-canvas').focus();
+  await page.keyboard.press('p');
+  for (const [x, y] of [[300, 60], [400, 140], [500, 60]]) await page.mouse.click(...await at(page, x, y));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Control+e');
+  const all = await page.evaluate(() => Object.values(ed.state.doc.nodes).map((n) => [n.name, n.type, n.vector?.paths.map((p) => p.closed), n.strokes.length]));
+  assert.deepEqual(all.sort(), [['Union', 'vector', [true], 0], ['Vector', 'vector', [false], 1]]);
+  assert.equal(await page.evaluate(() => ed.state.selection.length), 2);
+  await page.keyboard.press('Control+z');
+  assert.equal(await page.evaluate(() => Object.keys(ed.state.doc.nodes).length), 3);
+  await page.context().close();
+});
+
 inChrome('a photo is called an image, and the turning point goes off with another layer', async () => {
   const page = await openEditor(browser, server.url);
   const fills = [{ id: 'f', type: 'image', imageId: 'x', fit: 'fill', zoom: 1, panX: 0, panY: 0, opacity: 1, visible: true }];

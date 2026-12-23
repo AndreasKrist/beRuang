@@ -92,7 +92,10 @@ export interface BranchesApi {
   rename: (id: string, name: string) => Promise<void>;
   /** Changes a design that isn't open here. */
   write: (id: string, make: (doc: DesignDocument) => DesignDocument) => Promise<void>;
-  merged: (id: string) => Promise<void>;
+  /** Notes that a branch went into the design. Returns when, or null when somebody else was first. */
+  merged: (id: string) => Promise<number | null>;
+  /** The merge of that moment was undone. */
+  unmerged: (id: string, at: number) => Promise<void>;
   /** Not there for guests: what can be deleted is up to the people in the space. */
   remove?: (id: string) => Promise<void>;
 }
@@ -106,7 +109,8 @@ export interface DesignCloud {
     create: (payload: { designId: string; id: string; name: string; doc: string; imageStorageIds: string[] }) => Promise<void>;
     base: (id: string) => Promise<{ mainId: string; mergedAt: number | null; doc: unknown } | null>;
     rename: (id: string, name: string) => Promise<void>;
-    merged: (id: string) => Promise<void>;
+    merged: (id: string) => Promise<number | null>;
+    unmerged: (id: string, at: number) => Promise<void>;
     remove: (id: string) => Promise<void>;
   };
   /** Editing together. Missing where the server can't. */

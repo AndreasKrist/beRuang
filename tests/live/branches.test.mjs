@@ -89,10 +89,25 @@ describe('branches', { concurrency: 1, skip: missingBackend() ?? false }, () => 
     await a.locator('.de-canvas').focus();
     await a.keyboard.press('Control+z');
     assert.equal((await node(a, 'Box')).fills[0].color, '#2653F5', 'one undo takes the merge back');
+    const unmerged = async (want) => { for (let i = 0; i < 40; i++) { const now = await backend.query('designBranches:list', { sessionToken: ana, designId: MAIN }); if (!now.branches[0].mergedAt === want) return; await a.waitForTimeout(150); } assert.fail(want ? 'still merged after undo' : 'not merged after redo'); };
+    await unmerged(true);
     await a.keyboard.press('Control+Shift+z');
+    await unmerged(false);
     await show(a);
     await window_(a).getByText(/^Merged/).waitFor();
+    assert.equal(await window_(a).getByRole('button', { name: 'Compare' }).count(), 0);
     await a.keyboard.press('Escape');
+    await a.locator('.de-canvas').focus();
+    await a.keyboard.press('Control+z');
+    await unmerged(true);
+    // And now merged for the second time, with the window as people see it.
+    await show(a);
+    await window_(a).getByRole('listitem').filter({ hasText: 'Pink' }).getByRole('button', { name: 'Compare' }).click();
+    await window_(a).getByLabel(/Keep the branch’s/).check();
+    await window_(a).getByRole('button', { name: 'Merge into the design' }).click();
+    await window_(a).waitFor({ state: 'detached' });
+    assert.equal((await node(a, 'Box')).fills[0].color, '#EC3D96');
+    await unmerged(false);
   });
 
   inChrome('a guest whose link allows editing makes a branch too, and merges it from inside the branch', async () => {
@@ -120,6 +135,13 @@ describe('branches', { concurrency: 1, skip: missingBackend() ?? false }, () => 
     await window_(a).getByRole('button', { name: 'Delete branch Pink' }).click();
     await window_(a).getByRole('button', { name: 'Delete for good?' }).click();
     await a.waitForFunction(() => !/Pink/.test(document.querySelector('.branches').innerText));
+    const focus = () => a.evaluate(() => { const f = document.activeElement; return f.closest('.branches__list li')?.innerText.match(/Branch 2/)?.[0] ?? f.id; });
+    await a.waitForFunction(() => document.activeElement.closest('.branches__list li'), null, { timeout: 5000 });
+    assert.equal(await focus(), 'Branch 2', 'on to the next one in the list');
+    await window_(a).getByRole('button', { name: 'Delete branch Branch 2' }).focus();
+    await a.keyboard.press('Enter');
+    await a.keyboard.press('Enter');
+    await a.waitForFunction(() => document.activeElement.id === 'branches-title', null, { timeout: 5000 }).catch(async () => assert.fail(`the focus is on ${await focus()}`));
     assert.deepEqual(a.problems, []);
   });
 });

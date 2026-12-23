@@ -225,35 +225,49 @@ export function addWeb(base: DesignDocument, root: WebItem, options: WebOptions,
     const display = css.display ?? 'block';
     const flex = display.includes('flex');
     const grid = display.includes('grid');
-    const direction: AutoLayout['direction'] = flex && !(css['flex-direction'] ?? 'row').startsWith('column') ? 'row' : 'column';
     const n = edit.nodes[id];
     const was = new Map(kids.map((k) => [k.id, edit.nodes[k.id]]));
     const box = (k: { id: string }) => was.get(k.id)!;
+    // Links and buttons that stand in one line of text, without flex.
+    const across = [...flow].sort((a, b) => box(a).x - box(b).x);
+    const inARow = !flex && !grid && flow.length > 1 && across.every((k, i) => !i || box(k).x >= box(across[i - 1]).x + box(across[i - 1]).width - 0.5)
+      && Math.max(...flow.map((k) => box(k).y)) < Math.min(...flow.map((k) => box(k).y + box(k).height));
+    const direction: AutoLayout['direction'] = inARow || (flex && !(css['flex-direction'] ?? 'row').startsWith('column')) ? 'row' : 'column';
     // In the order they are seen, so a reversed row reads the right way.
     const seen = [...flow].sort((a, b) => (direction === 'row' && !grid && css['flex-wrap'] !== 'wrap' ? box(a).x - box(b).x : box(a).y - box(b).y || box(a).x - box(b).x));
     const pad = (['top', 'right', 'bottom', 'left'] as const).map((s) => round(px(css[`padding-${s}`]) + (/^(none|hidden)$/.test(css[`border-${s}-style`] ?? 'none') ? 0 : px(css[`border-${s}-width`])))) as AutoLayout['padding'];
     const [near, size] = direction === 'row' ? (['x', 'width'] as const) : (['y', 'height'] as const);
     const between = seen.slice(1).map((k, i) => box(k)[near] - box(seen[i])[near] - box(seen[i])[size]);
-    const gap = between.length ? round(Math.max(0, between.reduce((a, b) => a + b, 0) / between.length)) : 0;
+    const average = (list: number[]): number => (list.length ? Math.max(0, list.reduce((a, b) => a + b, 0) / list.length) : 0);
+    // Whole pixels, as someone would type them. What that moves things by is let through below.
+    const gap = Math.round(average(between));
+    const off = (v: number): number => Math.abs(v - Math.round(v));
+    const slack = 1.5 + Math.max(off(average(between)), off(px(css['column-gap'])), off(px(css['row-gap']))) * (seen.length - 1);
     const first = box(seen[0]);
     const measured: AutoLayout['padding'] = direction === 'row' ? [pad[0], pad[1], pad[2], round(Math.max(0, first.x))] : [round(Math.max(0, first.y)), pad[1], pad[2], pad[3]];
     const justify = ({ center: 'center', 'flex-end': 'end', end: 'end', 'space-between': 'between' } as const)[css['justify-content'] as 'center'] ?? 'start';
     const align = ({ center: 'center', 'flex-end': 'end', end: 'end' } as const)[css['align-items'] as 'center'] ?? 'start';
     const tries: AutoLayout[] = [];
     const columns = grid ? (css['grid-template-columns'] ?? '').split(' ').filter((c) => /px$/.test(c)).map(parseFloat) : [];
-    if (columns.length > 1 && columns.every((c) => Math.abs(c - columns[0]) < 1)) tries.push({ mode: 'grid', columns: columns.length, direction: 'row', gap: px(css['column-gap']), rowGap: px(css['row-gap']), padding: pad, justify: 'start', align: 'start', wrap: false });
+    if (columns.length > 1 && columns.every((c) => Math.abs(c - columns[0]) < 1)) tries.push({ mode: 'grid', columns: columns.length, direction: 'row', gap: Math.round(px(css['column-gap'])), rowGap: Math.round(px(css['row-gap'])), padding: pad, justify: 'start', align: 'start', wrap: false });
     else if (flex) {
       const wrap = css['flex-wrap'] === 'wrap';
-      const own = px(css[direction === 'row' ? 'column-gap' : 'row-gap']);
-      tries.push({ direction, gap: own, padding: pad, justify, align, wrap, ...(wrap ? { rowGap: px(css[direction === 'row' ? 'row-gap' : 'column-gap']) } : {}) });
+      const own = Math.round(px(css[direction === 'row' ? 'column-gap' : 'row-gap']));
+      tries.push({ direction, gap: own, padding: pad, justify, align, wrap, ...(wrap ? { rowGap: Math.round(px(css[direction === 'row' ? 'row-gap' : 'column-gap'])) } : {}) });
       if (!wrap) tries.push({ direction, gap, padding: pad, justify, align, wrap: false }, { direction, gap, padding: measured, justify: 'start', align, wrap: false });
+    } else if (inARow) {
+      const top = round(Math.max(0, Math.min(...flow.map((k) => box(k).y))));
+      const last = box(seen[seen.length - 1]);
+      const right = /^(right|end)$/.test(css['text-align'] ?? '');
+      const around: AutoLayout['padding'] = [top, right ? round(Math.max(0, n.width - last.x - last.width)) : pad[1], pad[2], right ? pad[3] : measured[3]];
+      for (const how of ['start', 'center', 'end'] as const) tries.push({ direction, gap, padding: around, justify: right ? 'end' : 'start', align: how, wrap: false });
     } else if (flow.length > 1 || (item.kids.length === 1 && pad.some((p) => p > 0))) tries.push({ direction: 'column', gap, padding: measured, justify: 'start', align: css['text-align'] === 'center' ? 'center' : 'start', wrap: false });
     if (!tries.length) return;
 
     const orders = seen.map((k) => box(k).order).sort();
     const content = { x: n.width - pad[1] - pad[3], y: n.height - pad[0] - pad[2] };
     // In a row or column, only stretched things take all the room across it.
-    const stretches = !flex || /^(normal|stretch|)$/.test(css['align-items'] ?? '');
+    const stretches = !flex ? !inARow : /^(normal|stretch|)$/.test(css['align-items'] ?? '');
     const attempt = (layout: AutoLayout, fill: boolean): boolean => {
       seen.forEach((k, i) => {
         const b = box(k);
@@ -268,7 +282,7 @@ export function addWeb(base: DesignDocument, root: WebItem, options: WebOptions,
       kids.filter((k) => out(k.item)).forEach((k) => edit.patch(k.id, { ...box(k), absolute: true }));
       edit.patch(id, { ...n, layout });
       arrangeFrame(edit, id);
-      return seen.every((k) => { const [a, b] = [edit.nodes[k.id], box(k)]; return Math.abs(a.x - b.x) < 1.5 && Math.abs(a.y - b.y) < 1.5 && Math.abs(a.width - b.width) < 1.5 && Math.abs(a.height - b.height) < 1.5; });
+      return seen.every((k) => { const [a, b] = [edit.nodes[k.id], box(k)]; return Math.abs(a.x - b.x) < slack && Math.abs(a.y - b.y) < slack && Math.abs(a.width - b.width) < 1.5 && Math.abs(a.height - b.height) < 1.5; });
     };
     const done = tries.some((t) => attempt(t, true) || attempt(t, false));
     if (!done) { for (const k of kids) edit.patch(k.id, { ...box(k), absolute: undefined, sizeX: undefined, sizeY: undefined }); edit.patch(id, { ...n, layout: undefined }); return; }
@@ -279,7 +293,7 @@ export function addWeb(base: DesignDocument, root: WebItem, options: WebOptions,
       edit.patch(id, change);
       arrangeFrame(edit, id);
       const now = edit.nodes[id];
-      if (Math.abs(now.width - n.width) > 1.5 || Math.abs(now.height - n.height) > 1.5) for (const [k, old] of kept) edit.patch(k, { ...old, sizeX: old.sizeX, sizeY: old.sizeY });
+      if (Math.abs(now.width - n.width) > slack || Math.abs(now.height - n.height) > slack) for (const [k, old] of kept) edit.patch(k, { ...old, sizeX: old.sizeX, sizeY: old.sizeY });
     };
     fits({ sizeY: 'hug' });
     if (display.startsWith('inline') || item.tag === 'button') fits({ sizeX: 'hug' });

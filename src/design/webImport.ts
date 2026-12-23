@@ -79,38 +79,62 @@ function measurePage(page: Document, width: number, skipped: WebSkipList): WebIt
     const el = n as Element;
     if (el.tagName === 'BR') return true;
     const s = style(el);
-    return s.display === 'inline' && s.position === 'static' && !REPLACED.test(el.tagName) && !shows(s) && parseFloat(s.paddingLeft) + parseFloat(s.paddingRight) === 0 && [...el.childNodes].every((k) => k.nodeType === Node.COMMENT_NODE || inLine(k));
+    return s.display === 'inline' && s.position === 'static' && !REPLACED.test(el.tagName) && !shows(s) && [...el.childNodes].every((k) => k.nodeType === Node.COMMENT_NODE || inLine(k));
+  };
+  /** The room an element in a line of text keeps to its left and right. */
+  const room = (el: Element, side: 'Left' | 'Right'): number => { const s = style(el); return (parseFloat(s[`margin${side}`]) || 0) + (parseFloat(s[`padding${side}`]) || 0); };
+  const spaced = (n: Node): boolean => n.nodeType === Node.ELEMENT_NODE && (Math.abs(room(n as Element, 'Left')) > 0.5 || Math.abs(room(n as Element, 'Right')) > 0.5 || [...n.childNodes].some(spaced));
+  const isBlank = (n: Node): boolean => n.nodeType === Node.TEXT_NODE && !(n.textContent ?? '').trim();
+  /** Where the letters are, without the room around them. */
+  const lettersAt = (nodes: Node[]): DOMRect[] => nodes.flatMap((n) => {
+    if (n.nodeType !== Node.TEXT_NODE) return lettersAt([...n.childNodes]);
+    const range = page.createRange();
+    range.selectNodeContents(n);
+    return [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+  });
+  // Rectangles on one line overlap in height; a new line starts below the middle of the last one.
+  const rowsOf = (rects: DOMRect[]): { top: number; bottom: number }[] => {
+    const rows: { top: number; bottom: number }[] = [];
+    for (const r of [...rects].sort((a, b) => a.top - b.top)) { const last = rows[rows.length - 1]; if (last && r.top < (last.top + last.bottom) / 2) { last.bottom = Math.max(last.bottom, r.bottom); } else rows.push({ top: r.top, bottom: r.bottom }); }
+    return rows;
+  };
+  /** Links next to each other, with room between them that isn't a space: each is a thing of its own, unless it runs over the end of a line. */
+  const apart = (nodes: Node[]): Element[] | null => {
+    const things = nodes.filter((n) => !isBlank(n) && (n as Element).tagName !== 'BR');
+    return things.some(spaced) && things.every((n) => n.nodeType === Node.ELEMENT_NODE && (rowsOf(lettersAt([n])).length < 2 || [...n.childNodes].some(spaced))) ? things as Element[] : null;
   };
 
   const textOf = (nodes: Node[], parent: Element): WebItem | null => {
     const css = read(parent);
     let content = '';
     const runs: WebText['runs'] = [];
+    // Room between words that stay in one text becomes a space as wide as it was.
+    let gap = 0;
     const add = (n: Node, around: Element) => {
       if (n.nodeType === Node.TEXT_NODE) {
         const s = style(around);
         let t = n.textContent ?? '';
         if (!/pre/.test(s.whiteSpace)) { t = t.replace(/[\t\n\f\r ]+/g, ' '); if (!content || /[\s]$/.test(content)) t = t.replace(/^ /, ''); }
         if (!t) return;
+        if (gap > 0.5 && content && !content.endsWith('\n')) {
+          content += '\u00a0';
+          runs.push({ start: content.length - 1, end: content.length, css: { ...read(parent, LETTERS), 'letter-spacing': `${gap - parseFloat(style(parent).fontSize) * 0.28}px` } });
+        }
+        gap = 0;
         const start = content.length;
         content += t;
         if (around !== parent) runs.push({ start, end: content.length, css: read(around, LETTERS) });
       } else if ((n as Element).tagName === 'BR') content = `${content.replace(/ $/, '')}\n`;
-      else if (n.nodeType === Node.ELEMENT_NODE) n.childNodes.forEach((k) => add(k, n as Element));
+      else if (n.nodeType === Node.ELEMENT_NODE) { gap += room(n as Element, 'Left'); n.childNodes.forEach((k) => add(k, n as Element)); gap += room(n as Element, 'Right'); }
     };
     nodes.forEach((n) => add(n, parent));
     const end = content.replace(/\s+$/, '').length;
     if (!end) return null;
     content = content.slice(0, end);
-    const range = page.createRange();
-    range.setStartBefore(nodes[0]);
-    range.setEndAfter(nodes[nodes.length - 1]);
-    const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+    const rects = lettersAt(nodes);
     if (!rects.length) return null;
     const tall = lineHeightOf(css);
-    // Rectangles on one line overlap in height; a new line starts below the middle of the last one.
-    const rows: { top: number; bottom: number }[] = [];
-    for (const r of [...rects].sort((a, b) => a.top - b.top)) { const last = rows[rows.length - 1]; if (last && r.top < (last.top + last.bottom) / 2) { last.bottom = Math.max(last.bottom, r.bottom); } else rows.push({ top: r.top, bottom: r.bottom }); }
+    const rows = rowsOf(rects);
     const left = Math.min(...rects.map((r) => r.left));
     const right = Math.max(...rects.map((r) => r.right));
     const s = style(parent);
@@ -192,7 +216,15 @@ function measurePage(page: Document, width: number, skipped: WebSkipList): WebIt
       item.kids.push({ name: '', tag: 'text', x: box.left - size * (numbered ? 1.5 : 1.1), y: box.top + parseFloat(s.paddingTop), width: size, height: tall, css: { position: 'absolute' }, text: { content: numbered ? `${place}.` : '•', runs: [], css: { ...css, 'text-align': 'left' }, lines: 1 }, kids: [] });
     }
     let line: Node[] = [];
-    const flush = () => { if (line.some((n) => (n.textContent ?? '').trim())) { const t = textOf(line, el); if (t && s.visibility !== 'hidden') item.kids.push(t); } line = []; };
+    const flush = () => {
+      const now = line;
+      line = [];
+      if (!now.some((n) => (n.textContent ?? '').trim())) return;
+      const things = apart(now);
+      if (things) { for (const n of things) { const kid = visit(n, depth + 1); if (kid) item.kids.push(kid); } return; }
+      const t = textOf(now, el);
+      if (t && s.visibility !== 'hidden') item.kids.push(t);
+    };
     for (const k of el.childNodes) {
       if (k.nodeType === Node.COMMENT_NODE) continue;
       if (inLine(k)) { if (!/flex|grid/.test(s.display) || k.nodeType === Node.TEXT_NODE) { line.push(k); continue; } flush(); line.push(k); flush(); continue; }

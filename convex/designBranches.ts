@@ -116,9 +116,21 @@ export const merged = mutation({
     const user = await requireSessionUser(ctx, sessionToken);
     await limitWrites(ctx, user);
     const { branch } = await mustReachBranch(ctx, user, id, shareToken);
-    if (branch.mergedAt) return { first: false };
-    await ctx.db.patch('designs', branch._id, { mergedAt: Date.now() });
-    return { first: true };
+    if (branch.mergedAt) return { first: false, at: null };
+    const at = Date.now();
+    await ctx.db.patch('designs', branch._id, { mergedAt: at });
+    return { first: true, at };
+  },
+});
+
+/** The merge of that moment was undone, so the branch can be merged again. A later merge by someone else stays. */
+export const unmerged = mutation({
+  args: { ...place, id: v.string(), at: v.number() },
+  handler: async (ctx, { sessionToken, shareToken, id, at }) => {
+    const user = await requireSessionUser(ctx, sessionToken);
+    await limitWrites(ctx, user);
+    const found = await reachDesign(ctx, user.userId, id, shareToken, 'edit');
+    if (found?.design.branchOf && found.design.mergedAt === at) await ctx.db.patch('designs', found.design._id, { mergedAt: undefined });
   },
 });
 

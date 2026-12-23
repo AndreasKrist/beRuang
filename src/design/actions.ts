@@ -2,7 +2,7 @@ import type { Editor, Tool } from './editorStore';
 import { shownName } from './strings';
 import { turnTo,
   flattenRepeat, setSize,
-  addLayout, align, canCombine, canOutlineStroke, combineShapes, createBooleanGroup, createComponents, flattenBoolean, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setNetwork, setPaths, setText, tidyUpSelection, toVector, arrange, canClipBelow, distribute, duplicate, isInFlow, maskTogether, toggleClipBelow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
+  addLayout, align, canCombine, canOutlineStroke, createBooleanGroup, createComponents, flattenBoolean, flattenShapes, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setNetwork, setPaths, setText, tidyUpSelection, toVector, withPoints, arrange, canClipBelow, distribute, duplicate, isInFlow, maskTogether, toggleClipBelow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
 import { addPointAfter, deleteVectorPoint, joinEnds, localPaths, splitPathAt } from './model/vector';
 import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides, resetSlot, resolveInstanceInsertTarget, toggleSlot } from './model/components';
@@ -55,12 +55,8 @@ export class Actions {
       });
       return;
     }
-    if (canCombine(doc.nodes, ids) && combine) {
-      this.editor.edit((e) => {
-        const made = combineShapes(e, ids, 'union', combine);
-        return made ? [made] : undefined;
-      });
-    } else this.editor.edit((e) => ids.forEach((id) => toVector(e, id)));
+    if (canCombine(doc.nodes, ids) && combine) this.editor.edit((e) => flattenShapes(e, ids, combine));
+    else this.editor.edit((e) => ids.forEach((id) => toVector(e, id)));
   });
 
   // ---- Pen path editing actions (add/delete points, split/join paths, corner/smooth) ----
@@ -68,7 +64,7 @@ export class Actions {
   private activeNetwork(): { id: string; net: VectorNetwork; chains: Chains; picked: number[]; before: VectorShape } | null {
     const v = this.activeVector();
     if (!v) return null;
-    const n = this.s.doc.nodes[v.id];
+    const n = withPoints(this.s.doc, v.id)!;
     const net = localNetwork(n);
     const chains = toChains(net);
     const list = this.points.length ? this.points : this.s.selectedVectorPoint ? [this.s.selectedVectorPoint] : [];
@@ -100,9 +96,8 @@ export class Actions {
 
   private activeVector(): { id: string; paths: ReturnType<typeof localPaths>; sel: { path: number; index: number } } | null {
     const { doc, editingVector, selection, selectedVectorPoint } = this.s;
-    const id = editingVector ?? (selection.length === 1 ? selection[0] : null);
-    const n = id ? doc.nodes[id] : undefined;
-    if (!n?.vector || !n.vector.paths.length) return null;
+    const n = withPoints(doc, editingVector ?? (selection.length === 1 ? selection[0] : null));
+    if (!n) return null;
     const paths = localPaths(n);
     const sel = selectedVectorPoint && paths[selectedVectorPoint.path]?.points[selectedVectorPoint.index]
       ? selectedVectorPoint
@@ -117,7 +112,7 @@ export class Actions {
     const list = this.points;
     if (!v || !list.length) return false;
     const w = this.activeNetwork();
-    if (w && this.s.doc.nodes[w.id].vector!.network) {
+    if (w && this.s.doc.nodes[w.id].vector?.network) {
       // Worked out on the lines as they are drawn, and put back on the points they belong to.
       const all = w.chains.vertices.flatMap((ids, path) => ids.flatMap((id, index) => (w.picked.includes(id) ? [{ path, index }] : [])));
       const moved = change(w.chains.paths, all);
@@ -130,6 +125,7 @@ export class Actions {
   }
   setPointWidth = (w: number) => { this.editPoints((paths, list) => widenPoints(paths, list, w), 'point-width'); };
 
+  /** Shows the points of the selected shape. A basic shape only turns into a drawn one with the first change to them. */
   toggleEditVector = () => {
     const { doc, editingVector, selection } = this.s;
     if (editingVector) {
@@ -137,15 +133,8 @@ export class Actions {
       return;
     }
     if (selection.length !== 1) return;
-    const id = selection[0];
-    const n = doc.nodes[id];
-    if (!n) return;
-    if (n.type !== 'vector') {
-      this.editor.edit((e) => { toVector(e, id); });
-    }
-    if (this.s.doc.nodes[id]?.vector) {
-      this.editor.set({ editingVector: id, selectedVectorPoint: { path: 0, index: 0 }, editingText: null, editingCrop: null });
-    }
+    const [id] = selection;
+    if (withPoints(doc, id)) this.editor.set({ editingVector: id, selectedVectorPoint: { path: 0, index: 0 }, editingText: null, editingCrop: null });
   };
 
   resizeEach = (size: (n: DesignNode) => { width?: number; height?: number }) => this.withSelection((ids) => this.editor.edit((e) => ids.forEach((id) => setSize(e, id, size(e.nodes[id])))));
@@ -157,7 +146,7 @@ export class Actions {
 
   addVectorPoint = () => {
     const w = this.activeNetwork();
-    if (w && this.s.doc.nodes[w.id].vector!.network) {
+    if (w && this.s.doc.nodes[w.id].vector?.network) {
       const { path, index } = this.s.selectedVectorPoint ?? { path: 0, index: 0 };
       const line = this.pickedLine ?? w.chains.segments[path]?.[Math.min(index, w.chains.segments[path].length - 1)] ?? w.net.segments[0].id;
       const { net, vertex } = splitSegment(w.net, line, 0.5);
@@ -174,7 +163,7 @@ export class Actions {
 
   deleteVectorPoint = () => {
     const w = this.activeNetwork();
-    if (w && this.s.doc.nodes[w.id].vector!.network) {
+    if (w && this.s.doc.nodes[w.id].vector?.network) {
       const next = deleteVertices(w.net, w.picked.length ? w.picked : [w.net.vertices[0].id]);
       this.writeNetwork(w, next, next.vertices[0]?.id);
       return;
@@ -191,7 +180,7 @@ export class Actions {
 
   setVectorPointMode = (mode: 'corner' | 'smooth') => {
     const w = this.activeNetwork();
-    if (w && this.s.doc.nodes[w.id].vector!.network) {
+    if (w && this.s.doc.nodes[w.id].vector?.network) {
       this.editor.edit((e) => setNetwork(e, w.id, w.picked.reduce((net, id) => setVertexMode(net, id, mode), w.net)));
       return;
     }
@@ -210,7 +199,7 @@ export class Actions {
       return 'pick-point';
     }
     const w = this.activeNetwork();
-    if (w && this.s.doc.nodes[w.id].vector!.network && w.picked.length) {
+    if (w && this.s.doc.nodes[w.id].vector?.network && w.picked.length) {
       const cut = splitVertex(w.net, w.picked[w.picked.length - 1]);
       if (!cut) return 'end-point';
       this.writeNetwork(w, cut.net, cut.vertex);
@@ -236,7 +225,7 @@ export class Actions {
       this.writeNetwork(w, next, b);
       return 'joined';
     }
-    if (w && this.s.doc.nodes[w.id].vector!.network) return 'nothing';
+    if (w && this.s.doc.nodes[w.id].vector?.network) return 'nothing';
     const v = this.activeVector();
     const joined = v && joinEnds(v.paths, this.s.selectedVectorPoint);
     if (!v || !joined) return 'nothing';

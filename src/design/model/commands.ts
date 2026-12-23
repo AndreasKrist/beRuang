@@ -1,7 +1,7 @@
 import { repeats, repeatSpots } from './repeat.ts';
 import {
-  ancestorsOf, childrenOf, createNode, hasChildren, newId, placeLocalBox, topLevel, worldBounds, worldMatrix, worldRotation,
-  type Edit, type Nodes,
+  ancestorsOf, BASE_NAMES, childrenOf, createNode, Edit, hasChildren, newId, pageOf, placeLocalBox, topLevel, worldBounds, worldMatrix, worldRotation,
+  type Nodes,
 } from './document.ts';
 import { applyTo, applyVector, invert, multiply, normalizeAngle, round, unionRects } from './geometry.ts';
 import { canAcceptChildren, claimSlot, componentAbove, detach, instanceRoot, instanceSlotAbove, isInsideInstance, isInstanceSlot, linkCopies, makeComponent } from './components.ts';
@@ -11,8 +11,8 @@ import { moveRuns } from './richText.ts';
 import { clipBase } from './runs.ts';
 import { warpPaths } from './warp.ts';
 import { outlineOf, shapeFrom, transformPaths } from './vector.ts';
-import type { AutoLayout, DesignImage, DesignNode, Effect, Point, Rect, TextRun, VectorNetwork, VectorPath } from './types.ts';
-import { bendNetwork, localNetwork, mapOwnFills, ownFills, shapeOfNetwork } from './network.ts';
+import type { AutoLayout, DesignDocument, DesignImage, DesignNode, Effect, Point, Rect, TextRun, VectorNetwork, VectorPath } from './types.ts';
+import { bendNetwork, bothNetworks, hasFill, linesApart, localNetwork, mapOwnFills, ownFills, shapeOfNetwork, transformNetwork } from './network.ts';
 
 /* Every function here takes an Edit and changes it. Ids are trusted to exist on the same page. */
 
@@ -471,11 +471,34 @@ export function pasteNodes(edit: Edit, clip: Clip, parentId: string, offset: Poi
   return clip.roots.map((id) => ids.get(id)!);
 }
 
-/** Puts a copy right above each original. */
+const BOOLEAN_NAMES: Record<BooleanOp, string> = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
+const GIVEN_NAMES = new Set([...Object.values(BASE_NAMES), ...Object.values(BOOLEAN_NAMES), 'Star', 'Arrow', 'Image', 'Pencil', 'Brush', 'Component', 'Mask', 'Person']);
+
+/** The next free name on the page: "Rectangle" gives "Rectangle 2", and so does copying that one again give "Rectangle 3". */
+export function copyName(name: string, taken: Iterable<string>): string {
+  const names = new Set(taken);
+  const counted = /^(.+) (\d+)$/.exec(name);
+  // The number of "iPhone 14" belongs to the name. One that counts comes after a name we gave, or one that is there without it.
+  const base = counted && (names.has(counted[1]) || GIVEN_NAMES.has(counted[1])) ? counted[1] : name;
+  let last = 1;
+  for (const n of names) if (n.startsWith(`${base} `) && /^\d{1,6}$/.test(n.slice(base.length + 1))) last = Math.max(last, Number(n.slice(base.length + 1)));
+  return `${base} ${last + 1}`;
+}
+
+/** Puts a copy right above each original, with a number after its name. */
 export function duplicate(edit: Edit, ids: string[], offset: Point): string[] {
   const { nodes, images } = edit.base;
-  return topLevel(nodes, ids).flatMap((id) =>
-    pasteNodes(edit, copyNodes(nodes, images, [id]), nodes[id].parentId, offset, id));
+  const roots = topLevel(nodes, ids);
+  const names = new Set(roots.length ? edit.descendants(pageOf(nodes, roots[0])).map((n) => n.name) : []);
+  return roots.flatMap((id) => {
+    const [made] = pasteNodes(edit, copyNodes(nodes, images, [id]), nodes[id].parentId, offset, id);
+    // A text without a name of its own goes by its words.
+    if (nodes[id].type === 'text' && nodes[id].name === BASE_NAMES.text) return [made];
+    const name = copyName(nodes[id].name, names);
+    names.add(name);
+    edit.patch(made, { name });
+    return [made];
+  });
 }
 
 export function addPage(edit: Edit, name: string): string {
@@ -579,16 +602,20 @@ export function createComponents(edit: Edit, ids: string[]): string[] {
   });
 }
 
-/** Replaces the points of a drawn shape, given in the layer's own space. The layer moves and grows to fit them. */
-export function setPaths(edit: Edit, id: string, paths: VectorPath[], evenOdd = edit.nodes[id].vector?.evenOdd): void {
-  const { shape, box } = shapeFrom(paths, evenOdd);
+const BASIC = new Set<DesignNode['type']>(['rectangle', 'ellipse', 'polygon']);
+
+/** Replaces the points of a shape, given in the layer's own space. The layer moves and grows to fit them. A basic shape becomes a drawn one. */
+export function setPaths(edit: Edit, id: string, paths: VectorPath[], evenOdd?: boolean): void {
+  if (BASIC.has(edit.nodes[id].type)) toVector(edit, id);
+  const { shape, box } = shapeFrom(paths, evenOdd ?? edit.nodes[id].vector?.evenOdd);
   placeLocalBox(edit, id, box);
   edit.patch(id, { vector: shape, sizeX: undefined, sizeY: undefined });
 }
 
 /** The same for a shape as a network, where lines may branch and areas have colors of their own. */
-export function setNetwork(edit: Edit, id: string, net: VectorNetwork, evenOdd = edit.nodes[id].vector?.evenOdd): void {
-  const { shape, box } = shapeOfNetwork(net, evenOdd);
+export function setNetwork(edit: Edit, id: string, net: VectorNetwork, evenOdd?: boolean): void {
+  if (BASIC.has(edit.nodes[id].type)) toVector(edit, id);
+  const { shape, box } = shapeOfNetwork(net, evenOdd ?? edit.nodes[id].vector?.evenOdd);
   placeLocalBox(edit, id, box);
   edit.patch(id, { vector: shape, sizeX: undefined, sizeY: undefined });
 }
@@ -604,6 +631,24 @@ export function toVector(edit: Edit, id: string): boolean {
   edit.patch(id, { type: 'vector', radius: [0, 0, 0, 0], sides: undefined, starRatio: undefined });
   setPaths(edit, id, outline.paths, outline.evenOdd);
   return true;
+}
+
+const drawn = new WeakMap<DesignNode, DesignNode>();
+/**
+ * A layer whose points can be edited, as a drawn shape. A rectangle, ellipse or polygon comes as the shape it turns
+ * into with the first change to its points; until then the document keeps it as it is. Null for anything else.
+ */
+export function withPoints(doc: DesignDocument, id: string | null | undefined): DesignNode | null {
+  const n = id ? doc.nodes[id] : undefined;
+  if (!n || isInsideInstance(doc.nodes, n.id)) return null;
+  if (!BASIC.has(n.type)) return n.vector?.paths.length ? n : null;
+  let made = drawn.get(n);
+  if (!made) {
+    const edit = new Edit(doc);
+    toVector(edit, n.id);
+    drawn.set(n, made = edit.nodes[n.id]);
+  }
+  return made.vector ? made : null;
 }
 
 /** A straight line as a drawn one with two points. Arrowheads become part of it. */
@@ -645,7 +690,6 @@ function resolvedOutline(nodes: Nodes, id: string, combine: CombineShapes): { pa
   return { paths: transformPaths(o.paths, worldMatrix(nodes, id)), evenOdd: o.evenOdd };
 }
 
-const BOOLEAN_NAMES: Record<BooleanOp, string> = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
 const GIVEN_BOOLEAN = new RegExp(`^(${Object.values(BOOLEAN_NAMES).join('|')})( \\d+)?$`);
 
 /** Combines the same shapes another way. The name follows, unless somebody gave the group a name of its own. */
@@ -656,11 +700,15 @@ export function setBooleanOp(edit: Edit, id: string, op: BooleanOp): void {
   edit.patch(id, { booleanOp: op, ...(given ? { name: BOOLEAN_NAMES[op] + (given[2] ?? '') } : {}) });
 }
 
+/** A drawn shape that encloses nothing and isn't filled. */
+const isLine = (n: DesignNode): boolean => n.type === 'vector' && !hasFill(n) && !linesApart(localNetwork(n), true).rest.segments.length;
+
 /** Creates a non-destructive boolean group keeping source shapes editable as children. */
 export function createBooleanGroup(edit: Edit, ids: string[], op: BooleanOp): string | null {
   const items = topLevel(edit.nodes, ids);
   if (!canCombine(edit.nodes, ids)) return null;
-  const back = edit.nodes[items[0]];
+  // The one at the back gives the looks, unless it is only a line: that has no fill to give.
+  const back = edit.nodes[items.find((id) => !isLine(edit.nodes[id])) ?? items[0]];
   const groupId = wrap(edit, items, 'group');
   if (!groupId) return null;
   edit.patch(groupId, {
@@ -690,8 +738,69 @@ export function flattenBoolean(edit: Edit, id: string, combine: CombineShapes): 
     x: 0, y: 0, width: 1, height: 1, rotation: 0,
   }));
   setPaths(edit, made.id, transformPaths(result.paths, invert(worldMatrix(edit.nodes, parentId))), result.evenOdd);
+  // Lines that enclose nothing are no part of the result, but they aren't lost either.
+  for (const kid of edit.descendants(id)) if (kid.type === 'vector' && kid.visible) freeLines(edit, kid.id, false, parentId);
   edit.remove(id);
   return made.id;
+}
+
+/**
+ * Takes the lines that enclose nothing out of a drawn shape, into a layer of their own with the same stroke. Returns
+ * that layer: the shape itself when it is nothing but such lines, null when there are none. With `strict`, an open line
+ * without a fill is one too; otherwise it counts as closed, because that is how it is combined with others.
+ */
+function freeLines(edit: Edit, id: string, strict: boolean, parentId = edit.nodes[id].parentId): string | null {
+  const n = edit.nodes[id];
+  const { lines, rest } = linesApart(localNetwork(n), strict && !hasFill(n));
+  if (!lines.segments.length) return null;
+  const moves = parentId !== n.parentId;
+  if (!rest.segments.length && !moves) return id;
+  const next = edit.children(parentId).find((k) => k.order > n.order && !moves);
+  const { id: _i, vector: _v, source: _s, overrides: _o, mask: _m, clipBelow: _c, ...look } = n;
+  const made = edit.insert(createNode('vector', { ...look, parentId, order: moves ? edit.topOrder(parentId) : orderBetween(n.order, next?.order ?? null), fills: [], x: 0, y: 0, width: 1, height: 1, rotation: 0, textStyle: undefined }));
+  setNetwork(edit, made.id, transformNetwork(lines, multiply(invert(worldMatrix(edit.nodes, parentId)), worldMatrix(edit.nodes, id))));
+  if (rest.segments.length && !moves) setNetwork(edit, id, rest);
+  return made.id;
+}
+
+/** How the lines of a layer are drawn, to tell whether two layers can be one. */
+const strokeLook = (n: DesignNode): string => JSON.stringify([
+  n.strokes.filter((p) => p.visible && p.opacity > 0).map(({ id: _i, ...p }) => p), n.strokeWidth, n.strokeAlign, n.strokeDash, n.strokeCap ?? 'butt', n.strokeJoin ?? 'miter', n.arrowStart, n.arrowEnd,
+  n.opacity, n.blendMode, n.effects.map(({ id: _i, ...e }) => e), n.parentId,
+]);
+
+/**
+ * Flattens several shapes into one drawn shape. Open lines stay: in the same shape when they look the same and nothing
+ * is filled, or else as layers of their own. Returns what is left.
+ */
+export function flattenShapes(edit: Edit, ids: string[], combine: CombineShapes): string[] {
+  if (!canCombine(edit.nodes, ids)) return ids;
+  const lines: string[] = [];
+  const areas: string[] = [];
+  for (const id of topLevel(edit.nodes, ids)) {
+    const line = edit.nodes[id].type === 'vector' ? freeLines(edit, id, true) : null;
+    if (line) lines.push(line);
+    if (line !== id) areas.push(id);
+  }
+  if (areas.length > 1) {
+    const made = combineShapes(edit, areas, 'union', combine);
+    if (made) areas.splice(0, areas.length, made);
+  } else if (areas.length) {
+    const [id] = areas;
+    if (edit.nodes[id].type === 'group') areas[0] = flattenBoolean(edit, id, combine) ?? id; else toVector(edit, id);
+  }
+  const [to] = areas.length === 1 ? areas : lines;
+  const target = to ? edit.nodes[to] : undefined;
+  if (!target?.vector || target.warp || hasFill(target)) return [...areas, ...lines];
+  const look = strokeLook(target);
+  const kept = lines.filter((id) => {
+    if (id === to || edit.nodes[id].warp || strokeLook(edit.nodes[id]) !== look) return true;
+    const place = multiply(invert(worldMatrix(edit.nodes, to)), worldMatrix(edit.nodes, id));
+    setNetwork(edit, to, bothNetworks(localNetwork(edit.nodes[to]), transformNetwork(localNetwork(edit.nodes[id]), place)));
+    edit.remove(id);
+    return false;
+  });
+  return [...new Set([...areas, ...kept])];
 }
 
 /** Merges shapes into one drawn shape that looks like the one at the back. Returns its id. */

@@ -1,8 +1,7 @@
 import type { Editor } from '../editorStore';
-import { setNetwork, setPaths } from '../model/commands';
-import { isInsideInstance } from '../model/components';
+import { setNetwork, setPaths, withPoints } from '../model/commands';
 import { createNode, newId, solid, worldMatrix, type Edit } from '../model/document';
-import { applyTo, invert, type Matrix } from '../model/geometry';
+import { applyTo, invert, localMatrix, multiply, type Matrix } from '../model/geometry';
 import { frameAt } from '../model/hit';
 import { addVertex, bendSegment, connect, deleteSegments, deleteVertices, keepFills, localNetwork, mergeVertices, moveVertices, nearestLine, setHandle, setVertexMode, splitSegment, toChains, type Chains } from '../model/network';
 import type { DesignNode, Point, VectorNetwork, VectorPath, VectorPoint } from '../model/types';
@@ -55,7 +54,14 @@ export class PenTool {
   get drawing(): boolean { return !!this.draft || !!this.branch; }
 
   private get zoom(): number { return this.editor.state.camera.zoom; }
-  private matrix(id: string) { return worldMatrix(this.editor.state.doc.nodes, id); }
+  /** From a layer to the page. A basic shape counts as the drawn one it is about to become, whose box can be another. */
+  private matrix(id: string): Matrix {
+    const { doc } = this.editor.state;
+    const n = doc.nodes[id];
+    const shape = n && !n.vector ? withPoints(doc, id) : null;
+    return shape ? multiply(worldMatrix(doc.nodes, n.parentId), localMatrix(shape)) : worldMatrix(doc.nodes, id);
+  }
+  private node(id: string | null): DesignNode | null { return withPoints(this.editor.state.doc, id); }
   private near(a: Point, b: Point): boolean { return Math.hypot(a.x - b.x, a.y - b.y) * this.zoom <= REACH; }
 
   // ---------------------------------------------------------------- drawing
@@ -95,8 +101,9 @@ export class PenTool {
   /** The drawn shape the pen can go on in: the one being edited, or the one that is selected. */
   private open(): DesignNode | null {
     const { doc, editingVector, selection } = this.editor.state;
-    const n = doc.nodes[editingVector ?? (selection.length === 1 ? selection[0] : '')];
-    return n?.type === 'vector' && n.vector && !n.warp && !n.locked && !isInsideInstance(doc.nodes, n.id) ? n : null;
+    const only = selection.length === 1 && doc.nodes[selection[0]]?.vector ? selection[0] : null;
+    const n = this.node(editingVector ?? only);
+    return n && !n.warp && !n.locked ? n : null;
   }
   /** What of a shape is under a spot on the page: one of its points, or a line. */
   private target(n: DesignNode, page: Point): { vertex: number } | { segment: number; t: number } | null {
@@ -112,7 +119,7 @@ export class PenTool {
   private branchTo(p: Pointer): Gesture {
     const { editor } = this;
     const { id, from, out } = this.branch!;
-    const n = editor.state.doc.nodes[id];
+    const n = this.node(id)!;
     const net = localNetwork(n);
     const m = this.matrix(id);
     const back = invert(m);
@@ -147,8 +154,8 @@ export class PenTool {
 
   /** Selects the point of a shape at a spot on the page, and keeps the shape open. */
   private pick(id: string, page: Point): void {
-    const n = this.editor.state.doc.nodes[id];
-    if (!n?.vector) return;
+    const n = this.node(id);
+    if (!n) return;
     this.editor.set({ selection: [id], editingVector: id });
     const at = applyTo(invert(this.matrix(id)), page);
     const chains = toChains(localNetwork(n));
@@ -159,7 +166,7 @@ export class PenTool {
   startPoint(p: Pointer): Gesture {
     this.sync();
     const page = this.toPage(p);
-    if (this.branch && !this.editor.state.doc.nodes[this.branch.id]?.vector) this.branch = null;
+    if (this.branch && !this.node(this.branch.id)) this.branch = null;
     if (this.branch) return this.branchTo(p);
     const shape = this.draft ? null : this.open();
     const hit = shape && this.target(shape, page);
@@ -245,9 +252,8 @@ export class PenTool {
   // ---------------------------------------------------------------- editing points
 
   private shape(): { node: DesignNode; paths: VectorPath[]; net: VectorNetwork; chains: Chains } | null {
-    const { doc, editingVector } = this.editor.state;
-    const node = editingVector ? doc.nodes[editingVector] : undefined;
-    if (!node?.vector) return null;
+    const node = this.node(this.editor.state.editingVector);
+    if (!node) return null;
     const net = localNetwork(node);
     const chains = toChains(net);
     return { node, paths: chains.paths, net, chains };

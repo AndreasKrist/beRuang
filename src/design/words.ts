@@ -860,10 +860,10 @@ const en = {
   deleteLine: 'Remove line',
   networkHint: 'Drag a line to bend it, click it to add a point, Alt+click to remove it. With the pen, start on any point or line to branch off. Select two points and press Join / Close to connect them.',
   importTitle: 'Import',
-  importMenu: 'Import HTML or a web page…',
+  importMenu: 'Import HTML…',
   importFigmaMenu: 'Import from Figma…',
   importHtmlLabel: 'Paste HTML, with its CSS inline or in style tags',
-  importHtmlHint: 'Scripts never run. Stylesheets and pictures on other sites are used only when they can be loaded safely.',
+  importHtmlHint: 'Scripts never run, and stylesheets on other sites are left out. Pictures are used when they can be loaded over https.',
   importWidth: 'Page width',
   importDesktop: 'Desktop',
   importTablet: 'Tablet',
@@ -957,6 +957,7 @@ const en = {
   branchPictureBranch: '{name} in the branch',
   branchMode: 'Mode',
   branchToken: 'Token',
+  editPointsHint: 'Or double-click the shape. It becomes a vector when you change a point.',
 };
 
 export type StringKey = keyof typeof en;
@@ -1811,10 +1812,10 @@ const id: Record<StringKey, string> = {
   deleteLine: 'Hapus garis',
   networkHint: 'Tarik garis untuk menekuknya, klik untuk menambah titik, Alt+klik untuk menghapusnya. Dengan pena, mulai dari titik atau garis mana pun untuk bercabang. Pilih dua titik lalu tekan Sambung / Tutup untuk menghubungkannya.',
   importTitle: 'Impor',
-  importMenu: 'Impor HTML atau halaman web…',
+  importMenu: 'Impor HTML…',
   importFigmaMenu: 'Impor dari Figma…',
   importHtmlLabel: 'Tempel HTML, dengan CSS inline atau di tag style',
-  importHtmlHint: 'Skrip tidak pernah dijalankan. Stylesheet dan gambar dari situs lain hanya dipakai kalau bisa dimuat dengan aman.',
+  importHtmlHint: 'Skrip tidak pernah dijalankan, dan stylesheet dari situs lain tidak ikut. Gambar dipakai kalau bisa dimuat lewat https.',
   importWidth: 'Lebar halaman',
   importDesktop: 'Desktop',
   importTablet: 'Tablet',
@@ -1908,6 +1909,7 @@ const id: Record<StringKey, string> = {
   branchPictureBranch: '{name} di cabang',
   branchMode: 'Mode',
   branchToken: 'Token',
+  editPointsHint: 'Atau klik dua kali bentuknya. Bentuk ini jadi vektor saat titiknya diubah.',
 };
 
 export const tables = { en, id };

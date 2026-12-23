@@ -42,9 +42,28 @@ describe('branches', () => {
     expect(await t.query(api.designBranches.base, { ...me, id: BRANCH })).toEqual({ mainId: MAIN, mergedAt: null, parts: doc('one') });
     expect(await t.query(api.designBranches.base, { ...me, id: MAIN }), 'the design itself has no starting point').toBeNull();
     await t.mutation(api.designBranches.rename, { ...me, id: BRANCH, name: '  Red and big  ' });
-    expect(await t.mutation(api.designBranches.merged, { ...me, id: BRANCH })).toEqual({ first: true });
-    expect(await t.mutation(api.designBranches.merged, { ...me, id: BRANCH })).toEqual({ first: false });
+    expect(await t.mutation(api.designBranches.merged, { ...me, id: BRANCH })).toEqual({ first: true, at: expect.any(Number) });
+    expect(await t.mutation(api.designBranches.merged, { ...me, id: BRANCH })).toEqual({ first: false, at: null });
     expect((await t.query(api.designBranches.list, { ...me, designId: MAIN }))!.branches[0]).toMatchObject({ name: 'Red and big', mergedAt: expect.any(Number) });
+  });
+
+  test('undoing a merge opens the branch again, but only the merge that was undone', async () => {
+    const { t, ana, budi } = await setup();
+    const me = { sessionToken: ana.sessionToken };
+    await branch(t, ana);
+    const state = async () => (await t.query(api.designBranches.list, { ...me, designId: MAIN }))!.branches[0].mergedAt;
+    const { at } = await t.mutation(api.designBranches.merged, { ...me, id: BRANCH });
+    await t.mutation(api.designBranches.unmerged, { sessionToken: budi.sessionToken, id: BRANCH, at: at! });
+    expect(await state(), 'not by a stranger').toBe(at);
+    await t.mutation(api.designBranches.unmerged, { ...me, id: BRANCH, at: at! });
+    expect(await state()).toBeNull();
+    vi.advanceTimersByTime(1000);
+    const again = await t.mutation(api.designBranches.merged, { ...me, id: BRANCH });
+    expect(again.first).toBe(true);
+    await t.mutation(api.designBranches.unmerged, { ...me, id: BRANCH, at: at! });
+    expect(await state(), 'a later merge stays').toBe(again.at);
+    await t.mutation(api.designBranches.unmerged, { ...me, id: 'branch-gone', at: at! });
+    await expect(t.mutation(api.designBranches.unmerged, { sessionToken: 'nobody', id: BRANCH, at: at! })).rejects.toThrow();
   });
 
   test('the same people as the design: the space, and guests as far as the link goes', async () => {

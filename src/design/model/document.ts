@@ -27,7 +27,7 @@ export const DEFAULT_TEXT: TextStyle = {
   align: 'left', verticalAlign: 'top', italic: false, decoration: 'none',
 };
 
-const BASE_NAMES: Record<NodeType, string> = {
+export const BASE_NAMES: Record<NodeType, string> = {
   frame: 'Frame', group: 'Group', rectangle: 'Rectangle', ellipse: 'Ellipse', polygon: 'Polygon', line: 'Line', text: 'Text', vector: 'Vector',
 };
 

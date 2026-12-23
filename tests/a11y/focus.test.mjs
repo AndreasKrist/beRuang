@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { newPage, openBrowser, openEditor, roundInside, serve, violations } from './browser.mjs';
+import { hook, newPage, openBrowser, openEditor, roundInside, serve, violations } from './browser.mjs';
 
 /* Windows, the list of layers and what is read out: used with nothing but the keyboard, in a real Chrome. */
 
@@ -121,6 +121,69 @@ inChrome('layers: a tree with arrows, Home, End, Shift, Enter to rename and Spac
   await says(page, 'Lonely shown');
   await press('F2', 'Escape');
   assert.ok(await tree.evaluate((el) => el === document.activeElement), 'also after giving up');
+  await page.context().close();
+});
+
+inChrome('the status line says what is selected now, not what was selected before', async () => {
+  const page = await openEditor(browser, server.url);
+  await draw(page);
+  const line = () => page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => setTimeout(() => done(document.querySelector('p.sr-only[role=status]').textContent.trim()), 0)); }));
+  const at = async (name, dx = 0, dy = 0) => { const r = await page.locator('.de-canvas').boundingBox(); return page.evaluate(([n, ox, oy, dx, dy]) => { const { camera: c, doc } = ed.state; let x = dx; let y = dy; let node = Object.values(doc.nodes).find((k) => k.name === n); while (node) { x += node.x; y += node.y; node = doc.nodes[node.parentId]; } return [ox + (x + 30 - c.x) * c.zoom, oy + (y + 30 - c.y) * c.zoom]; }, [name, r.x, r.y, dx, dy]); };
+  await page.mouse.click(...await at('Alone'));
+  assert.equal(await line(), 'Alone selected');
+  await page.mouse.click(...await at('Alone', 0, 300));
+  assert.equal(await line(), 'Nothing selected');
+  await page.mouse.click(...await at('Alone'));
+  assert.equal(await line(), 'Alone selected');
+  // Drawing selects in the middle of a drag.
+  await page.mouse.click(...await at('Alone', 0, 300));
+  await page.locator('.de-canvas').focus();
+  await page.keyboard.press('r');
+  assert.equal(await line(), 'Tool: Rectangle');
+  await page.mouse.move(...await at('Alone', 0, 200));
+  await page.mouse.down();
+  await page.mouse.move(...await at('Alone', 60, 260), { steps: 4 });
+  await page.mouse.up();
+  assert.equal(await line(), 'Rectangle selected');
+  // So does dragging a copy away.
+  await page.keyboard.press('Control+d');
+  assert.deepEqual([await picked(page), await line()], ['Rectangle 2', 'Rectangle 2 selected']);
+  await page.keyboard.press('Control+d');
+  assert.equal(await line(), 'Rectangle 3 selected');
+  await page.keyboard.press('Control+a');
+  assert.equal(await line(), '5 layers selected');
+  await page.keyboard.press('Escape');
+  assert.equal(await line(), 'Nothing selected');
+  await page.context().close();
+});
+
+inChrome('deleting designs from the list goes on to the next one, and to the heading after the last', async () => {
+  const page = await newPage(browser, `${server.url}/?view=design`);
+  await page.waitForSelector('.designs button');
+  for (let i = 0; i < 3; i++) {
+    await page.locator('.designs button', { hasText: 'New design' }).first().click();
+    await page.locator('.new-design button', { hasText: 'Blank design' }).click();
+    await hook(page);
+    await page.evaluate((n) => ed.edit((e) => { e.name = `Poster ${n}`; }), i + 1);
+    await page.getByRole('button', { name: /^Back/ }).first().click();
+    await page.waitForFunction((n) => document.querySelectorAll('.design-card').length === n, i + 1);
+  }
+  const cards = () => page.locator('.design-card__open').evaluateAll((all) => all.map((c) => c.getAttribute('aria-label')));
+  const remove = async (i) => {
+    await page.locator('.design-card').nth(i).getByRole('button', { name: /^More/ }).focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    const left = (await cards()).length - 1;
+    await page.locator('dialog[open]').getByRole('button', { name: 'Delete' }).click();
+    await page.waitForFunction((n) => document.querySelectorAll('.design-card').length === n && document.activeElement !== document.body, left, { timeout: 5000 }).catch(async () => assert.fail(`lost with ${await cards()} left`));
+  };
+  const before = await cards();
+  await remove(1);
+  assert.equal(await focused(page), before[2]);
+  await remove(1);
+  assert.equal(await focused(page), before[0], 'the last one: back to the one before it');
+  await remove(0);
+  assert.deepEqual(await page.evaluate(() => [document.activeElement.tagName, document.activeElement.textContent]), ['H2', await page.locator('.designs__empty h2').innerText()]);
   await page.context().close();
 });
 

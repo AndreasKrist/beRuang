@@ -36,6 +36,32 @@ const inChrome = (name, fn) => test(name, async (t) => (browser ? fn(t) : t.skip
 const open = async (page, words) => { await page.locator('.de-canvas').focus(); await page.keyboard.press('Control+/'); await page.keyboard.type(words); await page.keyboard.press('Enter'); await page.waitForSelector('.import-dialog'); };
 const layers = (page) => page.evaluate(() => Object.values(ed.state.doc.nodes));
 
+inChrome('HTML: links in a line keep the room between them, and words in a sentence stay one text', async () => {
+  const page = await openEditor(browser, server.url);
+  await page.locator('.de-canvas').focus();
+  await page.keyboard.press('Control+/');
+  await page.keyboard.type('import html');
+  assert.equal(await page.locator('.de-cmd [role=option]').first().innerText().then((t) => t.split('\n')[0]), 'Import HTML…');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.import-dialog');
+  await page.locator('.import-dialog textarea').fill(`<title>Baris</title><style>body{margin:0;font:16px/24px Inter,sans-serif}nav a{margin-left:24px}.pad a{padding:0 12px}.chip span{display:inline-block;margin-right:16px}p{width:300px;margin:0.27px 0}p b{margin:0 20px}</style>
+    <nav id="menu"><a>Menu</a><a>Lokasi</a><a>Kontak</a></nav><div class="pad" id="pad"><a>Satu</a><a>Dua</a></div><div class="chip" id="chip"><span>Kopi</span><span>Teh</span></div>
+    <p id="long">Kami buka <b>setiap</b> hari dari pagi sampai malam, juga pada hari libur, di semua kota.</p>`);
+  await page.locator('.import-dialog').getByRole('button', { name: 'Import', exact: true }).click();
+  await page.locator('.import-dialog').getByRole('button', { name: 'Done' }).click();
+  const all = await layers(page);
+  const text = (t) => all.find((n) => n.type === 'text' && n.text === t);
+  assert.ok(text('Menu') && text('Lokasi') && text('Kontak'), all.filter((n) => n.type === 'text').map((n) => n.text).join(' | '));
+  const parent = (t) => all.find((n) => n.id === text(t).parentId);
+  assert.deepEqual([parent('Menu').layout?.direction, parent('Menu').layout?.gap, parent('Menu').layout?.padding[3]], ['row', 24, 24]);
+  assert.deepEqual([parent('Satu').layout?.gap, parent('Satu').layout?.padding[3], parent('Kopi').layout?.gap], [24, 12, 16]);
+  for (const [a, b, gap] of [['Menu', 'Lokasi', 24], ['Satu', 'Dua', 24], ['Kopi', 'Teh', 16]]) assert.ok(Math.abs(text(b).x - text(a).x - text(a).width - gap) < 0.6, `${a} ${b}`);
+  const long = all.find((n) => n.type === 'text' && n.text.startsWith('Kami buka'));
+  assert.match(long.text, /^Kami buka \u00a0setiap\u00a0 hari dari pagi/);
+  assert.ok(all.filter((n) => n.layout).every((n) => Number.isInteger(n.layout.gap)), JSON.stringify(all.filter((n) => n.layout).map((n) => [n.name, n.layout.gap])));
+  await page.context().close();
+});
+
 inChrome('HTML: a page becomes frames, auto layout, text, pictures and shapes, and nothing in it runs or phones home', async () => {
   const page = await openEditor(browser, server.url);
   const asked = [];

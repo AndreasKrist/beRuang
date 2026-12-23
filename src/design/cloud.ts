@@ -48,7 +48,8 @@ export function connectCloud(sessionToken: string, shareToken?: string): DesignC
         return found && { mainId: found.mainId, mergedAt: found.mergedAt, doc: JSON.parse(found.parts.join('')) as unknown };
       },
       rename: async (id, name) => { unwrap(await mutateConvexOverHttp('designBranches:rename', cleanConvexArgs({ sessionToken, ...link, id, name }), SLOW)); },
-      merged: async (id) => { unwrap(await mutateConvexOverHttp('designBranches:merged', cleanConvexArgs({ sessionToken, ...link, id }), SLOW)); },
+      merged: async (id) => unwrap(await mutateConvexOverHttp<{ at: number | null }>('designBranches:merged', cleanConvexArgs({ sessionToken, ...link, id }), SLOW)).at,
+      unmerged: async (id, at) => { unwrap(await mutateConvexOverHttp('designBranches:unmerged', cleanConvexArgs({ sessionToken, ...link, id, at }), SLOW)); },
       remove: async (id) => { unwrap(await mutateConvexOverHttp('designBranches:remove', cleanConvexArgs({ sessionToken, id }), SLOW)); },
     },
     save: ({ doc, ...rest }) => tell('save', { ...link, ...rest, parts: cutParts(doc) }),
