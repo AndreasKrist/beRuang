@@ -6,6 +6,7 @@ import { builtinImage } from './builtins';
 import { localDesigns, localImages, type LocalDesign } from './localDb';
 import { pictureKey } from './link';
 import { createDocument, Edit, newId, packDocument, parseDocument } from './model/document';
+import type { StockSearch } from './cloud';
 import type { SpaceComponentLibrary } from './model/library';
 import { createDocumentFromTemplate, type DesignTemplate } from './model/templates';
 import {
@@ -143,6 +144,7 @@ export interface DesignCloud {
   listSpaceFonts?: (spaceId: string) => Promise<CustomFontRecord[]>;
   uploadSpaceFont?: (payload: { spaceId: string; id: string; family: string; format: CustomFontFormat; blob: Blob }) => Promise<CustomFontRecord>;
   deleteSpaceFont?: (spaceId: string, id: string) => Promise<void>;
+  searchPhotos?: StockSearch;
 }
 
 export interface OpenedDesign { doc: DesignDocument; spaceId: string; revision?: number }

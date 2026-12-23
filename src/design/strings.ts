@@ -17,6 +17,7 @@ const GIVEN_NAMES: Record<string, StringKey> = {
   Frame: 'frame', Group: 'group', Rectangle: 'rectangle', Ellipse: 'ellipse', Polygon: 'polygon', Star: 'star',
   Line: 'line', Arrow: 'arrow', Text: 'text', Image: 'image', Vector: 'vector', Pencil: 'pencil', Brush: 'brush',
   Code: 'qrCode', Key: 'keyName', Value: 'valueName', Point: 'pointName', Grid: 'gridLineName', Total: 'totalName', Screen: 'screenName',
+  Person: 'personName', Body: 'peepBody', Hair: 'peepHair', Face: 'peepFace', Beard: 'peepBeard', Glasses: 'peepGlasses', Fill: 'fill',
   Union: 'union', Subtract: 'subtract', Intersect: 'intersect', Exclude: 'exclude',
   Component: 'component', Mask: 'maskName', Light: 'modeLight', Dark: 'modeDark', Label: 'propLabel',
   Radius: 'radiusName', Space: 'spaceName', Shadow: 'shadowName', Visible: 'visibleName', Snapshot: 'snapshotName',

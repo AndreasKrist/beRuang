@@ -11,10 +11,11 @@ import { importPaletteColors } from '../model/styles';
 import { useSay, kitSize, KIT_NAMES, shownName } from '../strings';
 import { EditableName, focusCanvas, IconButton, Section } from './controls';
 import type { BrandInUse, LibraryPart } from './Library';
+import type { PhotoSource } from './StockPhotos';
 
 const Library = lazy(() => import('./Library').then((m) => ({ default: m.Library })));
 export type AssetsPart = 'components' | LibraryPart;
-const PARTS = [['components', 'partComponents'], ['brand', 'partBrand'], ['templates', 'templates'], ['text', 'text'], ['elements', 'partElements'], ['icons', 'partIcons'], ['emoji', 'partEmoji'], ['textures', 'partTextures'], ['mockups', 'partMockups'], ['data', 'partData']] as const;
+const PARTS = [['components', 'partComponents'], ['brand', 'partBrand'], ['templates', 'templates'], ['text', 'text'], ['elements', 'partElements'], ['icons', 'partIcons'], ['emoji', 'partEmoji'], ['photos', 'partPhotos'], ['people', 'partPeople'], ['textures', 'partTextures'], ['mockups', 'partMockups'], ['data', 'partData']] as const;
 
 export interface SpaceRefImage {
   id: string;
@@ -48,8 +49,10 @@ export function AssetsPanel({
   part,
   onPart,
   brand,
+  photos,
 }: {
   brand?: BrandInUse;
+  photos?: PhotoSource;
   part: AssetsPart;
   onPart: (part: AssetsPart) => void;
   actions: Actions;
@@ -163,14 +166,14 @@ export function AssetsPanel({
         <div className="de-pills" role="group" aria-label={say('categories')}>
           {PARTS.map(([id, key]) => <button key={id} type="button" aria-pressed={part === id} onClick={() => onPart(id)}>{say(key)}</button>)}
         </div>
-        <input
+        {part !== 'people' && <input
           className="de-hex"
           type="search"
-          aria-label={say(part === 'icons' ? 'searchIcons' : 'searchAssets')}
-          placeholder={say(part === 'icons' ? 'searchIcons' : 'searchAssets')}
+          aria-label={say(part === 'icons' ? 'searchIcons' : part === 'photos' ? 'searchPhotos' : 'searchAssets')}
+          placeholder={say(part === 'icons' ? 'searchIcons' : part === 'photos' ? 'searchPhotos' : 'searchAssets')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-        />
+        />}
         {part === 'components' && onPublishLibrary && items.length > 0 && !readOnly && (
           <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={publishing} onClick={() => void handlePublish()}>
             <CloudUpload size={13} />
@@ -179,7 +182,7 @@ export function AssetsPanel({
         )}
       </div>
 
-      {part !== 'components' && <Suspense fallback={<p className="de-hint de-library">{say('loading')}</p>}><Library part={part} query={query} actions={actions} brand={brand} onNotice={onNotice} readOnly={readOnly} /></Suspense>}
+      {part !== 'components' && <Suspense fallback={<p className="de-hint de-library">{say('loading')}</p>}><Library part={part} query={query} onQuery={setQuery} actions={actions} brand={brand} photos={photos} onNotice={onNotice} readOnly={readOnly} /></Suspense>}
       {part === 'components' && <Section title={say('fileComponents')}>
         {items.length === 0 ? (
           <p className="de-hint">{say('noAssetsHint')}</p>

@@ -1,4 +1,5 @@
 import type { Engine } from './engine/engine.ts';
+import { creditLines } from './model/credits.ts';
 import type { DesignDocument, DesignNode, ExportSetting } from './model/types.ts';
 
 /* Exporting everything that has saved settings, in one go. */
@@ -23,7 +24,7 @@ export async function zipFiles(files: { name: string; blob: Blob }[]): Promise<B
     const n = (used.get(name.toLowerCase()) ?? 0) + 1;
     used.set(name.toLowerCase(), n);
     const at = name.lastIndexOf('.');
-    entries[n > 1 ? `${name.slice(0, at)} ${n}${name.slice(at)}` : name] = [new Uint8Array(await blob.arrayBuffer()), { level: /\.(svg|pdf)$/i.test(name) ? 6 : 0 }];
+    entries[n > 1 ? `${name.slice(0, at)} ${n}${name.slice(at)}` : name] = [new Uint8Array(await blob.arrayBuffer()), { level: /\.(svg|pdf|txt)$/i.test(name) ? 6 : 0 }];
   }
   return new Blob([zipSync(entries) as Uint8Array<ArrayBuffer>], { type: 'application/zip' });
 }
@@ -33,6 +34,8 @@ export async function exportAll(engine: Engine, doc: DesignDocument, nameOf: (n:
   for (const { node, setting } of savedExports(doc)) {
     files.push({ name: `${cleanName(nameOf(node))}${setting.suffix}.${setting.format}`, blob: await exportOne(engine, doc, node.id, setting) });
   }
+  const credits = creditLines(doc, savedExports(doc).map((e) => e.node.id));
+  if (credits.length) files.push({ name: 'CREDITS.txt', blob: new Blob([`${credits.join('\n')}\n`], { type: 'text/plain' }) });
   return await zipFiles(files);
 }
 

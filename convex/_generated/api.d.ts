@@ -34,6 +34,7 @@ import type * as recallHelpers from "../recallHelpers.js";
 import type * as sharing from "../sharing.js";
 import type * as sharingRules from "../sharingRules.js";
 import type * as starterContent from "../starterContent.js";
+import type * as stockPhotos from "../stockPhotos.js";
 import type * as workspace from "../workspace.js";
 
 import type {
@@ -69,6 +70,7 @@ declare const fullApi: ApiFromModules<{
   sharing: typeof sharing;
   sharingRules: typeof sharingRules;
   starterContent: typeof starterContent;
+  stockPhotos: typeof stockPhotos;
   workspace: typeof workspace;
 }>;
 

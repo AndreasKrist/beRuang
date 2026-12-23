@@ -1,4 +1,5 @@
 import { evenBlur, progressiveBlur, shadesOf } from './effects.ts';
+import { creditLines } from './credits.ts';
 import { childrenOf } from './document.ts';
 import { inFlow } from './layout.ts';
 import {
@@ -445,7 +446,9 @@ export function toPage(doc: DesignDocument, id: string, code: CodeExport): strin
       const [family, weights] = f.split(': ');
       return `family=${family.replace(/ /g, '+')}:wght@${weights.replace(/, /g, ';')}`;
     }).join('&amp;')}&amp;display=swap">` : '';
-  return `<!DOCTYPE html>\n<html>\n<head>\n  <meta charset="utf-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">\n  <title>${esc(doc.nodes[id].name)}</title>${link}\n  <style>\n${code.css.replace(/^(?=.)/gm, '    ')}\n  </style>\n</head>\n<body>\n${code.html.replace(/^(?=.)/gm, '  ')}\n</body>\n</html>\n`;
+  const names = creditLines(doc, [id]);
+  const credits = names.length ? `\n  <!-- Photo credits:\n${names.map((c) => `  ${c.replace(/--+/g, '-')}`).join('\n')}\n  -->` : '';
+  return `<!DOCTYPE html>\n<html>\n<head>\n  <meta charset="utf-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">\n  <title>${esc(doc.nodes[id].name)}</title>${link}\n  <style>\n${code.css.replace(/^(?=.)/gm, '    ')}\n  </style>\n</head>\n<body>\n${code.html.replace(/^(?=.)/gm, '  ')}${credits}\n</body>\n</html>\n`;
 }
 
 /** Everything a coding assistant needs to rebuild the design, as one message. */

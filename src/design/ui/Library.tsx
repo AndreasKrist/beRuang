@@ -18,9 +18,11 @@ import type { DesignImage } from '../model/types';
 import { useSay, type StringKey } from '../strings';
 import { focusCanvas, Section } from './controls';
 import { EmojiLibrary } from './EmojiLibrary';
+import { PeepsLibrary } from './PeepsLibrary';
+import { StockPhotos, type PhotoSource } from './StockPhotos';
 import { TemplateGallery } from './TemplateGallery';
 
-export type LibraryPart = 'templates' | 'text' | 'elements' | 'icons' | 'textures' | 'mockups' | 'data' | 'emoji' | 'brand';
+export type LibraryPart = 'templates' | 'text' | 'elements' | 'icons' | 'textures' | 'mockups' | 'data' | 'emoji' | 'brand' | 'photos' | 'people';
 
 const GROUP_NAMES: Record<ElementGroup, StringKey> = { arrows: 'egArrows', blobs: 'egBlobs', badges: 'egBadges', dividers: 'egDividers', bubbles: 'egBubbles', frames: 'egFrames', stickers: 'egStickers' };
 const TEXTURE_NAMES: Record<string, StringKey> = {
@@ -40,7 +42,7 @@ function loadIcons(set: IconSet): Promise<IconEntry[]> {
   return found;
 }
 
-export function Library({ part, query, actions, brand, onNotice, readOnly }: { brand?: BrandInUse; part: LibraryPart; query: string; actions: Actions; onNotice?: (text: string) => void; readOnly?: boolean }) {
+export function Library({ part, query, onQuery, actions, brand, photos, onNotice, readOnly }: { photos?: PhotoSource; onQuery: (q: string) => void; brand?: BrandInUse; part: LibraryPart; query: string; actions: Actions; onNotice?: (text: string) => void; readOnly?: boolean }) {
   const say = useSay();
   const [lang] = useLanguage();
   if (part === 'elements') return <Elements query={query} readOnly={readOnly} onGrid={(g) => { placePhotoGrid(actions, g, say('photoGrid')); focusCanvas(); }} onPick={(e, name) => { placeElement(actions, e, name); focusCanvas(); }} />;
@@ -48,6 +50,8 @@ export function Library({ part, query, actions, brand, onNotice, readOnly }: { b
   if (part === 'textures') return <Textures query={query} actions={actions} readOnly={readOnly} />;
   if (part === 'text') return <Pairs query={query} readOnly={readOnly} onPick={(pair) => { placeFontPair(actions, pair, say('pairHeading'), say('pairBody')); focusCanvas(); }} />;
   if (part === 'brand') return <BrandLibrary actions={actions} brand={brand} readOnly={readOnly} onNotice={onNotice} />;
+  if (part === 'photos') return <StockPhotos actions={actions} source={photos} query={query} onQuery={onQuery} onNotice={onNotice} readOnly={readOnly} />;
+  if (part === 'people') return <PeepsLibrary actions={actions} readOnly={readOnly} />;
   if (part === 'emoji') return <EmojiLibrary actions={actions} query={query} readOnly={readOnly} />;
   if (part === 'data') return <DataLibrary actions={actions} query={query} readOnly={readOnly} />;
   if (part === 'mockups') return <Mockups actions={actions} query={query} readOnly={readOnly} onNotice={onNotice} />;

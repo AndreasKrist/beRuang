@@ -574,6 +574,11 @@ export default defineSchema({
     .index('by_token', ['token'])
     .index('by_owner_design', ['ownerId', 'designId']),
 
+  /** Answers of the free photo search, for everyone. No personal data. */
+  stockSearches: defineTable({ key: v.string(), photos: v.string(), createdAt: v.number() })
+    .index('by_key', ['key'])
+    .index('by_createdAt', ['createdAt']),
+
   /** User-saved reusable design templates (4.08 My templates). */
   designTemplates: defineTable({
     ownerId: v.string(),

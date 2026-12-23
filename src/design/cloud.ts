@@ -1,8 +1,18 @@
-import { cleanConvexArgs, mutateConvexOverHttp, queryConvexOverHttp, type ConvexHttpResult } from '../utils/convexHttpFallback';
+import { actionConvexOverHttp, cleanConvexArgs, mutateConvexOverHttp, queryConvexOverHttp, type ConvexHttpResult } from '../utils/convexHttpFallback';
 import { cutParts } from './model/parts';
 import type { DesignCloud, DesignSummary } from './files';
 
 const SLOW = 45_000;
+
+export interface StockPhoto { id: string; title: string; by: string; license: string; licenseUrl: string; source: string; width: number; height: number; thumb: string; image: string }
+export type StockSearch = (query: string, page: number) => Promise<{ photos: StockPhoto[]; more: boolean }>;
+
+/** Free photos, looked up by our own server. */
+export const stockSearch = (sessionToken: string): StockSearch => async (query, page) => {
+  const r = await actionConvexOverHttp<{ photos: StockPhoto[]; more: boolean }>('stockPhotos:search', { sessionToken, query, page });
+  if (!r.ok || !r.value) throw new Error(r.error || 'Network error');
+  return r.value;
+};
 
 /** Plain requests instead of live queries: a design is only read when opened, so nothing is re-sent while drawing. */
 export function connectCloud(sessionToken: string, shareToken?: string): DesignCloud {
@@ -65,6 +75,7 @@ export function connectCloud(sessionToken: string, shareToken?: string): DesignC
       const { storageId } = (await res.json()) as { storageId: string };
       return tell('registerSpaceFont', { spaceId, id, family, format, storageId });
     },
+    searchPhotos: stockSearch(sessionToken),
     deleteSpaceFont: async (spaceId, id) => { await tell('deleteSpaceFont', { spaceId, id }); },
   };
 }

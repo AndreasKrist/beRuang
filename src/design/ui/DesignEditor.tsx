@@ -27,6 +27,8 @@ import { isInsideInstance } from '../model/components';
 import { newId } from '../model/document';
 import type { DesignNode } from '../model/types';
 import { copyWithPicture, screenshot } from '../copyForAi';
+import type { StockSearch } from '../cloud';
+import { creditLines } from '../model/credits';
 import { cleanName, exportAll, savedExports, sizeText } from '../exportAll';
 import { losesBackdrop, pictureNames } from '../model/fallback';
 import { shownName, useSay, type Say, type StringKey } from '../strings';
@@ -58,6 +60,8 @@ export interface DesignHost {
   loadImage: (image: DesignImage) => Promise<Blob | null>;
   /** Keeps a picked file and describes it, or null when it isn't a usable image. */
   addImage: (file: File) => Promise<DesignImage | null>;
+  /** Free photos. Only there when signed in. */
+  searchPhotos?: StockSearch;
   /** Puts a layer on the space's canvas. Left out where that isn't possible. */
   toCanvas?: (kind: 'live' | 'image', nodeId: string, name: string, picture: Blob, width: number, height: number) => Promise<void>;
   /** Hands the host a way to draw previews of the open design. */
@@ -227,6 +231,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   // Side panels can leave the canvas too narrow for every tool, also on a wide screen.
   const narrow = useStore(editor.store, (s) => s.viewport.width > 0 && s.viewport.width < 880);
   const snug = useStore(editor.store, (s) => s.viewport.width >= 880 && s.viewport.width < 1030);
+  const photoSource = useMemo(() => ({ search: host.searchPhotos, addImage: host.addImage }), [host.searchPhotos, host.addImage]);
   const brandInUse = useMemo(() => ({ kit: brandOf(host.spaceLibrary), styles: host.spaceTokens?.styles ?? null, addImage: host.addImage }), [host.spaceLibrary, host.spaceTokens, host.addImage]);
   const secondaryActive = SECONDARY_TOOLS.some((t) => t.tool === tool);
 
@@ -440,7 +445,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       { id: 'rulers', label: say('rulers'), group: say('canvas'), keys: 'Shift+R', run: () => editor.set({ showRulers: !editor.state.showRulers }) },
       { id: 'clear-guides', label: say('clearGuides'), group: say('canvas'), disabled: !hasGuides || devMode, run: actions.clearGuides },
       { id: 'tab-tokens', label: say('tokens'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('tokens'); } },
-      ...([['templates', 'templates'], ['text', 'fontPairs'], ['elements', 'partElements'], ['icons', 'partIcons'], ['emoji', 'partEmoji'], ['textures', 'partTextures'], ['mockups', 'partMockups'], ['data', 'partData']] as const).map(([part, key]) => ({ id: `library-${part}`, label: say(key), group: say('tabAssets'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); setAssetsPart(part); if (window.innerWidth < 900) setMobileSheet('layers'); } })),
+      ...([['templates', 'templates'], ['text', 'fontPairs'], ['elements', 'partElements'], ['icons', 'partIcons'], ['emoji', 'partEmoji'], ['photos', 'partPhotos'], ['people', 'partPeople'], ['textures', 'partTextures'], ['mockups', 'partMockups'], ['data', 'partData']] as const).map(([part, key]) => ({ id: `library-${part}`, label: say(key), group: say('tabAssets'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); setAssetsPart(part); if (window.innerWidth < 900) setMobileSheet('layers'); } })),
       { id: 'tab-assets', label: say('tabAssets'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('assets'); } },
       { id: 'tab-refs', label: say('refsTitle'), group: say('layersPanel'), run: () => { editor.set({ panelsHidden: false }); setLeftTab('refs'); } },
       { id: 'find', label: say('find'), group: say('layersPanel'), keys: 'Ctrl+F', run: find },
@@ -706,6 +711,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               spaceLibrary={host.spaceLibrary ?? null}
               onPublishLibrary={host.onSaveSpaceLibrary}
               brand={brandInUse}
+              photos={photoSource}
               part={assetsPart}
               onPart={setAssetsPart}
               templates={templates}
@@ -1080,6 +1086,8 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
   }, [only, format, scale, pdfMode, pdfBleed, pdfCropMarks, pdfCmyk, svgShapes, editor, engine]); // eslint-disable-line react-hooks/exhaustive-deps
   const keep = () => actions.patch((n) => ((n.exports ?? []).some((s) => s.format === format && s.scale === Number(scale)) ? {} : { exports: [...(n.exports ?? []), { id: newId(), format, scale: Number(scale), suffix }] }));
   const everything = useMemo(() => savedExports(editor.state.doc).length, [nodes]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nodesNow = useStore(editor.store, (s) => s.doc);
+  const credits = useMemo(() => creditLines(nodesNow, selection), [nodesNow, selection]);
   const downloadAll = () => run(async () => { saveFile(await exportAll(engine, editor.state.doc, layerName), `${fileName(editor.state.doc.name)}.zip`); }, 'exportFailed');
   const download = () => run(async () => {
     const { doc } = editor.state;
@@ -1180,6 +1188,14 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
               <li key={s.id}><span>{s.format.toUpperCase()}{s.format === 'svg' || s.format === 'pdf' ? '' : ` ${s.suffix.replace(/^[@-]/, '') || '1x'}`}</span><IconButton label={say('remove')} onClick={() => actions.patch((n) => ({ exports: (n.exports ?? []).length > 1 ? n.exports!.filter((k) => k.id !== s.id) : undefined }))}><Minus size={13} /></IconButton></li>
             ))}
           </ul>
+        )}
+        {credits.length > 0 && (
+          <div className="de-credits">
+            <strong>{say('credits')}</strong>
+            <ul>{credits.map((c) => <li key={c}>{c}</li>)}</ul>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => void run(async () => { await navigator.clipboard.writeText(credits.join('\n')); host.onNotice(say('copied')); }, 'copyFailed')}>{say('creditsCopy')}</button>
+            <p className="de-hint">{say('creditsHint')}</p>
+          </div>
         )}
         {everything > 0 && <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={busy} onClick={() => void downloadAll()}><Download size={15} /><span>{say('exportAllZip', { count: everything })}</span></button>}
       </Section>

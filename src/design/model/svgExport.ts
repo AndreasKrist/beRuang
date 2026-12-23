@@ -1,5 +1,6 @@
 import { isShade, needsBaking, shadeOf } from './effects.ts';
 import { applyTextCase } from './contrast.ts';
+import { creditLines } from './credits.ts';
 import { childrenOf, worldMatrix } from './document.ts';
 import { localMatrix, multiply, type Matrix } from './geometry.ts';
 import { piecesOf } from './richText.ts';
@@ -40,6 +41,7 @@ const visible = (paints: Paint[]): Paint[] => paints.filter((p) => p.visible && 
 /** Writes one layer and everything in it as an SVG file. `bounds` is the part of the page to show. */
 export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHelp): string {
   const { nodes } = doc;
+  const credits = creditLines(doc, [id]);
   const defs: string[] = [];
   let count = 0;
   const define = (make: (name: string) => string): string => {
@@ -273,6 +275,6 @@ export function toSvg(doc: DesignDocument, id: string, bounds: Rect, help: SvgHe
 
   const n = nodes[id];
   const body = layer({ ...n, visible: true }, multiply([1, 0, 0, 1, -bounds.x, -bounds.y], worldMatrix(nodes, id)));
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${num(bounds.width)}" height="${num(bounds.height)}" viewBox="0 0 ${num(bounds.width)} ${num(bounds.height)}">`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${num(bounds.width)}" height="${num(bounds.height)}" viewBox="0 0 ${num(bounds.width)} ${num(bounds.height)}">${credits.length ? `<desc>${esc(`Photo credits: ${credits.join('; ')}`)}</desc>` : ''}`
     + (defs.length ? `<defs>${defs.join('')}</defs>` : '') + `${body}</svg>`;
 }

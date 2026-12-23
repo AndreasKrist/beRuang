@@ -763,3 +763,22 @@
 .de-warps svg { display: block; width: 100%; height: 30px; }
 .de-warps path { fill: none; stroke: currentColor; stroke-width: 1.4; }
 .de-warps button[aria-pressed='true'] { border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); }
+
+/* Free photos in two columns, each with the name of who took it. */
+.de-photos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 0 8px; min-width: 0; margin: 8px 0; padding: 0; list-style: none; }
+.de-photos li { min-width: 0; margin-bottom: 8px; }
+.de-photos button { display: block; width: 100%; padding: 0; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-panel); overflow: hidden; }
+.de-photos button:hover { border-color: var(--color-accent); }
+.de-photos img { display: block; width: 100%; height: auto; }
+.de-photos [data-busy] img { opacity: 0.4; }
+.de-photos a { display: block; margin-top: 2px; color: var(--color-ink-muted); font-size: 0.66rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.de-credits { display: grid; gap: 6px; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--color-line); border-radius: 8px; font-size: 0.74rem; }
+.de-credits ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+
+/* Putting a person together. */
+.de-peeps { display: grid; gap: 8px; }
+.de-peeps__maker { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.de-peeps__maker > svg { width: 100%; height: 170px; }
+.de-peeps__part { display: flex; align-items: center; gap: 2px; font-size: 0.74rem; }
+.de-peeps__part span { flex: 1; min-width: 62px; text-align: center; }
+.de-peeps .de-mockup svg { height: 90px; width: 100%; }

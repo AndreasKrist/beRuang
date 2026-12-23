@@ -455,7 +455,10 @@ export interface DesignImage {
   storageId?: string;
   /** A picture that comes with the editor, by name. Never uploaded. */
   asset?: string;
+  /** Whose photo it is, for one from the photo search. */
+  credit?: ImageCredit;
 }
+export interface ImageCredit { title: string; by: string; license: string; licenseUrl: string; source: string }
 
 export interface DesignDocument {
   schemaVersion: number;

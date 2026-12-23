@@ -9,6 +9,7 @@ import { FILTERS, NO_ADJUST, tidyAdjust } from '../model/adjust';
 import { GRADIENTS, gradientStops } from '../model/colorPresets';
 import { round } from '../model/geometry';
 import type { GradientPaint, Paint } from '../model/types';
+import { safeHttpUrl } from '../../utils/safeUrl';
 import { useSay, shownName, type StringKey } from '../strings';
 import { IconButton, NumberField, SelectField } from './controls';
 
@@ -250,6 +251,7 @@ interface Props {
 export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange, onPickImage, onEditGradientOnCanvas, onEditCropOnCanvas }: Props) {
   const say = useSay();
   const used = useUsedColors(editor);
+  const credit = paint.type === 'image' ? editor.state.doc.images[paint.imageId]?.credit : undefined;
   const [active, setActive] = useState(0);
   const types = [
     { value: 'solid', label: say('solid') },
@@ -355,6 +357,7 @@ export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange,
             </button>
           )}
           <NumberField label={say('opacity')} icon="%" value={Math.round(paint.opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange({ ...paint, opacity: v / 100 })} />
+          {credit && <p className="de-hint">{say('photoBy', { by: credit.by, license: credit.license })} <a className="de-link" href={safeHttpUrl(credit.source)} target="_blank" rel="noopener noreferrer">{say('photoSource')}</a></p>}
           <Suspense fallback={null}><PhotoLooks adjust={paint.adjust} used={used} onChange={(adjust) => onChange({ ...paint, adjust })} /></Suspense>
           {(['light', 'color', 'detail'] as const).map((group) => (
             <details key={group} className="de-fold" >

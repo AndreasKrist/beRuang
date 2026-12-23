@@ -13,4 +13,6 @@ crons.daily('expire-bear-batches', { hourUTC: 2, minuteUTC: 10 }, internal.bear.
 
 crons.daily('font-and-delete-mark-cleanup', { hourUTC: 3, minuteUTC: 20 }, internal.fontCleanup.daily, {});
 
+crons.daily('old-photo-searches', { hourUTC: 3, minuteUTC: 40 }, internal.stockPhotos.clean, {});
+
 export default crons;
