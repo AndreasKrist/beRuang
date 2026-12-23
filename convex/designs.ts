@@ -1,3 +1,4 @@
+import { findAccessibleDesign, findDesign, findSharedDesign, mustReachDesign, reachDesign, resolveSpaceAccess } from './designAccess';
 import { ConvexError, v } from 'convex/values';
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
@@ -16,6 +17,8 @@ import { canUsePhoto } from './sharingRules';
  */
 
 const MAX_LIST_SCAN = 2000;
+const vShareToken = v.optional(v.string());
+const vAccess = v.union(v.literal('view'), v.literal('comment'), v.literal('edit'));
 export const MAX_PART_CHARS = 250_000;
 export const MAX_DESIGN_CHARS = 6_000_000;
 const MAX_PICTURE_CHARS = 400_000;
@@ -32,9 +35,6 @@ async function limitWrites(ctx: MutationCtx, user: SessionUser): Promise<void> {
   await enforceRateLimit(ctx, `design:${user.userId}`, user.isTestAccount ? 30 : 90, 60_000);
 }
 
-const findDesign = (ctx: QueryCtx, ownerId: string, clientId: string) =>
-  ctx.db.query('designs').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', clientId)).unique();
-
 const partsOf = (ctx: QueryCtx, ownerId: string, designId: string) =>
   ctx.db.query('designParts').withIndex('by_owner_design_part', (q) => q.eq('ownerId', ownerId).eq('designId', designId)).collect();
 
@@ -43,65 +43,6 @@ const picturesOf = (ctx: QueryCtx, ownerId: string, designId: string) =>
 
 const fileOf = (ctx: QueryCtx, storageId: Id<'_storage'>) =>
   ctx.db.query('userFiles').withIndex('by_storageId', (q) => q.eq('storageId', storageId)).first();
-
-/**
- * Resolves the authoritative space owner if the caller owns `spaceId` OR is a member
- * of that shared space (same rules as notes in `workspace.ts`).
- */
-async function resolveSpaceAccess(
-  ctx: QueryCtx,
-  userId: string,
-  spaceId: string
-): Promise<{ spaceOwnerId: string; isSharedMember: boolean } | null> {
-  const owned = await ctx.db
-    .query('spaces')
-    .withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', spaceId))
-    .first();
-  if (owned) return { spaceOwnerId: userId, isSharedMember: false };
-
-  const memberships = await ctx.db
-    .query('spaceMembers')
-    .withIndex('by_memberUserId', (q) => q.eq('memberUserId', userId))
-    .collect();
-  const match = memberships.find((m) => m.spaceClientId === spaceId);
-  if (!match) return null;
-
-  const sharedSpace = await ctx.db
-    .query('spaces')
-    .withIndex('by_owner_clientId', (q) => q.eq('ownerId', match.spaceOwnerId).eq('clientId', spaceId))
-    .first();
-  if (!sharedSpace) return null;
-  return { spaceOwnerId: match.spaceOwnerId, isSharedMember: true };
-}
-
-/**
- * Finds an existing design accessible to `userId`: either owned directly by `userId`
- * or living inside a shared space where `userId` is currently a member.
- */
-async function findAccessibleDesign(
-  ctx: QueryCtx,
-  userId: string,
-  clientId: string
-): Promise<{ design: Doc<'designs'>; spaceOwnerId: string; isSharedMember: boolean } | null> {
-  const own = await findDesign(ctx, userId, clientId);
-  if (own) return { design: own, spaceOwnerId: userId, isSharedMember: false };
-
-  const memberships = await ctx.db
-    .query('spaceMembers')
-    .withIndex('by_memberUserId', (q) => q.eq('memberUserId', userId))
-    .collect();
-  for (const m of memberships) {
-    const candidate = await findDesign(ctx, m.spaceOwnerId, clientId);
-    if (candidate && candidate.spaceId === m.spaceClientId) {
-      const spaceExists = await ctx.db
-        .query('spaces')
-        .withIndex('by_owner_clientId', (q) => q.eq('ownerId', m.spaceOwnerId).eq('clientId', m.spaceClientId))
-        .first();
-      if (spaceExists) return { design: candidate, spaceOwnerId: m.spaceOwnerId, isSharedMember: true };
-    }
-  }
-  return null;
-}
 
 async function resolvePlanForOwner(
   ctx: QueryCtx | MutationCtx,
@@ -202,10 +143,10 @@ export const listAll = query({
 });
 
 export const load = query({
-  args: { sessionToken: v.string(), id: v.string() },
-  handler: async (ctx, { sessionToken, id }) => {
+  args: { sessionToken: v.string(), id: v.string(), shareToken: vShareToken },
+  handler: async (ctx, { sessionToken, id, shareToken }) => {
     const { userId } = await requireSessionUser(ctx, sessionToken);
-    const found = await findAccessibleDesign(ctx, userId, id);
+    const found = await reachDesign(ctx, userId, id, shareToken, 'view');
     if (!found) return null;
     const { design, spaceOwnerId } = found;
     return {
@@ -236,7 +177,9 @@ async function claimImages(
   user: SessionUser,
   spaceOwnerId: string,
   spaceId: string,
-  ids: Id<'_storage'>[]
+  ids: Id<'_storage'>[],
+  /** A guest may keep the pictures this design has, not bring in others of the space. */
+  only?: Id<'_storage'>[]
 ): Promise<Id<'_storage'>[]> {
   const missing: Id<'_storage'>[] = [];
   const fresh: { id: Id<'_storage'>; size: number; type: string }[] = [];
@@ -244,7 +187,7 @@ async function claimImages(
     const file = await fileOf(ctx, id);
     if (file) {
       const alreadyInSpace = file.ownerId !== user.userId
-        ? await isImageInSpaceDesigns(ctx, spaceOwnerId, spaceId, id)
+        ? only ? only.includes(id) : await isImageInSpaceDesigns(ctx, spaceOwnerId, spaceId, id)
         : false;
       if (!canUsePhoto({ fileOwnerId: file.ownerId, userId: user.userId, alreadyInSpace })) {
         throw new ConvexError('That image belongs to another account.');
@@ -314,6 +257,7 @@ export const save = mutation({
     previousSaveId: v.optional(v.string()),
     imageStorageIds: v.array(v.id('_storage')),
     preview: v.optional(v.string()),
+    shareToken: vShareToken,
   },
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
@@ -325,9 +269,11 @@ export const save = mutation({
       return { ok: false as const, reason: 'too-large' as const };
     }
 
+    // A guest can change the design the link is for, never make one or move it.
     const access = await resolveSpaceAccess(ctx, userId, args.spaceId);
-    if (!access) throw new ConvexError('Space not found.');
-    const targetOwnerId = access.spaceOwnerId;
+    const guest = access || !args.shareToken ? null : await mustReachDesign(ctx, userId, args.id, args.shareToken, 'edit');
+    if (!access && !guest) throw new ConvexError('Space not found.');
+    const targetOwnerId = access?.spaceOwnerId ?? guest!.spaceOwnerId;
 
     const existing = await findDesign(ctx, targetOwnerId, args.id);
     if (existing && existing.spaceId !== args.spaceId) {
@@ -340,7 +286,7 @@ export const save = mutation({
     const spaceId = existing?.spaceId ?? args.spaceId;
 
     const images = [...new Set(args.imageStorageIds)].slice(0, 500);
-    const missing = await claimImages(ctx, user, targetOwnerId, spaceId, images);
+    const missing = await claimImages(ctx, user, targetOwnerId, spaceId, images, guest ? existing?.imageStorageIds ?? [] : undefined);
     const imageStorageIds = images.filter((i) => !missing.includes(i));
     const preview = args.preview && args.preview.length <= MAX_LIST_PICTURE_CHARS && PICTURE_RE.test(args.preview) ? args.preview : existing?.preview;
     const fields = {
@@ -461,8 +407,8 @@ export const uploadUrl = mutation({
 });
 
 export const imageUrl = query({
-  args: { sessionToken: v.string(), storageId: v.id('_storage') },
-  handler: async (ctx, { sessionToken, storageId }) => {
+  args: { sessionToken: v.string(), storageId: v.id('_storage'), shareToken: vShareToken },
+  handler: async (ctx, { sessionToken, storageId, shareToken }) => {
     const { userId } = await requireSessionUser(ctx, sessionToken);
     const file = await fileOf(ctx, storageId);
     if (!file) return null;
@@ -478,7 +424,8 @@ export const imageUrl = query({
         return await ctx.storage.getUrl(storageId);
       }
     }
-    return null;
+    const shared = shareToken ? await findSharedDesign(ctx, shareToken) : null;
+    return shared?.design.imageStorageIds.includes(storageId) ? await ctx.storage.getUrl(storageId) : null;
   },
 });
 
@@ -787,10 +734,10 @@ const MAX_COMMENTS_PER_DESIGN = 200;
 
 /** Lists pinned canvas comments for a design (owner & shared-space members). */
 export const listComments = query({
-  args: { sessionToken: v.string(), designId: v.string() },
-  handler: async (ctx, { sessionToken, designId }) => {
+  args: { sessionToken: v.string(), designId: v.string(), shareToken: vShareToken },
+  handler: async (ctx, { sessionToken, designId, shareToken }) => {
     const { userId } = await requireSessionUser(ctx, sessionToken);
-    const found = await findAccessibleDesign(ctx, userId, designId);
+    const found = await reachDesign(ctx, userId, designId, shareToken, 'comment');
     if (!found) return [];
     const rows = await ctx.db
       .query('designComments')
@@ -806,6 +753,7 @@ export const listComments = query({
         text: r.text,
         authorName: r.authorName,
         resolved: r.resolved,
+        canRemove: !found.guest || r.authorUserId === userId,
         replies: r.replies.map((rep) => ({ id: rep.id, text: rep.text, authorName: rep.authorName, createdAt: rep.createdAt })),
         createdAt: r.createdAt,
       }));
@@ -814,12 +762,11 @@ export const listComments = query({
 
 /** Pins a new comment thread on the design canvas. */
 export const addComment = mutation({
-  args: { sessionToken: v.string(), designId: v.string(), pageId: v.string(), x: v.number(), y: v.number(), text: v.string() },
-  handler: async (ctx, { sessionToken, designId, pageId, x, y, text }) => {
+  args: { sessionToken: v.string(), designId: v.string(), pageId: v.string(), x: v.number(), y: v.number(), text: v.string(), shareToken: vShareToken },
+  handler: async (ctx, { sessionToken, designId, pageId, x, y, text, shareToken }) => {
     const user = await requireSessionUser(ctx, sessionToken);
     await limitWrites(ctx, user);
-    const found = await findAccessibleDesign(ctx, user.userId, designId);
-    if (!found) throw new ConvexError('That design is gone.');
+    const found = await mustReachDesign(ctx, user.userId, designId, shareToken, 'comment');
     const clean = text.trim().slice(0, 1000);
     if (!clean) throw new ConvexError('Comment cannot be empty.');
     const existing = await ctx.db
@@ -847,12 +794,11 @@ export const addComment = mutation({
 
 /** Adds a reply to an existing comment thread. */
 export const replyComment = mutation({
-  args: { sessionToken: v.string(), designId: v.string(), commentId: v.id('designComments'), text: v.string() },
-  handler: async (ctx, { sessionToken, designId, commentId, text }) => {
+  args: { sessionToken: v.string(), designId: v.string(), commentId: v.id('designComments'), text: v.string(), shareToken: vShareToken },
+  handler: async (ctx, { sessionToken, designId, commentId, text, shareToken }) => {
     const user = await requireSessionUser(ctx, sessionToken);
     await limitWrites(ctx, user);
-    const found = await findAccessibleDesign(ctx, user.userId, designId);
-    if (!found) throw new ConvexError('That design is gone.');
+    const found = await mustReachDesign(ctx, user.userId, designId, shareToken, 'comment');
     const row = await ctx.db.get(commentId);
     if (!row || row.ownerId !== found.spaceOwnerId || row.designId !== designId) throw new ConvexError('Comment not found.');
     const clean = text.trim().slice(0, 1000);
@@ -865,12 +811,11 @@ export const replyComment = mutation({
 
 /** Toggles resolved state of a comment thread. */
 export const resolveComment = mutation({
-  args: { sessionToken: v.string(), designId: v.string(), commentId: v.id('designComments'), resolved: v.boolean() },
-  handler: async (ctx, { sessionToken, designId, commentId, resolved }) => {
+  args: { sessionToken: v.string(), designId: v.string(), commentId: v.id('designComments'), resolved: v.boolean(), shareToken: vShareToken },
+  handler: async (ctx, { sessionToken, designId, commentId, resolved, shareToken }) => {
     const user = await requireSessionUser(ctx, sessionToken);
     await limitWrites(ctx, user);
-    const found = await findAccessibleDesign(ctx, user.userId, designId);
-    if (!found) return;
+    const found = await mustReachDesign(ctx, user.userId, designId, shareToken, 'comment');
     const row = await ctx.db.get(commentId);
     if (!row || row.ownerId !== found.spaceOwnerId || row.designId !== designId) return;
     await ctx.db.patch(commentId, { resolved });
@@ -879,19 +824,18 @@ export const resolveComment = mutation({
 
 /** Deletes a comment thread from a design. */
 export const deleteComment = mutation({
-  args: { sessionToken: v.string(), designId: v.string(), commentId: v.id('designComments') },
-  handler: async (ctx, { sessionToken, designId, commentId }) => {
+  args: { sessionToken: v.string(), designId: v.string(), commentId: v.id('designComments'), shareToken: vShareToken },
+  handler: async (ctx, { sessionToken, designId, commentId, shareToken }) => {
     const user = await requireSessionUser(ctx, sessionToken);
     await limitWrites(ctx, user);
-    const found = await findAccessibleDesign(ctx, user.userId, designId);
-    if (!found) return;
+    const found = await mustReachDesign(ctx, user.userId, designId, shareToken, 'comment');
     const row = await ctx.db.get(commentId);
     if (!row || row.ownerId !== found.spaceOwnerId || row.designId !== designId) return;
+    // Through the link people can only take back what they wrote.
+    if (found.guest && row.authorUserId !== user.userId) throw new ConvexError('You can only delete your own comments.');
     await ctx.db.delete(commentId);
   },
 });
-
-const SHARE_TOKEN_RE = /^[a-zA-Z0-9_-]{16,96}$/;
 
 function generateShareToken(): string {
   const bytes = new Uint8Array(24);
@@ -917,14 +861,14 @@ export const getShareLink = query({
       .withIndex('by_owner_design', (q) => q.eq('ownerId', found.spaceOwnerId).eq('designId', designId))
       .first();
     if (!row) return null;
-    return { token: row.token, mode: row.mode, updatedAt: row.updatedAt };
+    return { token: row.token, mode: row.mode, access: row.access ?? 'view', updatedAt: row.updatedAt };
   },
 });
 
-/** Creates or updates the public read-only share link for a design. */
+/** Creates or updates the share link of a design, and what people may do with it. */
 export const createOrUpdateShareLink = mutation({
-  args: { sessionToken: v.string(), designId: v.string(), mode: v.union(v.literal('design'), v.literal('prototype')) },
-  handler: async (ctx, { sessionToken, designId, mode }) => {
+  args: { sessionToken: v.string(), designId: v.string(), mode: v.union(v.literal('design'), v.literal('prototype')), access: v.optional(vAccess) },
+  handler: async (ctx, { sessionToken, designId, mode, access: wanted }) => {
     const user = await requireSessionUser(ctx, sessionToken);
     await limitWrites(ctx, user);
     const found = await findAccessibleDesign(ctx, user.userId, designId);
@@ -935,8 +879,9 @@ export const createOrUpdateShareLink = mutation({
       .first();
     const now = Date.now();
     if (existing) {
-      await ctx.db.patch(existing._id, { mode, updatedAt: now });
-      return { token: existing.token, mode, updatedAt: now };
+      const access = wanted ?? existing.access ?? 'view';
+      await ctx.db.patch(existing._id, { mode, access, updatedAt: now });
+      return { token: existing.token, mode, access, updatedAt: now };
     }
     const token = generateShareToken();
     await ctx.db.insert('designShares', {
@@ -945,10 +890,11 @@ export const createOrUpdateShareLink = mutation({
       designId,
       spaceId: found.design.spaceId,
       mode,
+      access: wanted ?? 'view',
       createdAt: now,
       updatedAt: now,
     });
-    return { token, mode, updatedAt: now };
+    return { token, mode, access: wanted ?? 'view', updatedAt: now };
   },
 });
 
@@ -972,17 +918,9 @@ export const revokeShareLink = mutation({
 export const getPublicSharedDesign = query({
   args: { token: v.string() },
   handler: async (ctx, { token }) => {
-    if (!SHARE_TOKEN_RE.test(token)) return null;
-    const share = await ctx.db
-      .query('designShares')
-      .withIndex('by_token', (q) => q.eq('token', token))
-      .unique();
-    if (!share) return null;
-    const ownerId = ctx.db.normalizeId('users', share.ownerId);
-    const owner = ownerId && (await ctx.db.get('users', ownerId));
-    if (!owner || owner.suspendedAt) return null;
-    const design = await findDesign(ctx, share.ownerId, share.designId);
-    if (!design) return null;
+    const found = await findSharedDesign(ctx, token);
+    if (!found) return null;
+    const { share, design, access } = found;
     const parts = (await partsOf(ctx, share.ownerId, share.designId)).map((p) => p.data);
     const imageUrls: Record<string, string> = {};
     for (const storageId of design.imageStorageIds) {
@@ -990,8 +928,10 @@ export const getPublicSharedDesign = query({
       if (url) imageUrls[String(storageId)] = url;
     }
     return {
+      id: design.clientId,
       name: design.name,
       mode: share.mode,
+      access,
       updatedAt: design.updatedAt,
       parts,
       imageUrls,

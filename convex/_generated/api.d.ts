@@ -24,6 +24,7 @@ import type * as bearMatching from "../bearMatching.js";
 import type * as bearTools from "../bearTools.js";
 import type * as crons from "../crons.js";
 import type * as deletedItems from "../deletedItems.js";
+import type * as designAccess from "../designAccess.js";
 import type * as designs from "../designs.js";
 import type * as fontCleanup from "../fontCleanup.js";
 import type * as plansHelper from "../plansHelper.js";
@@ -58,6 +59,7 @@ declare const fullApi: ApiFromModules<{
   bearTools: typeof bearTools;
   crons: typeof crons;
   deletedItems: typeof deletedItems;
+  designAccess: typeof designAccess;
   designs: typeof designs;
   fontCleanup: typeof fontCleanup;
   plansHelper: typeof plansHelper;

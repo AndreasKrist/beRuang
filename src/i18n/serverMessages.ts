@@ -119,6 +119,8 @@ const EXACT: Record<string, string> = {
   'Font upload failed': 'Font gagal diunggah',
   'Font file is too large for your plan.': 'File font terlalu besar untuk paketmu.',
   'Only valid .woff2, .ttf, or .otf font files are supported.': 'Hanya file font .woff2, .ttf, atau .otf yang bisa dipakai.',
+  'This link doesn’t allow that any more.': 'Tautan ini tidak mengizinkan itu lagi.',
+  'You can only delete your own comments.': 'Kamu hanya bisa menghapus komentarmu sendiri.',
   'Cloud sync is required for public share links.': 'Masuk dulu untuk membuat link publik.',
 };
 

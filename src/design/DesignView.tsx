@@ -12,7 +12,7 @@ import {
 } from '../utils/lazyRetry';
 import { useLanguage } from '../i18n/translations';
 import '../styles/design.css';
-import { DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
+import { type ShareAccess, DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
 import { childrenOf, sortedPages } from './model/document';
 import type { SpaceComponentLibrary } from './model/library';
 import { STARTER_KIT_ITEMS, type StarterKitId } from './model/starterKit';
@@ -444,7 +444,9 @@ function Notice({ text, onDone }: { text: string; onDone: () => void }) {
   return <div className="studio-toast de-notice" role="status" aria-live="polite"><span>{text}</span></div>;
 }
 
-function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNotice, onGone, liveNodes, buildWorkspaceLinks, toCanvas }: {
+export function OpenDesign({ guest, files, id, spaceName, references, focusNode, onClose, onNotice, onGone, liveNodes, buildWorkspaceLinks, toCanvas }: {
+  /** Came in through a share link: what belongs to the space stays out of reach. */
+  guest?: boolean;
   onGone?: (id: string) => void;
   files: DesignFiles; liveNodes: () => string[]; buildWorkspaceLinks?: (designId: string, designName: string) => WorkspaceLinksApi; id: string; spaceName?: string; references?: SpaceReferences; focusNode: string | null; onClose: () => void; onNotice: (text: string) => void; toCanvas?: DesignHost['toCanvas'];
 }) {
@@ -470,6 +472,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
       saver = new DesignSaver(files, found.doc, found.spaceId, found.revision);
       saver.copyName = (name) => words.current('copyOf', { name });
       setOpened({ ...found, saver });
+      if (guest) return;
       void files.loadSpaceTokens(found.spaceId).then((snap) => { if (live) setSpaceTokens(snap); }).catch(() => {});
       void files.loadSpaceLibrary(found.spaceId).then((lib) => { if (live) setSpaceLibrary(lib); }).catch(() => {});
     }, (e) => {
@@ -490,7 +493,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
       document.removeEventListener('visibilitychange', onHide);
       flush();
     };
-  }, [files, id]);
+  }, [files, id, guest]);
 
   // The editor covers the app, so nothing behind it should take focus or keys.
   useEffect(() => {
@@ -521,12 +524,12 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     return saved;
   }, [files, opened]);
 
-  const versions = useMemo(() => (opened ? {
+  const versions = useMemo(() => (opened && !guest ? {
     list: () => files.listVersions(opened.doc.id),
     save: (name: string, doc: OpenedDesign['doc']) => files.saveVersion(opened.doc.id, name, doc),
     load: (versionId: string) => files.loadVersion(opened.doc.id, versionId),
     remove: (versionId: string) => files.deleteVersion(opened.doc.id, versionId),
-  } : undefined), [files, opened]);
+  } : undefined), [files, opened, guest]);
 
   const comments = useMemo(() => (opened ? {
     list: () => files.listComments(opened.doc.id),
@@ -536,11 +539,11 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     remove: (commentId: string) => files.deleteComment(opened.doc.id, commentId),
   } : undefined), [files, opened]);
 
-  const share = useMemo(() => (opened && files.cloud ? {
+  const share = useMemo(() => (opened && files.cloud && !guest ? {
     get: () => files.getShareLink(opened.doc.id),
-    save: (mode: 'design' | 'prototype') => files.createOrUpdateShareLink(opened.doc.id, mode),
+    save: (mode: 'design' | 'prototype', access: ShareAccess) => files.createOrUpdateShareLink(opened.doc.id, mode, access),
     revoke: () => files.revokeShareLink(opened.doc.id),
-  } : undefined), [files, opened]);
+  } : undefined), [files, opened, guest]);
 
   const templatesApi = useMemo(() => ({
     list: () => files.listTemplates(),
@@ -549,11 +552,11 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     remove: (tplId: string) => files.deleteTemplate(tplId),
   }), [files]);
 
-  const customFontsApi = useMemo(() => (opened ? {
+  const customFontsApi = useMemo(() => (opened && !guest ? {
     list: () => files.listSpaceFonts(opened.spaceId),
     upload: (file: File) => files.uploadSpaceFont(opened.spaceId, file),
     remove: (fontId: string) => files.deleteSpaceFont(opened.spaceId, fontId),
-  } : undefined), [files, opened]);
+  } : undefined), [files, opened, guest]);
 
   const workspaceLinks = useMemo(
     () => (opened && buildWorkspaceLinks ? buildWorkspaceLinks(opened.doc.id, opened.doc.name) : undefined),
@@ -570,9 +573,8 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
     toCanvas,
     spaceName,
     spaceTokens,
-    onSaveSpaceTokens,
+    ...(guest ? {} : { onSaveSpaceTokens, onSaveSpaceLibrary }),
     spaceLibrary,
-    onSaveSpaceLibrary,
     versions,
     comments,
     share,
@@ -601,7 +603,7 @@ function OpenDesign({ files, id, spaceName, references, focusNode, onClose, onNo
         return engine.exportNode(doc, first.id, scale, 'webp').catch(() => engine.exportNode(doc, first.id, scale, 'jpg'));
       };
     },
-  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, comments, share, templatesApi, customFontsApi, workspaceLinks, references]);
+  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, comments, share, templatesApi, customFontsApi, workspaceLinks, references, guest]);
 
   if (!opened || !host) {
     return (

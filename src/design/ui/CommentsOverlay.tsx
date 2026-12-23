@@ -161,9 +161,9 @@ export function CommentsOverlay({
               >
                 <Check size={14} />
               </IconButton>
-              <IconButton label={say('delete')} onClick={() => void onDelete(active.id)}>
+              {active.canRemove !== false && <IconButton label={say('delete')} onClick={() => void onDelete(active.id)}>
                 <Trash2 size={13} />
-              </IconButton>
+              </IconButton>}
               <IconButton label={say('close')} onClick={() => onSelect(null)}>
                 <X size={14} />
               </IconButton>

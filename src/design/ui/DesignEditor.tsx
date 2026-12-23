@@ -8,7 +8,7 @@ import { registerCustomFonts } from '../engine/fonts';
 import type { CustomFontRecord } from '../model/customFonts';
 import { readSvg, resolveSvgImages } from '../engine/svgImport';
 import { drawPicture } from '../engine/picture';
-import type { DesignCommentReply, DesignCommentThread, DesignShareLink, DesignVersionSummary, SpaceTokensSnapshot } from '../files';
+import type { ShareAccess, DesignShareLink, DesignVersionSummary, SpaceTokensSnapshot } from '../files';
 import type { SpaceComponentLibrary } from '../model/library';
 import { extractFrameTemplate, type DesignTemplate } from '../model/templates';
 import { friendlyError } from '../../utils/friendlyError';
@@ -26,12 +26,13 @@ import { NEW_PRINT } from '../model/units';
 import { isInsideInstance } from '../model/components';
 import { newId } from '../model/document';
 import type { DesignNode } from '../model/types';
+import { copyWithPicture, screenshot } from '../copyForAi';
 import { cleanName, exportAll, savedExports, sizeText } from '../exportAll';
 import { losesBackdrop, pictureNames } from '../model/fallback';
 import { shownName, useSay, type Say, type StringKey } from '../strings';
 import { AssetsPanel, type AssetsPart, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
-import { CommentsOverlay } from './CommentsOverlay';
+import { DesignComments, type CommentsApi } from './DesignComments';
 import { LayerLinksOverlay, type WorkspaceLinksApi } from './LayerLinksOverlay';
 import { EditableName, focusCanvas, IconButton, Menu, Section, SelectField, type MenuItem } from './controls';
 import { DesignCanvas } from './DesignCanvas';
@@ -81,17 +82,11 @@ export interface DesignHost {
     remove: (versionId: string) => Promise<void>;
   };
   /** Pinned canvas comments APIs for this design. */
-  comments?: {
-    list: () => Promise<DesignCommentThread[]>;
-    add: (pageId: string, x: number, y: number, text: string) => Promise<DesignCommentThread>;
-    reply: (commentId: string, text: string) => Promise<DesignCommentReply>;
-    resolve: (commentId: string, resolved: boolean) => Promise<void>;
-    remove: (commentId: string) => Promise<void>;
-  };
-  /** Public read-only share link APIs for this design. */
+  comments?: CommentsApi;
+  /** Share link APIs for this design. */
   share?: {
     get: () => Promise<DesignShareLink | null>;
-    save: (mode: 'design' | 'prototype') => Promise<DesignShareLink>;
+    save: (mode: 'design' | 'prototype', access: ShareAccess) => Promise<DesignShareLink>;
     revoke: () => Promise<void>;
   };
   /** Custom user templates (4.08 My templates). */
@@ -162,11 +157,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [shareOpen, setShareOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('none');
-  const [comments, setComments] = useState<DesignCommentThread[]>([]);
   const [templates, setTemplates] = useState<DesignTemplate[]>([]);
   const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
   const [commentDraft, setCommentDraft] = useState<Point | null>(null);
-  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [resizing, setResizing] = useState<string | null>(null);
   const [moreToolsMenu, setMoreToolsMenu] = useState<Point | null>(null);
   const [mobileMoreMenu, setMobileMoreMenu] = useState<Point | null>(null);
@@ -280,12 +273,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     if (engine && focusNode) editor.reveal(focusNode);
   }, [engine, focusNode, editor]);
 
-  useEffect(() => {
-    let live = true;
-    if (!host.comments) return;
-    void host.comments.list().then((list) => { if (live) setComments(list); }).catch(() => {});
-    return () => { live = false; };
-  }, [host.comments]);
+  const noDraft = useCallback(() => setCommentDraft(null), []);
 
   const addFiles = useCallback(async (files: File[], at?: Point, into: string | null = null) => {
     const images: DesignImage[] = [];
@@ -753,48 +741,12 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               editor={editor} engine={engine} label={say('canvas')}
               onContextMenu={(x, y) => { if (!editor.state.devMode) setMenu({ x, y }); }}
               onDropFiles={(files, at, into) => { if (!editor.state.devMode) void addFiles(files, at, into); }}
-              onCommentAt={(at) => { setActiveCommentId(null); setCommentDraft(at); }}
+              onCommentAt={setCommentDraft}
             />
             {host.workspaceLinks && (
               <LayerLinksOverlay editor={editor} workspaceLinks={host.workspaceLinks} />
             )}
-            {host.comments && (
-              <CommentsOverlay
-                editor={editor}
-                comments={comments}
-                draftAt={commentDraft}
-                activeId={activeCommentId}
-                onSelect={setActiveCommentId}
-                onCancelDraft={() => setCommentDraft(null)}
-                onCreate={async (pg, x, y, text) => {
-                  try {
-                    const created = await host.comments!.add(pg, x, y, text);
-                    setComments((prev) => [...prev, created]);
-                    setCommentDraft(null);
-                    setActiveCommentId(created.id);
-                  } catch { host.onNotice(say('commentFailed')); }
-                }}
-                onReply={async (cid, text) => {
-                  try {
-                    const rep = await host.comments!.reply(cid, text);
-                    setComments((prev) => prev.map((c) => (c.id === cid ? { ...c, resolved: false, replies: [...c.replies, rep] } : c)));
-                  } catch { host.onNotice(say('commentFailed')); }
-                }}
-                onResolve={async (cid, resolved) => {
-                  try {
-                    await host.comments!.resolve(cid, resolved);
-                    setComments((prev) => prev.map((c) => (c.id === cid ? { ...c, resolved } : c)));
-                  } catch { host.onNotice(say('commentFailed')); }
-                }}
-                onDelete={async (cid) => {
-                  try {
-                    await host.comments!.remove(cid);
-                    setComments((prev) => prev.filter((c) => c.id !== cid));
-                    setActiveCommentId(null);
-                  } catch { host.onNotice(say('commentFailed')); }
-                }}
-              />
-            )}
+            {host.comments && <DesignComments editor={editor} api={host.comments} draftAt={commentDraft} onDraftDone={noDraft} onNotice={host.onNotice} />}
           </>
         ) : (
           <div className="de-wait" role="status">
@@ -930,7 +882,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             }}>{Math.round(zoom * 100)}%<ChevronDown size={13} /></button>
           </header>
           {devMode ? (
-            <InspectPanel actions={actions} spaceName={host.spaceName} onNotice={host.onNotice}>
+            <InspectPanel actions={actions} spaceName={host.spaceName} onNotice={host.onNotice} engine={engine}>
               {engine && hasSelection && <ExportSection actions={actions} engine={engine} host={host} inspectOnly />}
             </InspectPanel>
           ) : protoMode ? (
@@ -1151,10 +1103,12 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
       saveFile(format === 'svg' ? await engine.exportSvg(doc, id, svgShapes) : await engine.exportNode(doc, id, Number(scale), format), `${base}${n > 1 ? ` ${n}` : ''}.${format}`);
     }
   }, 'exportFailed');
+  const [withShot, setWithShot] = useState(true);
   const copyCode = (kind: 'brief' | 'page') => run(async () => {
-    const text = await engine.exportCode(editor.state.doc, selection[0], kind);
-    await navigator.clipboard.writeText(text);
-    host.onNotice(say('copied'));
+    const { doc } = editor.state;
+    const text = await engine.exportCode(doc, selection[0], kind);
+    if (kind === 'page' || !withShot) { await navigator.clipboard.writeText(text); host.onNotice(say('copied')); return; }
+    host.onNotice(say(await copyWithPicture(text, () => screenshot(engine, doc, selection[0])) ? 'copiedWithShot' : 'copiedNoShot'));
   }, 'copyFailed');
   const place = (kind: 'live' | 'image') => run(async () => {
     const { doc } = editor.state;
@@ -1235,6 +1189,7 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
             <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void copyCode('brief')}>{say('copyForAi')}</button>
             <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void copyCode('page')}>{say('copyHtml')}</button>
           </div>
+          <label className="de-check"><input type="checkbox" checked={withShot} onChange={(e) => setWithShot(e.target.checked)} /><span>{say('withShot')}</span></label>
           <p className="de-hint">{say('codeHint')}</p>
         </Section>
       )}

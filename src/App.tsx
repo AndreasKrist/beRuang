@@ -754,13 +754,16 @@ export const App: React.FC = () => {
     }
   };
 
-  if (route === 'design_share') {
+  // Someone who wants to comment or edit signs in first, and then comes right back to the design.
+  if (route === 'design_share' && (auth.authenticated || !authModalTab)) {
     const shareToken = extractDesignShareToken(pathname);
     if (shareToken) {
       return (
         <Suspense fallback={<div className="vault-screen"><div className="vault-checking"><BrandMark /></div></div>}>
           <PublicDesignSharePage
             token={shareToken}
+            visitor={syncMode === 'convex' && auth.sessionToken && auth.user?.id ? { sessionToken: auth.sessionToken, userId: auth.user.id } : null}
+            onSignIn={() => setAuthModalTab('signin')}
             onOpenApp={() => {
               const target = surfaceUrl('app', '/');
               if (target) window.location.href = target;
@@ -825,6 +828,7 @@ export const App: React.FC = () => {
     adminOnly: surface === 'admin' || route === 'admin' || adminOpen,
     emailAvailable: auth.emailAvailable,
     onBack: () => {
+      if (route === 'design_share') { setAuthModalTab(null); return; }
       const landingUrl = surfaceUrl('landing', '/');
       if (landingUrl) window.location.href = landingUrl;
       else goHome();

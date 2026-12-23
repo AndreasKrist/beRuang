@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, ExternalLink, Globe, Link2, Trash2, X } from 'lucide-react';
 import { designShareOrigin } from '../../utils/routes';
-import type { DesignShareLink } from '../files';
+import type { DesignShareLink, ShareAccess } from '../files';
 import { useSay } from '../strings';
-import { IconButton } from './controls';
+import { IconButton, SelectField } from './controls';
 
 interface Props {
   getLink: () => Promise<DesignShareLink | null>;
-  saveLink: (mode: 'design' | 'prototype') => Promise<DesignShareLink>;
+  saveLink: (mode: 'design' | 'prototype', access: ShareAccess) => Promise<DesignShareLink>;
   revokeLink: () => Promise<void>;
   onNotice: (message: string) => void;
   onClose: () => void;
@@ -17,6 +17,7 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
   const say = useSay();
   const [link, setLink] = useState<DesignShareLink | null | undefined>(undefined);
   const [mode, setMode] = useState<'design' | 'prototype'>('design');
+  const [access, setAccess] = useState<ShareAccess>('view');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -26,6 +27,7 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
       .then((found) => {
         if (!live) return;
         setMode(found ? found.mode : 'design');
+        setAccess(found?.access ?? 'view');
         setLink(found);
       })
       .catch(() => {
@@ -39,13 +41,14 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
 
   const shareUrl = link ? `${designShareOrigin()}/design-share/${link.token}` : '';
 
-  const handleSave = async (nextMode: 'design' | 'prototype') => {
+  const handleSave = async (nextMode: 'design' | 'prototype', nextAccess: ShareAccess = access) => {
     if (busy) return;
     setBusy(true);
     try {
-      const saved = await saveLink(nextMode);
+      const saved = await saveLink(nextMode, nextAccess);
       setLink(saved);
       setMode(saved.mode);
+      setAccess(saved.access);
     } catch {
       onNotice(say('shareFailed'));
     } finally {
@@ -138,6 +141,13 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
                   })}
                 </div>
               </div>
+
+              <div className="de-share-modal__mode">
+                <span aria-hidden="true">{say('shareAccess')}</span>
+                <SelectField<ShareAccess> label={say('shareAccess')} value={access} options={[{ value: 'view', label: say('shareCanView') }, { value: 'comment', label: say('shareCanComment') }, { value: 'edit', label: say('shareCanEdit') }]}
+                  onChange={(next) => { setAccess(next); if (link && link.access !== next) void handleSave(mode, next); }} />
+              </div>
+              {access !== 'view' && <p className="de-hint">{say(access === 'edit' ? 'shareEditHint' : 'shareCommentHint')}</p>}
 
               {!link ? (
                 <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void handleSave(mode)}>

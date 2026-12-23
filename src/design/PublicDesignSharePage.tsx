@@ -1,38 +1,53 @@
 import { builtinImage } from './builtins';
-import React, { useEffect, useMemo, useState } from 'react';
-import { Code2, ExternalLink, Maximize2, Play } from 'lucide-react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Code2, ExternalLink, LogIn, Maximize2, MessageSquare, Pencil, Play } from 'lucide-react';
 import { useStore } from 'zustand';
 import { BrandMark } from '../components/BrandMark';
 import { cleanConvexArgs, queryConvexOverHttp } from '../utils/convexHttpFallback';
 import '../styles/design.css';
 import { Actions } from './actions';
+import { connectCloud } from './cloud';
 import { Editor } from './editorStore';
 import { Engine } from './engine/engine';
 import { parseDocument } from './model/document';
-import type { DesignDocument } from './model/types';
+import type { ShareAccess } from './files';
+import type { DesignDocument, Point } from './model/types';
 import { useSay } from './strings';
 import { DesignCanvas } from './ui/DesignCanvas';
+import { DesignComments, type CommentsApi } from './ui/DesignComments';
 import { InspectPanel } from './ui/InspectPanel';
 import type { PreviewDevice } from './ui/PrototypePanel';
 import { PrototypePlayer } from './ui/PrototypePlayer';
 
+const GuestDesign = lazy(() => import('./GuestDesign'));
+
 interface SharedPayload {
   name: string;
+  id: string;
   mode: 'design' | 'prototype';
+  access?: ShareAccess;
   updatedAt: number;
   parts: string[];
   imageUrls: Record<string, string>;
 }
 
+/** The signed-in person, when there is one. */
+export interface ShareVisitor { sessionToken: string; userId: string }
+
 interface Props {
   token: string;
+  visitor: ShareVisitor | null;
+  onSignIn: () => void;
   onOpenApp: () => void;
 }
 
-export default function PublicDesignSharePage({ token, onOpenApp }: Props) {
+export default function PublicDesignSharePage({ token, visitor, onSignIn, onOpenApp }: Props) {
   const say = useSay();
   const [loading, setLoading] = useState(true);
-  const [payload, setPayload] = useState<{ doc: DesignDocument; mode: 'design' | 'prototype'; imageUrls: Record<string, string> } | null>(null);
+  const [payload, setPayload] = useState<{ id: string; doc: DesignDocument; mode: 'design' | 'prototype'; access: ShareAccess; imageUrls: Record<string, string> } | null>(null);
+  const [editing, setEditing] = useState(false);
+  /** Goes up after editing, to show the design as it is now. */
+  const [round, setRound] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -47,7 +62,7 @@ export default function PublicDesignSharePage({ token, onOpenApp }: Props) {
       if (res.ok && res.value && Array.isArray(res.value.parts) && res.value.parts.length) {
         try {
           const parsed = parseDocument(JSON.parse(res.value.parts.join('')));
-          setPayload({ doc: parsed, mode: res.value.mode, imageUrls: res.value.imageUrls ?? {} });
+          setPayload({ id: res.value.id ?? parsed.id, doc: parsed, mode: res.value.mode, access: res.value.access ?? 'view', imageUrls: res.value.imageUrls ?? {} });
         } catch {
           setPayload(null);
         }
@@ -62,7 +77,7 @@ export default function PublicDesignSharePage({ token, onOpenApp }: Props) {
       }
     });
     return () => { live = false; };
-  }, [token]);
+  }, [token, round]);
 
   useEffect(() => {
     if (!notice) return;
@@ -93,10 +108,28 @@ export default function PublicDesignSharePage({ token, onOpenApp }: Props) {
     );
   }
 
+  if (editing && visitor && payload.access === 'edit') {
+    return (
+      <>
+        <Suspense fallback={<div className="de-public-state"><BrandMark /><p>{say('shareLoading')}</p></div>}>
+          <GuestDesign designId={payload.id} shareToken={token} sessionToken={visitor.sessionToken} userId={visitor.userId} onNotice={setNotice} onClose={() => { setEditing(false); setRound((n) => n + 1); }} />
+        </Suspense>
+        {notice && <div className="studio-toast de-notice" role="status" aria-live="polite"><span>{notice}</span></div>}
+      </>
+    );
+  }
+
   return (
     <>
       <SharedViewer
+        key={round}
         doc={payload.doc}
+        designId={payload.id}
+        token={token}
+        access={payload.access}
+        visitor={visitor}
+        onSignIn={onSignIn}
+        onEdit={() => setEditing(true)}
         initialMode={payload.mode}
         imageUrls={payload.imageUrls}
         onOpenApp={onOpenApp}
@@ -109,12 +142,24 @@ export default function PublicDesignSharePage({ token, onOpenApp }: Props) {
 
 function SharedViewer({
   doc,
+  designId,
+  token,
+  access,
+  visitor,
+  onSignIn,
+  onEdit,
   initialMode,
   imageUrls,
   onOpenApp,
   onNotice,
 }: {
   doc: DesignDocument;
+  designId: string;
+  token: string;
+  access: ShareAccess;
+  visitor: ShareVisitor | null;
+  onSignIn: () => void;
+  onEdit: () => void;
   initialMode: 'design' | 'prototype';
   imageUrls: Record<string, string>;
   onOpenApp: () => void;
@@ -133,6 +178,20 @@ function SharedViewer({
   const [showInspect, setShowInspect] = useState(true);
   const zoom = useStore(editor.store, (s) => s.camera.zoom);
   const pageId = useStore(editor.store, (s) => s.pageId);
+  const tool = useStore(editor.store, (s) => s.tool);
+  const [draft, setDraft] = useState<Point | null>(null);
+  const noDraft = useCallback(() => setDraft(null), []);
+  const comments = useMemo<CommentsApi | null>(() => {
+    if (access === 'view' || !visitor) return null;
+    const cloud = connectCloud(visitor.sessionToken, token);
+    return {
+      list: () => cloud.listComments!(designId),
+      add: (page, x, y, text) => cloud.addComment!(designId, page, x, y, text),
+      reply: (id, text) => cloud.replyComment!(designId, id, text),
+      resolve: (id, resolved) => cloud.resolveComment!(designId, id, resolved),
+      remove: (id) => cloud.deleteComment!(designId, id),
+    };
+  }, [access, visitor, token, designId]);
   const pages = useMemo(() => Object.values(doc.pages).sort((a, b) => a.order.localeCompare(b.order)), [doc.pages]);
 
   useEffect(() => {
@@ -165,7 +224,7 @@ function SharedViewer({
           <BrandMark />
           <div className="de-public__title">
             <strong>{doc.name}</strong>
-            <span>{say('shareReadOnlyBadge')}</span>
+            <span>{say(access === 'edit' ? 'guestBadgeEdit' : access === 'comment' ? 'guestBadgeComment' : 'shareReadOnlyBadge')}</span>
           </div>
         </div>
         {pages.length > 1 && (
@@ -191,6 +250,24 @@ function SharedViewer({
             <Code2 size={14} />
             <span>{say('inspectTitle')}</span>
           </button>
+          {comments && (
+            <button type="button" className={`btn btn--sm ${tool === 'comment' ? 'btn--primary' : 'btn--secondary'}`} aria-pressed={tool === 'comment'} disabled={!engine} onClick={() => { setDraft(null); editor.set({ tool: tool === 'comment' ? 'select' : 'comment' }); }}>
+              <MessageSquare size={14} />
+              <span>{say('guestComment')}</span>
+            </button>
+          )}
+          {access !== 'view' && !visitor && (
+            <button type="button" className="btn btn--secondary btn--sm" onClick={onSignIn}>
+              <LogIn size={14} />
+              <span>{say(access === 'edit' ? 'guestSignInEdit' : 'guestSignInComment')}</span>
+            </button>
+          )}
+          {access === 'edit' && visitor && (
+            <button type="button" className="btn btn--secondary btn--sm" onClick={onEdit}>
+              <Pencil size={14} />
+              <span>{say('guestEdit')}</span>
+            </button>
+          )}
           <button type="button" className="btn btn--primary btn--sm" disabled={!engine} onClick={() => setPlaying(true)}>
             <Play size={14} />
             <span>{say('protoPlay')}</span>
@@ -205,13 +282,17 @@ function SharedViewer({
       <div className="de-public__body" data-inspect={showInspect || undefined}>
         <main className="de-stage">
           {engine ? (
-            <DesignCanvas
-              editor={editor}
-              engine={engine}
-              label={say('canvas')}
-              onContextMenu={() => {}}
-              onDropFiles={() => {}}
-            />
+            <>
+              <DesignCanvas
+                editor={editor}
+                engine={engine}
+                label={say('canvas')}
+                onContextMenu={() => {}}
+                onDropFiles={() => {}}
+                onCommentAt={comments ? setDraft : undefined}
+              />
+              {comments && <DesignComments editor={editor} api={comments} draftAt={draft} onDraftDone={noDraft} onNotice={onNotice} />}
+            </>
           ) : (
             <div className="de-wait" role="status">{say('loading')}</div>
           )}

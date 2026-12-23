@@ -520,6 +520,65 @@ describe('designs', () => {
     expect(shares).toHaveLength(0);
   });
 
+  test('share links let signed-in guests comment or edit, only as far as the link allows, and only this design', async () => {
+    const t = convexTest(schema, modules);
+    const ana = await makeUser(t, 'ana');
+    const budi = await makeUser(t, 'budi');
+    const photo = await upload(t);
+    const secret = await upload(t);
+    await save(t, ana, { imageStorageIds: [photo] });
+    await save(t, ana, { id: 'other', imageStorageIds: [secret], saveId: 'o1' });
+    const allow = (access?: 'view' | 'comment' | 'edit') => t.mutation(api.designs.createOrUpdateShareLink, { sessionToken: ana.sessionToken, designId: 'd1', mode: 'design', access });
+    const { token: shareToken, access } = await allow();
+    expect(access).toBe('view');
+    const guest = { sessionToken: budi.sessionToken, shareToken };
+    const say = (extra: object = {}) => t.mutation(api.designs.addComment, { ...guest, designId: 'd1', pageId: 'p', x: 1, y: 2, text: 'Nice', ...extra });
+    const edit = (extra: object = {}) => t.mutation(api.designs.save, { ...guest, id: 'd1', spaceId: ana.spaceId, name: 'Poster', parts: ['{"b":2}'], base: 1, saveId: 'g1', imageStorageIds: [photo], ...extra });
+
+    // View: nothing but looking.
+    await expect(say()).rejects.toThrow('doesn’t allow that');
+    await expect(edit()).rejects.toThrow('doesn’t allow that');
+    expect(await t.query(api.designs.listComments, { ...guest, designId: 'd1' })).toEqual([]);
+    expect((await t.query(api.designs.getPublicSharedDesign, { token: shareToken }))?.access).toBe('view');
+
+    // Comment: their own words, and nobody else's.
+    expect((await allow('comment')).token).toBe(shareToken);
+    const anas = await t.mutation(api.designs.addComment, { sessionToken: ana.sessionToken, designId: 'd1', pageId: 'p', x: 0, y: 0, text: 'Mine' });
+    const budis = await say();
+    expect((await t.query(api.designs.listComments, { ...guest, designId: 'd1' })).map((c) => [c.text, c.canRemove])).toEqual([['Mine', false], ['Nice', true]]);
+    await expect(t.mutation(api.designs.deleteComment, { ...guest, designId: 'd1', commentId: anas.id as Id<'designComments'> })).rejects.toThrow('your own comments');
+    await t.mutation(api.designs.deleteComment, { ...guest, designId: 'd1', commentId: budis.id as Id<'designComments'> });
+    await expect(edit()).rejects.toThrow('doesn’t allow that');
+    await expect(say({ sessionToken: 'nobody' })).rejects.toThrow('UNAUTHORIZED');
+    await expect(say({ designId: 'other' })).rejects.toThrow('doesn’t allow that');
+
+    // Edit: this design, with the pictures it has.
+    await allow('edit');
+    expect(await edit()).toMatchObject({ ok: true, revision: 2 });
+    expect(await t.query(api.designs.load, { ...guest, id: 'd1' })).toMatchObject({ parts: ['{"b":2}'] });
+    expect(await t.query(api.designs.load, { ...guest, id: 'other' })).toBeNull();
+    await expect(edit({ id: 'other', base: 1, saveId: 'g2' })).rejects.toThrow('doesn’t allow that');
+    await expect(edit({ id: 'brand-new', base: 0, saveId: 'g3' })).rejects.toThrow('doesn’t allow that');
+    await expect(edit({ base: 2, saveId: 'g4', imageStorageIds: [photo, secret] })).rejects.toThrow('another account');
+    expect(await t.query(api.designs.imageUrl, { ...guest, storageId: photo })).toBeTruthy();
+    expect(await t.query(api.designs.imageUrl, { ...guest, storageId: secret })).toBeNull();
+    // Nothing else of the space opens up.
+    expect(await t.query(api.designs.listVersions, { sessionToken: budi.sessionToken, designId: 'd1' })).toEqual([]);
+    expect(await t.query(api.designs.getShareLink, { sessionToken: budi.sessionToken, designId: 'd1' })).toBeNull();
+    await t.mutation(api.designs.remove, { sessionToken: budi.sessionToken, id: 'd1' });
+    expect(await count(t, 'designs')).toBe(2);
+
+    // Taking it back works at once, by lowering it or by ending the link.
+    await allow('view');
+    await expect(edit({ base: 2, saveId: 'g5' })).rejects.toThrow('doesn’t allow that');
+    await allow('edit');
+    await t.run(async (ctx) => { await ctx.db.patch(ana.userId as Id<'users'>, { suspendedAt: Date.now() }); });
+    await expect(edit({ base: 2, saveId: 'g6' })).rejects.toThrow('doesn’t allow that');
+    await t.run(async (ctx) => { await ctx.db.patch(ana.userId as Id<'users'>, { suspendedAt: undefined }); });
+    await t.mutation(api.designs.revokeShareLink, { sessionToken: ana.sessionToken, designId: 'd1' });
+    await expect(edit({ base: 2, saveId: 'g7' })).rejects.toThrow('doesn’t allow that');
+  });
+
   test('withTimeout rejects stalled requests and DesignFiles.list settles cleanly when cloud fails', async () => {
     await expect(withTimeout(Promise.resolve('fast'), 50)).resolves.toBe('fast');
     await expect(withTimeout(new Promise(() => {}), 25, 'stalled')).rejects.toThrow('stalled');

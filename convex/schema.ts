@@ -560,13 +560,14 @@ export default defineSchema({
     createdAt: v.number(),
   }).index('by_owner_design', ['ownerId', 'designId']),
 
-  /** Public read-only share links for individual designs (revokable, cascade-deleted with design). */
+  /** Share links for individual designs (revokable, cascade-deleted with design). `access` is for signed-in people; missing means view. */
   designShares: defineTable({
     token: v.string(),
     ownerId: v.string(),
     designId: v.string(),
     spaceId: v.string(),
     mode: v.union(v.literal('design'), v.literal('prototype')),
+    access: v.optional(v.union(v.literal('view'), v.literal('comment'), v.literal('edit'))),
     createdAt: v.number(),
     updatedAt: v.number(),
   })

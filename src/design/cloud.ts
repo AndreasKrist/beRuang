@@ -5,7 +5,9 @@ import type { DesignCloud, DesignSummary } from './files';
 const SLOW = 45_000;
 
 /** Plain requests instead of live queries: a design is only read when opened, so nothing is re-sent while drawing. */
-export function connectCloud(sessionToken: string): DesignCloud {
+export function connectCloud(sessionToken: string, shareToken?: string): DesignCloud {
+  /** Goes along where a share link counts, for someone who isn't in the space. */
+  const link = shareToken ? { shareToken } : {};
   const unwrap = <T>(r: ConvexHttpResult<T>): T => {
     if (!r.ok) throw new Error(r.error || 'Network error');
     return r.value as T;
@@ -18,10 +20,10 @@ export function connectCloud(sessionToken: string): DesignCloud {
   return {
     list: (spaceId) => ask<DesignSummary[]>('list', { spaceId }, 6_500),
     load: async (id) => {
-      const found = await ask<{ spaceId: string; revision: number; parts: string[] } | null>('load', { id }, SLOW);
+      const found = await ask<{ spaceId: string; revision: number; parts: string[] } | null>('load', { ...link, id }, SLOW);
       return found && { spaceId: found.spaceId, revision: found.revision, doc: JSON.parse(found.parts.join('')) as unknown };
     },
-    save: ({ doc, ...rest }) => tell('save', { ...rest, parts: cutParts(doc) }),
+    save: ({ doc, ...rest }) => tell('save', { ...link, ...rest, parts: cutParts(doc) }),
     remove: async (id) => { await tell('remove', { id }); },
     uploadImage: async (blob) => {
       const url = await tell<string>('uploadUrl', {});
@@ -29,7 +31,7 @@ export function connectCloud(sessionToken: string): DesignCloud {
       if (!res.ok) throw new Error('Image upload failed');
       return ((await res.json()) as { storageId: string }).storageId;
     },
-    imageUrl: (storageId) => ask<string | null>('imageUrl', { storageId }),
+    imageUrl: (storageId) => ask<string | null>('imageUrl', { ...link, storageId }),
     savePictures: async (id, pictures) => { await tell('savePictures', { id, pictures }); },
     cardPicture: (cardId, spaceId) => ask<string | null>('cardPicture', { cardId, spaceId }),
     getSpaceTokens: (spaceId) => ask<{ revision: number; tokensJson: string; updatedAt: number } | null>('getSpaceTokens', { spaceId }),
@@ -40,13 +42,13 @@ export function connectCloud(sessionToken: string): DesignCloud {
     saveVersion: (designId, name, docJson) => tell<{ id: string; name: string; createdByName: string; createdAt: number }>('saveVersion', { designId, name, docJson }),
     loadVersion: (designId, versionId) => ask<{ id: string; name: string; docJson: string; createdAt: number } | null>('loadVersion', { designId, versionId }),
     deleteVersion: async (designId, versionId) => { await tell('deleteVersion', { designId, versionId }); },
-    listComments: (designId) => ask('listComments', { designId }),
-    addComment: (designId, pageId, x, y, text) => tell('addComment', { designId, pageId, x, y, text }),
-    replyComment: (designId, commentId, text) => tell('replyComment', { designId, commentId, text }),
-    resolveComment: async (designId, commentId, resolved) => { await tell('resolveComment', { designId, commentId, resolved }); },
-    deleteComment: async (designId, commentId) => { await tell('deleteComment', { designId, commentId }); },
+    listComments: (designId) => ask('listComments', { ...link, designId }),
+    addComment: (designId, pageId, x, y, text) => tell('addComment', { ...link, designId, pageId, x, y, text }),
+    replyComment: (designId, commentId, text) => tell('replyComment', { ...link, designId, commentId, text }),
+    resolveComment: async (designId, commentId, resolved) => { await tell('resolveComment', { ...link, designId, commentId, resolved }); },
+    deleteComment: async (designId, commentId) => { await tell('deleteComment', { ...link, designId, commentId }); },
     getShareLink: (designId) => ask('getShareLink', { designId }),
-    createOrUpdateShareLink: (designId, mode) => tell('createOrUpdateShareLink', { designId, mode }),
+    createOrUpdateShareLink: (designId, mode, access) => tell('createOrUpdateShareLink', { designId, mode, access }),
     revokeShareLink: async (designId) => { await tell('revokeShareLink', { designId }); },
     listOwnedForBackup: () => ask('listOwnedForBackup', {}, SLOW),
     exportDesignForBackup: (id) => ask('exportDesignForBackup', { id }, SLOW),

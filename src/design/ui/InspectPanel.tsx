@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Check, Component, Copy } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Actions } from '../actions';
+import { copyWithPicture, screenshot } from '../copyForAi';
+import type { Engine } from '../engine/engine';
 import { inspectNode, toHandoffJson, toNodeCss, toReactComponent, toTailwindClasses } from '../model/tokenExport';
 import { useSay, shownName, type StringKey } from '../strings';
 import { Section } from './controls';
@@ -10,6 +12,8 @@ interface Props {
   actions: Actions;
   spaceName?: string;
   onNotice: (message: string) => void;
+  /** With it, "Copy for AI" brings a picture along. */
+  engine?: Engine | null;
   children?: React.ReactNode;
 }
 
@@ -20,7 +24,7 @@ const ROLES: Record<string, StringKey> = {
   'padding-top': 'rolePadding', 'padding-right': 'rolePadding', 'padding-bottom': 'rolePadding', 'padding-left': 'rolePadding',
 };
 
-export function InspectPanel({ actions, spaceName, onNotice, children }: Props) {
+export function InspectPanel({ actions, spaceName, onNotice, engine, children }: Props) {
   const say = useSay();
   const doc = useStore(actions.editor.store, (s) => s.doc);
   const selection = useStore(actions.editor.store, (s) => s.selection);
@@ -40,9 +44,10 @@ export function InspectPanel({ actions, spaceName, onNotice, children }: Props) 
 
   const copyText = async (key: string, text: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      const picture = key === 'code' && codeTab === 'ai' && engine && targetId && await copyWithPicture(text, () => screenshot(engine, doc, targetId));
+      if (!picture) await navigator.clipboard.writeText(text);
       setCopiedKey(key);
-      onNotice(say('copied'));
+      onNotice(say(picture ? 'copiedWithShot' : 'copied'));
       setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1600);
     } catch {
       onNotice(say('copyFailed'));

@@ -49,13 +49,18 @@ export interface DesignCommentThread {
   text: string;
   authorName: string;
   resolved: boolean;
+  /** False for what a guest may only answer. */
+  canRemove?: boolean;
   replies: DesignCommentReply[];
   createdAt: number;
 }
 
+/** What someone with the link may do. Commenting and editing also need an account. */
+export type ShareAccess = 'view' | 'comment' | 'edit';
 export interface DesignShareLink {
   token: string;
   mode: 'design' | 'prototype';
+  access: ShareAccess;
   updatedAt: number;
 }
 
@@ -96,7 +101,7 @@ export interface DesignCloud {
   resolveComment?: (designId: string, commentId: string, resolved: boolean) => Promise<void>;
   deleteComment?: (designId: string, commentId: string) => Promise<void>;
   getShareLink?: (designId: string) => Promise<DesignShareLink | null>;
-  createOrUpdateShareLink?: (designId: string, mode: 'design' | 'prototype') => Promise<DesignShareLink>;
+  createOrUpdateShareLink?: (designId: string, mode: 'design' | 'prototype', access: ShareAccess) => Promise<DesignShareLink>;
   revokeShareLink?: (designId: string) => Promise<void>;
   listOwnedForBackup?: () => Promise<{
     designs: { id: string; spaceId: string; name: string; preview: string | null; createdAt: number; updatedAt: number; imageStorageIds: string[] }[];
@@ -605,9 +610,9 @@ export class DesignFiles {
     return await this.cloud.getShareLink(designId);
   }
 
-  async createOrUpdateShareLink(designId: string, mode: 'design' | 'prototype'): Promise<DesignShareLink> {
+  async createOrUpdateShareLink(designId: string, mode: 'design' | 'prototype', access: ShareAccess): Promise<DesignShareLink> {
     if (!this.cloud?.createOrUpdateShareLink) throw new Error('Cloud sync is required for public share links.');
-    return await this.cloud.createOrUpdateShareLink(designId, mode);
+    return await this.cloud.createOrUpdateShareLink(designId, mode, access);
   }
 
   async revokeShareLink(designId: string): Promise<void> {
