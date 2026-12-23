@@ -50,6 +50,8 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
       setMode(saved.mode);
       setAccess(saved.access);
     } catch {
+      // Nothing changed on the server, so never show a choice that isn't in force.
+      if (link) { setMode(link.mode); setAccess(link.access); }
       onNotice(say('shareFailed'));
     } finally {
       setBusy(false);
@@ -144,7 +146,7 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
 
               <div className="de-share-modal__mode">
                 <span aria-hidden="true">{say('shareAccess')}</span>
-                <SelectField<ShareAccess> label={say('shareAccess')} value={access} options={[{ value: 'view', label: say('shareCanView') }, { value: 'comment', label: say('shareCanComment') }, { value: 'edit', label: say('shareCanEdit') }]}
+                <SelectField<ShareAccess> label={say('shareAccess')} disabled={busy} value={access} options={[{ value: 'view', label: say('shareCanView') }, { value: 'comment', label: say('shareCanComment') }, { value: 'edit', label: say('shareCanEdit') }]}
                   onChange={(next) => { setAccess(next); if (link && link.access !== next) void handleSave(mode, next); }} />
               </div>
               {access !== 'view' && <p className="de-hint">{say(access === 'edit' ? 'shareEditHint' : 'shareCommentHint')}</p>}

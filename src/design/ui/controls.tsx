@@ -106,13 +106,13 @@ interface SelectProps<T extends string> {
   value: Maybe<T>;
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
-  mixedLabel?: string;
+  mixedLabel?: string; disabled?: boolean;
 }
 
-export function SelectField<T extends string>({ label, value, options, onChange, mixedLabel = '' }: SelectProps<T>) {
+export function SelectField<T extends string>({ label, value, options, onChange, mixedLabel = '', disabled }: SelectProps<T>) {
   return (
     <span className="de-select" title={label}>
-      <select aria-label={label} value={value === MIXED ? '' : value} onChange={(e) => onChange(e.target.value as T)}>
+      <select aria-label={label} disabled={disabled} value={value === MIXED ? '' : value} onChange={(e) => onChange(e.target.value as T)}>
         {value === MIXED && <option value="" disabled>{mixedLabel}</option>}
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
