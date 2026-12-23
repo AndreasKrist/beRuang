@@ -5,6 +5,7 @@ import { hotspotsInFrame, screenFramesOf, stepPrototype, type PlayerState } from
 import type { DesignDocument, Interaction } from '../model/types';
 import { useSay, shownName } from '../strings';
 import { IconButton } from './controls';
+import { useModal } from './modal';
 import type { PreviewDevice } from './PrototypePanel';
 
 interface Props {
@@ -84,8 +85,8 @@ export function PrototypePlayer({ doc, pageId, engine, initialFrameId, device, o
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
-      else if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); goSlide(1); }
+      if (e.key === ' ' && e.target instanceof HTMLElement && e.target.closest('button')) return;
+      if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); goSlide(1); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); goSlide(-1); }
       else if (e.key.toLowerCase() === 'r') {
         e.preventDefault();
@@ -94,7 +95,11 @@ export function PrototypePlayer({ doc, pageId, engine, initialFrameId, device, o
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, goSlide, startId]);
+  }, [goSlide, startId]);
+  const box = useRef<HTMLDivElement>(null);
+  useModal(box, onClose);
+  // The spot that was pressed went with its screen: the next one is where you are now.
+  useEffect(() => { if (document.activeElement === document.body) box.current?.focus({ preventScroll: true }); }, [currentId, state.overlayId]);
 
   const pulseHotspots = () => {
     setFlashHotspots(true);
@@ -110,8 +115,9 @@ export function PrototypePlayer({ doc, pageId, engine, initialFrameId, device, o
   };
 
   return (
-    <div className="de-player" role="dialog" aria-modal="true" aria-label={say('protoPlay')}>
-      <header className="de-player__bar">
+    <div ref={box} tabIndex={-1} className="de-player" role="dialog" aria-modal="true" aria-label={say('protoPlay')}>
+      <p className="sr-only" role="status">{currentFrame ? say('screenNow', { name: shownName((overlayFrame ?? currentFrame).name), at: Math.max(1, currentIndex + 1), count: screens.length }) : ''}</p>
+      <div className="de-player__bar">
         <div className="de-player__left">
           <IconButton label={say('close')} onClick={onClose}><X size={18} /></IconButton>
           <strong>{doc.name}</strong>
@@ -138,7 +144,7 @@ export function PrototypePlayer({ doc, pageId, engine, initialFrameId, device, o
           <span className="de-player__sep" />
           <IconButton label={say('protoDevice')} on={device !== 'none'} onClick={cycleDevice}><Smartphone size={16} /></IconButton>
         </div>
-      </header>
+      </div>
 
       <div className="de-player__stage" onClick={(e) => { if (e.target === e.currentTarget) pulseHotspots(); }}>
         {currentFrame ? (

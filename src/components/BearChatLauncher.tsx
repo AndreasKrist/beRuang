@@ -179,8 +179,8 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
       <button
         type="button"
         className="bear-chat-fab"
-        aria-label={lang === 'id' ? 'Tanya Beruang' : 'Ask the Bear'}
-        title={lang === 'id' ? 'Tanya Beruang' : 'Ask the Bear'}
+        aria-label={lang === 'id' ? 'Tanya Beruang' : 'Ask Bear'}
+        title={lang === 'id' ? 'Tanya Beruang' : 'Ask Bear'}
         onClick={() => setOpen(true)}
       >
         <BearAvatar mood="curious" size={26} />

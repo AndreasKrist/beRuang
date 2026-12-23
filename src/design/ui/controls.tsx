@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { round } from '../model/geometry';
+import { giveBack, goRound } from './modal';
 
 /** After choosing something to place, the next key should work on the design, not press the button again. */
 export const focusCanvas = (): void => document.querySelector<HTMLElement>('.de-canvas')?.focus({ preventScroll: true });
@@ -160,11 +161,18 @@ export function EditableName({ value, label, editing, onEditing, onSave, plain }
   plain?: boolean; value: string; label: string; editing: boolean; onEditing: (on: boolean) => void; onSave: (name: string) => void;
 }) {
   const done = useRef(false);
-  useEffect(() => { done.current = false; }, [editing]);
+  const byKey = useRef(false);
+  const name = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    done.current = false;
+    // After Enter or Escape the keys go on where they were: in the tree, or on the name.
+    if (!editing && byKey.current) (name.current?.closest<HTMLElement>('[role=tree]') ?? name.current)?.focus({ preventScroll: true });
+    byKey.current = false;
+  }, [editing]);
   if (!editing) {
     return (
       <span
-        className="de-name" onDoubleClick={(e) => { e.stopPropagation(); onEditing(true); }}
+        ref={name} className="de-name" onDoubleClick={(e) => { e.stopPropagation(); onEditing(true); }}
         {...(plain ? {} : { role: 'button', tabIndex: 0, 'aria-label': `${value}, ${label}`, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); e.stopPropagation(); onEditing(true); } } })}
       >{value}</span>
     );
@@ -172,8 +180,8 @@ export function EditableName({ value, label, editing, onEditing, onSave, plain }
   const finish = (text: string | null) => {
     if (done.current) return;
     done.current = true;
-    const name = text?.trim().slice(0, 120);
-    if (name && name !== value) onSave(name);
+    const next = text?.trim().slice(0, 120);
+    if (next && next !== value) onSave(next);
     onEditing(false);
   };
   return (
@@ -185,8 +193,7 @@ export function EditableName({ value, label, editing, onEditing, onSave, plain }
       onBlur={(e) => finish(e.currentTarget.value)}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === 'Enter') finish(e.currentTarget.value);
-        if (e.key === 'Escape') finish(null);
+        if (e.key === 'Enter' || e.key === 'Escape') { byKey.current = true; finish(e.key === 'Enter' ? e.currentTarget.value : null); }
       }}
     />
   );
@@ -221,13 +228,15 @@ export function Popover({ anchor, label, onClose, children }: {
   }, [anchor]);
 
   useEffect(() => {
-    ref.current?.focus({ preventScroll: true });
+    const el = ref.current;
+    if (!el?.contains(document.activeElement)) el?.focus({ preventScroll: true });
     const away = (e: PointerEvent) => {
       const t = e.target as Node;
       if (!ref.current?.contains(t) && !anchor?.contains(t)) close.current();
     };
     // Caught before anything else: focus may have been on a button that just disappeared.
     const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Tab' && ref.current?.contains(document.activeElement)) goRound(e, ref.current);
       if (e.key !== 'Escape') return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -239,13 +248,14 @@ export function Popover({ anchor, label, onClose, children }: {
     return () => {
       window.removeEventListener('pointerdown', away, true);
       window.removeEventListener('keydown', escape, true);
+      if (el?.contains(document.activeElement)) giveBack(el, anchor);
     };
   }, [anchor]);
 
   return createPortal(
     <div
       ref={ref} className="de-popover" role="dialog" aria-label={label} tabIndex={-1}
-      style={{ left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? undefined : 'hidden' }}
+      style={{ left: at?.left ?? 0, top: at?.top ?? 0, opacity: at ? undefined : 0 }} // Not `visibility`: what is hidden can’t take the focus.
     >
       {children}
     </div>,

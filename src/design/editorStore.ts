@@ -74,6 +74,8 @@ export class Editor {
   outlineStroke?: OutlineStroke;
   /** How often every brightness occurs in a picture, once it is loaded. */
   histogram?: (imageId: string) => Record<ToneChannel, number[]> | null;
+  /** Told after every undo and redo, with the layers it changed. Null when there was nothing to do. */
+  onStep: ((kind: 'undo' | 'redo', changed: DesignNode[] | null) => void) | null = null;
   /** Where the mouse is on the page, for the others to see. Null when it isn't over the canvas. */
   pointer: { x: number; y: number } | null = null;
   private past: Snapshot[] = [];
@@ -239,16 +241,17 @@ export class Editor {
     this.set({ ...state, busy: false });
   }
 
-  undo(): void { this.step(this.past, this.future); }
-  redo(): void { this.step(this.future, this.past); }
+  undo(): void { this.step(this.past, this.future, 'undo'); }
+  redo(): void { this.step(this.future, this.past, 'redo'); }
 
-  private step(from: Snapshot[], to: Snapshot[]): void {
+  private step(from: Snapshot[], to: Snapshot[], kind: 'undo' | 'redo'): void {
     if (this.start) { this.cancel(); return; }
     let found: Snapshot | undefined;
     // Skips steps that others have made pointless, so every undo does something that can be seen.
     do { const next = from.pop(); found = next && this.upToDate(next); } while (found && !diffDocs(found.doc, this.state.doc) && from.length);
-    if (!found) return;
+    if (!found) { this.onStep?.(kind, null); return; }
     const { seen: _seen, ...target } = found;
+    const { doc: { nodes: before } } = this.state;
     to.push(this.snapshot());
     this.merge = null;
     const { editingText, editingCrop } = this.state;
@@ -257,6 +260,12 @@ export class Editor {
       editingCrop: editingCrop && imageOf(target.doc.nodes[editingCrop]) ? editingCrop : null, editingVector: target.doc.nodes[this.state.editingVector ?? '']?.vector ? this.state.editingVector : null, hover: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0,
       userChangeVersion: this.state.userChangeVersion + 1,
     });
+    if (!this.onStep) return;
+    const { nodes } = target.doc;
+    // A frame that only got bigger or smaller with what is in it says less than the layer itself.
+    const all = [...new Set([...Object.keys(before), ...Object.keys(nodes)])].filter((id) => before[id] !== nodes[id]).map((id) => nodes[id] ?? before[id]);
+    const inner = all.filter((n) => !all.some((o) => o.parentId === n.id));
+    this.onStep(kind, inner);
   }
 
   /** Re-measures text after a font arrives. Not an undo step: the person didn't change anything. */

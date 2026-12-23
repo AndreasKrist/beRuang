@@ -12,6 +12,7 @@ import { Engine } from './engine/engine';
 import { assemble } from './live';
 import type { ShareAccess } from './files';
 import type { DesignDocument, Point } from './model/types';
+import { Notice } from './ui/Notice';
 import { useSay } from './strings';
 import { DesignCanvas } from './ui/DesignCanvas';
 import { DesignComments, type CommentsApi } from './ui/DesignComments';
@@ -81,24 +82,18 @@ export default function PublicDesignSharePage({ token, visitor, onSignIn, onOpen
     return () => { live = false; };
   }, [token, round]);
 
-  useEffect(() => {
-    if (!notice) return;
-    const t = window.setTimeout(() => setNotice(null), 2600);
-    return () => window.clearTimeout(t);
-  }, [notice]);
-
   if (loading) {
     return (
-      <div className="de-public-state">
+      <main className="de-public-state">
         <BrandMark />
         <p>{say('shareLoading')}</p>
-      </div>
+      </main>
     );
   }
 
   if (!payload) {
     return (
-      <div className="de-public-state">
+      <main className="de-public-state">
         <BrandMark />
         <h1>{say('shareNotFound')}</h1>
         <p>{say('shareNotFoundHint')}</p>
@@ -106,17 +101,17 @@ export default function PublicDesignSharePage({ token, visitor, onSignIn, onOpen
           <ExternalLink size={15} />
           <span>{say('shareOpenInBeruang')}</span>
         </button>
-      </div>
+      </main>
     );
   }
 
   if (editing && visitor && payload.access === 'edit') {
     return (
       <>
-        <Suspense fallback={<div className="de-public-state"><BrandMark /><p>{say('shareLoading')}</p></div>}>
+        <Suspense fallback={<main className="de-public-state"><BrandMark /><p>{say('shareLoading')}</p></main>}>
           <GuestDesign designId={payload.id} shareToken={token} sessionToken={visitor.sessionToken} userId={visitor.userId} onNotice={setNotice} onClose={() => { setEditing(false); setRound((n) => n + 1); }} />
         </Suspense>
-        {notice && <div className="studio-toast de-notice" role="status" aria-live="polite"><span>{notice}</span></div>}
+        <Notice text={notice} onDone={() => setNotice(null)} />
       </>
     );
   }
@@ -137,7 +132,7 @@ export default function PublicDesignSharePage({ token, visitor, onSignIn, onOpen
         onOpenApp={onOpenApp}
         onNotice={setNotice}
       />
-      {notice && <div className="studio-toast de-notice" role="status" aria-live="polite"><span>{notice}</span></div>}
+      <Notice text={notice} onDone={() => setNotice(null)} />
     </>
   );
 }
@@ -229,7 +224,7 @@ function SharedViewer({
         <div className="de-public__brand">
           <BrandMark />
           <div className="de-public__title">
-            <strong>{doc.name}</strong>
+            <h1>{doc.name}</h1>
             <span>{say(access === 'edit' ? 'guestBadgeEdit' : access === 'comment' ? 'guestBadgeComment' : 'shareReadOnlyBadge')}</span>
           </div>
         </div>

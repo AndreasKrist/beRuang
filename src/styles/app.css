@@ -1267,21 +1267,30 @@
 
 .canvas-card__resize {
   position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 24px;
+  height: 24px;
+  cursor: nwse-resize;
+  opacity: 0.45;
+}
+
+.canvas-card__resize::after {
+  content: '';
+  position: absolute;
   right: 4px;
   bottom: 4px;
   width: 16px;
   height: 16px;
-  cursor: nwse-resize;
   border-right: 2px solid var(--color-ink-muted);
   border-bottom: 2px solid var(--color-ink-muted);
   border-bottom-right-radius: 4px;
-  opacity: 0.45;
 }
 
 .canvas-card__resize::before {
   content: '';
   position: absolute;
-  inset: -14px;
+  inset: -10px;
 }
 
 .canvas-card__resize:hover {
@@ -5736,7 +5745,7 @@
   justify-content: space-between;
 }
 
-.settings-header h2 {
+.settings-header h1 {
   margin: 0;
   font-family: var(--font-display);
 }

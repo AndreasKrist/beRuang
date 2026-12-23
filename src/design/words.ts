@@ -838,6 +838,19 @@ const en = {
   waitTemplates: 'Loading templates…',
   waitMockups: 'Loading mockups…',
   waitVersions: 'Loading versions…',
+  undoNone: 'Nothing to undo',
+  redoNone: 'Nothing to redo',
+  undoOne: 'Undone: {name}',
+  redoOne: 'Redone: {name}',
+  undoMany: 'Undone in {count} {count|layer|layers}',
+  redoMany: 'Redone in {count} {count|layer|layers}',
+  nowHidden: '{name} hidden',
+  nowShown: '{name} shown',
+  rowHidden: 'hidden',
+  rowLocked: 'locked',
+  rowMask: 'mask',
+  treeKeys: 'Arrow keys move through the layers. Enter renames, Space hides or shows, Shift with an arrow key selects more.',
+  screenNow: '{name}, screen {at} of {count}',
 };
 
 export type StringKey = keyof typeof en;
@@ -1670,6 +1683,19 @@ const id: Record<StringKey, string> = {
   waitTemplates: 'Memuat template…',
   waitMockups: 'Memuat mockup…',
   waitVersions: 'Memuat versi…',
+  undoNone: 'Tidak ada yang bisa dibatalkan',
+  redoNone: 'Tidak ada yang bisa diulangi',
+  undoOne: 'Dibatalkan: {name}',
+  redoOne: 'Diulangi: {name}',
+  undoMany: 'Dibatalkan di {count} layer',
+  redoMany: 'Diulangi di {count} layer',
+  nowHidden: '{name} disembunyikan',
+  nowShown: '{name} ditampilkan',
+  rowHidden: 'tersembunyi',
+  rowLocked: 'terkunci',
+  rowMask: 'masker',
+  treeKeys: 'Tombol panah berpindah antar layer. Enter mengganti nama, Spasi menyembunyikan atau menampilkan, Shift dengan tombol panah memilih lebih banyak.',
+  screenNow: '{name}, layar {at} dari {count}',
 };
 
 export const tables = { en, id };

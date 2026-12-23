@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { useSay } from '../strings';
 import { focusCanvas } from './controls';
+import { useModal } from './modal';
 
 export interface PaletteCommand {
   id: string;
@@ -39,7 +40,8 @@ export function CommandPalette({ commands, onClose, browse }: Props) {
   }, [commands, query, browse, group, groups]);
 
   useEffect(() => { setIndex(0); }, [query]);
-  useEffect(() => { inputRef.current?.focus(); }, []);
+  const box = useRef<HTMLDivElement>(null);
+  useModal(box, onClose);
   const list = useRef<HTMLDivElement>(null);
   // Only the arrow keys scroll: under the mouse, the list has to stay still.
   const follow = () => requestAnimationFrame(() => list.current?.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' }));
@@ -52,12 +54,7 @@ export function CommandPalette({ commands, onClose, browse }: Props) {
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-      focusCanvas();
-    } else if (e.key === 'ArrowDown') {
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
       setIndex((i) => (filtered.length ? (i + 1) % filtered.length : 0));
       follow();
@@ -65,19 +62,20 @@ export function CommandPalette({ commands, onClose, browse }: Props) {
       e.preventDefault();
       setIndex((i) => (filtered.length ? (i - 1 + filtered.length) % filtered.length : 0));
       follow();
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' && e.target === inputRef.current) {
       e.preventDefault();
       execute(filtered[index]);
     }
   };
 
   return (
-    <div className="de-cmd-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) { onClose(); focusCanvas(); } }}>
-      <div className={`de-cmd${browse ? ' de-cmd--browse' : ''}`} role="dialog" aria-modal="true" aria-label={say(browse ? 'allTools' : 'quickActions')} onKeyDown={onKeyDown}>
+    <div className="de-cmd-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div ref={box} tabIndex={-1} className={`de-cmd${browse ? ' de-cmd--browse' : ''}`} role="dialog" aria-modal="true" aria-label={say(browse ? 'allTools' : 'quickActions')} onKeyDown={onKeyDown}>
         <div className="de-cmd__input">
           <Search size={15} aria-hidden="true" />
           <input
             ref={inputRef}
+            data-first
             type="search"
             role="combobox"
             aria-expanded="true"

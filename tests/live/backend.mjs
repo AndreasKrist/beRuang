@@ -16,6 +16,8 @@ const LINKS = ['convex', 'src', 'node_modules'];
 export const missingBackend = () => (process.env.BERUANG_LIVE || existsSync(BINARIES) ? null : 'needs the local Convex backend: run it once with BERUANG_LIVE=1 to download it');
 
 export async function startBackend() {
+  // Two of them would quietly share one port, and one test would wait for the other for ever.
+  if (await fetch('http://127.0.0.1:3210/version').then(() => true, () => false)) throw new Error('A local Convex backend is already running on port 3210. Stop it first.');
   const home = mkdtempSync(join(tmpdir(), 'beruang-live-'));
   for (const name of LINKS) symlinkSync(resolve(name), join(home, name), 'junction');
   writeFileSync(join(home, 'package.json'), JSON.stringify({ name: 'beruang-live-test', private: true, type: 'module', dependencies: { convex: '*' } }));

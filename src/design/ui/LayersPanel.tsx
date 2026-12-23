@@ -12,6 +12,7 @@ import { ancestorsOf, childrenOf, hasChildren, pageOf, sortedPages } from '../mo
 import { isPlainList, runsOf } from '../model/runs';
 import type { DesignNode } from '../model/types';
 import { useSay, shownName } from '../strings';
+import { announce } from './announce';
 import { EditableName, focusCanvas, IconButton, Menu } from './controls';
 
 const ROW = 28;
@@ -77,6 +78,13 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
     walk(pageId, 0, false, false);
     return out;
   }, [nodes, pageId, opened]);
+
+  /** For every row: which one it is among its brothers, and how many there are. */
+  const places = useMemo(() => {
+    const sizes = new Map<string, number>();
+    const at = new Map(rows.map(({ node }) => { const n = (sizes.get(node.parentId) ?? 0) + 1; sizes.set(node.parentId, n); return [node.id, n]; }));
+    return new Map(rows.map(({ node }) => [node.id, [at.get(node.id)!, sizes.get(node.parentId)!] as const]));
+  }, [rows]);
 
   /** Layers a mask is holding, so the list can show what belongs together. */
   const masked = useMemo(() => {
@@ -148,17 +156,38 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
   };
 
   const onKey = (e: React.KeyboardEvent) => {
-    const row = rows[at];
-    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-    if (step && rows.length) {
+    if (!rows.length || e.target instanceof HTMLInputElement) return;
+    // A button in a row that was just clicked works with its own Enter and Space.
+    if (e.target !== e.currentTarget && (e.key === 'Enter' || e.key === ' ')) return;
+    const row = rows[at] as Row | undefined;
+    const go = (i: number, extend = false) => {
       e.preventDefault();
-      const next = rows[Math.min(rows.length - 1, Math.max(0, at + step))];
-      choose(next.node.id, { shiftKey: false, ctrlKey: false, metaKey: false });
-    } else if (row && e.key === 'ArrowRight' && row.full && !row.open) { e.preventDefault(); toggle(row.node.id); }
-    else if (row && e.key === 'ArrowLeft') {
+      const to = Math.min(rows.length - 1, Math.max(0, i));
+      const from = extend ? rows.findIndex((r) => r.node.id === selection[0]) : -1;
+      fromTree.current = true;
+      // The one the keys are on comes last, so going back lets go of rows again.
+      const ids = from < 0 ? [rows[to].node.id] : (from <= to ? rows.slice(from, to + 1) : rows.slice(to, from + 1).reverse()).map((r) => r.node.id);
+      editor.select(ids);
+    };
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') go(at < 0 ? (e.key === 'ArrowDown' ? 0 : rows.length - 1) : at + (e.key === 'ArrowDown' ? 1 : -1), e.shiftKey);
+    else if (e.key === 'Home') go(0, e.shiftKey);
+    else if (e.key === 'End') go(rows.length - 1, e.shiftKey);
+    else if (!row) return;
+    else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      if (row.full && !row.open) toggle(row.node.id);
+      else if (row.open) go(at + 1);
+    } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
       if (row.open) toggle(row.node.id);
-      else if (nodes[row.node.parentId]) choose(row.node.parentId, { shiftKey: false, ctrlKey: false, metaKey: false });
+      else if (nodes[row.node.parentId]) go(rows.findIndex((r) => r.node.id === row.node.parentId));
+    } else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onRenaming(row.node.id); }
+    else if (e.key === ' ') {
+      e.preventDefault();
+      actions.toggleHidden();
+      const now = editor.state.doc.nodes[row.node.id];
+      announce(say(now.visible ? 'nowShown' : 'nowHidden', { name: selection.length > 1 ? say('pickedMany', { count: selection.length }) : layerName(now) }));
     }
   };
 
@@ -174,10 +203,11 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
           <h3 id="de-layers-title">{say('layers')}</h3>
           <IconButton label={say('find')} hint="Ctrl+F" on={finding} onClick={() => onFinding(!finding)}><Search size={14} /></IconButton>
         </header>
+        <p id="de-layers-keys" className="sr-only">{say('treeKeys')}</p>
         {finding && <Find actions={actions} onClose={() => onFinding(false)} />}
         <div
           ref={list} className="de-tree" role="tree" aria-labelledby="de-layers-title" aria-multiselectable="true" tabIndex={0}
-          aria-activedescendant={at >= 0 ? `de-row-${last}` : undefined}
+          aria-activedescendant={at >= 0 ? `de-row-${last}` : undefined} aria-describedby="de-layers-keys"
           onKeyDown={onKey}
           onContextMenu={(e) => {
             // The menu key asks for the layer that is picked, not for a spot.
@@ -193,6 +223,9 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
               return (
                 <div
                   key={node.id} id={`de-row-${node.id}`} role="treeitem" aria-level={depth + 1} aria-selected={picked}
+                  // Only the rows in view are on the page, so each one says itself which of how many it is.
+                  aria-setsize={places.get(node.id)?.[1]} aria-posinset={places.get(node.id)?.[0]}
+                  aria-label={[layerName(node), ...(node.visible ? [] : [say('rowHidden')]), ...(node.locked ? [say('rowLocked')] : []), ...(node.mask ? [say('rowMask')] : [])].join(', ')}
                   aria-expanded={full ? open : undefined}
                   className="de-row" data-hover={hover === node.id || undefined} data-faded={faded || undefined} data-mask={node.mask ? (node.maskOff ? 'off' : 'on') : undefined} data-masked={masked.has(node.id) || undefined} data-component={node.component || !!instanceRoot(nodes, node.id) || undefined} data-slot={node.slot || undefined}
                   data-drop={drop?.id === node.id ? drop.where : undefined}

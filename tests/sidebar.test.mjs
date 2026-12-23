@@ -37,7 +37,7 @@ test('sidebar keeps navigation in order when folded and uses a separate mobile d
   const render = () => renderToStaticMarkup(
     createElement(LocalWorkspaceProvider, { persist: false }, createElement(App))
   );
-  const sidebar = html => html.match(/<aside id="spaces"[\s\S]*?<\/aside>/)[0];
+  const sidebar = html => html.match(/<div id="spaces"[\s\S]*?class="sidebar-footer"/)[0];
   const controls = html => [...sidebar(html).matchAll(/<button [^>]*class="([^"]+)"/g)].map(m => m[1]);
 
   const expanded = render();
@@ -57,7 +57,7 @@ test('sidebar keeps navigation in order when folded and uses a separate mobile d
   compact = true;
   const mobile = render();
   assert.doesNotMatch(mobile, /app-shell is-rail|sidebar-fold/);
-  assert.match(sidebar(mobile), /<aside [^>]*inert/);
+  assert.match(sidebar(mobile), /<div id="spaces"[^>]*inert/);
   assert.match(mobile, /sidebar-backdrop"[^>]*inert/);
   assert.match(mobile, /mobile-menu-btn"[^>]*aria-expanded="false"/);
 });

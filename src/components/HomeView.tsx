@@ -440,7 +440,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {/* 2. Today's tasks (hidden completely when empty) */}
         {todayTasks.length > 0 && (
           <section className="home-section" aria-label={tr('home.todayTasks')}>
-            <h3 className="home-section__title">{tr('home.todayTasks')}</h3>
+            <h2 className="home-section__title">{tr('home.todayTasks')}</h2>
             <ul className="home-task-list">
               {todayTasks.map((todo) => (
                 <li key={todo.id} className="home-task-row">
@@ -477,7 +477,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {/* 3. Latest thoughts (last 3, user's words first, no wall of links) */}
         {latestThoughts.length > 0 && (
           <section className="home-section" aria-label={tr('home.latestThoughts')}>
-            <h3 className="home-section__title">{tr('home.latestThoughts')}</h3>
+            <h2 className="home-section__title">{tr('home.latestThoughts')}</h2>
             <div className="home-latest-list">
               {latestThoughts.map((th) => {
                 const head = thoughtHeadline(th);

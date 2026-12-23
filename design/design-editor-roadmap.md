@@ -106,7 +106,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 ### Kualitas
 - ✅ 1.38 Tetap lancar dengan ratusan sampai ribuan layer
 - ✅ 1.39 Tes otomatis untuk format dokumen, perintah, dan undo
-- 🟡 1.40 Bahasa Indonesia & Inggris, plus aksesibilitas dasar panel: _bahasa sudah lengkap; panel bisa dipakai dengan keyboard, belum diuji dengan screen reader_. Semua panel dicek otomatis dengan axe-core (`npm run test:a11y`), lihat [Aksesibilitas](#aksesibilitas)
+- 🟡 1.40 Bahasa Indonesia & Inggris, plus aksesibilitas: _semua panel, jendela, dashboard, dan halaman bagikan lolos axe-core dan bisa dipakai dengan keyboard; belum didengar dengan screen reader sungguhan_, lihat [ACCESSIBILITY.md](./ACCESSIBILITY.md)
 - ✅ 1.41 Desain ikut di backup/restore workspace (dokumen, versi, komentar, pengaturan share link tanpa token, design system/token/library komponen, gambar desain, serta ringkasan jumlah desain)
 - ✅ 1.42 Desain di ruang bersama bisa dibuka dan diedit anggota (mengikuti aturan shared space)
 - ✅ 1.43 Beberapa gaya dalam satu teks (font, ukuran, ketebalan, warna per kata) + **Text case (UPPER / lower / Title)**
@@ -290,15 +290,9 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 
 ## Aksesibilitas
 
-**Dicek otomatis** di Chrome setiap `npm test` (`tests/a11y/`): aturan WCAG 2.2 A dan AA dari axe-core di semua panel, pustaka, pengaturan tiap jenis layer, terang dan gelap, bahasa Inggris dan Indonesia. Juga: `Tab` sampai ke semua kontrol dan bisa keluar lagi, fokus selalu kelihatan, `F6` pindah antarbagian layar, panah di tab dan toolbar, `Enter` menambahkan bentuk tanpa mouse.
+Yang dicek otomatis, daftar cek untuk NVDA dan VoiceOver, dan aturan untuk fitur baru ada di [ACCESSIBILITY.md](./ACCESSIBILITY.md).
 
-**Masih perlu dites orang dengan screen reader sungguhan** (NVDA + Chrome di Windows, VoiceOver + Safari di Mac):
-- Apakah canvas (`role="application"`) enak dipakai: petunjuk tombolnya terbaca, dan pindah layer dengan `Tab` diumumkan dengan jelas.
-- Pohon layer panjang yang digulir: hanya baris yang kelihatan yang ada di halaman, jadi "layer 5 dari 40" mungkin tidak terbaca benar.
-- Pengumuman pilihan dan alat: tidak terlalu cerewet saat banyak layer dipilih cepat.
-- Mengetik di dalam teks di canvas, daftar perintah cepat, pemilih warna dua arah, dan titik kurva foto.
-- Kursor dan perubahan orang lain saat mengedit bareng.
-- Zoom browser 200% dan mode kontras tinggi Windows.
+**Masih perlu didengar orang dengan screen reader sungguhan:** daftar cek di dokumen itu, kursor dan perubahan orang lain saat mengedit bareng, dan mode kontras tinggi Windows.
 
 **Belum bisa tanpa mouse:** menggambar garis bebas (pensil, kuas, pena, laso, pisau), menarik titik lengkungan, dan crop langsung di canvas. Crop punya slider di panel sebagai gantinya.
 

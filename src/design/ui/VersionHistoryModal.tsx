@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { History, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import type { DesignVersionSummary } from '../files';
 import type { DesignDocument } from '../model/types';
 import { useSay, shownName } from '../strings';
 import { IconButton } from './controls';
+import { useModal } from './modal';
 
 interface Props {
   listVersions: () => Promise<DesignVersionSummary[]>;
@@ -28,6 +29,8 @@ export function VersionHistoryModal({
   const [versions, setVersions] = useState<DesignVersionSummary[] | null>(null);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useModal(box, onClose);
 
   const load = async () => {
     try {
@@ -90,7 +93,7 @@ export function VersionHistoryModal({
 
   return (
     <div className="de-cmd-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="de-cmd de-versions" role="dialog" aria-modal="true" aria-label={say('versions')}>
+      <div ref={box} tabIndex={-1} className="de-cmd de-versions" role="dialog" aria-modal="true" aria-label={say('versions')}>
         <header className="de-versions__head">
           <div>
             <History size={15} aria-hidden="true" />

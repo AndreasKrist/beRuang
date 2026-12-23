@@ -1,8 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { basename } from 'node:path';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { createServer } from 'vite';
+import { build } from 'vite';
 
 /* The editor in a real browser, without the cloud unless a test brings its own, for tests that need to see and use the page. */
 
@@ -17,19 +19,44 @@ export async function openBrowser(args = []) {
   return null;
 }
 
-export async function serve(convexUrl = ' ') {
-  process.env.VITE_CONVEX_URL = convexUrl;
-  // Test files run side by side: with one shared cache their servers wait for each other for ever.
-  const server = await createServer({ logLevel: 'error', cacheDir: `node_modules/.vite-a11y/${basename(process.argv[1], '.test.mjs')}`, server: { port: 0, strictPort: false } });
-  await server.listen();
-  return { url: `http://localhost:${server.httpServer.address().port}`, close: () => server.close() };
+const HERE = 'tests';
+const NO_CLOUD = ' ';
+/** Stands for the address of the backend in the built files. Each server puts its own in. */
+const CLOUD_MARK = 'https://cloud-of-this-test.invalid';
+
+/** Builds the app once, as it is shipped but readable, together with the source files that tests import inside the page. */
+export async function buildApp() {
+  const outDir = mkdtempSync(join(tmpdir(), 'beruang-app-'));
+  const wanted = new Set(readdirSync(HERE, { recursive: true }).filter((f) => f.endsWith('.mjs')).flatMap((f) => [...readFileSync(join(HERE, f), 'utf8').matchAll(/import\('\/(src\/[^']+)'\)/g)].map((m) => m[1])));
+  process.env.VITE_CONVEX_URL = CLOUD_MARK;
+  await build({
+    logLevel: 'error',
+    build: {
+      outDir, emptyOutDir: true, minify: false, reportCompressedSize: false,
+      rollupOptions: { preserveEntrySignatures: 'exports-only', input: { main: 'index.html', signout: 'signout.html', ...Object.fromEntries([...wanted].map((f) => [f, f])) }, output: { entryFileNames: (c) => (c.name.startsWith('src/') ? '[name].js' : 'assets/[name].[hash].js') } },
+    },
+  });
+  return outDir;
 }
 
-/** Opens the editor once, so the server has every file ready before several pages ask for them together. */
-export async function warm(browser, server) {
-  if (!browser) return;
-  const page = await openEditor(browser, server.url);
-  await page.context().close();
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.wasm': 'application/wasm', '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain' };
+
+/** The built app on a port of its own, with or without a backend. `run.mjs` builds it once for all files. */
+export async function serve(convexUrl = NO_CLOUD) {
+  const own = process.env.BERUANG_TEST_APP ? null : await buildApp();
+  const root = own ?? process.env.BERUANG_TEST_APP;
+  const kept = new Map();
+  const server = createServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    let file = join(root, path.endsWith('.ts') ? `${path}.js` : path);
+    // Like the real site: every other address is the app itself.
+    if (!file.startsWith(root) || !existsSync(file) || statSync(file).isDirectory()) { if (extname(path) && path !== '/') { res.writeHead(404).end(); return; } file = join(root, 'index.html'); }
+    let body = kept.get(file);
+    if (!body) { body = readFileSync(file); if (/\.(js|html)$/.test(file)) body = Buffer.from(body.toString('utf8').replaceAll(CLOUD_MARK, convexUrl)); kept.set(file, body); }
+    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body);
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  return { url: `http://localhost:${server.address().port}`, close: async () => { server.closeAllConnections(); server.close(); if (own) rmSync(own, { recursive: true, force: true }); } };
 }
 
 export async function newPage(browser, url, { lang = 'en', width = 1440, height = 900, dark = false, token = '' } = {}) {
@@ -70,4 +97,20 @@ export async function violations(page, name, skip = []) {
     return r.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.map((n) => `${n.target.join(' ')} ${n.html.slice(0, 140)} ${(n.any[0] ?? n.all[0] ?? n.none[0])?.message ?? ''}`) }));
   });
   return found.filter((v) => !skip.includes(v.id)).map((v) => `[${name}] ${v.id} (${v.impact}): ${v.help}\n${v.nodes.slice(0, 6).map((n) => `    ${n}`).join('\n')}${v.nodes.length > 6 ? `\n    and ${v.nodes.length - 6} more` : ''}`);
+}
+
+/** Tab goes round inside a window, in both directions, and never gets out. Returns what was wrong. */
+export async function roundInside(page, selector) {
+  const wrong = [];
+  const where = () => page.evaluate((s) => { const a = document.activeElement; const el = [...document.querySelectorAll(s)].at(-1); return { inside: !!el?.contains(a), on: `${a.tagName}.${a.className} ${a.getAttribute('aria-label') ?? a.textContent?.slice(0, 30) ?? ''}` }; }, selector);
+  const start = await where();
+  if (!start.inside) wrong.push(`the focus starts outside, on ${start.on}`);
+  const stops = await page.evaluate((s) => [...[...document.querySelectorAll(s)].at(-1).querySelectorAll('a[href], button:not(:disabled), input, select, textarea, [tabindex="0"]')].filter((e) => e.getClientRects().length).length, selector);
+  for (const key of ['Tab', 'Shift+Tab']) for (let i = 0; i < Math.min(stops, 40) + 2; i++) {
+    await page.keyboard.press(key);
+    const now = await where();
+    // Between the last and the first control of a real <dialog>, Chrome itself is a stop of its own.
+    if (!now.inside && !/^BODY/.test(now.on)) { wrong.push(`${key} got out, to ${now.on}`); break; }
+  }
+  return wrong;
 }

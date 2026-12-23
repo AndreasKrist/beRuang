@@ -186,10 +186,10 @@ const AiRecapSettingsPanel: React.FC<{
   if (!data) {
     return (
       <div className="settings-card">
-        <h3 className="settings-card__title">
+        <h2 className="settings-card__title">
           <Sparkles size={16} />
           <span>{lang === 'id' ? 'AI Beruang (Opsional)' : 'Bear AI (Optional)'}</span>
-        </h3>
+        </h2>
         <p className="muted-hint" style={{ margin: 0 }}>
           {loadFailed
             ? lang === 'id'
@@ -261,10 +261,10 @@ const AiRecapSettingsPanel: React.FC<{
 
   return (
     <div className="settings-card">
-      <h3 className="settings-card__title">
+      <h2 className="settings-card__title">
         <Sparkles size={16} />
         <span>{lang === 'id' ? 'AI Beruang (Opsional)' : 'Bear AI (Optional)'}</span>
-      </h3>
+      </h2>
 
       <div className="settings-toggle-row">
         <div className="settings-toggle-copy">
@@ -330,6 +330,7 @@ const AiRecapSettingsPanel: React.FC<{
               <div
                 className="settings-storage-bar"
                 role="progressbar"
+                aria-label={lang === 'id' ? 'Pesan AI yang sudah dipakai' : 'AI messages used'}
                 aria-valuenow={Math.round(usageRatio(aiUsage.messages.used, aiUsage.messages.limit) * 100)}
                 aria-valuemin={0}
                 aria-valuemax={100}
@@ -557,7 +558,7 @@ const ConvexImagesManager: React.FC<{
   if (!files) {
     return (
       <div className="settings-images-wrap">
-        <h4 className="settings-subheading">{tr('settings.yourImages')}</h4>
+        <h3 className="settings-subheading">{tr('settings.yourImages')}</h3>
         <p className="muted-hint">{tr('common.loading')}</p>
       </div>
     );
@@ -587,7 +588,7 @@ const ConvexImagesManager: React.FC<{
               })}
         </p>
       )}
-      <h4 className="settings-subheading">{tr('settings.yourImages')}</h4>
+      <h3 className="settings-subheading">{tr('settings.yourImages')}</h3>
       {files.length === 0 ? (
         <p className="muted-hint">{tr('settings.noImages')}</p>
       ) : (
@@ -637,7 +638,7 @@ const ConvexImagesManager: React.FC<{
       )}
       {fonts.length > 0 && (
         <>
-          <h4 className="settings-subheading">{tr('settings.fontsHeading')}</h4>
+          <h3 className="settings-subheading">{tr('settings.fontsHeading')}</h3>
           <p className="muted-hint">{tr('settings.fontsHint')}</p>
           <ul className="settings-file-list">
             {fonts.map((row) => (
@@ -743,10 +744,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <section className="settings-layout" aria-label={tr('settings.title')}>
+    <main className="settings-layout" aria-label={tr('settings.title')}>
       <div className="settings-container">
         <header className="settings-header">
-          <h2>{tr('settings.title')}</h2>
+          <h1>{tr('settings.title')}</h1>
           <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={onClose}>
             <X size={20} />
           </button>
@@ -755,10 +756,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* 1. Profile */}
         {auth.user && (
           <div className="settings-card">
-            <h3 className="settings-card__title">
+            <h2 className="settings-card__title">
               <User size={16} />
               <span>{tr('settings.profile')}</span>
-            </h3>
+            </h2>
             <div className="settings-profile-row">
               {auth.user.avatarUrl ? (
                 <img src={auth.user.avatarUrl} alt={auth.user.name} className="settings-avatar" referrerPolicy="no-referrer" />
@@ -791,10 +792,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* 2. Language */}
         <div className="settings-card">
-          <h3 className="settings-card__title">
+          <h2 className="settings-card__title">
             <Globe size={16} />
             <span>{tr('settings.language')}</span>
-          </h3>
+          </h2>
           <div className="choice-row" role="group" aria-label={tr('settings.language')}>
             {(
               [
@@ -817,10 +818,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* 3. Look (Light / Dark / System) */}
         <div className="settings-card">
-          <h3 className="settings-card__title">
+          <h2 className="settings-card__title">
             <Sun size={16} />
             <span>{tr('settings.appearance')}</span>
-          </h3>
+          </h2>
           <div className="choice-row" role="group" aria-label={tr('settings.appearance')}>
             {(
               [
@@ -845,10 +846,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* 3.5 Dress up the bear (Phase 12 — fun, nothing to unlock or buy) */}
         <div className="settings-card">
-          <h3 className="settings-card__title">
+          <h2 className="settings-card__title">
             <BearAvatar mood="happy" size={24} />
             <span>{lang === 'id' ? 'Dandani beruangmu' : 'Dress up your bear'}</span>
-          </h3>
+          </h2>
           <div className="bear-wardrobe">
             <div className="bear-wardrobe__preview">
               <BearAvatar mood="happy" size={76} />
@@ -901,10 +902,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* 4. Storage & images */}
         <div className="settings-card">
-          <h3 className="settings-card__title">
+          <h2 className="settings-card__title">
             <HardDrive size={16} />
             <span>{tr('settings.storage')}</span>
-          </h3>
+          </h2>
 
           <div className="settings-storage-meter">
             <div className="settings-storage-meter__head">
@@ -916,7 +917,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </strong>
               <span>{pct}%</span>
             </div>
-            <div className="settings-storage-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+            <div className="settings-storage-bar" role="progressbar" aria-label={tr('settings.storageUsed', { used: formatBytes(usedBytes), max: formatStorageCap(maxMb, lang) })} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
               <div className="settings-storage-bar__fill" style={{ width: `${Math.min(100, pct)}%` }} />
             </div>
             {fontBytes > 0 && (
@@ -940,7 +941,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {maxDesigns !== null && <span>{designsPct}%</span>}
               </div>
               {maxDesigns !== null && (
-                <div className="settings-storage-bar" role="progressbar" aria-valuenow={designsPct} aria-valuemin={0} aria-valuemax={100}>
+                <div className="settings-storage-bar" role="progressbar" aria-label={tr('settings.designsUsed', { used: designsUsed, max: maxDesigns })} aria-valuenow={designsPct} aria-valuemin={0} aria-valuemax={100}>
                   <div className="settings-storage-bar__fill" style={{ width: `${Math.min(100, designsPct)}%` }} />
                 </div>
               )}
@@ -956,7 +957,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
 
           <div className="settings-quality-group">
-            <h4 className="settings-subheading">{tr('settings.imageQuality')}</h4>
+            <h3 className="settings-subheading">{tr('settings.imageQuality')}</h3>
             <div className="settings-quality-options" role="radiogroup" aria-label={tr('settings.imageQuality')}>
               {(
                 [
@@ -993,10 +994,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* 5. Backup, Restore & Sign out */}
         <div className="settings-card">
-          <h3 className="settings-card__title">
+          <h2 className="settings-card__title">
             <Download size={16} />
             <span>{tr('settings.dataAccount')}</span>
-          </h3>
+          </h2>
           <div className="settings-account-actions">
             <button
               type="button"
@@ -1069,6 +1070,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
-    </section>
+    </main>
   );
 };

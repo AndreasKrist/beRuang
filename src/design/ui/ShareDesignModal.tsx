@@ -4,6 +4,7 @@ import { designShareOrigin } from '../../utils/routes';
 import type { DesignShareLink, ShareAccess } from '../files';
 import { useSay } from '../strings';
 import { IconButton, SelectField } from './controls';
+import { useModal } from './modal';
 
 interface Props {
   getLink: () => Promise<DesignShareLink | null>;
@@ -40,7 +41,7 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
   }, [getLink]);
 
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.focus(), []);
+  useModal(box, onClose);
 
   const shareUrl = link ? `${designShareOrigin()}/design-share/${link.token}` : '';
 
@@ -96,7 +97,6 @@ export function ShareDesignModal({ getLink, saveLink, revokeLink, onNotice, onCl
         role="dialog"
         aria-modal="true"
         aria-label={say('shareLinkTitle')}
-        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}
       >
         <div className="de-versions__head">
           <div>

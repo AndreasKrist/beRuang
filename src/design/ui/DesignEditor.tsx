@@ -585,7 +585,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
         <div className="de-mobile-bar__title">
           <strong>{name}</strong>
           <div className="de-status-row">
-            <span role="status" data-status={status}>{statusText}</span>
+            <span data-status={status}>{statusText}</span>
             {canRetry && (
               <button type="button" className="de-retry-btn" onClick={() => host.onRetry?.()}>
                 <RotateCw size={11} />
@@ -668,7 +668,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
                   onSave={(next) => editor.edit((e) => { e.name = next; })} />
               </h1>
               <div className="de-status-row">
-                <p role="status" data-status={status}>{statusText}</p>
+                <p data-status={status}>{statusText}</p>
                 {canRetry && (
                   <button type="button" className="de-retry-btn" onClick={() => host.onRetry?.()}>
                     <RotateCw size={11} />
@@ -752,7 +752,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       <main className="de-stage">
         {engine ? (
           <>
-            <Announcer editor={editor} />
+            <Announcer editor={editor} trouble={status === 'failed' || status === 'offline' || status === 'too-large' ? statusText : null} />
             <DesignCanvas
               editor={editor} engine={engine} label={say('canvas')} hint={say('canvasKeys')}
               onContextMenu={(x, y) => { if (!editor.state.devMode) setMenu({ x, y }); }}

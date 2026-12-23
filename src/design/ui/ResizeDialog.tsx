@@ -1,11 +1,12 @@
 import { X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLanguage } from '../../i18n/translations';
 import type { TargetSize } from '../model/resizeCopies';
 import { findSizes, SIZE_GROUPS, type FrameSize } from '../model/sizes';
 import { useSay } from '../strings';
 import { IconButton } from './controls';
+import { useModal } from './modal';
 import { GROUP_NAMES } from './SizePicker';
 
 /** Picks the sizes a design should also exist in. */
@@ -15,7 +16,7 @@ export default function ResizeDialog({ name, width, height, onResize, onClose }:
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<FrameSize[]>([]);
   const box = useRef<HTMLDialogElement>(null);
-  useEffect(() => { box.current?.showModal(); }, []);
+  useModal(box, onClose);
   const nameOf = (s: FrameSize) => (lang === 'id' ? s.idn : s.en);
   // The size it already has makes no sense as a copy.
   const found = findSizes(query).filter((s) => s.width !== Math.round(width) || s.height !== Math.round(height));

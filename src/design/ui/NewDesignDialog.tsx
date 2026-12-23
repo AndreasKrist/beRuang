@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, X } from 'lucide-react';
 import type { GalleryEntry } from '../gallery';
 import { useSay } from '../strings';
 import { IconButton } from './controls';
+import { useModal } from './modal';
 import { SizePicker } from './SizePicker';
 import { TemplateGallery } from './TemplateGallery';
 
@@ -18,7 +19,7 @@ export default function NewDesignDialog({ start = 'templates', disabled, onBlank
   const [tab, setTab] = useState<Tab>(start);
   const [query, setQuery] = useState('');
   const box = useRef<HTMLDialogElement>(null);
-  useEffect(() => { box.current?.showModal(); }, []);
+  useModal(box, onClose);
   const tabs = [['templates', 'templates'], ['sizes', 'framePresets'], ['mine', 'myTemplates'], ['kit', 'starterKit']] as const;
   return createPortal(
     <dialog ref={box} className="new-design" aria-labelledby="new-design-title" onClose={onClose} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>

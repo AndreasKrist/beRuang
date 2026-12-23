@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, MessageSquare, Send, Trash2, X } from 'lucide-react';
 import { useStore } from 'zustand';
 import type { Editor } from '../editorStore';
@@ -6,6 +6,7 @@ import type { DesignCommentThread } from '../files';
 import type { Point } from '../model/types';
 import { useSay } from '../strings';
 import { IconButton } from './controls';
+import { giveBack } from './modal';
 
 interface Props {
   editor: Editor;
@@ -40,6 +41,15 @@ export function CommentsOverlay({
   const [draftText, setDraftText] = useState('');
   const [replyText, setReplyText] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const thread = useRef<HTMLDivElement>(null);
+  // A thread that opens takes the focus, and gives it back to its pin or the list.
+  useEffect(() => {
+    if (!activeId || !thread.current) return;
+    const [el, before] = [thread.current, document.activeElement];
+    el.focus({ preventScroll: true });
+    return () => giveBack(el, before);
+  }, [activeId]);
 
   const pageComments = comments.filter((c) => c.pageId === pageId);
   const visible = tool === 'comment' || activeId !== null || draftAt !== null;
@@ -85,7 +95,7 @@ export function CommentsOverlay({
     new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(ms);
 
   return (
-    <div className="de-comments-layer" aria-label={say('comment')}>
+    <div className="de-comments-layer" role="group" aria-label={say('comment')}>
       {pageComments.map((c, idx) => {
         const pos = toScreen(c);
         if (pos.x < -24 || pos.y < -24 || pos.x > viewport.width + 24 || pos.y > viewport.height + 24) return null;
@@ -127,6 +137,7 @@ export function CommentsOverlay({
               rows={2}
               autoFocus
               maxLength={1000}
+              aria-label={say('newComment')}
               placeholder={say('commentPlaceholder')}
               value={draftText}
               onChange={(e) => setDraftText(e.target.value)}
@@ -148,6 +159,12 @@ export function CommentsOverlay({
       {active && (
         <div
           className="de-comment-pop"
+          role="dialog"
+          aria-label={`${say('comment')}: ${active.authorName}`}
+          ref={thread}
+          key={active.id}
+          tabIndex={-1}
+          onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onSelect(null); } }}
           style={clampPopover(toScreen(active))}
           onClick={(e) => e.stopPropagation()}
         >
@@ -187,6 +204,7 @@ export function CommentsOverlay({
               className="de-hex"
               type="text"
               maxLength={1000}
+              aria-label={say('replyPlaceholder')}
               placeholder={say('replyPlaceholder')}
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}

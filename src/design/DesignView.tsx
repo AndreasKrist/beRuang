@@ -13,6 +13,7 @@ import {
 import { useLanguage } from '../i18n/translations';
 import '../styles/design.css';
 import { LiveSaver, LOST } from './live';
+import { Notice } from './ui/Notice';
 import { type ShareAccess, DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
 import { childrenOf, sortedPages } from './model/document';
 import type { SpaceComponentLibrary } from './model/library';
@@ -430,19 +431,9 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
         />,
         document.body,
       )}
-      {notice && createPortal(<Notice text={notice} onDone={() => setNotice(null)} />, document.body)}
+      {createPortal(<Notice text={notice} onDone={() => setNotice(null)} />, document.body)}
     </div>
   );
-}
-
-function Notice({ text, onDone }: { text: string; onDone: () => void }) {
-  const done = useRef(onDone);
-  done.current = onDone;
-  useEffect(() => {
-    const timer = window.setTimeout(() => done.current(), Math.max(3500, text.length * 70));
-    return () => window.clearTimeout(timer);
-  }, [text]);
-  return <div className="studio-toast de-notice" role="status" aria-live="polite"><span>{text}</span></div>;
 }
 
 export function OpenDesign({ guest, files, id, spaceName, references, focusNode, onClose, onNotice, onGone, liveNodes, buildWorkspaceLinks, toCanvas }: {

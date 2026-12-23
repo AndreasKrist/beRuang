@@ -16,6 +16,7 @@ import type { DesignStyles } from '../model/types';
 import { useSay } from '../strings';
 import { Strip } from './ColorIdeas';
 import { EditableName, IconButton } from './controls';
+import { useModal } from './modal';
 
 const pairPictures = import.meta.glob<string>('../assets/pairs/*.webp', { query: '?url', import: 'default', eager: true });
 
@@ -51,7 +52,7 @@ export default function BrandKit({ files, spaceId, spaceName, templates, onUse, 
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [seed, setSeed] = useState('#2653F5');
-  useEffect(() => { box.current?.showModal(); }, []);
+  useModal(box, onClose);
   useEffect(() => {
     let live = true;
     void Promise.all([files.loadSpaceTokens(spaceId), files.loadSpaceLibrary(spaceId), files.listSpaceFonts(spaceId)]).catch(() => [null, null, []] as const).then(([t, l, f]) => {

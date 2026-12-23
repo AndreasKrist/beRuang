@@ -1390,11 +1390,11 @@ export const App: React.FC = () => {
       )}
 
       {/* Left Studio Sidebar */}
-      <aside
+      <div
         id="spaces"
         className={`studio-sidebar ${drawerOpen ? 'is-open' : ''}`}
         aria-label={tr('aria.spaces')}
-        role={drawerOpen ? 'dialog' : undefined}
+        role={drawerOpen ? 'dialog' : 'complementary'}
         aria-modal={drawerOpen || undefined}
         inert={compact && !drawerOpen}
       >
@@ -1576,7 +1576,7 @@ export const App: React.FC = () => {
           </nav>
         </div>
 
-        <footer className="sidebar-footer">
+        <div className="sidebar-footer">
           {syncMode === 'convex' && auth.user?.plan && (
             <div className="sidebar-plan" inert={rail}>
               <div className="plan-usage-card">
@@ -1706,8 +1706,8 @@ export const App: React.FC = () => {
             <SettingsIcon size={17} />
             <span>{tr('nav.settings')}</span>
           </button>
-        </footer>
-      </aside>
+        </div>
+      </div>
 
       {/* Main Studio Area */}
       {adminOpen && canOpenAdmin ? (
