@@ -1,6 +1,6 @@
 import { ConvexError, v } from 'convex/values';
 import type { Doc } from './_generated/dataModel';
-import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
+import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { requireSessionUser, type SessionUser } from './auth';
 import { findDesign, mustReachDesign, reachDesign } from './designAccess';
 import { claimImages, deleteDesign, MAX_DESIGN_CHARS, MAX_PART_CHARS, resolvePlanForOwner } from './designs';
@@ -131,5 +131,14 @@ export const remove = mutation({
     const found = await reachDesign(ctx, user.userId, id, undefined, 'edit');
     if (!found?.design.branchOf) return;
     await deleteDesign(ctx, found.spaceOwnerId, id);
+  },
+});
+
+/** Takes away one branch of a design that was deleted. */
+export const purge = internalMutation({
+  args: { ownerId: v.string(), id: v.string() },
+  handler: async (ctx, { ownerId, id }): Promise<void> => {
+    const branch = await findDesign(ctx, ownerId, id);
+    if (branch?.branchOf) await deleteDesign(ctx, ownerId, id);
   },
 });

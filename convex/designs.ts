@@ -1,5 +1,6 @@
 import { findAccessibleDesign, findDesign, findSharedDesign, mustReachDesign, reachDesign, resolveSpaceAccess } from './designAccess';
 import { ConvexError, v } from 'convex/values';
+import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { requireSessionUser, type SessionUser } from './auth';
@@ -324,8 +325,7 @@ export const save = mutation({
       updatedAt: Date.now(),
     };
     if (existing) {
-      const grown = existing.branchOf ? { branchBytes: textBytes(args.parts) + textBytes((await ctx.db.query('designBranchBases').withIndex('by_owner_design_part', (q) => q.eq('ownerId', targetOwnerId).eq('designId', args.id)).collect()).map((p) => p.data)) } : {};
-      await ctx.db.patch(existing._id, { ...fields, ...grown });
+      await ctx.db.patch(existing._id, fields);
       await releaseImages(ctx, targetOwnerId, existing.imageStorageIds.filter((i) => !imageStorageIds.includes(i)), args.id);
     } else {
       const ownerPlan = await resolvePlanForOwner(ctx, targetOwnerId, user);
@@ -345,6 +345,8 @@ export const save = mutation({
     }
 
     const old = await partsOf(ctx, targetOwnerId, args.id);
+    // A branch grows by what its own copy grows; the version it started from stays the same.
+    if (existing?.branchOf) await ctx.db.patch(existing._id, { branchBytes: Math.max(0, (existing.branchBytes ?? 0) - textBytes(old.map((p) => p.data)) + textBytes(args.parts)) });
     for (let i = 0; i < Math.max(old.length, args.parts.length); i++) {
       if (i >= args.parts.length) await ctx.db.delete(old[i]._id);
       else if (!old[i]) await ctx.db.insert('designParts', { ownerId: targetOwnerId, designId: args.id, part: i, data: args.parts[i] });
@@ -359,7 +361,8 @@ export const save = mutation({
 export async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: string): Promise<void> {
   const design = await findDesign(ctx, ownerId, clientId);
   if (!design) return;
-  if (!design.branchOf) for (const b of await ctx.db.query('designs').withIndex('by_owner_branchOf', (q) => q.eq('ownerId', ownerId).eq('branchOf', clientId)).collect()) await deleteDesign(ctx, ownerId, b.clientId);
+  // Each branch goes by itself right after: twenty big ones are more than one transaction can hold.
+  if (!design.branchOf) for (const b of await ctx.db.query('designs').withIndex('by_owner_branchOf', (q) => q.eq('ownerId', ownerId).eq('branchOf', clientId)).collect()) await ctx.scheduler.runAfter(0, internal.designBranches.purge, { ownerId, id: b.clientId });
   for (const row of await ctx.db.query('designBranchBases').withIndex('by_owner_design_part', (q) => q.eq('ownerId', ownerId).eq('designId', clientId)).collect()) await ctx.db.delete(row._id);
   const parts = await partsOf(ctx, ownerId, clientId);
   const fonts = design.fontFamilies ?? collectFontFamilies(parts.map((p) => p.data).join(''));
@@ -400,7 +403,7 @@ export async function deleteDesignsForSpace(ctx: MutationCtx, ownerId: string, s
     .collect();
   for (const font of spaceFonts) await deleteFont(ctx, font);
   const designs = await ctx.db.query('designs').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerId).eq('spaceId', spaceId)).collect();
-  for (const d of designs) await deleteDesign(ctx, ownerId, d.clientId);
+  for (const d of designs) if (!d.branchOf) await deleteDesign(ctx, ownerId, d.clientId);
   const spaceSystem = await ctx.db
     .query('spaceDesignSystems')
     .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerId).eq('spaceId', spaceId))

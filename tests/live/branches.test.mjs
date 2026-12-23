@@ -99,6 +99,8 @@ describe('branches', { concurrency: 1, skip: missingBackend() ?? false }, () => 
     const g = await newPage(browser, `${server.url}/design-share/${share}`, { token: budi });
     await g.locator('.de-public__actions button', { hasText: /^\s*Edit/ }).click();
     await hook(g);
+    // What was merged last has to be here first. Branching off before that rightly gives a conflict later.
+    await g.waitForFunction((id) => ed.state.doc.nodes[id].fills[0].color === '#EC3D96', ids.Box, { timeout: 10_000 });
     await show(g);
     assert.equal(await window_(g).getByRole('button', { name: /Delete branch/ }).count(), 0, 'deleting is for the space');
     await window_(g).getByRole('button', { name: 'New branch' }).click();

@@ -25,6 +25,7 @@ import type * as bearTools from "../bearTools.js";
 import type * as crons from "../crons.js";
 import type * as deletedItems from "../deletedItems.js";
 import type * as designAccess from "../designAccess.js";
+import type * as designBranches from "../designBranches.js";
 import type * as designLive from "../designLive.js";
 import type * as designLog from "../designLog.js";
 import type * as designs from "../designs.js";
@@ -37,6 +38,7 @@ import type * as sharing from "../sharing.js";
 import type * as sharingRules from "../sharingRules.js";
 import type * as starterContent from "../starterContent.js";
 import type * as stockPhotos from "../stockPhotos.js";
+import type * as storageUse from "../storageUse.js";
 import type * as workspace from "../workspace.js";
 
 import type {
@@ -63,6 +65,7 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   deletedItems: typeof deletedItems;
   designAccess: typeof designAccess;
+  designBranches: typeof designBranches;
   designLive: typeof designLive;
   designLog: typeof designLog;
   designs: typeof designs;
@@ -75,6 +78,7 @@ declare const fullApi: ApiFromModules<{
   sharingRules: typeof sharingRules;
   starterContent: typeof starterContent;
   stockPhotos: typeof stockPhotos;
+  storageUse: typeof storageUse;
   workspace: typeof workspace;
 }>;
 

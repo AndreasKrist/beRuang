@@ -102,6 +102,7 @@ describe('branches', () => {
     expect((await usage()).storageBytes - before.storageBytes).toBe(300_000);
 
     await t.mutation(api.designs.remove, { sessionToken: ana.sessionToken, id: MAIN });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect((await usage()).storageBytes).toBe(before.storageBytes);
     for (const table of ['designs', 'designParts', 'designBranchBases'] as const) expect(await t.run((ctx) => ctx.db.query(table).collect()), table).toEqual([]);
   });
