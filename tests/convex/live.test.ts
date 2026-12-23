@@ -263,7 +263,7 @@ describe('editing together', () => {
     await link('view');
     move(b.editor, 'box', 99);
     await settle();
-    expect(b.saver.status.getState()).toMatchObject({ status: 'failed', problem: expect.stringContaining('doesn’t allow') });
+    expect(b.saver.status.getState()).toMatchObject({ status: 'failed', problem: expect.stringContaining('can’t change this design') });
     expect([a.editor.state.doc.nodes.box.x, b.editor.state.doc.nodes.box.x]).toEqual([0, 99]);
   });
 

@@ -12,7 +12,7 @@ import {
 } from '../utils/lazyRetry';
 import { useLanguage } from '../i18n/translations';
 import '../styles/design.css';
-import { LiveSaver } from './live';
+import { LiveSaver, LOST } from './live';
 import { type ShareAccess, DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
 import { childrenOf, sortedPages } from './model/document';
 import type { SpaceComponentLibrary } from './model/library';
@@ -472,6 +472,7 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
       if (!live) return;
       saver = found.live ? new LiveSaver(files, found.doc, found.spaceId, found.revision ?? 0, found.live) : new DesignSaver(files, found.doc, found.spaceId, found.revision);
       saver.copyName = (name) => words.current('copyOf', { name });
+      if (found.lost) saver.status.setState({ status: 'failed', problem: LOST });
       setOpened({ ...found, saver });
       if (guest) return;
       void files.loadSpaceTokens(found.spaceId).then((snap) => { if (live) setSpaceTokens(snap); }).catch(() => {});

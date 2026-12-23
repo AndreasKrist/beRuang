@@ -122,6 +122,7 @@ const EXACT: Record<string, string> = {
   'You’ve searched a lot just now.': 'Kamu baru saja banyak mencari.',
   'A lot of people are looking for photos right now.': 'Sedang banyak yang mencari foto.',
   'The photo search isn’t answering. Try again in a moment.': 'Pencarian foto sedang tidak merespons. Coba lagi sebentar.',
+  'You can’t change this design any more. Your last changes are kept on this device.': 'Kamu tidak bisa mengubah desain ini lagi. Perubahan terakhirmu disimpan di perangkat ini.',
   'This link doesn’t allow that any more.': 'Tautan ini tidak mengizinkan itu lagi.',
   'You can only delete your own comments.': 'Kamu hanya bisa menghapus komentarmu sendiri.',
   'Cloud sync is required for public share links.': 'Masuk dulu untuk membuat link publik.',

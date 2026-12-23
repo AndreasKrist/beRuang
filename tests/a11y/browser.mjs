@@ -4,7 +4,7 @@ import { basename } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 
-/* The editor in a real browser, without the cloud, for tests that need to see and use the page. */
+/* The editor in a real browser, without the cloud unless a test brings its own, for tests that need to see and use the page. */
 
 const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
@@ -17,8 +17,8 @@ export async function openBrowser(args = []) {
   return null;
 }
 
-export async function serve() {
-  process.env.VITE_CONVEX_URL = ' ';
+export async function serve(convexUrl = ' ') {
+  process.env.VITE_CONVEX_URL = convexUrl;
   // Test files run side by side: with one shared cache their servers wait for each other for ever.
   const server = await createServer({ logLevel: 'error', cacheDir: `node_modules/.vite-a11y/${basename(process.argv[1], '.test.mjs')}`, server: { port: 0, strictPort: false } });
   await server.listen();
@@ -32,9 +32,9 @@ export async function warm(browser, server) {
   await page.context().close();
 }
 
-export async function newPage(browser, url, { lang = 'en', width = 1440, height = 900, dark = false } = {}) {
+export async function newPage(browser, url, { lang = 'en', width = 1440, height = 900, dark = false, token = '' } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: dark ? 'dark' : 'light', reducedMotion: 'reduce' });
-  await context.addInitScript(([l]) => { localStorage.setItem('beruang:lang', l); localStorage.setItem('beruang:onboarding-done', '1'); }, [lang]);
+  await context.addInitScript(([l, t]) => { if (t) localStorage.setItem('beruang_session_token_v1', t); localStorage.setItem('beruang:lang', l); localStorage.setItem('beruang:onboarding-done', '1'); }, [lang, token]);
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
@@ -47,6 +47,12 @@ export async function openEditor(browser, base, options) {
   await page.locator('.designs button', { hasText: /New design|Desain baru/i }).first().click();
   await page.waitForSelector('.new-design button, .de-canvas .de-scene');
   if (await page.locator('.new-design').count()) await page.locator('.new-design button', { hasText: /Blank design|Desain kosong/i }).click();
+  await hook(page);
+  return page;
+}
+
+/** Waits for the editor and makes it `window.ed`. */
+export async function hook(page) {
   await page.waitForSelector('.de-canvas .de-scene');
   await page.evaluate(() => {
     const el = document.querySelector('.de-canvas');
@@ -54,7 +60,6 @@ export async function openEditor(browser, base, options) {
     while (f && !f.memoizedProps?.editor) f = f.return;
     window.ed = f.memoizedProps.editor;
   });
-  return page;
 }
 
 /** What axe finds wrong by WCAG 2.2 A and AA, as readable lines. */

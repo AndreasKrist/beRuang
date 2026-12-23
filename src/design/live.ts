@@ -55,6 +55,9 @@ const usedImages = (doc: DesignDocument): Set<string> => new Set(
 );
 const refused = (e: unknown): boolean => e instanceof Error && /UNAUTHORIZED|doesn’t allow|design is gone|belongs to another account/.test(e.message);
 
+/** Said when the space, the link or the design itself is out of reach from one moment to the next. */
+export const LOST = 'You can’t change this design any more. Your last changes are kept on this device.';
+
 export class LiveSaver {
   readonly status = createStore<{ status: SaveStatus; conflict: string | null; problem: string | null }>(() => ({ status: 'saved', conflict: null, problem: null }));
   drawPreview: (() => Promise<Blob | null>) | null = null;
@@ -205,7 +208,7 @@ export class LiveSaver {
 
   private failed(e: unknown): void {
     this.plan('local', 0);
-    if (refused(e)) { this.closed = true; this.status.setState({ status: 'failed', problem: (e as Error).message }); return; }
+    if (refused(e)) { this.lost(); return; }
     this.setStatus(navigator.onLine ? 'failed' : 'offline');
     if (navigator.onLine && e instanceof Error) this.status.setState({ problem: e.message });
     this.plan('push', RETRY_MS);
@@ -283,7 +286,11 @@ export class LiveSaver {
     if (this.closed) return;
     this.closed = true;
     this.plan('local', 0);
-    this.status.setState({ status: 'failed', problem: 'This link doesn’t allow that any more.' });
+    // The others stop seeing us at once, and not when we have been silent for long enough.
+    this.link.leave(this.clientId);
+    this.peers.clear();
+    this.show();
+    this.status.setState({ status: 'failed', problem: LOST });
   }
 
   private receive(news: LiveNews | null): void {

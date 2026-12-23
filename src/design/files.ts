@@ -152,7 +152,7 @@ export interface DesignCloud {
   searchPhotos?: StockSearch;
 }
 
-export interface OpenedDesign { doc: DesignDocument; spaceId: string; revision?: number; /** There when it can be edited together with others. */ live?: LiveStart }
+export interface OpenedDesign { doc: DesignDocument; spaceId: string; revision?: number; /** There when it can be edited together with others. */ live?: LiveStart; /** Not reachable any more, but with changes of ours that never got there. */ lost?: boolean }
 
 const LOCAL_DELAY = 250;
 const CLOUD_DELAY = 650;
@@ -289,6 +289,8 @@ export class DesignFiles {
           await localDesigns.remove(id);
           throw new Error('design-gone');
         }
+        // Taken out of the space, or deleted by someone else. What was not sent yet is still worth showing.
+        if (!remote && local?.revision) return { doc: parseDocument(local.doc), spaceId: local.spaceId, revision: local.revision, lost: true };
       } catch (e) {
         if (!local || (e instanceof Error && (e.message === 'newer-version' || e.message === 'design-gone'))) throw e;
         // Offline. What is here is a fine place to go on from, and the rest comes when there is a connection.

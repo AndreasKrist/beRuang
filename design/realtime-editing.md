@@ -2,7 +2,7 @@
 
 Roadmap 6.06 (edit bareng), 6.07 (kursor dan pilihan orang lain), 6.08 (undo milik sendiri). Rencananya ditulis 2026-12-23 sebelum dibuat, dan dibuat sesuai rencana hari itu juga.
 
-**Kode:** `src/design/model/patch.ts` (perubahan), `src/design/live.ts` (`LiveSaver`), `src/utils/liveClient.ts` (query langsung), `src/design/ui/Peers.tsx` (kursor dan orang), `convex/designLive.ts`, `convex/designLog.ts`, `convex/designAccess.ts`. **Tes:** `tests/design-live.test.mjs`, `tests/convex/live.test.ts` (termasuk tiga orang yang mengubah apa saja secara acak).
+**Kode:** `src/design/model/patch.ts` (perubahan), `src/design/live.ts` (`LiveSaver`), `src/utils/liveClient.ts` (query langsung), `src/design/ui/Peers.tsx` (kursor dan orang), `convex/designLive.ts`, `convex/designLog.ts`, `convex/designAccess.ts`. **Tes:** `tests/design-live.test.mjs`, `tests/convex/live.test.ts` (termasuk tiga orang yang mengubah apa saja secara acak), `tests/live/coedit.test.mjs` (dua akun, dua Chrome, backend Convex sungguhan di komputer ini).
 
 ## Tujuan
 - Perubahan orang lain muncul dalam waktu kurang dari sedetik, tanpa memuat ulang.

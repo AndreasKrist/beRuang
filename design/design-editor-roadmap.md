@@ -249,9 +249,10 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 6.03 Preview prototype dengan bingkai Ponsel, Tablet, Desktop, dan langsung bisa diputar di HP
 - 🧪 6.04 Share link dengan izin lihat, komentar, atau edit: siapa pun bisa melihat; berkomentar dan mengedit perlu masuk akun. Izin dicek server di setiap permintaan, jadi langsung berhenti saat dicabut
 - ✅ 6.05 Komentar pin di kanvas (`C`), balas thread, resolve/reopen, dan hapus (sinkron Convex + ruang bersama)
-- 🧪 6.06 Multiplayer: edit bareng secara real-time untuk pemilik, anggota ruang, dan tamu dengan link edit. Rancangan dan aturannya di [realtime-editing.md](./realtime-editing.md). _Satu teks hanya bisa diketik satu orang pada satu waktu_
-- 🧪 6.07 Kursor dan selection orang lain, dengan nama dan warna, dan daftar siapa yang sedang membuka desain
-- 🧪 6.08 Undo hanya membatalkan perubahan sendiri
+- ✅ 6.06 Multiplayer: edit bareng secara real-time untuk pemilik, anggota ruang, dan tamu dengan link edit. Rancangan dan aturannya di [realtime-editing.md](./realtime-editing.md). _Satu teks hanya bisa diketik satu orang pada satu waktu_
+- ✅ 6.07 Kursor dan selection orang lain, dengan nama dan warna, dan daftar siapa yang sedang membuka desain
+- ✅ 6.08 Undo hanya membatalkan perubahan sendiri
+  - Dites otomatis dengan dua akun di dua Chrome dan backend Convex lokal (`npm run test:live`, bagian dari `npm test`): geser, ketik, hapus, ubah bersamaan, offline, buka lagi, dan akses dicabut.
 - ⬜ 6.09 Branch dan merge desain
 
 ---
