@@ -18,6 +18,11 @@ const PAGE = 30;
 const LICENSES = ['Q6938433', 'Q20007257', 'Q14947546', 'Q18810333', 'Q19125117'].map((q) => `P275=${q}`).join('|');
 const HOSTS = new Set(['upload.wikimedia.org', 'thumb.wikimedia.org']);
 const PEXELS = 'https://api.pexels.com/v1/search';
+/**
+ * Three ways to ask for the same files. Commons often calls itself too busy for a question it hasn't had before, for one
+ * way of asking and not for another, and with filters for type and size every time. Those are checked on the results.
+ */
+const UNSPLASH = ['incategory:"Images from Unsplash"', 'insource:Unsplash', 'hastemplate:Unsplash'];
 const COLORS = ['red', 'orange', 'yellow', 'green', 'turquoise', 'blue', 'violet', 'pink', 'brown', 'black', 'gray', 'white'] as const;
 
 export interface StockPhoto {
@@ -68,7 +73,7 @@ export function readResults(answer: unknown, wanted: Partial<Wanted> = { known: 
     const meta = i?.extmetadata ?? {};
     const license = licenseOf(meta.License?.value);
     const [thumb, file] = [onCommons(i?.thumburl), onCommons(i?.url)];
-    if (!i || !license || !thumb || !file || !i.width || !i.height || !/^image\/(jpeg|png|webp)$/.test(i.mime ?? '')) return [];
+    if (!i || !license || !thumb || !file || !i.width || !i.height || !/^image\/(jpeg|png|webp)$/.test(i.mime ?? '') || i.width <= 1000) return [];
     const title = plain(p.title).replace(/^File:|\.\w+$/g, '');
     const kinds = plain(meta.Categories?.value, 4000).split('|');
     if (wanted.orientation && shapeOf({ width: i.width, height: i.height }) !== wanted.orientation) return [];
@@ -121,12 +126,13 @@ async function fromCommons(words: string, at: number, wanted: Wanted): Promise<{
   const page = picky ? 50 : PAGE;
   const params = new URLSearchParams({
     action: 'query', format: 'json', formatversion: '2', generator: 'search', gsrnamespace: '6', gsrlimit: String(page), gsroffset: String(at * page),
-    gsrsearch: `${words} filetype:bitmap filew:>1000 ${wanted.source === 'modern' ? 'hastemplate:Unsplash' : `haswbstatement:${LICENSES}`}`,
+    gsrsearch: `${words} filetype:bitmap filew:>1000 haswbstatement:${LICENSES}`,
     prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '330', iiextmetadatafilter: `License|Artist|ObjectName${picky ? '|Categories' : ''}`,
   });
   for (let tries = 0; tries < 5; tries++) {
     // Commons says "too busy" to several searches at once and is fine a moment later.
-    if (tries) await new Promise((r) => setTimeout(r, 800 * tries));
+    if (tries) await new Promise((r) => setTimeout(r, (wanted.source === 'modern' ? 300 : 800) * tries));
+    if (wanted.source === 'modern') params.set('gsrsearch', `${words} ${UNSPLASH[tries % UNSPLASH.length]}`);
     try {
       const res = await fetch(`${API}?${params}`, { headers: { 'User-Agent': 'beRuang/1.0 (https://getberuang.com)' }, signal: AbortSignal.timeout(8000) });
       const answer = res.ok ? await res.json() as { error?: unknown; continue?: unknown } : null;
@@ -188,6 +194,12 @@ export const search = action({
     if (kept) return JSON.parse(kept) as { photos: StockPhoto[]; more: boolean };
     if (!words) return { photos: [], more: false };
     const found = (native ? await fromPexels(words, at, wanted) : null) ?? await fromCommons(words, at, wanted);
+    const each = words.split(' ').filter((w) => w.length > 2);
+    if (found && !native && wanted.source === 'modern' && !at && !found.more && found.photos.length < 12 && each.length > 1) {
+      // Few photos have every word. What has some of them comes after those.
+      const near = await fromCommons(each.join(' OR '), 0, wanted);
+      if (near) found.photos.push(...near.photos.filter((p) => !found.photos.some((q) => q.id === p.id)).slice(0, 40));
+    }
     if (!found) throw new ConvexError('The photo search isn’t answering. Try again in a moment.');
     await ctx.runMutation(internal.stockPhotos.keep, { key, photos: JSON.stringify(found) });
     return found;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { openBrowser, openEditor, serve } from './browser.mjs';
+import { openBrowser, openEditor, roundInside, serve, violations } from './browser.mjs';
 
 /* What somebody ran into who made real work with the editor, done again with the mouse and the keys. */
 
@@ -472,5 +472,50 @@ inChrome('copies in a row that a frame cuts off say so, and two layers with one 
   assert.notEqual(await line.textContent(), first);
   assert.equal(await field(page, 'Stroke width').inputValue(), '9');
   await page.context().close();
+});
+
+inChrome('axe finds nothing wrong in what is new, in light and dark', async () => {
+  const found = [];
+  await Promise.all([false, true].map(async (dark) => {
+    const page = await openEditor(browser, server.url, { dark, lang: dark ? 'id' : 'en' });
+    await page.evaluate((dark) => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; }, dark);
+    await withPhotos(page);
+    const check = async (name) => { await page.waitForTimeout(150); found.push(...await violations(page, `${name}, ${dark ? 'dark' : 'light'}`)); };
+    const ids = await add(page, [{ type: 'frame', name: 'Home', width: 900, height: 600 }, { type: 'rectangle', into: 0, width: 200, height: 200, rotation: 10, color: '#2653F5' }, { type: 'text', into: 0, x: 20, y: 300, width: 60, height: 20, textResize: 'fixed', text: 'One\nTwo', textStyle: { list: 'bullet' } }, { type: 'frame', name: 'Second', x: 1000, width: 300, height: 300 }]);
+    const pick = (...list) => page.evaluate((list) => ed.select(list), list);
+    await pick(ids[1], ids[2]);
+    await check('two layers');
+    await pick(ids[2]);
+    await page.locator('.de-side--right .de-effects button').nth(6).click();
+    await page.locator('.de-side--right .de-with-button .btn').filter({ hasText: /Save as text style|Simpan sebagai style/ }).click();
+    await check('text, effect and new style');
+    await page.keyboard.press('Escape');
+    await menu(page, /Move to frame|Pindahkan ke frame/);
+    await check('move to frame');
+    found.push(...await roundInside(page, '.de-cmd'));
+    await page.keyboard.press('Escape');
+    await page.locator('#de-tab-assets').click();
+    await page.locator('.de-assets .de-pills button').filter({ hasText: /^(Photos|Foto)$/ }).click();
+    await page.locator('.de-assets input[type=search]').fill('tea');
+    await page.waitForFunction(() => document.querySelectorAll('.de-photos li').length === 2);
+    await page.locator('.de-library button[aria-expanded]').click();
+    await check('photos with filters');
+    await page.locator('.de-photos li button').first().click();
+    await page.waitForFunction(() => Object.values(ed.state.doc.nodes).some((n) => n.fills[0]?.type === 'image'));
+    await page.evaluate(() => ed.select([Object.values(ed.state.doc.nodes).find((n) => n.fills[0]?.type === 'image').id]));
+    await page.locator('.de-side--right .de-paint-row .de-chip').first().click();
+    await check('crop');
+    await page.keyboard.press('Escape');
+    await page.locator('.de-assets .de-pills button').filter({ hasText: /^(Icons|Ikon)$/ }).click();
+    await page.locator('.de-assets input[type=search]').fill('');
+    await page.waitForSelector('.de-tiles--icons button');
+    await page.locator('.de-tiles--icons button').first().click();
+    await check('icons');
+    await page.locator('.de-side--right .de-zoom button').nth(2).click();
+    await page.waitForSelector('.de-player__screen');
+    await check('player');
+    await page.context().close();
+  }));
+  assert.equal(found.length, 0, `\n${found.join('\n')}`);
 });
 });

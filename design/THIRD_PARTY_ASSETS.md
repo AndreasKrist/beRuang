@@ -33,6 +33,8 @@ Complete files from https://github.com/google/fonts, compressed to WOFF2 without
 
 The 15 fonts from `@fontsource-variable/*` (OFL 1.1) were already part of the editor.
 
+Signs that a font lacks, like arrows and stars, are fetched from Google Fonts when a text has them, only the characters needed: Inter, Noto Sans Symbols 2, Noto Sans Symbols and Noto Sans Math, all OFL 1.1.
+
 ## Icons
 
 Only the drawings are in the repo, as `src/design/assets/icons/*.txt` (made by `design/templates/build-icons.mjs`); the packages are not a dependency.
@@ -60,6 +62,9 @@ Open Peeps by Pablo Stanley, https://www.openpeeps.com, **CC0 1.0**. 172 drawing
 ## Photos people look up
 
 The Photos panel searches Wikimedia Commons (`convex/stockPhotos.ts`), with no key and no cost. Only **CC0** and **CC BY** come through, checked on every result. The photo is saved in the person's own storage, with its title, maker, license and source next to it (`DesignImage.credit`). Credits show up by the export, in exported HTML and SVG, and as `CREDITS.txt` in the ZIP. Openverse was looked at first, but it allows only 10 searches a day without a registered key.
+
+"Modern" asks for the files in "Images from Unsplash": some 30,900 photos that Unsplash gave away as **CC0** before June 2017 and that Commons keeps. If `PEXELS_API_KEY` is set in Convex, Pexels (https://www.pexels.com/api/) is asked first; its photos come under the **Pexels License** (free, also for work, not to be sold unchanged) and carry the photographer and a link in the credits. Without the key nothing goes to Pexels.
+
 
 ## Our own work
 

@@ -26,7 +26,7 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 ### Canvas & objek
 | No | Sekarang | Bisa dikembangkan jadi | Dampak |
 |---|---|---|---|
-| 1.05 | 23 font bawaan + Google Fonts, 16 pasangan font | Font terakhir dipakai, saran pasangan dari font yang sedang dipakai | 👍 |
+| 1.05 | 23 font bawaan + Google Fonts, 16 pasangan font | Saran pasangan dari font yang sedang dipakai | 👍 |
 | 1.12 | Putar bebas dan 90°, balik, titik putar yang bisa dipindah | Titik putar untuk beberapa layer sekaligus, efek cermin untuk teks | 💭 |
 | 1.13 | Snapping ke tepi, tengah, dan jarak sama | Atur kekuatan, matikan/nyalakan, ubah jarak langsung dengan menarik celahnya | 👍 |
 | 1.18 | Kotak, elips (busur/pie/donat), poligon, bintang, garis, panah, dan pustaka bentuk | Radius di poligon dan bintang, smooth corner, jenis kepala panah | 👍 |
@@ -83,7 +83,9 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 | 4.09 | 41 template | Lebih banyak kategori, cari menurut warna, template dari ukuran yang dipilih | 👍 |
 | 4.12 | Mockup buatan sendiri, 4 sudut pandang | Foto suasana, tangan, kaos, dan kemasan | 👍 |
 | 3.25 | Pisau memotong gradien jadi gradien baru di tiap potongan | Gradien tetap menyambung seperti foto | 💭 |
-| 4.18 | Foto dari Wikimedia Commons | Sumber tambahan (Openverse dengan kunci gratis), simpan favorit | 👍 |
+| 4.21 | Foto Unsplash CC0 dan Wikimedia Commons, Pexels dengan kunci | Simpan favorit; warna dicari di server juga tanpa Pexels (sekarang dilihat di gambar kecilnya) | 👍 |
+| 2.22 | Versi mobile adalah salinan lepas, isi instance hanya mengecil teksnya | Isi yang tetap terhubung dengan versi desktop, pilihan lebar lain, menu jadi ikon ☰ | 🔥 |
+| 2.20 | Frame tanpa auto layout yang hug: sisa ruang di akhir sama dengan di awal | Atur sendiri ruang di akhir | 👍 |
 | 4.20 | Logo, warna, font, template | Aturan pemakaian, beberapa versi logo, ganti seluruh desain ke merek dengan sekali klik | 👍 |
 
 ### Kode & AI
@@ -137,6 +139,11 @@ Hal yang tidak dikejar tool lain, jadi nilainya paling besar untuk produk ini:
 | Bagian | Tempat |
 |---|---|
 | Bentuk data dokumen | `src/design/model/types.ts` |
+| Tempat layer baru, pindah ke frame | `src/design/model/place.ts`, `src/design/spot.ts` |
+| Warna di belakang layer, kontras teks | `src/design/model/backdrop.ts` |
+| Gaya awal layer baru, versi mobile, ikon | `defaults.ts`, `mobile.ts`, `iconLayer.ts` di folder `model` |
+| Isian yang belum tersimpan saat pilihan berganti | `src/design/ui/pending.ts` (dipanggil lewat `editor.beforeSelect`) |
+| Ekspor dengan tautan | `convex/designExports.ts`, `src/design/ui/SavedExports.tsx` |
 | Jalur edit, undo, dan perbaikan file rusak | `src/design/model/document.ts` (kelas `Edit`), `src/design/editorStore.ts` |
 | Perintah (geser, resize, grup, boolean, mask) | `src/design/model/commands.ts` |
 | Auto layout, komponen, varian, style, vector | `layout.ts`, `components.ts`, `variants.ts`, `styles.ts`, `vector.ts` di folder yang sama |

@@ -72,7 +72,7 @@ test('modern photos come from the Unsplash files, and everything else leaves out
   const sessionToken = await join(t);
   const ask = (more: object) => t.action(api.stockPhotos.search, { sessionToken, query: 'woman', ...more });
   expect((await ask({ source: 'modern' })).photos).toHaveLength(1);
-  expect(asked[0].searchParams.get('gsrsearch')).toBe('woman filetype:bitmap filew:>1000 hastemplate:Unsplash');
+  expect(asked[0].searchParams.get('gsrsearch')).toBe('woman incategory:"Images from Unsplash"');
   await ask({ source: 'modern', color: 'red' });
   expect(asked).toHaveLength(1);
   await ask({ source: 'modern', people: 'with' });
@@ -92,4 +92,19 @@ test('with a key, Pexels is asked first, and Commons steps in when it doesn’t 
     vi.stubGlobal('fetch', vi.fn(async (url: string) => { asked.push(new URL(url)); return url.includes('pexels') ? new Response('', { status: 429 }) : new Response(JSON.stringify({ query: { pages: [kind(1, 'Tea', 'Tea')] } })); }));
     expect((await t.action(api.stockPhotos.search, { sessionToken, query: 'tea', source: 'modern' })).photos[0].id).toBe('1');
   } finally { vi.unstubAllEnvs(); }
+});
+
+test('few photos with every word: those with some of them come after', async () => {
+  answers = [{ query: { pages: [kind(1, 'Smiling woman', 'x')] } }, { query: { pages: [kind(1, 'Smiling woman', 'x'), kind(2, 'Woman', 'x'), kind(3, 'Small', 'x', { width: 800 })] } }];
+  const t = start();
+  const found = await t.action(api.stockPhotos.search, { sessionToken: await join(t), query: 'smiling woman', source: 'modern' });
+  expect(asked[1].searchParams.get('gsrsearch')).toBe('smiling OR woman incategory:"Images from Unsplash"');
+  expect(found.photos.map((p) => p.id)).toEqual(['1', '2']);
+});
+
+test('modern photos: when Commons is too busy for the question, it is asked another way', async () => {
+  answers = [{ error: { code: 'cirrussearch-too-busy-error' } }, { query: { pages: [kind(1, 'Guitar', 'x')] } }];
+  const t = start();
+  expect((await t.action(api.stockPhotos.search, { sessionToken: await join(t), query: 'guitar', source: 'modern' })).photos).toHaveLength(1);
+  expect(asked.map((u) => u.searchParams.get('gsrsearch'))).toEqual(['guitar incategory:"Images from Unsplash"', 'guitar insource:Unsplash']);
 });

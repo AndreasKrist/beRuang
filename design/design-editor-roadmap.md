@@ -6,7 +6,7 @@ Panduan jangka panjang untuk editor desain ala Figma di dalam beRuang, dari fond
 
 **✅ berarti fondasinya jalan, bukan berarti sudah mentok.** Ide untuk mengembangkan fitur yang sudah ada, referensi dari Figma, dan peta kodenya ada di [design-editor-improvements.md](./design-editor-improvements.md). Rencana detail untuk Design System per-space, Developer Handoff (Inspect/Dev mode, export token, Copy for AI terstruktur), dan MCP server ada di [design-system-and-handoff.md](./design-system-and-handoff.md). Rencana paket harga, kuota Bear AI, visibilitas pemakaian, dan kontrol admin production ada di [pricing-plans-and-ai-limits.md](./pricing-plans-and-ai-limits.md).
 
-Terakhir diupdate: 2026-12-23. Tahap **kelengkapan desain** (1.46–1.52, 2.16–2.19, 3.17–3.39, 4.09–4.20), sisa Fase 1–5 (1.45, 3.25, 3.31, 3.33, 3.35, 3.36, 4.18, 4.19, 5.06, 6.04), dan **edit bareng** (6.06–6.08) sudah dibuat dan perlu dites designer. Sumber dan lisensi aset pihak ketiga: [THIRD_PARTY_ASSETS.md](./THIRD_PARTY_ASSETS.md). Lolos dites langsung di design.getberuang.com pada 2026-12-23: 1.45, 3.25, 3.31, 3.33–3.36, 3.38, 3.39, 4.18, 4.19, 5.06; sepuluh temuannya sudah dibetulkan. Putaran 2026-12-23 kedua menambahkan vector network, impor HTML dan Figma, cabang, tes dua akun, dan aksesibilitas; semuanya lolos tes otomatis di Chrome dan menunggu dicoba langsung (🧪). Tiga temuan putaran kedua juga: gunting pada bentuk tertutup, pesan saat panel dimuat, dan nama di daftar Teks di garis. Temuan dari mencoba langsung putaran itu (delapan di editor, satu di header situs) juga sudah dibetulkan: Flatten tidak lagi membuang garis terbuka, Undo setelah menggabungkan cabang membuka cabangnya lagi, baris status selalu menyebut pilihan yang sekarang, jarak di impor HTML, titik pada bentuk dasar, fokus setelah menghapus, dan nama duplikat.
+Terakhir diupdate: 2026-12-25. **41 temuan penguji** (aplikasi 10 layar, poster, landing page) sudah dikerjakan: 1.53–1.59, 2.20–2.23, 3.40–3.42, 4.21, dan 4.22; semuanya 🧪 sampai dicoba langsung. Sebelumnya: Tahap **kelengkapan desain** (1.46–1.52, 2.16–2.19, 3.17–3.39, 4.09–4.20), sisa Fase 1–5 (1.45, 3.25, 3.31, 3.33, 3.35, 3.36, 4.18, 4.19, 5.06, 6.04), dan **edit bareng** (6.06–6.08) sudah dibuat dan perlu dites designer. Sumber dan lisensi aset pihak ketiga: [THIRD_PARTY_ASSETS.md](./THIRD_PARTY_ASSETS.md). Lolos dites langsung di design.getberuang.com pada 2026-12-23: 1.45, 3.25, 3.31, 3.33–3.36, 3.38, 3.39, 4.18, 4.19, 5.06; sepuluh temuannya sudah dibetulkan. Putaran 2026-12-23 kedua menambahkan vector network, impor HTML dan Figma, cabang, tes dua akun, dan aksesibilitas; semuanya lolos tes otomatis di Chrome dan menunggu dicoba langsung (🧪). Tiga temuan putaran kedua juga: gunting pada bentuk tertutup, pesan saat panel dimuat, dan nama di daftar Teks di garis. Temuan dari mencoba langsung putaran itu (delapan di editor, satu di header situs) juga sudah dibetulkan: Flatten tidak lagi membuang garis terbuka, Undo setelah menggabungkan cabang membuka cabangnya lagi, baris status selalu menyebut pilihan yang sekarang, jarak di impor HTML, titik pada bentuk dasar, fokus setelah menghapus, dan nama duplikat.
 
 ## Status
 
@@ -119,6 +119,15 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 1.50 Satuan cetak (mm, cm, inci) dan DPI per frame, margin, area aman, dan bleed sebagai garis bantu; PDF memakai ukuran dan bleed-nya, PNG bisa diekspor 300 dpi
 - 🧪 1.51 Pengaturan ekspor tersimpan per layer, unduh semua sebagai ZIP (fflate), dan perkiraan ukuran file
 - 🧪 1.52 Panel Semua alat: alat, efek, ukuran, dan pustaka per kategori dengan pencarian (memakai daftar Command Palette)
+- 🧪 1.53 Yang baru masuk ke frame terpilih (atau frame milik layer terpilih): gambar, Enter, Aset, tempel, dan ikon. Frame yang di luar layar digeser masuk pandangan dulu. Aturannya di `model/place.ts` dan `spot.ts`
+- 🧪 1.54 **Pindahkan ke frame…** (daftar dengan pencarian, juga ke halaman lain), **Tempel di tempat yang sama** (`Ctrl+Shift+V`), dan menu Salin/Potong/Tempel yang tetap jalan tanpa izin papan klip
+- 🧪 1.55 Panel layer: menggulir sendiri saat menarik ke tepi, garis sisip terpisah jelas dari "Ke dalam sini", dan hanya baris yang berubah yang digambar ulang
+- 🧪 1.56 Urutan layer memberi kabar ("paling belakang di Kartu, 1 dari 5"), beberapa layer berputar sebagai satu, dan ajakan mengelompokkan kalau ada layer di atas bentuk yang diputar
+- 🧪 1.57 Kolom angka: isian yang ditinggal tetap dipakai setelah 0,8 detik atau saat layer lain dipilih; `+10`, `*2`, `/2`, `-=5` berlaku untuk tiap layer walau nilainya berbeda; warna yang sama di beberapa layer diubah sekaligus
+- 🧪 1.58 Layer baru memakai gaya yang terakhir dipakai, atau warna yang terbaca di latarnya (`model/defaults.ts`)
+- 🧪 1.59 Pemeriksa kontras menghitung apa yang benar-benar ada di belakang teks, termasuk semua transparansi, dan bilang kalau tidak bisa dipastikan (foto, blend, mask) (`model/backdrop.ts`)
+- 🧪 1.60 Ekspor: salin PNG, beberapa frame atau semua frame jadi satu ZIP, sampai 16.384 px, dan **Simpan online** dengan tautan yang bisa dibagikan (`convex/designExports.ts`)
+- 🧪 1.61 Pemutar: halaman panjang tampil selebar layar dan bisa digulir, dengan zoom; bingkai perangkat menggulir di dalamnya. Gambar kecil di daftar desain memakai bagian atas halaman panjang
 
 ---
 
@@ -145,6 +154,10 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 2.17 Salin frame ke beberapa ukuran sekaligus: latar mengikuti tepi, constraint dihormati, layer lain tetap proporsional. _Belum memindah susunan teks untuk rasio yang sangat berbeda_
 - 🧪 2.18 Tabel dari auto layout: tambah/hapus baris dan kolom, judul, garis, warna, edit semua sel, tempel dari spreadsheet
 - 🧪 2.19 18 komponen baru di Kit UI: formulir, tabel, navigasi, kartu produk, dan versi ponsel, dalam dua bahasa
+- 🧪 2.20 Frame biasa bisa **hug isi** (lebar atau tinggi) tanpa auto layout; Shift+A menjadikan bentuk di belakang teks sebagai tombolnya
+- 🧪 2.21 Satu komponen dari seluruh pilihan, menu **Ganti komponen…**, dan Kit UI yang memakai style teks file: ke dalam frame masuk sebagai instance, komponennya di samping layar
+- 🧪 2.22 **Duplikat jadi versi mobile** (390 px): ukuran teks lewat peta (80→46, 56→32, 20→17), style kembar "… / Mobile", kolom jadi bertumpuk (`model/mobile.ts`). _Salinan berdiri sendiri: mengubah teks desktop tidak mengubah yang mobile_
+- 🧪 2.23 Style teks diberi nama saat disimpan, bisa diganti namanya, dan bisa membiarkan ketebalan dan jarak huruf milik teksnya
 
 ---
 
@@ -191,6 +204,9 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 3.37 Jejak gambar jadi vektor (imagetracerjs) dengan pilihan logo, ilustrasi, dan poster foto serta jumlah warna 2–32; satu bentuk per warna, gambar asli disembunyikan
 - ✅ 3.38 Grafik dari data (batang, garis, area, lingkaran, donat) sebagai vektor, data diubah di tabel kecil (d3-shape)
 - ✅ 3.39 Kode QR vektor dari tautan atau teks (qrcode-generator), kotak atau sudut lembut; dibaca ulang dengan dekoder terpisah
+- 🧪 3.40 Tanda seperti ✦ ● → ↗ digambar dengan font cadangan (Inter, lalu Noto Sans Symbols 2, Symbols, dan Math dari Google Fonts), dan panel memberi tahu kalau tidak ada font yang punya
+- 🧪 3.41 Efek teks jadi satu kesatuan: warna dan kekuatannya diubah bersama, warna awalnya diambil dari file
+- 🧪 3.42 Potong foto: penggeser searah dengan gambarnya, pratinjau kecil yang bisa diseret, dan ganti foto dari panel Foto tanpa mengubah potongannya
 
 ---
 
@@ -218,6 +234,8 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 4.18 Foto gratis (CC0 dan CC BY saja) dari Wikimedia Commons, dengan kredit yang ikut ke ekspor. _Bukan Openverse: tanpa kunci terdaftar cuma 10 pencarian per hari_
 - ✅ 4.19 Ilustrasi Open Peeps (CC0): rakit orang sendiri atau pilih yang sudah jadi, masuk sebagai vektor, warna garis, kulit, dan baju bisa diganti
 - 🧪 4.20 Kit merek per ruang: logo, warna, font, dan template merek, di atas Design System ruang; tersedia juga di panel Aset
+- 🧪 4.21 Foto modern: sekitar 30.900 foto Unsplash berlisensi CC0 di Wikimedia Commons, saringan orang, bentuk, dan warna; orang terkenal, lukisan, dan foto lama disembunyikan. Kalau `PEXELS_API_KEY` dipasang di Convex, Pexels ditanya lebih dulu. _Bagian Pexels baru dites dengan jawaban tiruan_
+- 🧪 4.22 Ikon punya ukuran, warna, dan tebal garis sejak dimasukkan; garisnya ikut membesar, dan ikonnya bisa diganti
 
 ---
 
