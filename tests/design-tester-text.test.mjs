@@ -74,10 +74,17 @@ test('contrast: big text needs less', () => {
 });
 
 test('new layers look like the last one that was styled, or else can be read where they land', () => {
-  const { doc, ids } = start((e, p, put) => ({ dark: put('frame', p, { width: 400, height: 400, fills: [solid('#16161A')] }), light: put('frame', p, { x: 500, width: 400, height: 400 }), beige: put('frame', p, { x: 1000, width: 400, height: 400, fills: [solid('#D5CEBE')] }), old: put('text', p, { y: 900, text: 'x' }) }));
-  const fresh = (type, into, last = {}) => { let n; run(doc, (e) => { const made = e.insert(createNode(type, { parentId: into, order: 'z', x: 50, y: 50 })); dressNew(e, made.id, last); n = e.nodes[made.id]; }); return n; };
+  const { doc, ids } = start((e, p, put) => ({ dark: put('frame', p, { width: 400, height: 400, fills: [solid('#16161A')] }), light: put('frame', p, { x: 500, width: 400, height: 400 }), beige: put('frame', p, { x: 1000, width: 400, height: 400, fills: [solid('#D5CEBE')] }), violet: put('frame', p, { x: 1500, width: 400, height: 400, fills: [solid('#6C3BF5')] }), fade: put('frame', p, { x: 2000, width: 400, height: 400, fills: [{ id: 'g', type: 'linear', angle: 180, stops: [{ offset: 0, color: '#FAF7F0' }, { offset: 1, color: '#16161A' }], opacity: 1, visible: true }] }), old: put('text', p, { y: 900, text: 'x' }) }));
+  const fresh = (type, into, last = {}, y = 50) => { let n; run(doc, (e) => { const made = e.insert(createNode(type, { parentId: into, order: 'z', x: 50, y })); dressNew(e, made.id, last); n = e.nodes[made.id]; }); return n; };
   assert.equal(fresh('text', ids.dark).fills[0].color, '#FFFFFF');
   assert.equal(fresh('text', ids.light).fills[0].color, '#16161A');
+  // Ink on violet can just be told apart, but nobody can read it. On a gradient it depends on where the text lands.
+  assert.equal(fresh('text', ids.violet).fills[0].color, '#FFFFFF');
+  assert.equal(fresh('text', ids.fade).fills[0].color, '#16161A');
+  assert.equal(fresh('text', ids.fade, {}, 340).fills[0].color, '#FFFFFF');
+  // The last color is only used again where it can be read at that size.
+  const violet = { text: { look: { fontFamily: 'Inter', fontWeight: 400, fontSize: 16, lineHeight: 1.2, letterSpacing: 0, italic: false }, fill: solid('#EC3D96') } };
+  assert.equal(fresh('text', ids.violet, violet).fills[0].color, '#FFFFFF');
   assert.notEqual(fresh('rectangle', ids.beige).fills[0].color, '#D5CEBE');
   assert.equal(fresh('line', ids.dark).strokes[0].color, '#FFFFFF');
   const editor = new Editor(doc);

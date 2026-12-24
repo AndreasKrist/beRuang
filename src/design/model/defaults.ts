@@ -14,8 +14,8 @@ export interface LastLooks {
 const INK = '#16161A';
 const PAPER = '#FFFFFF';
 export const SHAPE_FILL = '#D5CEBE';
-/** Ink, or paper where ink can't be seen. */
-export const inkOn = (behind: string): string => ((contrastRatio(INK, behind)?.ratio ?? 9) >= 3 ? INK : PAPER);
+/** Ink or paper, whichever stands out more. On a strong violet ink can just be told apart, and paper can be read. */
+export const inkOn = (behind: string): string => ((contrastRatio(INK, behind)?.ratio ?? 9) >= (contrastRatio(PAPER, behind)?.ratio ?? 1) ? INK : PAPER);
 
 const solidOf = (n: DesignNode): SolidPaint | undefined => {
   const top = n.fills.filter((f) => f.visible).at(-1);
@@ -67,7 +67,9 @@ export function dressNew(edit: Edit, id: string, last: LastLooks): void {
     const { look, textCase, textStyleId, fill } = last.text ?? {};
     if (look) edit.patch(id, { textStyle: { ...n.textStyle!, ...look, ...(textCase ? { textCase } : {}) }, ...(textStyleId && edit.styles.texts[textStyleId] ? { textStyleId } : {}) });
     const old = fill ? [{ ...fill, id: plain(INK).id }] : [];
-    edit.patch(id, { fills: [doubt === 'picture' ? old[0] ?? plain(INK) : readable([...old, plain(INK), plain(PAPER)], hex, 3)] });
+    const { fontSize } = edit.nodes[id].textStyle!;
+    // The last color again if it can be read here, or else what can be read best.
+    edit.patch(id, { fills: [doubt === 'picture' ? old[0] ?? plain(INK) : readable([...old, plain(inkOn(hex))], hex, fontSize >= 24 ? 3 : 4.5)] });
     return;
   }
   if (n.type === 'line' || !n.fills.length) {

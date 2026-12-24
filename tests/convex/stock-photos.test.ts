@@ -16,6 +16,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => { asked.push(new URL(url)); return new Response(JSON.stringify(answers.length > 1 ? answers.shift() : answers[0])); }));
 });
 afterEach(() => { vi.unstubAllGlobals(); });
+const searches = () => asked.map((u) => u.searchParams.get('gsrsearch'));
 const join = async (t: ReturnType<typeof start>, email = 'ana@example.com') => (await t.mutation(api.auth.registerWithEmail, { name: 'Ana', email, password: 'kopi-sore-hari-9' })).sessionToken;
 
 test('only CC0 and CC BY get through, from Commons itself, with who made it in plain words', () => {
@@ -72,11 +73,13 @@ test('modern photos come from the Unsplash files, and everything else leaves out
   const sessionToken = await join(t);
   const ask = (more: object) => t.action(api.stockPhotos.search, { sessionToken, query: 'woman', ...more });
   expect((await ask({ source: 'modern' })).photos).toHaveLength(1);
-  expect(asked[0].searchParams.get('gsrsearch')).toBe('woman incategory:"Images from Unsplash"');
+  // First what is called that, then what only has it in its categories.
+  const both = ['intitle:woman incategory:"Images from Unsplash"', 'woman -intitle:woman incategory:"Images from Unsplash"'];
+  expect(searches()).toEqual(both);
   await ask({ source: 'modern', color: 'red' });
-  expect(asked).toHaveLength(1);
-  await ask({ source: 'modern', people: 'with' });
   expect(asked).toHaveLength(2);
+  await ask({ source: 'modern', people: 'with' });
+  expect(asked).toHaveLength(4);
 });
 
 test('with a key, Pexels is asked first, and Commons steps in when it doesn’t answer', async () => {
@@ -95,10 +98,11 @@ test('with a key, Pexels is asked first, and Commons steps in when it doesn’t 
 });
 
 test('few photos with every word: those with some of them come after', async () => {
-  answers = [{ query: { pages: [kind(1, 'Smiling woman', 'x')] } }, { query: { pages: [kind(1, 'Smiling woman', 'x'), kind(2, 'Woman', 'x'), kind(3, 'Small', 'x', { width: 800 })] } }];
+  const one = { query: { pages: [kind(1, 'Smiling woman', 'x')] } };
+  answers = [one, one, { query: { pages: [kind(1, 'Smiling woman', 'x'), kind(2, 'Woman', 'x'), kind(3, 'Small', 'x', { width: 800 })] } }];
   const t = start();
   const found = await t.action(api.stockPhotos.search, { sessionToken: await join(t), query: 'smiling woman', source: 'modern' });
-  expect(asked[1].searchParams.get('gsrsearch')).toBe('smiling OR woman incategory:"Images from Unsplash"');
+  expect(searches()).toEqual(['intitle:smiling intitle:woman', 'smiling woman', 'smiling OR woman'].map((s) => `${s} incategory:"Images from Unsplash"`));
   expect(found.photos.map((p) => p.id)).toEqual(['1', '2']);
 });
 
@@ -106,5 +110,26 @@ test('modern photos: when Commons is too busy for the question, it is asked anot
   answers = [{ error: { code: 'cirrussearch-too-busy-error' } }, { query: { pages: [kind(1, 'Guitar', 'x')] } }];
   const t = start();
   expect((await t.action(api.stockPhotos.search, { sessionToken: await join(t), query: 'guitar', source: 'modern' })).photos).toHaveLength(1);
-  expect(asked.map((u) => u.searchParams.get('gsrsearch'))).toEqual(['guitar incategory:"Images from Unsplash"', 'guitar insource:Unsplash']);
+  expect(searches().slice(0, 2)).toEqual(['intitle:guitar incategory:"Images from Unsplash"', 'intitle:guitar insource:Unsplash']);
 });
+
+test('a filter goes on through the pages until there are enough, and the next question goes on from there', async () => {
+  let id = 0;
+  // Fifty photos at a time, of which four are upright.
+  const fifty = (title: string, more: boolean) => ({ ...(more ? { continue: {} } : {}), query: { pages: Array.from({ length: 50 }, (_, i) => kind(++id, title, 'x', i % 13 ? {} : { width: 2000, height: 3000 })) } });
+  answers = [...Array.from({ length: 3 }, (_, i) => fifty('Coffee', i < 2)), ...Array.from({ length: 9 }, () => fifty('Kyiv', true))];
+  const t = start();
+  const sessionToken = await join(t);
+  const ask = (from?: number) => t.action(api.stockPhotos.search, { sessionToken, query: 'coffee', source: 'modern', orientation: 'portrait', from });
+  const first = await ask();
+  expect([first.photos.length, first.more, asked.length]).toEqual([24, true, 6]);
+  expect(first.photos.map((p) => p.title.startsWith('Kopi'))).not.toContain(false);
+  expect(asked.map((u) => u.searchParams.get('gsroffset'))).toEqual(['0', '50', '100', '0', '50', '100']);
+  const second = await ask(first.next!);
+  expect(asked[6].searchParams.get('gsroffset')).toBe('150');
+  expect(second.photos.some((p) => first.photos.some((q) => q.id === p.id))).toBe(false);
+  // What was found stays when Commons stops answering halfway.
+  answers = [fifty('Tea', true), { error: {} }];
+  const half = await t.action(api.stockPhotos.search, { sessionToken, query: 'tea', source: 'modern', orientation: 'portrait' });
+  expect([half.photos.length, half.next]).toEqual([4, 50]);
+}, 20_000);

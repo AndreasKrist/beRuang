@@ -87,7 +87,7 @@ const START = ['texture', 'nature', 'coffee', 'batik', 'city', 'food'];
 export function StockPhotos({ actions, source, query, onQuery, onNotice, readOnly }: { actions: Actions; source?: PhotoSource; query: string; onQuery: (q: string) => void; onNotice?: (text: string) => void; readOnly?: boolean }) {
   const say = useSay();
   const [lang] = useLanguage();
-  const [found, setFound] = useKept<{ key: string; words: string; photos: StockPhoto[]; more: boolean; page: number } | null>(actions, 'photos-found', null);
+  const [found, setFound] = useKept<{ key: string; words: string; photos: StockPhoto[]; next: number | null } | null>(actions, 'photos-found', null);
   const [filter, setFilter] = useKept<PhotoFilter>(actions, 'photos-filter', { source: 'modern' });
   const [open, setOpen] = useKept(actions, 'photos-filter-open', false);
   /** Photos that were looked at and don't have the color. */
@@ -103,16 +103,16 @@ export function StockPhotos({ actions, source, query, onQuery, onNotice, readOnl
   const latest = useRef(key);
   latest.current = key;
   const now = found?.key === key ? found : null;
-  const look = async (page: number) => {
+  const look = async (from: number) => {
     if (!search || !words) return;
     setBusy(true);
     setProblem(null);
     try {
-      const next = await search(asked, page, filter);
+      const next = await search(asked, from, filter);
       // Only an answer to what is asked now counts; a slow one to an older question comes too late.
       if (latest.current !== key) return;
-      const old = page && actions.kept.get('photos-found') as typeof found;
-      setFound({ key, words, page, more: next.more, photos: old && old.key === key ? [...old.photos, ...next.photos.filter((p) => !old.photos.some((q) => q.id === p.id))] : next.photos });
+      const old = from && actions.kept.get('photos-found') as typeof found;
+      setFound({ key, words, next: next.next, photos: old && old.key === key ? [...old.photos, ...next.photos.filter((p) => !old.photos.some((q) => q.id === p.id))] : next.photos });
     } catch (e) {
       if (latest.current === key) setProblem(friendlyError(e, say('photosFailed')));
     } finally {
@@ -134,6 +134,9 @@ export function StockPhotos({ actions, source, query, onQuery, onNotice, readOnl
   }, [key, words]);
   const color = filter.color as PhotoColor | undefined;
   const shown = now?.photos.filter((p) => !off.has(p.id)) ?? [];
+  // Colors are looked for here, so what drops out is made up for as it goes.
+  const short = !!color && !busy && !problem && !!now && now.next !== null && shown.length < 24 && now.photos.length < 200;
+  useEffect(() => { if (short) void run.current(now!.next!); }, [short]); // eslint-disable-line react-hooks/exhaustive-deps
   const change = (to: Partial<PhotoFilter>) => setFilter({ ...filter, ...to });
   const set = (['orientation', 'people', 'color'] as const).filter((k) => filter[k]).length + (filter.known ? 1 : 0);
   const add = async (photo: StockPhoto, at?: Point, into: string | null = null) => {
@@ -171,7 +174,7 @@ export function StockPhotos({ actions, source, query, onQuery, onNotice, readOnl
           <div className="de-pills">{START.map((w) => <button key={w} type="button" onClick={() => onQuery(w)}>{w}</button>)}</div>
         </>
       )}
-      {words && problem && <p className="de-hint" role="alert">{problem} <button type="button" className="de-link" onClick={() => void look(now ? now.page + 1 : 0)}>{say('retry')}</button></p>}
+      {words && problem && <p className="de-hint" role="alert">{problem} <button type="button" className="de-link" onClick={() => void look(now?.next ?? 0)}>{say('retry')}</button></p>}
       {words && !now && !problem && <p className="de-hint" role="status">{say('searchingPhotos')}</p>}
       {now && !busy && !shown.length && !problem && <p className="de-hint" role="status">{say(set || filter.source === 'modern' ? 'photosNoneHere' : 'nothingFound')}{filter.source === 'modern' && <> <button type="button" className="de-link" onClick={() => change({ source: 'commons' })}>{say('photosTryAll')}</button></>}</p>}
       <ul className="de-photos">
@@ -189,7 +192,7 @@ export function StockPhotos({ actions, source, query, onQuery, onNotice, readOnl
           </li>
         ))}
       </ul>
-      {now?.more && !busy && <button type="button" className="btn btn--secondary btn--sm btn--full" onClick={() => void look(now.page + 1)}>{say('photosMore')}</button>}
+      {now && now.next !== null && !busy && <button type="button" className="btn btn--secondary btn--sm btn--full" onClick={() => void look(now.next!)}>{say('photosMore')}</button>}
       {now && busy && <p className="de-hint" role="status">{say('searchingPhotos')}</p>}
       {shown.length > 0 && <p className="de-hint">{say('photosHint')}</p>}
     </div>

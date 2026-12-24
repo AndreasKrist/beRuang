@@ -14,6 +14,13 @@ import { enforceRateLimit } from './rateLimit';
 const API = 'https://commons.wikimedia.org/w/api.php';
 const KEEP_MS = 5 * 24 * 60 * 60 * 1000;
 const PAGE = 30;
+/** What gets sorted out here afterwards has to be made up for: more at a time, and page after page until there are enough. */
+const PICKY_PAGE = 50;
+const ENOUGH = 24;
+const MOST_PAGES = 8;
+const MOST_MS = 9_000;
+/** Places from here on are in the second list: photos that have the word somewhere, but not in their name. */
+const ELSEWHERE = 100_000;
 /** CC0 and CC BY 4.0, 3.0, 2.5 and 2.0 as Commons writes them down. */
 const LICENSES = ['Q6938433', 'Q20007257', 'Q14947546', 'Q18810333', 'Q19125117'].map((q) => `P275=${q}`).join('|');
 const HOSTS = new Set(['upload.wikimedia.org', 'thumb.wikimedia.org']);
@@ -29,6 +36,8 @@ export interface StockPhoto {
   id: string; title: string; by: string; license: string; licenseUrl: string; source: string;
   width: number; height: number; thumb: string; image: string;
 }
+/** `next` is the place to go on from. */
+export interface Found { photos: StockPhoto[]; more: boolean; next: number | null }
 export interface Wanted {
   /** `modern` is stock photography, `commons` everything on Wikimedia Commons. */
   source: 'modern' | 'commons';
@@ -107,7 +116,7 @@ export function readPexels(answer: unknown, wanted: Wanted): StockPhoto[] {
 }
 
 /** Null when Pexels can't be asked or doesn't answer; then there is still Commons. */
-async function fromPexels(words: string, at: number, wanted: Wanted): Promise<{ photos: StockPhoto[]; more: boolean } | null> {
+async function fromPexels(words: string, at: number, wanted: Wanted): Promise<Found | null> {
   const key = process.env.PEXELS_API_KEY;
   if (!key) return null;
   const params = new URLSearchParams({ query: words, page: String(at + 1), per_page: String(PAGE), ...(wanted.orientation ? { orientation: wanted.orientation } : {}), ...(wanted.color ? { color: wanted.color } : {}) });
@@ -115,24 +124,24 @@ async function fromPexels(words: string, at: number, wanted: Wanted): Promise<{ 
     const res = await fetch(`${PEXELS}?${params}`, { headers: { Authorization: key }, signal: AbortSignal.timeout(6000) });
     if (!res.ok) return null;
     const answer = await res.json() as { next_page?: string };
-    return { photos: readPexels(answer, wanted), more: !!answer.next_page };
+    return { photos: readPexels(answer, wanted), more: !!answer.next_page, next: answer.next_page ? at + 1 : null };
   } catch { return null; }
 }
 
-/** Null when Commons doesn't answer, also after asking again. */
-async function fromCommons(words: string, at: number, wanted: Wanted): Promise<{ photos: StockPhoto[]; more: boolean } | null> {
-  // What gets sorted out here afterwards has to be made up for.
-  const picky = !wanted.known || !!wanted.orientation || !!wanted.people;
-  const page = picky ? 50 : PAGE;
+const isPicky = (wanted: Wanted): boolean => !wanted.known || !!wanted.orientation || !!wanted.people;
+
+/** One page. Null when Commons doesn't answer, also after asking again. */
+async function askCommons(ask: string, offset: number, wanted: Wanted): Promise<{ photos: StockPhoto[]; more: boolean } | null> {
+  const picky = isPicky(wanted);
   const params = new URLSearchParams({
-    action: 'query', format: 'json', formatversion: '2', generator: 'search', gsrnamespace: '6', gsrlimit: String(page), gsroffset: String(at * page),
-    gsrsearch: `${words} filetype:bitmap filew:>1000 haswbstatement:${LICENSES}`,
+    action: 'query', format: 'json', formatversion: '2', generator: 'search', gsrnamespace: '6', gsrlimit: String(picky ? PICKY_PAGE : PAGE), gsroffset: String(offset),
+    gsrsearch: `${ask} filetype:bitmap filew:>1000 haswbstatement:${LICENSES}`,
     prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '330', iiextmetadatafilter: `License|Artist|ObjectName${picky ? '|Categories' : ''}`,
   });
   for (let tries = 0; tries < 5; tries++) {
     // Commons says "too busy" to several searches at once and is fine a moment later.
     if (tries) await new Promise((r) => setTimeout(r, (wanted.source === 'modern' ? 300 : 800) * tries));
-    if (wanted.source === 'modern') params.set('gsrsearch', `${words} ${UNSPLASH[tries % UNSPLASH.length]}`);
+    if (wanted.source === 'modern') params.set('gsrsearch', `${ask} ${UNSPLASH[tries % UNSPLASH.length]}`);
     try {
       const res = await fetch(`${API}?${params}`, { headers: { 'User-Agent': 'beRuang/1.0 (https://getberuang.com)' }, signal: AbortSignal.timeout(8000) });
       const answer = res.ok ? await res.json() as { error?: unknown; continue?: unknown } : null;
@@ -141,6 +150,30 @@ async function fromCommons(words: string, at: number, wanted: Wanted): Promise<{
     } catch { /* Try again. */ }
   }
   return null;
+}
+
+/**
+ * Goes on from a place until there are enough photos that pass every filter. Commons can't filter by shape or people
+ * itself, and of fifty photos of coffee only four are upright. Stock photos with the word in their name come first: among
+ * the others are towns and people that only have it in a category.
+ */
+async function fromCommons(words: string, from: number, wanted: Wanted): Promise<Found | null> {
+  const began = Date.now();
+  const size = isPicky(wanted) ? PICKY_PAGE : PAGE;
+  const modern = wanted.source === 'modern';
+  const each = words.split(' ');
+  const photos: StockPhoto[] = [];
+  let next: number | null = from;
+  for (let pages = 0; next !== null && pages < MOST_PAGES && photos.length < ENOUGH && Date.now() - began < MOST_MS; pages++) {
+    const named: boolean = modern && next < ELSEWHERE;
+    const ask = !modern ? words : named ? each.map((w) => `intitle:${w}`).join(' ') : each.length > 1 ? words : `${words} -intitle:${words}`;
+    const offset: number = next % ELSEWHERE;
+    const page = await askCommons(ask, offset, wanted);
+    if (!page) { if (!pages) return null; break; }
+    photos.push(...page.photos.filter((p) => !photos.some((q) => q.id === p.id)));
+    next = page.more && offset + size < 10_000 ? next + size : named ? ELSEWHERE : null;
+  }
+  return { photos, more: next !== null, next };
 }
 
 export const begin = internalMutation({
@@ -174,30 +207,31 @@ export const clean = internalMutation({
 
 export const search = action({
   args: {
-    sessionToken: v.string(), query: v.string(), page: v.optional(v.number()),
+    sessionToken: v.string(), query: v.string(), /** From before `from`. */ page: v.optional(v.number()), from: v.optional(v.number()),
     source: v.optional(v.union(v.literal('modern'), v.literal('commons'))),
     orientation: v.optional(v.union(v.literal('landscape'), v.literal('portrait'), v.literal('square'))),
     people: v.optional(v.union(v.literal('with'), v.literal('without'))),
     color: v.optional(v.string()),
     known: v.optional(v.boolean()),
   },
-  handler: async (ctx, { sessionToken, query, page = 0, source, orientation, people, color, known }): Promise<{ photos: StockPhoto[]; more: boolean }> => {
+  handler: async (ctx, { sessionToken, query, page = 0, from, source, orientation, people, color, known }): Promise<Found> => {
     // Only words: the search language of Commons has operators that could undo the license filter.
     const words = query.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
-    const at = Math.max(0, Math.min(9, Math.floor(page) || 0));
     // Editors from before there was a choice ask for all of Commons, as they always did.
     const wanted: Wanted = { source: source ?? 'commons', orientation, people, color: (COLORS as readonly string[]).includes(color ?? '') ? color : undefined, known: source ? !!known : true };
     // Only Pexels can search by color itself; for the rest the editor looks at the pictures.
     const native = wanted.source === 'modern' && !!process.env.PEXELS_API_KEY;
-    const key = source ? [native ? 'pexels' : source, orientation ?? '', people ?? '', (native && wanted.color) || '', wanted.known ? 'known' : '', at, words].join(':') : `${at}:${words}`;
+    const last = native ? 100 : ELSEWHERE * 2;
+    const at = Math.max(0, Math.min(last, Math.floor(from ?? page * (native ? 1 : isPicky(wanted) ? PICKY_PAGE : PAGE)) || 0));
+    const key = source ? [native ? 'pexels' : source, orientation ?? '', people ?? '', (native && wanted.color) || '', wanted.known ? 'known' : '', at, words, 2].join(':') : `${at}:${words}:2`;
     const kept = await ctx.runMutation(internal.stockPhotos.begin, { sessionToken, key });
-    if (kept) return JSON.parse(kept) as { photos: StockPhoto[]; more: boolean };
-    if (!words) return { photos: [], more: false };
+    if (kept) return JSON.parse(kept) as Found;
+    if (!words) return { photos: [], more: false, next: null };
     const found = (native ? await fromPexels(words, at, wanted) : null) ?? await fromCommons(words, at, wanted);
     const each = words.split(' ').filter((w) => w.length > 2);
     if (found && !native && wanted.source === 'modern' && !at && !found.more && found.photos.length < 12 && each.length > 1) {
       // Few photos have every word. What has some of them comes after those.
-      const near = await fromCommons(each.join(' OR '), 0, wanted);
+      const near = await askCommons(each.join(' OR '), 0, wanted);
       if (near) found.photos.push(...near.photos.filter((p) => !found.photos.some((q) => q.id === p.id)).slice(0, 40));
     }
     if (!found) throw new ConvexError('The photo search isn’t answering. Try again in a moment.');

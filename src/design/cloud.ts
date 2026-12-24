@@ -9,11 +9,12 @@ const SLOW = 45_000;
 export interface StockPhoto { id: string; title: string; by: string; license: string; licenseUrl: string; source: string; width: number; height: number; thumb: string; image: string }
 /** `color` is one of the names in `PHOTO_COLORS`. */
 export interface PhotoFilter { source: 'modern' | 'commons'; orientation?: 'landscape' | 'portrait' | 'square'; people?: 'with' | 'without'; color?: string; known?: boolean }
-export type StockSearch = (query: string, page: number, filter: PhotoFilter) => Promise<{ photos: StockPhoto[]; more: boolean }>;
+/** `next` is where to go on from, or null at the end. */
+export type StockSearch = (query: string, from: number, filter: PhotoFilter) => Promise<{ photos: StockPhoto[]; next: number | null }>;
 
 /** Free photos, looked up by our own server. */
-export const stockSearch = (sessionToken: string): StockSearch => async (query, page, filter) => {
-  const r = await actionConvexOverHttp<{ photos: StockPhoto[]; more: boolean }>('stockPhotos:search', cleanConvexArgs({ sessionToken, query, page, ...filter }));
+export const stockSearch = (sessionToken: string): StockSearch => async (query, from, filter) => {
+  const r = await actionConvexOverHttp<{ photos: StockPhoto[]; next: number | null }>('stockPhotos:search', cleanConvexArgs({ sessionToken, query, from, ...filter }));
   if (!r.ok || !r.value) throw new Error(r.error || 'Network error');
   return r.value;
 };

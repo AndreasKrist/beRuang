@@ -34,9 +34,24 @@ function over(top: Pixel, under: Pixel): Pixel {
 
 const isGradient = (p: Paint): p is GradientPaint => 'stops' in p;
 
-function paintColor(p: Paint, stop: number): Pixel {
+/** The color of a gradient at a spot of a layer, drawn the way the canvas does. */
+function along(p: GradientPaint, n: DesignNode, q: Point): Pixel {
+  const a = (p.angle * Math.PI) / 180;
+  const [x, y] = [q.x - n.width / 2, q.y - n.height / 2];
+  const at = p.type === 'linear' ? 0.5 + (x * Math.sin(a) - y * Math.cos(a)) / (Math.abs(n.width * Math.sin(a)) + Math.abs(n.height * Math.cos(a)) || 1) : p.type === 'angular' ? 0.5 : Math.hypot(x / (n.width || 1), y / (n.height || 1)) * 2;
+  const stops = [...p.stops].sort((s, t) => s.offset - t.offset);
+  const next = stops.findIndex((s) => s.offset >= at);
+  if (next <= 0) return read((next ? stops.at(-1)! : stops[0]).color, p.opacity);
+  const [from, to] = [read(stops[next - 1].color), read(stops[next].color)];
+  const k = (at - stops[next - 1].offset) / (stops[next].offset - stops[next - 1].offset || 1);
+  const mix = (key: 'r' | 'g' | 'b' | 'a') => from[key] + (to[key] - from[key]) * k;
+  return { r: mix('r'), g: mix('g'), b: mix('b'), a: mix('a') * p.opacity };
+}
+
+function paintColor(p: Paint, stop: number | null, n?: DesignNode, q?: Point): Pixel {
   if (p.type === 'solid') return read(p.color, p.opacity);
-  if (isGradient(p)) return { ...read(p.stops[Math.min(stop, p.stops.length - 1)].color, p.opacity), doubt: 'gradient' };
+  if (isGradient(p) && stop === null) return { ...along(p, n!, q!), doubt: 'gradient' };
+  if (isGradient(p)) return { ...read(p.stops[Math.min(stop!, p.stops.length - 1)].color, p.opacity), doubt: 'gradient' };
   return { r: 0.5, g: 0.5, b: 0.5, a: p.opacity * (p.type === 'noise' ? 0.5 : 1), doubt: 'picture' };
 }
 
@@ -44,9 +59,9 @@ type Doc = Pick<DesignDocument, 'nodes' | 'pages'>;
 
 /**
  * The color at a spot on the page with everything up to and including layer `id`, but without what lies over it. Every
- * gradient shows its stop number `stop`. `own` is the color `id` itself gets there; null leaves it out.
+ * gradient shows its stop number `stop`, or with null what it has at that spot. `own` is the color `id` itself gets there; null leaves it out.
  */
-function pixelAt({ nodes, pages }: Doc, id: string, at: Point, stop: number, own: Pixel | null): Pixel {
+function pixelAt({ nodes, pages }: Doc, id: string, at: Point, stop: number | null, own: Pixel | null): Pixel {
   const chain = new Set([id, ...ancestorsOf(nodes, id)]);
   const pageId = [...chain].at(-1)!;
   let done = false;
@@ -71,7 +86,7 @@ function pixelAt({ nodes, pages }: Doc, id: string, at: Point, stop: number, own
     if (inside) {
       for (const f of n.fills) {
         if (!f.visible) continue;
-        const color = paintColor(f, stop);
+        const color = paintColor(f, stop, n, q);
         out = over(f.blendMode && f.blendMode !== 'normal' && color.a > 0 ? { ...color, doubt: 'blend' } : color, out);
       }
     }
@@ -99,7 +114,7 @@ function spots(nodes: DesignDocument['nodes'], id: string): Point[] {
 /** The color behind the middle of a layer, as good as it can be told. */
 export function colorBehind(doc: Doc, id: string): { hex: string; doubt?: Doubt } {
   const b = worldBounds(doc.nodes, id);
-  const p = pixelAt(doc, id, { x: b.x + b.width / 2, y: b.y + b.height / 2 }, 0, null);
+  const p = pixelAt(doc, id, { x: b.x + b.width / 2, y: b.y + b.height / 2 }, null, null);
   return { hex: hexOf(p), ...(p.doubt ? { doubt: p.doubt } : {}) };
 }
 

@@ -156,7 +156,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - 🧪 2.19 18 komponen baru di Kit UI: formulir, tabel, navigasi, kartu produk, dan versi ponsel, dalam dua bahasa
 - 🧪 2.20 Frame biasa bisa **hug isi** (lebar atau tinggi) tanpa auto layout; Shift+A menjadikan bentuk di belakang teks sebagai tombolnya
 - 🧪 2.21 Satu komponen dari seluruh pilihan, menu **Ganti komponen…**, dan Kit UI yang memakai style teks file: ke dalam frame masuk sebagai instance, komponennya di samping layar
-- 🧪 2.22 **Duplikat jadi versi mobile** (390 px): ukuran teks lewat peta (80→46, 56→32, 20→17), style kembar "… / Mobile", kolom jadi bertumpuk (`model/mobile.ts`). _Salinan berdiri sendiri: mengubah teks desktop tidak mengubah yang mobile_
+- 🧪 2.22 **Duplikat jadi versi mobile** (390 px): ukuran teks lewat peta (80→46, 56→32, 20→17), style kembar di grup "Mobile" (jumlahnya disebut di pemberitahuan), kolom jadi bertumpuk (`model/mobile.ts`). _Salinan berdiri sendiri: mengubah teks desktop tidak mengubah yang mobile_ Mockup HP, instance, benda miring, dan kartu dipindah utuh dan hanya diskalakan; angka tetap bersama labelnya dalam 2 kolom; dua tombol bersebelahan; link navigasi disembunyikan dan diganti tombol menu.
 - 🧪 2.23 Style teks diberi nama saat disimpan, bisa diganti namanya, dan bisa membiarkan ketebalan dan jarak huruf milik teksnya
 
 ---
@@ -234,7 +234,7 @@ Tool desain milik sendiri untuk graphic designer dan UI/UX, dengan rasa seperti 
 - ✅ 4.18 Foto gratis (CC0 dan CC BY saja) dari Wikimedia Commons, dengan kredit yang ikut ke ekspor. _Bukan Openverse: tanpa kunci terdaftar cuma 10 pencarian per hari_
 - ✅ 4.19 Ilustrasi Open Peeps (CC0): rakit orang sendiri atau pilih yang sudah jadi, masuk sebagai vektor, warna garis, kulit, dan baju bisa diganti
 - 🧪 4.20 Kit merek per ruang: logo, warna, font, dan template merek, di atas Design System ruang; tersedia juga di panel Aset
-- 🧪 4.21 Foto modern: sekitar 30.900 foto Unsplash berlisensi CC0 di Wikimedia Commons, saringan orang, bentuk, dan warna; orang terkenal, lukisan, dan foto lama disembunyikan. Kalau `PEXELS_API_KEY` dipasang di Convex, Pexels ditanya lebih dulu. _Bagian Pexels baru dites dengan jawaban tiruan_
+- 🧪 4.21 Foto modern: sekitar 30.900 foto Unsplash berlisensi CC0 di Wikimedia Commons, saringan orang, bentuk, dan warna; orang terkenal, lukisan, dan foto lama disembunyikan. Kalau `PEXELS_API_KEY` dipasang di Convex, Pexels ditanya lebih dulu. _Bagian Pexels baru dites dengan jawaban tiruan_ Saringan terus mengambil halaman berikutnya sampai dapat 24 foto, dan judul yang memuat kata kuncinya didahulukan.
 - 🧪 4.22 Ikon punya ukuran, warna, dan tebal garis sejak dimasukkan; garisnya ikut membesar, dan ikonnya bisa diganti
 
 ---

@@ -82,7 +82,12 @@ export function placeFontPair(actions: Actions, pair: FontPair, heading: string,
   if (done) return;
   const { parentId, x, y, room } = actions.spot();
   const size = Math.max(16, Math.min(120, Math.round(room * 0.1)));
-  editor.edit((e) => [insertFontPair(e, pair, parentId, Math.round(x - size * 4), Math.round(y - size), size, heading, body)]);
+  editor.edit((e) => {
+    const box = insertFontPair(e, pair, parentId, Math.round(x - size * 4), Math.round(y - size), size, heading, body);
+    const paint = solid(inkOn(colorBehind(e, box).hex));
+    for (const n of e.children(box)) e.patch(n.id, { fills: [{ ...paint, id: newId() }] });
+    return [box];
+  });
 }
 
 /** A collage. Selected photos move into it, in the order they lie on the canvas. */

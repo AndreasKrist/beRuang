@@ -174,7 +174,7 @@ const withPhotos = (page) => page.evaluate(() => {
     window.asked.push([query, page, filter]);
     if (query === 'slow') await new Promise((r) => setTimeout(r, 1500));
     if (query === 'broken') throw new Error('The photo search isn’t answering. Try again in a moment.');
-    return { more: false, photos: [['blue', '#2653F5'], ['red', '#E0322B']].map(([name, color]) => ({ id: `${query}-${name}`, title: `${query} ${name}`, by: 'Ana', license: 'CC0', licenseUrl: 'https://x.test', source: 'https://x.test', width: 90, height: 60, thumb: picture(color), image: picture(color) })) };
+    return { next: null, photos: [['blue', '#2653F5'], ['red', '#E0322B']].map(([name, color]) => ({ id: `${query}-${name}`, title: `${query} ${name}`, by: 'Ana', license: 'CC0', licenseUrl: 'https://x.test', source: 'https://x.test', width: 90, height: 60, thumb: picture(color), image: picture(color) })) };
   };
 });
 
