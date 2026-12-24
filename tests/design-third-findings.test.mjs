@@ -87,7 +87,10 @@ test('copies count on: Rectangle, Rectangle 2, Rectangle 3', () => {
   assert.equal(copyName('Rectangle 2', ['Rectangle', 'Rectangle 2']), 'Rectangle 3');
   assert.equal(copyName('Rectangle', ['Rectangle', 'Rectangle 2', 'Rectangle 7']), 'Rectangle 8');
   assert.equal(copyName('Rectangle 4', ['Rectangle 4']), 'Rectangle 5', 'also when the first one is gone');
-  assert.equal(copyName('iPhone 14', ['iPhone 14']), 'iPhone 14 2', 'a number that belongs to the name stays');
+  assert.equal(copyName('iPhone 14', ['iPhone 14']), 'iPhone 14 copy', 'a number that belongs to the name stays');
+  assert.equal(copyName('Card', ['Card']), 'Card copy');
+  assert.equal(copyName('Card', ['Card', 'Card copy']), 'Card copy 2');
+  assert.equal(copyName('Card copy', ['Card', 'Card copy', 'Card copy 2']), 'Card copy 3');
   assert.equal(copyName('Hero 2', ['Hero', 'Hero 2']), 'Hero 3');
   const { e, page } = start();
   const frame = e.insert(createNode('frame', { parentId: page, order: 'A', name: 'Card' })).id;
@@ -97,7 +100,7 @@ test('copies count on: Rectangle, Rectangle 2, Rectangle 3', () => {
   const doc = e.finish();
   const next = new Edit(doc);
   const made = duplicate(next, [frame, text, a, b], { x: 10, y: 10 }).map((id) => next.nodes[id]);
-  assert.deepEqual(made.map((n) => n.name), ['Card 2', 'Text', 'Rectangle 2', 'Rectangle 3']);
+  assert.deepEqual(made.map((n) => n.name), ['Card copy', 'Text', 'Rectangle 2', 'Rectangle 3']);
   assert.equal(next.children(made[0].id)[0].name, 'Rectangle', 'what is inside keeps its name');
 });
 

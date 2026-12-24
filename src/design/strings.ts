@@ -8,9 +8,11 @@ export type Say = (key: StringKey, vars?: Record<string, string | number>) => st
 
 export function useSay(): Say {
   const [lang] = useLanguage();
-  const table = tables[lang];
-  return (key, vars) => fill(table[key], vars);
+  return SAY[lang];
 }
+/** One function for each language, so what gets it as a prop isn't drawn again for nothing. */
+const sayIn = (table: Record<StringKey, string>): Say => (key, vars) => fill(table[key], vars);
+const SAY = Object.fromEntries(Object.entries(tables).map(([lang, table]) => [lang, sayIn(table)])) as Record<keyof typeof tables, Say>;
 
 /** Names that beRuang gives by itself. They are stored in English, so a shared design has the same names for everyone. */
 const GIVEN_NAMES: Record<string, StringKey> = {

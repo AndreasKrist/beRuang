@@ -12,7 +12,7 @@ import { ancestorsOf, childrenOf, hasChildren, pageOf, sortedPages } from '../mo
 import { isPlainList, runsOf } from '../model/runs';
 import type { DesignNode } from '../model/types';
 import { prefs, setPrefs } from '../prefs';
-import { useSay, shownName } from '../strings';
+import { useSay, shownName, type Say } from '../strings';
 import { announce } from './announce';
 import { EditableName, focusCanvas, IconButton, Menu } from './controls';
 
@@ -41,6 +41,76 @@ interface Row { node: DesignNode; depth: number; full: boolean; open: boolean; f
 interface Drop { id: string; where: 'above' | 'inside' | 'below' | 'first' }
 /** This close to the top or bottom, dragging scrolls the list. */
 const EDGE = 36;
+
+const NO_KEYS = { shiftKey: false, ctrlKey: false, metaKey: false };
+interface RowActions {
+  click: (node: DesignNode, at: number, e: React.MouseEvent<HTMLElement>) => void;
+  menu: (node: DesignNode, e: React.MouseEvent) => void;
+  hover: (id: string | null) => void;
+  drag: (node: DesignNode, e: React.DragEvent) => void;
+  over: (node: DesignNode, open: boolean, e: React.DragEvent<HTMLElement>) => void;
+  drop: (e: React.DragEvent) => void;
+  letGo: () => void;
+  toggle: (id: string) => void;
+  rename: (id: string | null) => void;
+  patch: (id: string, change: Partial<DesignNode>) => void;
+}
+
+/** One layer in the list. */
+const LayerRow = React.memo(function LayerRow({ node, depth, full, open, faded, held, at, say, on, picked, hover, editing, masked, mine, drop, place, brothers }: Row & {
+  /** Which row of the whole list it is. */
+  at: number; say: Say; on: RowActions; picked: boolean; hover: boolean; editing: boolean; masked: boolean; /** Part of a component or a copy of one. */ mine: boolean; drop?: Drop['where'];
+  /** Only the rows in view are on the page, so each one says itself which of how many it is. */
+  place: number; brothers: number;
+}) {
+  return (
+    <div
+      id={`de-row-${node.id}`} role="treeitem" aria-level={depth + 1} aria-selected={picked} aria-setsize={brothers} aria-posinset={place}
+      aria-label={[layerName(node), ...(node.visible ? [] : [say('rowHidden')]), ...(node.locked ? [say('rowLocked')] : []), ...(node.mask ? [say('rowMask')] : [])].join(', ')}
+      aria-expanded={full ? open : undefined}
+      className="de-row" data-hover={hover || undefined} data-faded={faded || undefined} data-mask={node.mask ? (node.maskOff ? 'off' : 'on') : undefined} data-masked={masked || undefined} data-component={mine || undefined} data-slot={node.slot || undefined}
+      data-drop={drop} data-drop-label={drop === 'inside' ? say('dropInto') : undefined}
+      style={{ top: at * ROW, paddingLeft: 6 + depth * 14, '--line': `${20 + (depth + (drop === 'first' ? 1 : 0)) * 14}px` } as React.CSSProperties}
+      draggable={!editing}
+      onClick={(e) => on.click(node, at, e)} onContextMenu={(e) => on.menu(node, e)}
+      onPointerEnter={() => on.hover(node.id)} onPointerLeave={() => on.hover(null)}
+      onDragStart={(e) => on.drag(node, e)} onDragOver={(e) => on.over(node, open, e)} onDrop={on.drop} onDragEnd={on.letGo}
+    >
+      {full ? (
+        <button type="button" className="de-twist" tabIndex={-1} aria-label={say(open ? 'collapse' : 'expand')} onClick={(e) => { e.stopPropagation(); on.toggle(node.id); }}>
+          {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        </button>
+      ) : <span className="de-twist" />}
+      {node.clipBelow && <CornerDownRight size={12} className="de-row__clip" role="img" aria-label={say('clipBelowIt')} />}
+      <NodeIcon node={node} />
+      {node.mask && (
+        <button
+          type="button" className="de-mask-badge" tabIndex={-1} data-off={node.maskOff || undefined}
+          title={say(node.maskOff ? 'maskIsOff' : 'maskUse')} aria-label={say(node.maskOff ? 'maskIsOff' : 'maskUse')} aria-pressed={!node.maskOff}
+          onClick={(e) => { e.stopPropagation(); on.patch(node.id, { maskOff: !node.maskOff || undefined }); }}
+        >
+          <MaskIcon light={node.maskMode === 'luminance'} inverted={!!node.maskInvert} />
+        </button>
+      )}
+      <EditableName plain value={layerName(node)} label={say('rename')} editing={editing} onEditing={(yes) => on.rename(yes ? node.id : null)} onSave={(name) => on.patch(node.id, { name })} />
+      {node.slot && (
+        <span className={`de-slot-pill${node.slotOverridden ? ' is-custom' : ''}`} title={say(node.slotOverridden ? 'slotCustomized' : 'slot')}>
+          {say('slot')}
+        </span>
+      )}
+      <span className="de-row__tools">
+        <IconButton
+          label={say(node.locked ? 'unlock' : 'lock')} tabIndex={-1} data-on={held || undefined}
+          onClick={(e) => { e.stopPropagation(); on.patch(node.id, { locked: !node.locked }); }}
+        >{held ? <Lock size={13} /> : <LockOpen size={13} />}</IconButton>
+        <IconButton
+          label={say(node.visible ? 'hide' : 'show')} tabIndex={-1} data-on={!node.visible || undefined}
+          onClick={(e) => { e.stopPropagation(); on.patch(node.id, { visible: !node.visible, ...(node.tokenRefs?.visible ? { tokenRefs: { ...node.tokenRefs, visible: undefined } } : {}) }); }}
+        >{node.visible ? <Eye size={13} /> : <EyeOff size={13} />}</IconButton>
+      </span>
+    </div>
+  );
+});
 
 interface Props {
   actions: Actions;
@@ -214,6 +284,53 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
     }
   };
 
+  const picks = useMemo(() => new Set(selection), [selection]);
+  // One object for all rows that never changes, so a row is only drawn again when something about that row did.
+  const now = useRef<RowActions>(null!);
+  now.current = {
+    click: (node, at, e) => {
+      if (e.altKey) {
+        // Alt+click on the line between two layers clips the upper one to the lower one.
+        const r = e.currentTarget.getBoundingClientRect();
+        const above = (e.clientY - r.top) / r.height < 0.5 ? rows[at - 1]?.node : node;
+        if (above && above.parentId === node.parentId) actions.clipBelow(above.id);
+        return;
+      }
+      choose(node.id, e);
+    },
+    menu: (node, e) => {
+      e.preventDefault();
+      if (!picks.has(node.id)) choose(node.id, NO_KEYS);
+      onMenu(e.clientX, e.clientY);
+    },
+    hover: (id) => editor.set({ hover: id }),
+    drag: (node, e) => {
+      if (!picks.has(node.id)) choose(node.id, NO_KEYS);
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('application/x-beruang-layer', node.id);
+    },
+    over: (node, open, e) => {
+      if (!e.dataTransfer.types.includes('application/x-beruang-layer')) return;
+      e.preventDefault();
+      if (picks.has(node.id)) { setDrop(null); return; }
+      const r = e.currentTarget.getBoundingClientRect();
+      const part = (e.clientY - r.top) / r.height;
+      const takes = hasChildren(node) && canAcceptChildren(nodes, node.id);
+      // Into a frame only over the middle of its row; the edges are for the lines between rows.
+      const where = takes && part > 0.3 && part < 0.7 ? 'inside' : part < 0.5 ? 'above' : takes && open ? 'first' : 'below';
+      if (drop?.id !== node.id || drop.where !== where) setDrop({ id: node.id, where });
+    },
+    drop: (e) => { e.preventDefault(); scrollBy(0); finishDrop(); },
+    letGo,
+    toggle,
+    rename: onRenaming,
+    patch: actions.patchOne,
+  };
+  const [on] = useState<RowActions>(() => ({
+    click: (...a) => now.current.click(...a), menu: (...a) => now.current.menu(...a), hover: (...a) => now.current.hover(...a), drag: (...a) => now.current.drag(...a), over: (...a) => now.current.over(...a),
+    drop: (...a) => now.current.drop(...a), letGo: () => now.current.letGo(), toggle: (...a) => now.current.toggle(...a), rename: (...a) => now.current.rename(...a), patch: (...a) => now.current.patch(...a),
+  }));
+
   const first = Math.max(0, Math.floor(view.top / ROW) - 6);
   const shown = rows.slice(first, first + Math.ceil(view.height / ROW) + 12);
 
@@ -247,103 +364,13 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
         >
           {!rows.length && <p className="de-hint">{say('noLayers')}</p>}
           <div style={{ height: rows.length * ROW, position: 'relative' }}>
-            {shown.map(({ node, depth, full, open, faded, held }, i) => {
-              const picked = selection.includes(node.id);
-              return (
-                <div
-                  key={node.id} id={`de-row-${node.id}`} role="treeitem" aria-level={depth + 1} aria-selected={picked}
-                  // Only the rows in view are on the page, so each one says itself which of how many it is.
-                  aria-setsize={places.get(node.id)?.[1]} aria-posinset={places.get(node.id)?.[0]}
-                  aria-label={[layerName(node), ...(node.visible ? [] : [say('rowHidden')]), ...(node.locked ? [say('rowLocked')] : []), ...(node.mask ? [say('rowMask')] : [])].join(', ')}
-                  aria-expanded={full ? open : undefined}
-                  className="de-row" data-hover={hover === node.id || undefined} data-faded={faded || undefined} data-mask={node.mask ? (node.maskOff ? 'off' : 'on') : undefined} data-masked={masked.has(node.id) || undefined} data-component={node.component || !!instanceRoot(nodes, node.id) || undefined} data-slot={node.slot || undefined}
-                  data-drop={drop?.id === node.id ? drop.where : undefined}
-                  data-drop-label={drop?.id === node.id && drop.where === 'inside' ? say('dropInto') : undefined}
-                  style={{ top: (first + i) * ROW, paddingLeft: 6 + depth * 14, '--line': `${20 + (depth + (drop?.where === 'first' ? 1 : 0)) * 14}px` } as React.CSSProperties}
-                  draggable={renaming !== node.id}
-                  onClick={(e) => {
-                    if (e.altKey) {
-                      // Alt+click on the line between two layers clips the upper one to the lower one.
-                      const r = e.currentTarget.getBoundingClientRect();
-                      const above = (e.clientY - r.top) / r.height < 0.5 ? rows[first + i - 1]?.node : node;
-                      if (above && above.parentId === node.parentId) actions.clipBelow(above.id);
-                      return;
-                    }
-                    choose(node.id, e);
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    if (!picked) choose(node.id, { shiftKey: false, ctrlKey: false, metaKey: false });
-                    onMenu(e.clientX, e.clientY);
-                  }}
-                  onPointerEnter={() => editor.set({ hover: node.id })}
-                  onPointerLeave={() => editor.set({ hover: null })}
-                  onDragStart={(e) => {
-                    if (!picked) choose(node.id, { shiftKey: false, ctrlKey: false, metaKey: false });
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('application/x-beruang-layer', node.id);
-                  }}
-                  onDragOver={(e) => {
-                    if (!e.dataTransfer.types.includes('application/x-beruang-layer')) return;
-                    e.preventDefault();
-                    const r = e.currentTarget.getBoundingClientRect();
-                    const part = (e.clientY - r.top) / r.height;
-                    const takes = hasChildren(node) && !picked && canAcceptChildren(nodes, node.id);
-                    // Into a frame only over the middle of its row; the edges are for the lines between rows.
-                    const where = takes && part > 0.3 && part < 0.7 ? 'inside' : part < 0.5 ? 'above' : takes && open ? 'first' : 'below';
-                    if (picked) { setDrop(null); return; }
-                    if (drop?.id !== node.id || drop.where !== where) setDrop({ id: node.id, where });
-                  }}
-                  onDrop={(e) => { e.preventDefault(); scrollBy(0); finishDrop(); }}
-                  onDragEnd={letGo}
-                >
-                  {full ? (
-                    <button
-                      type="button" className="de-twist" tabIndex={-1} aria-label={say(open ? 'collapse' : 'expand')}
-                      onClick={(e) => { e.stopPropagation(); toggle(node.id); }}
-                    >
-                      {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                    </button>
-                  ) : <span className="de-twist" />}
-                  {node.clipBelow && <CornerDownRight size={12} className="de-row__clip" role="img" aria-label={say('clipBelowIt')} />}
-                  <NodeIcon node={node} />
-                  {node.mask && (
-                    <button
-                      type="button" className="de-mask-badge" tabIndex={-1} data-off={node.maskOff || undefined}
-                      title={say(node.maskOff ? 'maskIsOff' : 'maskUse')} aria-label={say(node.maskOff ? 'maskIsOff' : 'maskUse')} aria-pressed={!node.maskOff}
-                      onClick={(e) => { e.stopPropagation(); actions.patchOne(node.id, { maskOff: !node.maskOff || undefined }); }}
-                    >
-                      <MaskIcon light={node.maskMode === 'luminance'} inverted={!!node.maskInvert} />
-                    </button>
-                  )}
-                  <EditableName
-                    plain value={layerName(node)} label={say('rename')} editing={renaming === node.id}
-                    onEditing={(on) => onRenaming(on ? node.id : null)} onSave={(name) => actions.patchOne(node.id, { name })}
-                  />
-                  {node.slot && (
-                    <span className={`de-slot-pill${node.slotOverridden ? ' is-custom' : ''}`} title={say(node.slotOverridden ? 'slotCustomized' : 'slot')}>
-                      {say('slot')}
-                    </span>
-                  )}
-                  <span className="de-row__tools">
-                    <IconButton
-                      label={say(node.locked ? 'unlock' : 'lock')} tabIndex={-1} data-on={held || undefined}
-                      onClick={(e) => { e.stopPropagation(); actions.patchOne(node.id, { locked: !node.locked }); }}
-                    >{held ? <Lock size={13} /> : <LockOpen size={13} />}</IconButton>
-                    <IconButton
-                      label={say(node.visible ? 'hide' : 'show')} tabIndex={-1} data-on={!node.visible || undefined}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        actions.patchOne(node.id, {
-                          visible: !node.visible,
-                          ...(node.tokenRefs?.visible ? { tokenRefs: { ...node.tokenRefs, visible: undefined } } : {}),
-                        });
-                      }}
-                    >{node.visible ? <Eye size={13} /> : <EyeOff size={13} />}</IconButton>
-                  </span>
-                </div>
-              );
-            })}
+            {shown.map(({ node, depth, full, open, faded, held }, i) => (
+              <LayerRow
+                key={node.id} node={node} depth={depth} full={full} open={open} faded={faded} held={held} at={first + i} say={say} on={on}
+                picked={picks.has(node.id)} hover={hover === node.id} editing={renaming === node.id} masked={masked.has(node.id)} mine={node.component || !!instanceRoot(nodes, node.id)}
+                drop={drop?.id === node.id ? drop.where : undefined} place={places.get(node.id)![0]} brothers={places.get(node.id)![1]}
+              />
+            ))}
           </div>
         </div>
       </div>

@@ -901,3 +901,4 @@ button.branches__item[aria-pressed=true] { border-color: var(--color-accent); ba
 .de-player__zoom { min-width: 48px; height: 30px; border-radius: 6px; color: rgba(250, 247, 240, 0.8); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .de-player__zoom:hover { background: rgba(255, 255, 255, 0.1); }
 .de-player__bar .de-icon[aria-pressed=true] { background: rgba(255, 255, 255, 0.18); color: #FFFFFF; }
+.de-section > .de-link { text-align: left; }

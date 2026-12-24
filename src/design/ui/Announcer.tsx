@@ -2,8 +2,12 @@ import { useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import { layerName } from '../actions';
 import type { Editor } from '../editorStore';
+import type { DesignNode } from '../model/types';
 import { useSay, type StringKey } from '../strings';
 import { announce, spoken } from './announce';
+
+/** Size and place tell two layers with the same name apart. */
+const placeOf = (n: DesignNode) => ({ width: Math.round(n.width), height: Math.round(n.height), x: Math.round(n.x), y: Math.round(n.y) });
 
 /**
  * Says what is selected, which tool is on, what undo did and when saving goes wrong, for people who can't see
@@ -25,7 +29,7 @@ export function Announcer({ editor, trouble }: { editor: Editor; /** Something a
       const switched = now.tool !== said.tool && now.tool !== 'select';
       said = now;
       const names = now.selection.map((id) => now.doc.nodes[id]).filter(Boolean).map(layerName);
-      announce(switched ? words.current('toolNow', { tool: words.current(now.tool as StringKey) }) : !names.length ? words.current('nothingPicked') : names.length === 1 ? words.current('pickedOne', { name: names[0] }) : words.current('pickedMany', { count: names.length }));
+      announce(switched ? words.current('toolNow', { tool: words.current(now.tool as StringKey) }) : !names.length ? words.current('nothingPicked') : names.length === 1 ? words.current('pickedOne', { name: names[0], ...placeOf(now.doc.nodes[now.selection[0]]) }) : words.current('pickedMany', { count: names.length }));
     };
     const stop = editor.store.subscribe(tell);
     const hold = () => { held = true; };

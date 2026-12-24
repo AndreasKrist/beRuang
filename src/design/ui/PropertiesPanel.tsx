@@ -1,9 +1,10 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignCenterHorizontal, AlignLeft, AlignRight, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignHorizontalSpaceBetween, AlignStartHorizontal,
-  AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, CheckSquare, Columns3, ExternalLink, Eye, EyeOff, FileText, FlipHorizontal2, FlipVertical2, FoldVertical,
+  AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, CheckSquare, Columns3, ExternalLink, Eye, EyeOff, FileText, FlipHorizontal2, FlipVertical2, FoldVertical,
   Italic, LayoutGrid, Minus, MoveHorizontal, MoveVertical, Plus, Proportions, RotateCw, Scaling, RotateCwSquare, Scan, Spline, Square, SquareDashed, Strikethrough, Trash2, Triangle, Type, Underline, WrapText,
 } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
 import type { Editor } from '../editorStore';
@@ -28,10 +29,12 @@ import type { CustomFontRecord } from '../model/customFonts';
 import type { WorkspaceLinksApi } from './LayerLinksOverlay';
 import { isInFlow, setSize, setBooleanOp, withPoints } from '../model/commands';
 import { canMarkSlot, isInstanceSlot, slotsInInstance, isInsideInstance } from '../model/components';
-import { newId, pageOf, placeLocalBox } from '../model/document';
+import { ancestorsOf, newId, pageOf, placeLocalBox } from '../model/document';
+import { pathOf } from '../model/place';
+import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { imageOf } from '../model/crop';
 import { ownFills } from '../model/network';
-import { isTextPathTarget, pathNames } from '../model/textPath';
+import { isTextPathTarget } from '../model/textPath';
 import { localMatrix, round, transformRect } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
 import { textContrast, type TextContrast } from '../model/backdrop';
@@ -733,7 +736,8 @@ function AutoLayoutSettings({ actions, nodes, say }: Part) {
   });
   const spots = ['start', 'center', 'end'] as const;
   const padField = (key: StringKey, sides: number[], icon: React.ReactNode) => (
-    <NumberField key={key} label={say(key)} icon={icon} min={0} max={2000} mixedLabel={mixed} value={shared(on.flatMap((n) => sides.map((i) => n.layout!.padding[i])), (v) => v)} onChange={(v) => pad(sides, v)} />
+    <NumberField key={key} label={say(key)} icon={icon} min={0} max={2000} mixedLabel={mixed} value={shared(on.flatMap((n) => sides.map((i) => n.layout!.padding[i])), (v) => v)} onChange={(v) => pad(sides, v)}
+      onEach={(step) => actions.patch((n) => (n.layout ? { layout: { ...n.layout, padding: n.layout.padding.map((v, i) => (sides.includes(i) ? step(v) : v)) as AutoLayout['padding'] } } : {}))} />
   );
   return (
     <Section title={say('autoLayout')} action={<IconButton label={say('removeLayout')} onClick={actions.dropLayout}><Minus size={15} /></IconButton>}>
@@ -760,7 +764,7 @@ function AutoLayoutSettings({ actions, nodes, say }: Part) {
               )}
             </div>
           </div>
-          <NumberField label={say('gap')} icon={<AlignHorizontalSpaceAround size={13} />} min={0} max={2000} value={read((l) => l.gap)} mixedLabel={mixed} onChange={(gap) => set({ gap }, 'gap')} />
+          <NumberField label={say('gap')} icon={<AlignHorizontalSpaceAround size={13} />} min={0} max={2000} value={read((l) => l.gap)} mixedLabel={mixed} onChange={(gap) => set({ gap }, 'gap')} onEach={(step) => actions.patch((n) => (n.layout ? { layout: { ...n.layout, gap: step(n.layout.gap) } } : {}))} />
         </div>
       </div>
       {isGridMode && (
@@ -830,8 +834,9 @@ function Appearance({ actions, nodes, say }: Part) {
   return (
     <Section title={say('layer')}>
       <div className="de-grid">
-        <NumberField label={say('opacity')} icon={<Blend size={13} />} unit="%" min={0} max={100} places={0} mixedLabel={mixed}
-          value={percent(shared(nodes, (n) => n.opacity))} onChange={(v) => actions.patch({ opacity: v / 100 }, 'opacity')} />
+        <NumberField label={say('layerOpacity')} icon={say('layerShort')} unit="%" min={0} max={100} places={0} mixedLabel={mixed}
+          value={percent(shared(nodes, (n) => n.opacity))} onChange={(v) => actions.patch({ opacity: v / 100 }, 'opacity')}
+          onEach={(step) => actions.patch((n) => ({ opacity: step(n.opacity * 100) / 100 }))} />
         <SelectField<BlendMode> label={say('blend')} value={shared(nodes, (n) => n.blendMode)} mixedLabel={mixed}
           options={BLENDS.map(([value, key]) => ({ value, label: say(key) }))} onChange={(blendMode) => actions.patch({ blendMode })} />
         {cornered && (
@@ -840,7 +845,8 @@ function Appearance({ actions, nodes, say }: Part) {
               onChange={(r) => actions.patch((n) => ({
                 radius: [r, r, r, r],
                 ...(n.tokenRefs?.radius ? { tokenRefs: { ...n.tokenRefs, radius: undefined } } : {}),
-              }), 'radius')} />
+              }), 'radius')}
+              onEach={(step) => actions.patch((n) => ({ radius: n.radius.map(step) as DesignNode['radius'], ...(n.tokenRefs?.radius ? { tokenRefs: { ...n.tokenRefs, radius: undefined } } : {}) }))} />
             <IconButton label={say('radiusEach')} on={each} onClick={() => setEach(!each)}><Scan size={14} /></IconButton>
           </div>
         )}
@@ -933,7 +939,7 @@ function Appearance({ actions, nodes, say }: Part) {
             const i = { radiusTL: 0, radiusTR: 1, radiusBR: 2, radiusBL: 3 }[key];
             return (
               <NumberField key={key} label={say(key)} icon={<CornerIcon turn={i} />} min={0} max={Math.max(most, 1)} value={shared(nodes, (n) => n.radius[i])} mixedLabel={mixed}
-                onChange={(r) => set(i, r)} />
+                onChange={(r) => set(i, r)} onEach={(step) => actions.patch((n) => ({ radius: n.radius.map((v, k) => (k === i ? step(v) : v)) as DesignNode['radius'] }))} />
             );
           })}
         </div>
@@ -1009,6 +1015,11 @@ function TextSettings({
       return { textStyle: next, runs: withoutKeys(n, Object.keys(change)), ...(own ? {} : { textStyleId: undefined }) };
     }, key);
   };
+  /** "+2" on texts of different sizes makes each of them bigger by two, words with a size of their own included. */
+  const stepText = (key: 'fontSize' | 'lineHeight' | 'letterSpacing', step: (v: number) => number) => actions.patch((n) => ({
+    textStyle: { ...n.textStyle!, [key]: step(n.textStyle![key]) }, textStyleId: undefined,
+    ...(key !== 'lineHeight' && n.runs ? { runs: n.runs.map((r) => (r.look[key] === undefined ? r : { ...r, look: { ...r.look, [key]: step(r.look[key]!) } })) } : {}),
+  }));
   const read = <K extends keyof TextStyle>(key: K): Maybe<TextStyle[K]> => (looks && isRunKey(key)
     ? shared(looks, (l) => styleWith(nodes[0].textStyle!, l)[key])
     // A layer with several looks has no single value to show.
@@ -1078,9 +1089,9 @@ function TextSettings({
       <div className="de-grid">
         <SelectField label={say('weight')} value={weight === MIXED ? MIXED : String(weight)} mixedLabel={mixed}
           options={weights.map((w) => ({ value: String(w), label: weightLabel(w) }))} onChange={(w) => set({ fontWeight: Number(w) })} />
-        <NumberField label={say('fontSize')} icon={<Type size={12} />} min={1} max={2000} value={read('fontSize')} mixedLabel={mixed} onChange={(fontSize) => set({ fontSize }, 'fontSize')} />
-        <NumberField label={say('lineHeight')} icon={<FoldVertical size={13} />} min={0.5} max={5} step={0.05} value={read('lineHeight')} mixedLabel={mixed} onChange={(lineHeight) => set({ lineHeight }, 'lineHeight')} />
-        <NumberField label={say('letterSpacing')} icon={<Baseline size={13} />} min={-100} max={200} step={0.1} value={read('letterSpacing')} mixedLabel={mixed} onChange={(letterSpacing) => set({ letterSpacing }, 'letterSpacing')} />
+        <NumberField label={say('fontSize')} icon={<Type size={12} />} min={1} max={2000} value={read('fontSize')} mixedLabel={mixed} onChange={(fontSize) => set({ fontSize }, 'fontSize')} onEach={(step) => stepText('fontSize', step)} />
+        <NumberField label={say('lineHeight')} icon={<FoldVertical size={13} />} min={0.5} max={5} step={0.05} value={read('lineHeight')} mixedLabel={mixed} onChange={(lineHeight) => set({ lineHeight }, 'lineHeight')} onEach={(step) => stepText('lineHeight', step)} />
+        <NumberField label={say('letterSpacing')} icon={<Baseline size={13} />} min={-100} max={200} step={0.1} value={read('letterSpacing')} mixedLabel={mixed} onChange={(letterSpacing) => set({ letterSpacing }, 'letterSpacing')} onEach={(step) => stepText('letterSpacing', step)} />
       </div>
       <div className="de-buttons">
         <div role="group" aria-label={say('textLeft')}>
@@ -1120,15 +1131,27 @@ function TextSettings({
   );
 }
 
+/** How small a shape may be to carry words. Icons are full of shorter lines. */
+const PATH_LEAST = 24;
+
 function TextPathControls({ actions, node, say }: { actions: Actions; node: DesignNode; say: Say }) {
-  const docNodes = useStore(actions.editor.store, (s) => s.doc.nodes);
-  const page = pageOf(docNodes, node.id);
-  const targets = useMemo(
-    () => Object.values(docNodes).filter((m) => m.id !== node.id && isTextPathTarget(m) && pageOf(docNodes, m.id) === page),
-    [docNodes, node.id, page],
-  );
-  const names = useMemo(() => pathNames(docNodes, targets, layerName), [docNodes, targets]);
-  if (!targets.length && !node.textPath?.targetId) return null;
+  const { store } = actions.editor;
+  const on = node.textPath?.targetId;
+  const target = useStore(store, (s) => (on ? s.doc.nodes[on] : undefined));
+  const [picking, setPicking] = useState(false);
+  /** Only looked up when the list is opened: a file can have hundreds of shapes. */
+  const choices = (): PaletteCommand[] => {
+    const { nodes } = actions.editor.state.doc;
+    const page = pageOf(nodes, node.id);
+    const inIcon = (id: string) => ancestorsOf(nodes, id).some((a) => nodes[a]?.icon);
+    const targets = Object.values(nodes).filter((m) => m.id !== node.id && m.visible && isTextPathTarget(m) && Math.max(m.width, m.height) >= PATH_LEAST && !inIcon(m.id) && pageOf(nodes, m.id) === page);
+    const near = (m: DesignNode) => Number(m.parentId !== node.parentId);
+    const name = (id: string) => (nodes[id] ? layerName(nodes[id]) : actions.editor.state.doc.pages[id]?.name ?? '');
+    return targets.sort((a, b) => near(a) - near(b)).map((m) => ({
+      id: m.id, label: `${layerName(m)} (${Math.round(m.width)} × ${Math.round(m.height)})`, group: pathOf(nodes, m.id, name),
+      run: () => actions.patch({ textPath: { targetId: m.id, offset: node.textPath?.offset ?? 0, align: node.textPath?.align ?? 'start', flip: node.textPath?.flip ?? false } }),
+    }));
+  };
   const cfg = node.textPath;
   const setCfg = (patch: Partial<NonNullable<DesignNode['textPath']>>, key?: string) => {
     if (!cfg) return;
@@ -1136,22 +1159,11 @@ function TextPathControls({ actions, node, say }: { actions: Actions; node: Desi
   };
   return (
     <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
-      <SelectField
-        label={say('textOnPath')}
-        value={cfg?.targetId ?? '-'}
-        options={[
-          { value: '-', label: say('pathNone') },
-          ...targets.map((t) => ({ value: t.id, label: names.get(t.id)! })),
-        ]}
-        onChange={(targetId) => actions.patch({
-          textPath: targetId === '-' ? undefined : {
-            targetId,
-            offset: cfg?.offset ?? 0,
-            align: cfg?.align ?? 'start',
-            flip: cfg?.flip ?? false,
-          },
-        })}
-      />
+      <div className="de-with-button">
+        <button type="button" className="btn btn--secondary btn--sm" aria-haspopup="dialog" onClick={() => setPicking(true)}>{target ? say('pathOn', { name: layerName(target) }) : say('pathPick')}</button>
+        {on && <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.patch({ textPath: undefined })}>{say('pathNone')}</button>}
+      </div>
+      {picking && createPortal(<CommandPalette commands={choices()} title={say('textOnPath')} hint={say('pathSearch')} onClose={() => setPicking(false)} />, document.body)}
       {cfg?.targetId && (
         <>
           <div className="de-with-button">
@@ -1208,6 +1220,7 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, onReplace
     <Section title={title} action={(
       <IconButton label={add} onClick={() => set([...(same ? list : []), newSolid(list.length && same ? '#16161A' : field === 'fills' ? '#D5CEBE' : '#16161A')])}><Plus size={15} /></IconButton>
     )}>
+      {!same && <SharedColors actions={actions} nodes={nodes} field={field} say={say} />}
       {!same && <p className="de-hint">{say('mixedPaints')}</p>}
       {/* Front to back, like the layer list. */}
       {same && list.map((p, i) => ({ p, i })).reverse().map(({ p, i }) => (
@@ -1219,9 +1232,9 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, onReplace
           {p.type === 'solid'
             ? (p.style
               ? <LinkedColor actions={actions} paint={p} onUnlink={() => set(list.map((q, j) => (j === i ? { ...p, style: undefined } : q)))} />
-              : <HexField value={p.color} label={say('hex')} onChange={(color) => set(list.map((q, j) => (j === i ? { ...p, color } : q)))} />)
+              : <HexField value={p.color} label={say('hex')} onChange={(color, alpha) => set(list.map((q, j) => (j === i ? { ...p, color, ...(alpha === undefined ? {} : { opacity: alpha }) } : q)))} />)
             : <span className="de-paint-name">{p.type === 'image' ? images[p.imageId]?.name ?? names.image : names[p.type]}</span>}
-          <NumberField label={say('opacity')} icon="%" min={0} max={100} places={0} value={p.opacity * 100} mixedLabel=""
+          <NumberField label={say(field === 'fills' ? 'fillOpacity' : 'strokeOpacity')} icon="%" min={0} max={100} places={0} value={p.opacity * 100} mixedLabel=""
             onChange={(v) => set(list.map((q, j) => (j === i ? { ...q, opacity: v / 100 } : q)), `o${i}`)} />
           <IconButton label={say(p.visible ? 'hide' : 'show')} onClick={() => set(list.map((q, j) => (j === i ? { ...q, visible: !q.visible } : q)))}>
             {p.visible ? <Eye size={14} /> : <EyeOff size={14} />}
@@ -1264,6 +1277,22 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, onReplace
   );
 }
 
+/** While layers differ: every color among them once, to change it wherever it is in the selection. */
+function SharedColors({ actions, nodes, field, say }: Part & { field: 'fills' | 'strokes' }) {
+  const colors = useMemo(() => {
+    const found = new Map<string, { paint: SolidPaint; count: number }>();
+    for (const n of nodes) for (const p of n[field]) if (p.type === 'solid') { const key = p.color.toUpperCase(); const old = found.get(key); if (old) old.count++; else found.set(key, { paint: p, count: 1 }); }
+    return [...found.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 12);
+  }, [nodes, field]);
+  if (!colors.length) return null;
+  const swap = (from: string, color: string) => actions.patch((n) => ({ [field]: n[field].map((p) => (p.type === 'solid' && p.color.toUpperCase() === from ? { ...p, color, style: undefined, oklch: undefined } : p)) }), `shared-${field}`);
+  return (
+    <div className="de-fx" role="group" aria-label={say('sharedColors')}>
+      {colors.map(([key, { count }], i) => <ColorRow key={i} editor={actions.editor} label={say('sharedColor', { count })} color={key} onChange={(color) => swap(key, color)} />)}
+    </div>
+  );
+}
+
 function StrokeSettings({ actions, nodes, say }: Part) {
   const mixed = say('mixed');
   const line = nodes.every((n) => n.type === 'line');
@@ -1290,6 +1319,7 @@ function StrokeSettings({ actions, nodes, say }: Part) {
             value={nodes.some((n) => n.strokeSides && !n.strokeSides.every((w) => w === n.strokeSides![0])) ? MIXED : shared(nodes, (n) => n.strokeWidth)}
             mixedLabel={mixed}
             onChange={(strokeWidth) => actions.patch({ strokeWidth, strokeSides: undefined }, 'strokeWidth')}
+            onEach={(step) => actions.patch((n) => ({ strokeWidth: step(n.strokeWidth), ...(n.strokeSides ? { strokeSides: n.strokeSides.map(step) as DesignNode['strokeSides'] } : {}) }))}
           />
           {perSideEligible && (
             <IconButton

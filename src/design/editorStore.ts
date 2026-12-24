@@ -89,6 +89,8 @@ export class Editor {
   missing?: (n: DesignNode) => string;
   /** How often every brightness occurs in a picture, once it is loaded. */
   histogram?: (imageId: string) => Record<ToneChannel, number[]> | null;
+  /** Called before the selection changes, for what was typed for the old one but not taken over yet. */
+  beforeSelect: (() => void) | null = null;
   /** Told after every undo and redo, with the layers it changed. Null when there was nothing to do. */
   onStep: ((kind: 'undo' | 'redo', changed: DesignNode[] | null) => void) | null = null;
   /** Where the mouse is on the page, for the others to see. Null when it isn't over the canvas. */
@@ -321,6 +323,7 @@ export class Editor {
   // ---------------------------------------------------------------- selection
 
   select(ids: string[]): void {
+    this.beforeSelect?.();
     this.merge = null;
     const { editingVector } = this.state;
     this.set({

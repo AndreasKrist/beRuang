@@ -15,6 +15,7 @@ import { ownFills } from '../model/network';
 import { useSay, shownName, type StringKey } from '../strings';
 import { colorIn, firstMode, sorted } from '../model/styles';
 import { IconButton, NumberField, Popover, SelectField } from './controls';
+import { holdBack } from './pending';
 
 const PhotoLooks = lazy(() => import('./PhotoLooks'));
 const PhotoTone = lazy(() => import('./PhotoTone'));
@@ -43,6 +44,12 @@ export function hsvToHex({ h, s, v }: Hsv): string {
   return `#${f(5)}${f(3)}${f(1)}`.toUpperCase();
 }
 
+/** What a color runs into in a new gradient: lighter, or darker when it is light already. Both ends can be seen. */
+export function secondColor(hex: string): string {
+  const { h, s, v } = hexToHsv(hex);
+  return v > 0.55 ? hsvToHex({ h: (h + 330) % 360, s: Math.min(1, s * 1.15 + 0.08), v: v * 0.62 }) : hsvToHex({ h: (h + 20) % 360, s: Math.max(0, s * 0.7), v: Math.min(1, v + 0.45) });
+}
+
 /** Accepts #RGB, #RRGGBB, with or without the #. */
 export function readHex(text: string): string | null {
   const s = text.trim().replace(/^#/, '');
@@ -50,17 +57,35 @@ export function readHex(text: string): string | null {
   return /^[0-9a-f]{6}$/i.test(s) ? `#${s}`.toUpperCase() : null;
 }
 
-export function HexField({ value, label, onChange }: { value: string; label: string; onChange: (hex: string) => void }) {
+/** `onChange` also hears how see-through the color is, when that was typed along with it as #RRGGBBAA. */
+export function HexField({ value, label, onChange }: { value: string; label: string; onChange: (hex: string, alpha?: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const commit = () => {
-    const hex = draft === null ? null : readHex(draft);
-    setDraft(null);
-    if (hex && hex !== value) onChange(hex);
+  const take = (text: string) => {
+    const alpha = /^#?[0-9a-f]{8}$/i.test(text.trim()) ? Math.round((parseInt(text.trim().slice(-2), 16) / 255) * 100) / 100 : undefined;
+    const hex = readHex(alpha === undefined ? text : text.trim().slice(0, -2));
+    if (hex && (hex !== value || alpha !== undefined)) onChange(hex, alpha);
   };
+  const typed = useRef<string | null>(null);
+  typed.current = draft;
+  const commit = () => {
+    const text = typed.current;
+    typed.current = null;
+    setDraft(null);
+    if (text !== null) take(text);
+  };
+  const finish = useRef(commit);
+  finish.current = commit;
+  useEffect(() => (draft === null ? undefined : holdBack(() => finish.current())), [draft === null]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <input
-      className="de-hex" type="text" aria-label={label} autoComplete="off" spellCheck={false} maxLength={7} value={draft ?? value.slice(1, 7)}
-      onFocus={(e) => e.currentTarget.select()} onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+      className="de-hex" type="text" aria-label={label} autoComplete="off" spellCheck={false} maxLength={9} value={draft ?? value.slice(1, 7)}
+      onFocus={(e) => e.currentTarget.select()} onBlur={commit}
+      onChange={(e) => {
+        const text = e.target.value;
+        setDraft(text);
+        // A whole color counts at once, also when nobody leaves the field.
+        if (/^#?[0-9a-f]{6}$/i.test(text.trim())) take(text);
+      }}
       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } }}
     />
   );
@@ -173,7 +198,7 @@ export function ColorArea({ color, opacity, oklch: initialOklch, used, solidOnly
             </div>
           </div>
           <div className="de-color__row">
-            <HexField value={color} label={say('hex')} onChange={(hex) => onChange(hex, opacity, undefined)} />
+            <HexField value={color} label={say('hex')} onChange={(hex, alpha) => onChange(hex, solidOnly ? opacity : alpha ?? opacity, undefined)} />
             {!solidOnly && <NumberField label={say('opacity')} icon="%" value={Math.round(opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange(color, v / 100, initialOklch)} />}
           </div>
         </>
@@ -320,7 +345,7 @@ export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange,
         offsetY: 0,
       });
     } else if (isGrad(paint)) onChange({ ...paint, type });
-    else onChange({ ...base, type, angle: 180, stops: [{ offset: 0, color }, { offset: 1, color: `${color}00` }] });
+    else onChange({ ...base, type, angle: 180, stops: [{ offset: 0, color }, { offset: 1, color: secondColor(color) }] });
   };
 
   return (
@@ -524,8 +549,14 @@ function GradientEditor({ paint, active, onActive, used, onChange }: {
   const bar = useRef<HTMLDivElement>(null);
   const stop = paint.stops[active];
   const alpha = stop.color.length === 9 ? parseInt(stop.color.slice(7), 16) / 255 : 1;
-  const setStop = (i: number, change: Partial<(typeof paint.stops)[0]>) =>
-    onChange({ ...paint, stops: paint.stops.map((s, j) => (j === i ? { ...s, ...change } : s)) });
+  // Two fields can be taken over right after each other, before this is drawn again: always go on from the latest.
+  const latest = useRef(paint);
+  latest.current = paint;
+  const setStop = (i: number, change: Partial<(typeof paint.stops)[0]>) => {
+    latest.current = { ...latest.current, stops: latest.current.stops.map((s, j) => (j === i ? { ...s, ...change } : s)) };
+    onChange(latest.current);
+  };
+  const alphaOf = (hex: string) => (hex.length === 9 ? parseInt(hex.slice(7), 16) / 255 : 1);
   const offsetAt = (x: number) => {
     const r = bar.current!.getBoundingClientRect();
     return round(Math.min(1, Math.max(0, (x - r.left) / r.width)), 3);
@@ -569,7 +600,12 @@ function GradientEditor({ paint, active, onActive, used, onChange }: {
       </div>
       <ColorArea
         key={active} color={stop.color.slice(0, 7)} opacity={alpha} used={used}
-        onChange={(c, a) => setStop(active, { color: a < 1 ? `${c}${Math.round(a * 255).toString(16).padStart(2, '0').toUpperCase()}` : c })}
+        onChange={(c, a) => {
+          // Only what really changed counts: the other half may be from before the last change.
+          const was = latest.current.stops[active].color;
+          const [color, see] = [c === stop.color.slice(0, 7) ? was.slice(0, 7) : c, Math.abs(a - alpha) < 0.001 ? alphaOf(was) : a];
+          setStop(active, { color: see < 1 ? `${color}${Math.round(see * 255).toString(16).padStart(2, '0').toUpperCase()}` : color });
+        }}
       />
     </>
   );

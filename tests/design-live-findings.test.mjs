@@ -6,8 +6,7 @@ import { cutAt, pathNear } from '../src/design/model/cut.ts';
 import { createDocument, createNode, Edit, solid, worldMatrix } from '../src/design/model/document.ts';
 import { applyTo } from '../src/design/model/geometry.ts';
 import { lensBlur, lensSize, LENS_FINE, LENS_QUICK } from '../src/design/model/lens.ts';
-import { insertPeep, peepHeight } from '../src/design/model/peeps.ts';
-import { pathNames } from '../src/design/model/textPath.ts';
+import { peepHeight } from '../src/design/model/peeps.ts';
 import { localPaths, nearestOn, outlineOf, splitAt } from '../src/design/model/vector.ts';
 import { layoutVertical, turnText } from '../src/design/model/verticalText.ts';
 import { warpPoint } from '../src/design/model/warp.ts';
@@ -133,34 +132,6 @@ test('people fit in the frame, tall ones by their height and wide ones by their 
   assert.equal(peepHeight({ width: 1011, height: 2797 }, { width: 1080, height: 1080 }), 810);
   const wide = peepHeight({ width: 200, height: 100 }, { width: 400, height: 4000 });
   assert.deepEqual([wide, wide * 2], [150, 300]);
-});
-
-test('text on a path: copies with the same name say what they are part of', () => {
-  const [doc, ids] = start((e, p) => {
-    const add = (type, parentId, name) => e.insert(createNode(type, { parentId, order: e.topOrder(parentId), name })).id;
-    const [post, story] = [add('frame', p, 'Post'), add('frame', p, 'Story')];
-    const chart = add('group', story, 'Chart');
-    return [add('ellipse', post, 'Jan key'), add('ellipse', chart, 'Jan key'), add('ellipse', story, 'Jan key'), add('ellipse', story, 'Jan key'), add('ellipse', p, 'Ring')];
-  });
-  const names = pathNames(doc.nodes, ids.map((id) => doc.nodes[id]), (n) => n.name);
-  assert.deepEqual(ids.map((id) => names.get(id)), ['Jan key · Post', 'Jan key · Chart', 'Jan key · Story 1', 'Jan key · Story 2', 'Ring']);
-});
-
-test('text on a path: the parts of two people say whose they are', () => {
-  const [doc, page] = start((e, p) => {
-    const post = e.insert(createNode('frame', { parentId: p, order: 'A', name: 'Post', width: 800, height: 800 })).id;
-    const drawing = (d) => ({ paths: d.map(([c, x]) => ({ color: c, d: `M${x} 0L${x + 20} 0L${x + 20} 40L${x} 40Z` })) });
-    const set = { body: [drawing([['f', 0], ['l', 5]])], hair: [drawing([['f', 0], ['l', 5]])], face: [drawing([['f', 0]])], beard: [], glasses: [] };
-    const peep = { body: 0, hair: 0, face: 0, beard: -1, glasses: -1 };
-    insertPeep(e, set, peep, {}, post, 0, 0, 200);
-    insertPeep(e, set, peep, {}, post, 300, 0, 200);
-    return p;
-  });
-  const parts = Object.values(doc.nodes).filter((n) => n.type === 'vector');
-  const names = [...pathNames(doc.nodes, parts, (n) => n.name).values()];
-  assert.equal(new Set(names).size, names.length, 'no two are called the same');
-  for (const name of ['Face · Person', 'Face · Person 2', 'Fill · Hair · Person', 'Fill · Body · Person 2']) assert.ok(names.includes(name), `${name} in ${names}`);
-  assert.ok(page);
 });
 
 test('scissors: closed shapes open within half a pixel of the click, turned and in a scaled view too', () => {

@@ -336,4 +336,141 @@ inChrome('covers keep the cards of the design list apart, and a new name shows a
   await page.getByText('Landing two').waitFor({ timeout: 1000 });
   await page.context().close();
 });
+
+const field = (page, name) => page.locator('.de-side--right').getByLabel(name, { exact: true });
+
+inChrome('fields: what is typed counts without leaving, stays with its layer, and "+10" works on layers that differ', async () => {
+  const page = await openEditor(browser, server.url);
+  const [a, b] = await add(page, [{ type: 'rectangle', x: 0, y: 0, width: 100, height: 60, radius: [4, 8, 4, 4], color: '#2653F5' }, { type: 'rectangle', x: 300, y: 0, width: 200, height: 60, color: '#FF5626' }, { type: 'rectangle', x: 300, y: 200, width: 200, height: 60, color: '#FF5626' }]);
+  await page.evaluate((id) => ed.select([id]), a);
+  await field(page, 'Corner radius').fill('12');
+  await page.waitForFunction((id) => ed.state.doc.nodes[id].radius.join() === '12,12,12,12', a, { timeout: 2500 });
+  // Typed for one layer, and then another is picked before anything was taken over.
+  await field(page, 'Width').fill('140');
+  await page.evaluate((id) => ed.select([id]), b);
+  assert.deepEqual([(await node(page, a)).width, (await node(page, b)).width], [140, 200]);
+  assert.equal(await field(page, 'Width').inputValue(), '200', 'and the field shows the new layer');
+  await page.evaluate((ids) => ed.select(ids), [a, b]);
+  await field(page, 'Width').fill('+10');
+  await page.keyboard.press('Enter');
+  assert.deepEqual([(await node(page, a)).width, (await node(page, b)).width], [150, 210]);
+  await field(page, 'Width').fill('×2');
+  await page.keyboard.press('Enter');
+  assert.deepEqual([(await node(page, a)).width, (await node(page, b)).width], [300, 420]);
+  // One color wherever it is in the selection.
+  await page.evaluate(() => ed.select(Object.keys(ed.state.doc.nodes)));
+  const colors = page.getByRole('group', { name: 'Colors in the selection' });
+  await colors.getByRole('textbox').first().fill('14B87A');
+  const now = await page.evaluate(() => Object.values(ed.state.doc.nodes).map((n) => n.fills[0].color));
+  assert.deepEqual(now, ['#2653F5', '#14B87A', '#14B87A']);
+  await page.context().close();
+});
+
+inChrome('a new gradient has two colors that show, and a stop takes a color and its opacity together', async () => {
+  const page = await openEditor(browser, server.url);
+  const [a] = await add(page, [{ type: 'rectangle', width: 200, height: 200, color: '#2653F5' }]);
+  await page.evaluate((id) => ed.select([id]), a);
+  await page.locator('.de-side--right .de-section').filter({ has: page.getByRole('heading', { name: 'Fill', exact: true }) }).locator('.de-chip').first().click();
+  const dialog = page.getByRole('dialog', { name: 'Fill' });
+  await dialog.getByRole('button', { name: 'Linear' }).click();
+  const stops = () => page.evaluate((id) => ed.state.doc.nodes[id].fills[0].stops.map((s) => s.color), a);
+  assert.match((await stops())[1], /^#[0-9A-F]{6}$/);
+  assert.notEqual((await stops())[1], '#2653F5');
+  await dialog.getByRole('button', { name: /stop 2/i }).click();
+  await dialog.getByRole('textbox', { name: 'Hex' }).fill('FF5626');
+  await dialog.locator('.de-color .de-field input').fill('40');
+  await page.keyboard.press('Enter');
+  assert.equal((await stops())[1], '#FF562666');
+  await dialog.getByRole('textbox', { name: 'Hex' }).fill('14B87A80');
+  await page.keyboard.press('Enter');
+  assert.equal((await stops())[1], '#14B87A80');
+  await page.context().close();
+});
+
+inChrome('zoom: steps that can be seen, a selection that fits again when the panels go, and Find that leaves the zoom alone', async () => {
+  const page = await openEditor(browser, server.url);
+  const [, small] = await add(page, [{ type: 'frame', name: 'Far', x: 3000, y: 2000, width: 400, height: 400 }, { type: 'text', x: 20, y: 20, text: 'tiny', textStyle: { fontSize: 10 } }]);
+  const zoom = () => page.evaluate(() => Math.round(ed.state.camera.zoom * 100));
+  await page.locator('.de-canvas').focus();
+  await page.keyboard.press('Shift+0');
+  await page.keyboard.press('+');
+  assert.equal(await zoom(), 150);
+  await page.keyboard.press('-'); await page.keyboard.press('-');
+  assert.equal(await zoom(), 75);
+  await page.evaluate((id) => ed.select([id]), small);
+  await page.keyboard.press('Shift+2');
+  assert.equal(await zoom(), 150, 'no closer than this');
+  await page.evaluate((id) => ed.select([Object.values(ed.state.doc.nodes).find((n) => n.name === 'Far').id]), small);
+  await page.keyboard.press('Shift+2');
+  const before = await page.evaluate(() => ed.state.camera);
+  await page.keyboard.press('Control+Backslash');
+  await page.waitForFunction((x) => ed.state.camera.x !== x, before.x);
+  const middle = await page.evaluate(() => ed.state.camera.x + ed.state.viewport.width / 2 / ed.state.camera.zoom);
+  assert.ok(Math.abs(middle - 3200) < 2, String(middle));
+  await page.keyboard.press('Control+Backslash');
+  await page.keyboard.press('Shift+0');
+  await page.keyboard.press('Control+f');
+  await page.getByRole('searchbox', { name: 'Find' }).fill('tiny');
+  await page.keyboard.press('Enter');
+  assert.equal(await zoom(), 100);
+  assert.ok(await page.evaluate(() => { const c = ed.state.camera; return c.x < 20 && c.x + ed.state.viewport.width > 20; }));
+  // Moving something away by its number takes the view along.
+  await page.evaluate((id) => ed.select([id]), small);
+  await field(page, 'X').fill('9000');
+  await page.keyboard.press('Enter');
+  assert.ok(await page.evaluate(() => ed.state.camera.x > 7000));
+  await page.context().close();
+});
+
+inChrome('a file with hundreds of shapes: the path list is only made when it is opened, rows are drawn once, and names need one click', async () => {
+  const page = await openEditor(browser, server.url);
+  const ids = await add(page, [{ type: 'text', text: 'Around', x: 0, y: 0 }, { type: 'ellipse', name: 'Ring', width: 200, height: 200 }, ...Array.from({ length: 300 }, (_, i) => ({ type: 'ellipse', name: `Dot ${i}`, x: i * 3, width: i % 2 ? 8 : 40, height: i % 2 ? 8 : 40 }))]);
+  await page.evaluate((id) => ed.select([id]), ids[0]);
+  const side = page.locator('.de-side--right');
+  assert.ok(await side.locator('option').count() < 60, 'no list of every shape in the page');
+  await side.getByRole('button', { name: 'Put on a path…' }).click();
+  const list = page.getByRole('dialog', { name: 'Text on path' });
+  await page.keyboard.type('ring');
+  assert.equal(await list.getByRole('option').count(), 1);
+  await page.keyboard.press('Enter');
+  assert.equal((await node(page, ids[0])).textPath.targetId, ids[1]);
+  // Picking another layer only touches the two rows it is about.
+  await page.evaluate(() => { document.querySelector('.de-tree').scrollTop = 0; });
+  await page.waitForTimeout(200);
+  const touched = await page.evaluate(async (pair) => {
+    ed.select([pair[0]]);
+    await new Promise((r) => setTimeout(r, 200));
+    const rows = new Set();
+    const watch = new MutationObserver((l) => l.forEach((m) => rows.add(m.target.closest?.('.de-row')?.id)));
+    watch.observe(document.querySelector('.de-tree'), { attributes: true, childList: true, subtree: true, characterData: true });
+    ed.select([pair[1]]);
+    await new Promise((r) => setTimeout(r, 200));
+    watch.disconnect();
+    return [...rows].filter(Boolean).length;
+  }, [ids.at(-2), ids.at(-3)]);
+  assert.ok(touched <= 2, `${touched} rows changed`);
+  await page.locator('.de-file .de-name').click();
+  await page.keyboard.type('My  file');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => ed.state.doc.name), 'My  file');
+  assert.equal(await page.locator('.de-file .de-name').evaluate((el) => getComputedStyle(el).whiteSpace), 'pre');
+  await page.context().close();
+});
+
+inChrome('copies in a row that a frame cuts off say so, and two layers with one name don’t sound the same', async () => {
+  const page = await openEditor(browser, server.url);
+  const [frame, box] = await add(page, [{ type: 'frame', width: 200, height: 200 }, { type: 'rectangle', into: 0, x: 20, y: 20, width: 80, height: 60, strokes: [{ id: 's', type: 'solid', color: '#16161A', opacity: 1, visible: true }], strokeWidth: 3 }, { type: 'rectangle', x: 300, y: 0, width: 50, height: 50, strokes: [{ id: 't', type: 'solid', color: '#EC3D96', opacity: 1, visible: true }], strokeWidth: 9 }]);
+  await page.evaluate((id) => ed.select([id]), box);
+  await page.locator('.de-side--right').getByRole('button', { name: 'Repeat', exact: true }).click().catch(() => page.locator('.de-side--right .de-section').filter({ has: page.getByRole('heading', { name: 'Repeat', exact: true }) }).locator('header button').click());
+  await page.getByText('The frame cuts off some of the copies.').waitFor();
+  await page.getByRole('button', { name: 'Show them all' }).click();
+  assert.equal((await node(page, frame)).clip, false);
+  const line = page.locator('p[role=status][aria-live=polite].sr-only').first();
+  const first = await line.textContent();
+  await page.evaluate(() => ed.select([Object.values(ed.state.doc.nodes).at(-1).id]));
+  await page.waitForTimeout(150);
+  assert.notEqual(await line.textContent(), first);
+  assert.equal(await field(page, 'Stroke width').inputValue(), '9');
+  await page.context().close();
+});
 });

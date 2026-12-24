@@ -518,15 +518,29 @@ export function pasteNodes(edit: Edit, clip: Clip, parentId: string, offset: Poi
 const BOOLEAN_NAMES: Record<BooleanOp, string> = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
 const GIVEN_NAMES = new Set([...Object.values(BASE_NAMES), ...Object.values(BOOLEAN_NAMES), 'Star', 'Arrow', 'Image', 'Pencil', 'Brush', 'Component', 'Mask', 'Person']);
 
-/** The next free name on the page: "Rectangle" gives "Rectangle 2", and so does copying that one again give "Rectangle 3". */
+/**
+ * What a copy is called. A name we gave, or one that counts already, goes on counting: "Rectangle" gives "Rectangle 2",
+ * and that one "Rectangle 3". A name somebody chose says that it is a copy: "Card copy", then "Card copy 2".
+ */
 export function copyName(name: string, taken: Iterable<string>): string {
   const names = new Set(taken);
   const counted = /^(.+) (\d+)$/.exec(name);
   // The number of "iPhone 14" belongs to the name. One that counts comes after a name we gave, or one that is there without it.
-  const base = counted && (names.has(counted[1]) || GIVEN_NAMES.has(counted[1])) ? counted[1] : name;
+  const base = counted && (names.has(counted[1]) || GIVEN_NAMES.has(counted[1]) || / copy$/.test(counted[1])) ? counted[1] : name;
+  const counts = base !== name || GIVEN_NAMES.has(base) || / copy$/.test(base);
+  if (!counts && !names.has(`${base} copy`)) return `${base} copy`;
+  const from = counts ? base : `${base} copy`;
   let last = 1;
-  for (const n of names) if (n.startsWith(`${base} `) && /^\d{1,6}$/.test(n.slice(base.length + 1))) last = Math.max(last, Number(n.slice(base.length + 1)));
-  return `${base} ${last + 1}`;
+  for (const n of names) if (n.startsWith(`${from} `) && /^\d{1,6}$/.test(n.slice(from.length + 1))) last = Math.max(last, Number(n.slice(from.length + 1)));
+  return `${from} ${last + 1}`;
+}
+
+/** A frame nobody named goes by the first words in it: "Sign in copy" says more than "Frame 7". */
+function titleOf(nodes: Nodes, id: string): string | null {
+  const n = nodes[id];
+  if (n.type !== 'frame' || !/^Frame( \d+)?$/.test(n.name)) return null;
+  const words = withDescendants(nodes, id).find((k) => k.type === 'text' && k.visible && k.text?.trim());
+  return words?.text!.trim().split('\n')[0].slice(0, 40).trim() || null;
 }
 
 /** Puts a copy right above each original, with a number after its name. */
@@ -538,7 +552,7 @@ export function duplicate(edit: Edit, ids: string[], offset: Point): string[] {
     const [made] = pasteNodes(edit, copyNodes(nodes, images, [id]), nodes[id].parentId, offset, id);
     // A text without a name of its own goes by its words.
     if (nodes[id].type === 'text' && nodes[id].name === BASE_NAMES.text) return [made];
-    const name = copyName(nodes[id].name, names);
+    const name = copyName(titleOf(nodes, id) ?? nodes[id].name, names);
     names.add(name);
     edit.patch(made, { name });
     return [made];

@@ -2,6 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'reac
 import { createPortal } from 'react-dom';
 import { round } from '../model/geometry';
 import { giveBack, goRound } from './modal';
+import { holdBack } from './pending';
 
 /** After choosing something to place, the next key should work on the design, not press the button again. */
 export const focusCanvas = (): void => document.querySelector<HTMLElement>('.de-canvas')?.focus({ preventScroll: true });
@@ -73,14 +74,23 @@ export function NumberField({ label, icon, value, onChange, onEach, min = -1e6, 
     const next = readNumber(text, value === MIXED ? null : value);
     if (next !== null && (value === MIXED || fit(next) !== round(value, places))) onChange(fit(next));
   };
+  /** What is typed right now. Enter also leaves the field, before anything is drawn again: "+10" must only count once. */
+  const typed = useRef<string | null>(null);
+  typed.current = draft;
   const commit = () => {
-    if (draft === null) return;
+    const text = typed.current;
+    if (text === null) return;
+    typed.current = null;
     setDraft(null);
-    if (draft !== shown) take(draft);
+    if (text !== shown) take(text);
   };
   const settle = useRef(take);
   settle.current = take;
   useEffect(() => () => window.clearTimeout(waiting.current), []);
+  const finish = useRef(commit);
+  finish.current = commit;
+  // Another layer being picked counts as leaving the field.
+  useEffect(() => (draft === null ? undefined : holdBack(() => finish.current())), [draft === null]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <label className="de-field" title={label} data-disabled={disabled || undefined}>
       <span
@@ -111,7 +121,7 @@ export function NumberField({ label, icon, value, onChange, onEach, min = -1e6, 
         placeholder={value === MIXED ? mixedLabel : undefined}
         title={value === MIXED && onEach ? `${label}: +10, *2` : undefined}
         value={draft ?? shown}
-        onFocus={(e) => { setDraft(shown); const el = e.currentTarget; requestAnimationFrame(() => el.select()); }}
+        onFocus={(e) => { const el = e.currentTarget; requestAnimationFrame(() => el.select()); }}
         onChange={(e) => {
           const text = e.target.value;
           setDraft(text);
@@ -133,7 +143,7 @@ export function NumberField({ label, icon, value, onChange, onEach, min = -1e6, 
             const from = readNumber(draft ?? shown, value) ?? value;
             window.clearTimeout(waiting.current);
             const next = fit(from + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1));
-            setDraft(`${next}${unit}`);
+            setDraft(null);
             onChange(next);
           }
         }}

@@ -130,11 +130,11 @@ inChrome('the status line says what is selected now, not what was selected befor
   const line = () => page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => setTimeout(() => done(document.querySelector('p.sr-only[role=status]').textContent.trim()), 0)); }));
   const at = async (name, dx = 0, dy = 0) => { const r = await page.locator('.de-canvas').boundingBox(); return page.evaluate(([n, ox, oy, dx, dy]) => { const { camera: c, doc } = ed.state; let x = dx; let y = dy; let node = Object.values(doc.nodes).find((k) => k.name === n); while (node) { x += node.x; y += node.y; node = doc.nodes[node.parentId]; } return [ox + (x + 30 - c.x) * c.zoom, oy + (y + 30 - c.y) * c.zoom]; }, [name, r.x, r.y, dx, dy]); };
   await page.mouse.click(...await at('Alone'));
-  assert.equal(await line(), 'Alone selected');
+  assert.equal((await line()).replace(/, \d+ by \d+ at .*$/, ''), 'Alone selected');
   await page.mouse.click(...await at('Alone', 0, 300));
   assert.equal(await line(), 'Nothing selected');
   await page.mouse.click(...await at('Alone'));
-  assert.equal(await line(), 'Alone selected');
+  assert.equal((await line()).replace(/, \d+ by \d+ at .*$/, ''), 'Alone selected');
   // Drawing selects in the middle of a drag.
   await page.mouse.click(...await at('Alone', 0, 300));
   await page.locator('.de-canvas').focus();
@@ -144,12 +144,12 @@ inChrome('the status line says what is selected now, not what was selected befor
   await page.mouse.down();
   await page.mouse.move(...await at('Alone', 60, 260), { steps: 4 });
   await page.mouse.up();
-  assert.equal(await line(), 'Rectangle selected');
+  assert.equal((await line()).replace(/, \d+ by \d+ at .*$/, ''), 'Rectangle selected');
   // So does dragging a copy away.
   await page.keyboard.press('Control+d');
-  assert.deepEqual([await picked(page), await line()], ['Rectangle 2', 'Rectangle 2 selected']);
+  assert.deepEqual([await picked(page), (await line()).split(',')[0]], ['Rectangle 2', 'Rectangle 2 selected']);
   await page.keyboard.press('Control+d');
-  assert.equal(await line(), 'Rectangle 3 selected');
+  assert.equal((await line()).replace(/, \d+ by \d+ at .*$/, ''), 'Rectangle 3 selected');
   await page.keyboard.press('Control+a');
   assert.equal(await line(), '5 layers selected');
   await page.keyboard.press('Escape');

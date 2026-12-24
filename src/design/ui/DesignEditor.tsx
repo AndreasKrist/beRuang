@@ -52,6 +52,7 @@ import { PrototypePlayer } from './PrototypePlayer';
 import { ShareDesignModal } from './ShareDesignModal';
 import { TokensPanel } from './TokensPanel';
 import { VersionHistoryModal } from './VersionHistoryModal';
+import { takeOver } from './pending';
 import { isSvg, useShortcuts } from './useShortcuts';
 
 export type SaveStatus = 'saved' | 'local' | 'saving' | 'offline' | 'failed' | 'too-large';
@@ -313,8 +314,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
 
   useEffect(() => {
     actions.onTell = (key, vars) => hostRef.current.onNotice(say(key, vars));
-    return () => { actions.onTell = null; };
-  }, [actions, say]);
+    editor.beforeSelect = takeOver;
+    return () => { actions.onTell = null; editor.beforeSelect = null; };
+  }, [actions, editor, say]);
 
   const noDraft = useCallback(() => setCommentDraft(null), []);
 
