@@ -4,7 +4,8 @@ import type { Peer } from './live';
 import { copyNodes, withPoints, type Clip, type CombineShapes, type OutlineStroke } from './model/commands';
 import { imageOf } from './model/crop';
 import { Edit, pageOf, sortedPages, type TextMeasure } from './model/document';
-import { unionRects } from './model/geometry';
+import { learn, type LastLooks } from './model/defaults';
+import { containsRect, unionRects } from './model/geometry';
 import { applyPatch, diffDocs, type DocPatch } from './model/patch';
 import { shownBounds } from './model/repeat';
 import type { DesignDocument, DesignNode, Rect, ToneChannel, VectorPath } from './model/types';
@@ -66,6 +67,10 @@ const HISTORY = 200;
 const MERGE_MS = 900;
 const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 64;
+/** Where the zoom buttons and keys stop on the way. */
+export const ZOOM_STEPS = [0.02, 0.03, 0.05, 0.1, 0.15, 0.25, 0.33, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 64];
+/** The closest a selection is shown by itself: a small text needn't fill the screen. */
+const CLOSEST = 1.5;
 
 /** Everything the editor can do to a document. The screen, shortcuts and panels all call this. */
 export class Editor {
@@ -80,6 +85,8 @@ export class Editor {
   onStep: ((kind: 'undo' | 'redo', changed: DesignNode[] | null) => void) | null = null;
   /** Where the mouse is on the page, for the others to see. Null when it isn't over the canvas. */
   pointer: { x: number; y: number } | null = null;
+  /** The looks that were chosen last, for new layers to start with. */
+  looks: LastLooks = {};
   private past: Snapshot[] = [];
   private future: Snapshot[] = [];
   private merge: { key: string; at: number } | null = null;
@@ -205,6 +212,8 @@ export class Editor {
       const merged = !!mergeKey && this.merge?.key === mergeKey && now - this.merge.at < MERGE_MS && this.past.length > 0;
       if (!merged) this.remember(before);
       this.merge = mergeKey ? { key: mergeKey, at: now } : null;
+      const { selection: ids } = this.state;
+      if (ids.length < 50) for (const id of ids) this.looks = learn(this.looks, before.doc.nodes[id], doc.nodes[id]);
     }
     this.apply(doc, selection, changed);
   }
@@ -322,13 +331,18 @@ export class Editor {
     this.zoomToFit();
   }
 
-  /** Selects a layer wherever it is, and brings it into view. */
-  reveal(id: string): void {
-    const { doc } = this.state;
+  /** Selects a layer wherever it is, and brings it into view. The zoom stays, unless it should fill the screen. */
+  reveal(id: string, zoom = false): void {
+    const { doc, pageId } = this.state;
     if (!doc.nodes[id]) return;
-    this.openPage(pageOf(doc.nodes, id));
+    const page = pageOf(doc.nodes, id);
+    if (page !== pageId) {
+      const { zoom: old } = this.state.camera;
+      this.openPage(page);
+      if (!zoom) this.zoomTo(old);
+    }
     this.select([id]);
-    this.zoomToSelection();
+    if (zoom) this.zoomToSelection(); else this.bringIntoView(shownBounds(doc.nodes, id));
   }
 
   copy(): Clip | null {
@@ -350,9 +364,26 @@ export class Editor {
     });
   }
 
-  zoomBy(factor: number): void {
-    const { viewport, camera } = this.state;
-    this.zoomAt(viewport.width / 2, viewport.height / 2, camera.zoom * factor);
+  /** The next stop in or out, from the middle of the screen. */
+  zoomStep(way: 1 | -1): void {
+    const { zoom } = this.state.camera;
+    const next = way > 0 ? ZOOM_STEPS.find((z) => z > zoom * 1.02) : [...ZOOM_STEPS].reverse().find((z) => z < zoom * 0.98);
+    this.zoomTo(next ?? zoom);
+  }
+
+  /** Moves the view as little as needed to show something, at the zoom it has. Leaves it alone when most of it shows already. */
+  bringIntoView(rect: Rect): void {
+    const { camera: c, viewport: v } = this.state;
+    if (!v.width || !v.height) return;
+    const view = { x: c.x, y: c.y, width: v.width / c.zoom, height: v.height / c.zoom };
+    const seen = Math.max(0, Math.min(rect.x + rect.width, view.x + view.width) - Math.max(rect.x, view.x)) * Math.max(0, Math.min(rect.y + rect.height, view.y + view.height) - Math.max(rect.y, view.y));
+    const thin = { width: Math.max(rect.width, 0.01), height: Math.max(rect.height, 0.01) };
+    if (containsRect(view, rect) || seen >= Math.min(thin.width * thin.height, view.width * view.height) * 0.6) return;
+    // What is bigger than the screen starts at its top left; the rest comes to the middle, clear of the toolbar.
+    const room = 40 / c.zoom;
+    const x = rect.width <= view.width ? rect.x + rect.width / 2 - view.width / 2 : rect.x - room;
+    const y = rect.height <= view.height ? rect.y + rect.height / 2 - view.height / 2 : rect.y - room;
+    this.set({ camera: { ...c, x, y } });
   }
 
   zoomTo(zoom: number): void {
@@ -394,15 +425,22 @@ export class Editor {
     const { doc, pageId } = this.state;
     const top = Object.values(doc.nodes).filter((n) => n.parentId === pageId && n.visible);
     this.showRect(unionRects(top.map((n) => shownBounds(doc.nodes, n.id))));
-    this.fitted = this.state.camera;
+    this.fitted = { camera: this.state.camera, to: 'page' };
   }
 
+  /** Fits again after the canvas got another size, when the view is still just as fitting left it. */
+  refit(): void {
+    if (this.state.camera !== this.fitted?.camera) return;
+    if (this.fitted.to === 'page') this.zoomToFit(); else this.zoomToSelection();
+  }
   /** Still showing the whole page, just as `zoomToFit` left it. */
-  get isFitted(): boolean { return this.state.camera === this.fitted; }
-  private fitted: Camera | null = null;
+  get isFitted(): boolean { return this.fitted?.to === 'page' && this.state.camera === this.fitted.camera; }
+  private fitted: { camera: Camera; to: 'page' | 'selection' } | null = null;
 
   zoomToSelection(): void {
     const { doc, selection } = this.state;
-    if (selection.length) this.showRect(unionRects(selection.map((id) => shownBounds(doc.nodes, id))), 4);
+    if (!selection.length) return;
+    this.showRect(unionRects(selection.map((id) => shownBounds(doc.nodes, id))), CLOSEST);
+    this.fitted = { camera: this.state.camera, to: 'selection' };
   }
 }

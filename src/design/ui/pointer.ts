@@ -2,6 +2,9 @@ import { printGuides } from '../model/units';
 import { cutAlong, cutAt, pathNear } from '../model/cut';
 import { eraseAlong, lassoPick } from '../model/erase';
 import type { Editor, Tool } from '../editorStore';
+import { spotFor } from '../spot';
+import { dressNew } from '../model/defaults';
+import { drawParent } from '../model/place';
 import type { Camera } from '../engine/engine';
 import { addPageGuide, dropBefore, duplicate, isInFlow, lineToVector, moveBy, movePageGuide, removePageGuide, reparent, resizeLocal, resizeMany, pivotOf, rotateBy, scaleSelection, setPaths, withPoints } from '../model/commands';
 import { isInsideInstance } from '../model/components';
@@ -352,12 +355,25 @@ export class PointerTools {
 
   get placesShapes(): boolean { return this.editor.state.tool in SHAPES; }
 
-  /** A click in the middle of what can be seen. */
+  /** Puts a shape in the middle of the selected frame, or of what can be seen. For the keyboard. */
   placeInMiddle(): void {
-    const { viewport: v } = this.editor.state;
-    const p = { x: v.width / 2, y: v.height / 2, shift: false, alt: false, ctrl: true };
-    this.start(p);
-    this.end(p);
+    const { editor } = this;
+    const { tool } = editor.state;
+    const type = SHAPES[tool]!;
+    const { parentId, x, y, room } = spotFor(editor);
+    const size = Math.max(8, Math.min(100, Math.round(room * 0.6)));
+    const id = newId();
+    editor.edit((e) => {
+      const n = e.insert(createNode(type, { ...PointerTools.shapeOf(tool), id, parentId, order: e.topOrder(parentId), x: Math.round(x - size / 2), y: Math.round(y - (type === 'line' ? 0 : size / 2)), width: size, height: type === 'line' ? 0 : size }));
+      dressNew(e, id, editor.looks);
+      if (type === 'text') { const { fontSize, lineHeight } = e.nodes[id].textStyle!; e.patch(n.id, { x: Math.round(x), y: Math.round(y - (fontSize * lineHeight) / 2), width: 1, height: Math.round(fontSize * lineHeight) }); }
+      return [id];
+    });
+    editor.set({ tool: 'select', ...(type === 'text' ? { editingText: id } : {}) });
+  }
+
+  private static shapeOf(tool: Tool): Partial<DesignNode> {
+    return tool === 'star' ? { name: 'Star', sides: 5, starRatio: 0.45 } : tool === 'arrow' ? { name: 'Arrow', arrowEnd: true } : {};
   }
 
   move(p: Pointer): void {
@@ -891,7 +907,7 @@ export class PointerTools {
     const { editor } = this;
     const { doc, pageId, camera } = editor.state;
     const type = SHAPES[tool]!;
-    const parentId = frameAt(doc.nodes, pageId, this.toPage(p));
+    const parentId = drawParent(doc.nodes, pageId, editor.state.selection, this.toPage(p));
     const toParent = invert(worldMatrix(doc.nodes, parentId));
     const targets = this.snapTargets(parentId, new Set());
     const straight = normalizeAngle(worldRotation(doc.nodes, parentId)) === 0;
@@ -903,11 +919,16 @@ export class PointerTools {
       return applyTo(toParent, { x: s.x ?? whole.x, y: s.y ?? whole.y });
     };
     const from = place(p);
-    const make = (e: Edit) => e.insert(createNode(type, {
-      id, parentId, order: e.topOrder(parentId),
-      ...(tool === 'star' ? { name: 'Star', sides: 5, starRatio: 0.45 } : {}),
-      ...(tool === 'arrow' ? { name: 'Arrow', arrowEnd: true } : {}),
-    }));
+    let look: Partial<DesignNode> | null = null;
+    const make = (e: Edit) => {
+      const n = e.insert(createNode(type, { ...PointerTools.shapeOf(tool), ...look, id, parentId, order: e.topOrder(parentId), ...(look ? {} : { x: from.x, y: from.y, width: 1, height: type === 'line' ? 0 : 1 }) }));
+      if (look) return n;
+      // Decided once, by where it starts: the colors shouldn't change on the way.
+      dressNew(e, id, editor.looks);
+      const { fills, strokes, textStyle, textStyleId } = e.nodes[id];
+      look = { fills, strokes, ...(textStyle ? { textStyle, textStyleId } : {}) };
+      return e.nodes[id];
+    };
     this.overlay.target = doc.nodes[parentId] ? parentId : null;
     editor.begin();
     return {
@@ -938,8 +959,8 @@ export class PointerTools {
           editor.preview((e) => {
             make(e);
             if (type === 'line') PointerTools.aimLine(e, id, from, { x: from.x + 100, y: from.y });
-            else if (type === 'text') e.patch(id, { x: from.x, y: from.y - 16 });
-            else e.patch(id, { x: from.x, y: from.y });
+            else if (type === 'text') e.patch(id, { x: from.x, y: Math.round(from.y - (e.nodes[id].textStyle!.fontSize * e.nodes[id].textStyle!.lineHeight) / 2) });
+            else e.patch(id, { x: from.x, y: from.y, width: 100, height: 100 });
             return [id];
           });
         }
@@ -980,7 +1001,7 @@ export class PointerTools {
   /** Pencil tool (Shift+P): freehand sketch turned into a smooth editable vector layer. */
   private pencilDrawing(p: Pointer): Gesture {
     const { editor } = this;
-    const { doc, pageId, camera } = editor.state;
+    const { doc, pageId, camera, selection } = editor.state;
     const first = this.toPage(p);
     const trail: Point[] = [first];
     this.overlay.pencil = trail;
@@ -994,7 +1015,7 @@ export class PointerTools {
       end: (_q, moved) => {
         this.overlay.pencil = null;
         if (!moved || trail.length < 2) return;
-        const parentId = frameAt(doc.nodes, pageId, first);
+        const parentId = drawParent(doc.nodes, pageId, selection, first);
         const toParent = invert(worldMatrix(doc.nodes, parentId));
         const localPts = trail.map((pt) => applyTo(toParent, pt));
         const path = smoothFreehandPath(localPts, Math.max(1.2, 2.2 / camera.zoom));
@@ -1018,7 +1039,7 @@ export class PointerTools {
   /** Brush tool (B): pressure-free freehand stroke converted into an editable filled vector path. */
   private brushDrawing(p: Pointer): Gesture {
     const { editor } = this;
-    const { doc, pageId, camera, brushWidth } = editor.state;
+    const { doc, pageId, camera, brushWidth, selection } = editor.state;
     const first = this.toPage(p);
     const trail: Point[] = [first];
     this.overlay.pencil = trail;
@@ -1032,7 +1053,7 @@ export class PointerTools {
       },
       end: () => {
         this.overlay.pencil = null;
-        const parentId = frameAt(doc.nodes, pageId, first);
+        const parentId = drawParent(doc.nodes, pageId, selection, first);
         const toParent = invert(worldMatrix(doc.nodes, parentId));
         const localPts = trail.map((pt) => applyTo(toParent, pt));
         const path = brushStrokeToVector(localPts, brushWidth, Math.max(1.2, 2 / camera.zoom));

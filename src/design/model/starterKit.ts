@@ -7,7 +7,7 @@ import type { DesignNode } from './types.ts';
  * frames, components, and variants — zero flat bitmaps, 100% customizable.
  */
 
-export type StarterKitId = MoreKitId | 'button-set' | 'input-field' | 'card' | 'navbar' | 'tab-bar' | 'badge' | 'dialog';
+export type StarterKitId = MoreKitId | 'button-set' | 'chip' | 'input-field' | 'card' | 'navbar' | 'tab-bar' | 'badge' | 'dialog';
 
 export interface StarterKitItem {
   id: StarterKitId;
@@ -18,6 +18,7 @@ export interface StarterKitItem {
 
 export const STARTER_KIT_ITEMS: StarterKitItem[] = [
   { id: 'button-set', name: 'Button (3 Variants)', sizeLabel: 'Variants', category: 'Controls' },
+  { id: 'chip', name: 'Chip (2 Variants)', sizeLabel: 'Variants', category: 'Controls' },
   { id: 'input-field', name: 'Text Input', sizeLabel: '280 × 70', category: 'Controls' },
   { id: 'badge', name: 'Status Badge', sizeLabel: 'Auto hug', category: 'Controls' },
   { id: 'card', name: 'Content Card', sizeLabel: '320 × 260', category: 'Layout' },
@@ -63,11 +64,12 @@ export function insertStarterKitItem(edit: Edit, kitId: StarterKitId, parentId: 
   if (isMoreKit(kitId)) return insertMoreKitItem(edit, kitId, parentId, x, y, lang);
   const order = edit.topOrder(parentId);
 
-  if (kitId === 'button-set') {
+  if (kitId === 'button-set' || kitId === 'chip') {
+    const chip = kitId === 'chip';
     const set = edit.insert(createNode('frame', {
       parentId,
       order,
-      name: 'Button',
+      name: chip ? 'Chip' : 'Button',
       x,
       y,
       width: 390,
@@ -82,7 +84,10 @@ export function insertStarterKitItem(edit: Edit, kitId: StarterKitId, parentId: 
       sizeX: 'hug',
       sizeY: 'hug',
     }));
-    const specs = [
+    const specs = chip ? [
+      { label: 'Default', bg: '#FFFFFF', text: '#16161A', border: '#D5CEBE' },
+      { label: 'Selected', bg: '#16161A', text: '#FFFFFF', border: '#16161A' },
+    ] : [
       { label: 'Primary', bg: '#2653F5', text: '#FFFFFF', border: null },
       { label: 'Secondary', bg: '#FFFFFF', text: '#16161A', border: '#16161A' },
       { label: 'Ghost', bg: null, text: '#2653F5', border: null },
@@ -91,20 +96,20 @@ export function insertStarterKitItem(edit: Edit, kitId: StarterKitId, parentId: 
       const btn = edit.insert(createNode('frame', {
         parentId: set.id,
         order: String.fromCharCode(65 + i),
-        name: `Button / ${sp.label}`,
-        width: 112,
-        height: 42,
+        name: `${chip ? 'Chip' : 'Button'} / ${sp.label}`,
+        width: chip ? 76 : 112,
+        height: chip ? 32 : 42,
         component: true,
-        variant: { Variant: sp.label },
+        variant: { [chip ? 'State' : 'Variant']: sp.label },
         fills: sp.bg ? [solid(sp.bg)] : [],
         strokes: sp.border ? [solid(sp.border)] : [],
         strokeWidth: sp.border ? 1.5 : 0,
-        radius: [10, 10, 10, 10],
-        layout: { direction: 'row', gap: 8, padding: [10, 18, 10, 18], justify: 'center', align: 'center', wrap: false },
+        radius: chip ? [999, 999, 999, 999] : [10, 10, 10, 10],
+        layout: { direction: 'row', gap: chip ? 6 : 8, padding: chip ? [6, 14, 6, 14] : [10, 18, 10, 18], justify: 'center', align: 'center', wrap: false },
         sizeX: 'hug',
         sizeY: 'hug',
       }));
-      insertText(edit, btn.id, 'A', sp.label, { size: 14, weight: 600, color: sp.text, name: 'Label' });
+      insertText(edit, btn.id, 'A', chip ? 'Chip' : sp.label, { size: chip ? 13 : 14, weight: 600, color: sp.text, name: 'Label' });
     });
     return set.id;
   }

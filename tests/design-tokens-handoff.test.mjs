@@ -284,7 +284,7 @@ test('Background blur, Scale tool, Pencil smoothing, and Page Guides work accura
     const f = e.insert(createNode('frame', {
       parentId: pageId, order: 'V', name: 'Glass Card', x: 10, y: 20, width: 200, height: 100,
       radius: [12, 12, 12, 12],
-      strokeWidth: 2,
+      strokes: [solid('#16161A')], strokeWidth: 2,
       effects: [{ id: 'bg1', type: 'background-blur', visible: true, blur: 16 }],
     }));
     frameId = f.id;

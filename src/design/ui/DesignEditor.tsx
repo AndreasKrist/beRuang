@@ -23,8 +23,11 @@ import { setPaths } from '../model/commands';
 import type { TraceKind } from '../model/trace';
 import { FRAME_SIZES } from '../model/sizes';
 import { NEW_PRINT } from '../model/units';
-import { isInsideInstance } from '../model/components';
-import { newId } from '../model/document';
+import { componentAbove, isInsideInstance } from '../model/components';
+import { newId, pageOf, sortedPages } from '../model/document';
+import { pathOf } from '../model/place';
+import { setOf, swapInstance } from '../model/variants';
+import { prefs, setPrefs } from '../prefs';
 import type { DesignNode } from '../model/types';
 import { copyWithPicture, screenshot } from '../copyForAi';
 import type { StockSearch } from '../cloud';
@@ -176,6 +179,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
   const [commentDraft, setCommentDraft] = useState<Point | null>(null);
   const [resizing, setResizing] = useState<string | null>(null);
+  /** Which list is open to pick one thing from. */
+  const [picking, setPicking] = useState<'frame' | 'component' | null>(null);
   const [moreToolsMenu, setMoreToolsMenu] = useState<Point | null>(null);
   const [mobileMoreMenu, setMobileMoreMenu] = useState<Point | null>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -289,6 +294,11 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   useEffect(() => {
     if (engine && focusNode) editor.reveal(focusNode);
   }, [engine, focusNode, editor]);
+
+  useEffect(() => {
+    actions.onTell = (key, vars) => hostRef.current.onNotice(say(key, vars));
+    return () => { actions.onTell = null; };
+  }, [actions, say]);
 
   const noDraft = useCallback(() => setCommentDraft(null), []);
 
@@ -480,6 +490,11 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       ...(host.branches ? [{ id: 'branches', label: say('branches'), group: say('fileName'), find: 'branch merge diff cabang gabung bandingkan', disabled: devMode, run: () => setBranching(true) }] : []),
       { id: 'import-html', label: say('importMenu'), group: say('importTitle'), find: 'html css web website code kode', disabled: devMode, run: () => setImporting({ tab: 'html' }) },
       { id: 'import-figma', label: say('importFigmaMenu'), group: say('importTitle'), find: 'fig link token', disabled: devMode, run: () => setImporting({ tab: 'figma' }) },
+      { id: 'move-to-frame', label: say('moveToFrame'), group: say('layer'), find: 'reparent pindah', disabled: none || devMode, run: () => setPicking('frame') },
+      { id: 'paste-in-place', label: say('pasteInPlace'), group: say('layer'), keys: 'Ctrl+Shift+V', disabled: devMode, run: () => paste(true) },
+      { id: 'as-mobile', label: say('asMobile'), group: say('frame'), find: 'responsive phone hp ponsel breakpoint', disabled: !actions.canMobile || devMode, run: actions.duplicateAsMobile },
+      { id: 'swap-component', label: say('swapFor'), group: say('component'), disabled: !instances || devMode, run: () => setPicking('component') },
+      ...(['front', 'forward', 'backward', 'back'] as const).map((how) => ({ id: `order-${how}`, label: say(({ front: 'toFront', forward: 'forward', backward: 'backward', back: 'toBack' } as const)[how]), group: say('layer'), keys: { front: 'Ctrl+Shift+]', forward: 'Ctrl+]', backward: 'Ctrl+[', back: 'Ctrl+Shift+[' }[how], disabled: none || devMode, run: () => actions.arrange(how) })),
       { id: 'auto-layout', label: say('addLayout'), group: say('autoLayout'), keys: 'Shift+A', disabled: none || devMode, run: actions.autoLayout },
       { id: 'group', label: say('groupIt'), group: say('layer'), keys: 'Ctrl+G', disabled: none || devMode, run: actions.group },
       { id: 'frame-sel', label: say('frameIt'), group: say('layer'), keys: 'Ctrl+Alt+G', disabled: none || devMode, run: actions.frame },
@@ -525,27 +540,44 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     saved: 'saved', local: 'savedHere', saving: 'saving', offline: 'savedOffline', failed: 'saveFailed', 'too-large': 'tooLarge',
   } as const)[status]);
 
-  const copyOut = (cut: boolean) => {
-    const text = actions.clipboardText();
-    if (!text) return;
-    void navigator.clipboard.writeText(text).then(() => { if (cut) actions.delete(); }, () => {});
+  const paste = (inPlace: boolean) => {
+    void actions.clipboardRead().then((text) => {
+      if (!text) { host.onNotice(say('pasteHint')); return; }
+      const clip = Actions.readClip(text);
+      if (clip) actions.paste(clip, inPlace);
+      else if (isSvg(text)) void addFiles([new File([text], 'SVG.svg', { type: 'image/svg+xml' })]);
+      else actions.pasteText(text.trim());
+    });
+  };
+  /** What there is to pick from, for "Move to frame" and "Swap component". */
+  const choices = (): PaletteCommand[] => {
+    const { doc, selection: ids } = editor.state;
+    if (picking === 'component') {
+      const now = doc.nodes[ids[0]]?.instanceOf;
+      return Object.values(doc.nodes).filter((n) => n.component && n.id !== now && !ids.some((id) => componentAbove(doc.nodes, id) === n.id)).map((n) => {
+        const set = setOf(doc.nodes, n.id);
+        return { id: n.id, label: set ? `${shownName(doc.nodes[set].name)}: ${Object.values(n.variant ?? {}).join(', ')}` : shownName(n.name), group: say('components'), run: () => editor.edit((e) => { ids.forEach((id) => swapInstance(e, id, n.id)); return ids; }) };
+      }).sort((a, b) => a.label.localeCompare(b.label));
+    }
+    const name = (id: string) => (doc.nodes[id] ? layerName(doc.nodes[id]) : doc.pages[id]?.name ?? '');
+    const here = editor.state.pageId;
+    const frames = actions.destinations.map((n) => ({ n, page: pageOf(doc.nodes, n.id) }));
+    return sortedPages(doc).sort((a, b) => Number(b.id === here) - Number(a.id === here)).flatMap((p) => [
+      ...frames.filter((f) => f.page === p.id).map(({ n }) => ({ id: n.id, label: layerName(n), group: pathOf(doc.nodes, n.id, name), run: () => actions.moveTo(n.id) })),
+      ...(ids.every((id) => doc.nodes[id]?.parentId === p.id) ? [] : [{ id: p.id, label: say('moveOut', { name: p.name }), group: say('pages'), run: () => actions.moveTo(p.id) }]),
+    ]);
   };
   const menuItems = (): MenuItem[] => {
     const none = !actions.has;
     const { canMake, canCombine, isMain, instances, changed, main } = actions.components;
     return [
-      { label: say('copy'), keys: 'Ctrl+C', disabled: none, run: () => copyOut(false) },
-      { label: say('cut'), keys: 'Ctrl+X', disabled: none, run: () => copyOut(true) },
-      {
-        label: say('paste'), keys: 'Ctrl+V', run: () => {
-          // Reading the clipboard can be blocked by the browser; the shortcut always works.
-          navigator.clipboard.readText().then((text) => {
-            const clip = Actions.readClip(text);
-            if (clip) actions.paste(clip); else if (isSvg(text)) void addFiles([new File([text], 'SVG.svg', { type: 'image/svg+xml' })]); else if (text.trim()) actions.pasteText(text.trim());
-          }, () => host.onNotice(say('pasteHint')));
-        },
-      },
+      { label: say('copy'), keys: 'Ctrl+C', disabled: none, run: () => actions.copyOut(false) },
+      { label: say('cut'), keys: 'Ctrl+X', disabled: none, run: () => actions.copyOut(true) },
+      { label: say('paste'), keys: 'Ctrl+V', run: () => paste(false) },
+      { label: say('pasteInPlace'), keys: 'Ctrl+Shift+V', run: () => paste(true) },
       { label: say('duplicate'), keys: 'Ctrl+D', disabled: none, run: actions.duplicate },
+      { label: say('moveToFrame'), disabled: none, run: () => setPicking('frame') },
+      ...(actions.canMobile ? [{ label: say('asMobile'), run: actions.duplicateAsMobile }] : []),
       { label: say('copyStyle'), keys: 'Ctrl+Alt+C', disabled: none, run: copyStyle },
       { label: say('pasteStyle'), keys: 'Ctrl+Alt+V', disabled: none || !actions.hasCopiedStyle, run: pasteStyle },
       { label: say('copyAsPng'), disabled: none || !engine, run: () => void copyAsPng() },
@@ -575,12 +607,13 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       ...(canCombine ? [{ label: say('combineVariants'), run: () => actions.combineVariants(say('variant')) }] : []),
       ...(main ? [{ label: say('goToMain'), run: actions.goToMain }] : []),
       ...(changed ? [{ label: say('resetChanges'), run: actions.resetChanges }] : []),
+      ...(instances ? [{ label: say('swapFor'), run: () => setPicking('component') }] : []),
       ...(instances ? [{ label: say('detach'), keys: 'Ctrl+Alt+B', run: actions.detachInstances }] : []),
       'line',
-      { label: say('toFront'), keys: ']', disabled: none, run: () => actions.arrange('front') },
+      { label: say('toFront'), keys: 'Ctrl+Shift+]', disabled: none, run: () => actions.arrange('front') },
       { label: say('forward'), keys: 'Ctrl+]', disabled: none, run: () => actions.arrange('forward') },
       { label: say('backward'), keys: 'Ctrl+[', disabled: none, run: () => actions.arrange('backward') },
-      { label: say('toBack'), keys: '[', disabled: none, run: () => actions.arrange('back') },
+      { label: say('toBack'), keys: 'Ctrl+Shift+[', disabled: none, run: () => actions.arrange('back') },
       'line',
       { label: say('sameFill'), disabled: none, run: () => actions.selectSame('fill') },
       { label: say('sameFont'), disabled: none, run: () => actions.selectSame('font') },
@@ -677,7 +710,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             <IconButton label={say('back')} onClick={host.onClose}><ArrowLeft size={18} /></IconButton>
             <div>
               <h1>
-                <EditableName value={name} label={say('fileName')} editing={renamingFile} onEditing={setRenamingFile}
+                <EditableName click value={name} label={say('fileName')} editing={renamingFile} onEditing={setRenamingFile}
                   onSave={(next) => editor.edit((e) => { e.name = next; })} />
               </h1>
               <div className="de-status-row">
@@ -1018,6 +1051,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       />
       {menu && <Menu x={menu.x} y={menu.y} label={say('layer')} items={menuItems()} onClose={() => setMenu(null)} />}
       {toolsOpen && <CommandPalette browse commands={paletteCommands} onClose={() => setToolsOpen(false)} />}
+      {picking && <CommandPalette commands={choices()} title={say(picking === 'frame' ? 'moveToFrame' : 'swapFor')} hint={say(picking === 'frame' ? 'moveToHint' : 'swapHint')} onClose={() => setPicking(null)} />}
       {paletteOpen && <CommandPalette commands={paletteCommands} onClose={() => setPaletteOpen(false)} />}
       {versionsOpen && host.versions && (
         <VersionHistoryModal
@@ -1052,12 +1086,14 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       )}
       {zoomMenu && (
         <Menu x={zoomMenu.x} y={zoomMenu.y} label={say('zoom')} onClose={() => setZoomMenu(null)} items={[
-          { label: say('zoomIn'), keys: '+', run: () => editor.zoomBy(1.25) },
-          { label: say('zoomOut'), keys: '-', run: () => editor.zoomBy(0.8) },
+          { label: say('zoomIn'), keys: '+', run: () => editor.zoomStep(1) },
+          { label: say('zoomOut'), keys: '-', run: () => editor.zoomStep(-1) },
           { label: say('zoom100'), keys: 'Shift+0', run: () => editor.zoomTo(1) },
           { label: say('zoomFit'), keys: 'Shift+1', run: () => editor.zoomToFit() },
           { label: say('zoomSelection'), keys: 'Shift+2', disabled: !actions.has, run: () => editor.zoomToSelection() },
+          ...[0.25, 0.5, 0.75, 1.5, 2, 4].map((z) => ({ label: `${z * 100}%`, run: () => editor.zoomTo(z) })),
           'line',
+          { label: `${prefs().follow ? '✓ ' : ''}${say('followMoves')}`, run: () => setPrefs({ follow: !prefs().follow }) },
           { label: `${showRulers ? '✓ ' : ''}${say('rulers')}`, keys: 'Shift+R', run: () => editor.set({ showRulers: !showRulers }) },
           { label: `${proof ? '✓ ' : ''}${say('proof')}`, run: () => editor.set({ proof: !proof }) },
           ...(hasGuides && !devMode ? [{ label: say('clearGuides'), run: actions.clearGuides }] : []),

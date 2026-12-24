@@ -15,9 +15,21 @@ export function shared<A, T>(items: A[], read: (item: A) => T): Maybe<T> {
   return items.every((i) => Object.is(read(i), first)) ? first : MIXED;
 }
 
+const tidyNumber = (text: string): string => text.trim().replace(/,/g, '.').replace(/[×x](?=\s*-?[\d.])/gi, '*').replace(/÷/g, '/').replace(/^([-+*/])=/, '$1').replace(/(px|%|°)$/i, '').trim();
+
+/** "+10", "*2", "/2" or "-=5" as something to do with every value, or null when it is a value of its own. */
+export function readStep(text: string): ((v: number) => number) | null {
+  const m = /^([-+*/])\s*(-?\d*\.?\d+)$/.exec(tidyNumber(text));
+  if (!m || (m[1] === '-' && !/^\s*-=/.test(text)) || (m[1] === '/' && !Number(m[2]))) return null;
+  const by = Number(m[2]);
+  return (v) => (m[1] === '+' ? v + by : m[1] === '-' ? v - by : m[1] === '*' ? v * by : v / by);
+}
+
 /** Reads "120", "100+20", "50*2" or, with a current value, "+10" and "*2". */
 export function readNumber(text: string, current: number | null): number | null {
-  const s = text.trim().replace(/,/g, '.').replace(/(px|%|°)$/i, '').trim();
+  const each = current === null ? null : readStep(text);
+  if (each) return each(current!);
+  const s = tidyNumber(text);
   const n = '(-?\\d*\\.?\\d+)';
   const plain = new RegExp(`^${n}$`).exec(s);
   if (plain) return Number(plain[1]);
@@ -40,20 +52,35 @@ interface NumberProps {
   unit?: string;
   mixedLabel: string;
   disabled?: boolean;
+  /** Changes every selected value on its own, for "+10" while they differ. */
+  onEach?: (step: (v: number) => number) => void;
 }
 
+/** A number that is typed and left standing counts after this long, also when nobody leaves the field. */
+const SETTLE_MS = 800;
+
 /** Type a number or sum, use the arrow keys, or drag the icon. */
-export function NumberField({ label, icon, value, onChange, min = -1e6, max = 1e6, step = 1, places = 2, unit = '', mixedLabel, disabled }: NumberProps) {
+export function NumberField({ label, icon, value, onChange, onEach, min = -1e6, max = 1e6, step = 1, places = 2, unit = '', mixedLabel, disabled }: NumberProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const drag = useRef<{ x: number; from: number } | null>(null);
   const shown = value === MIXED ? '' : `${round(value, places)}${unit}`;
   const fit = (n: number) => round(Math.min(max, Math.max(min, n)), places);
-  const commit = () => {
-    if (draft === null) return;
-    const next = readNumber(draft, value === MIXED ? null : value);
-    setDraft(null);
+  const waiting = useRef(0);
+  const take = (text: string) => {
+    window.clearTimeout(waiting.current);
+    const step = value === MIXED && onEach ? readStep(text) : null;
+    if (step) { onEach!((v) => fit(step(v))); return; }
+    const next = readNumber(text, value === MIXED ? null : value);
     if (next !== null && (value === MIXED || fit(next) !== round(value, places))) onChange(fit(next));
   };
+  const commit = () => {
+    if (draft === null) return;
+    setDraft(null);
+    if (draft !== shown) take(draft);
+  };
+  const settle = useRef(take);
+  settle.current = take;
+  useEffect(() => () => window.clearTimeout(waiting.current), []);
   return (
     <label className="de-field" title={label} data-disabled={disabled || undefined}>
       <span
@@ -82,16 +109,29 @@ export function NumberField({ label, icon, value, onChange, min = -1e6, max = 1e
         autoComplete="off"
         disabled={disabled}
         placeholder={value === MIXED ? mixedLabel : undefined}
+        title={value === MIXED && onEach ? `${label}: +10, *2` : undefined}
         value={draft ?? shown}
         onFocus={(e) => { setDraft(shown); const el = e.currentTarget; requestAnimationFrame(() => el.select()); }}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          const text = e.target.value;
+          setDraft(text);
+          window.clearTimeout(waiting.current);
+          // A sum may still be going on; only a whole number is taken over by itself.
+          if (/^\s*-?\d+([.,]\d+)?\s*(px|%|°)?\s*$/i.test(text)) waiting.current = window.setTimeout(() => settle.current(text), SETTLE_MS);
+        }}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === 'Enter') { e.preventDefault(); commit(); e.currentTarget.blur(); }
-          if (e.key === 'Escape') { setDraft(null); const el = e.currentTarget; requestAnimationFrame(() => el.blur()); }
+          if (e.key === 'Escape') { window.clearTimeout(waiting.current); setDraft(null); const el = e.currentTarget; requestAnimationFrame(() => el.blur()); }
+          if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && value === MIXED && onEach) {
+            e.preventDefault();
+            const by = (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1);
+            onEach((v) => fit(v + by));
+          }
           if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && value !== MIXED) {
             e.preventDefault();
             const from = readNumber(draft ?? shown, value) ?? value;
+            window.clearTimeout(waiting.current);
             const next = fit(from + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1));
             setDraft(`${next}${unit}`);
             onChange(next);
@@ -157,7 +197,9 @@ export function moveInRow(e: React.KeyboardEvent<HTMLElement>, press = false): v
 }
 
 /** Text that turns into a field on double-click, with Enter, or when `editing` is set. `plain` where something around it takes the keys, like a tree. */
-export function EditableName({ value, label, editing, onEditing, onSave, plain }: {
+export function EditableName({ value, label, editing, onEditing, onSave, plain, click }: {
+  /** One click is enough, for a name that a click does nothing else with. */
+  click?: boolean;
   plain?: boolean; value: string; label: string; editing: boolean; onEditing: (on: boolean) => void; onSave: (name: string) => void;
 }) {
   const done = useRef(false);
@@ -172,7 +214,7 @@ export function EditableName({ value, label, editing, onEditing, onSave, plain }
   if (!editing) {
     return (
       <span
-        ref={name} className="de-name" onDoubleClick={(e) => { e.stopPropagation(); onEditing(true); }}
+        ref={name} className="de-name" onDoubleClick={(e) => { e.stopPropagation(); onEditing(true); }} onClick={click ? () => onEditing(true) : undefined}
         {...(plain ? {} : { role: 'button', tabIndex: 0, 'aria-label': `${value}, ${label}`, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); e.stopPropagation(); onEditing(true); } } })}
       >{value}</span>
     );

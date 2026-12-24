@@ -1,5 +1,6 @@
 import { evenBlur, shadesOf } from './effects.ts';
-import { applyTextCase, compositeHex, contrastRatio, worstContrastRatio, type ContrastResult } from './contrast.ts';
+import { textContrast, type TextContrast } from './backdrop.ts';
+import { applyTextCase } from './contrast.ts';
 import { turnCss } from './geometry.ts';
 import { fontFeatureSettingsCss, fontVariationSettingsCss } from './typography.ts';
 import { formatDisplayP3, formatOklch, isInSrgbGamut } from './colorSpace.ts';
@@ -411,7 +412,7 @@ export interface NodeInspection {
   tokens: BoundTokenInfo[];
   colors: { role: 'fill' | 'stroke'; hex: string; opacity: number; tokenName?: string; cssVar?: string }[];
   component: { name: string; variant?: Record<string, string>; isInstance: boolean; overrides: (keyof DesignNode)[] } | null;
-  contrast: { fg: string; bg: string; result: ContrastResult } | null;
+  contrast: TextContrast | null;
   hasImageAsset: boolean;
 }
 
@@ -552,58 +553,7 @@ export function inspectNode(doc: DesignDocument, id: string): NodeInspection | n
     };
   }
 
-  let contrast: NodeInspection['contrast'] = null;
-  if (n.type === 'text' && colors[0]?.role === 'fill') {
-    const resolveSolidColor = (anc: DesignNode, paint: Extract<Paint, { type: 'solid' }>): string => {
-      const st = paint.style ? doc.styles.colors[paint.style] : undefined;
-      return st ? colorIn(doc.styles, st, modeOf(doc.nodes, doc.styles, anc.id)) : paint.color;
-    };
-    const resolveBackdropSolid = (startParentId: string): string => {
-      for (let pid = startParentId; pid; pid = doc.nodes[pid]?.parentId ?? '') {
-        const anc = doc.nodes[pid];
-        if (!anc) return doc.pages[pid]?.background ?? '#FFFFFF';
-        const solidBg = visiblePaints(anc.fills).reverse().find((p) => p.type === 'solid');
-        if (solidBg?.type === 'solid') return resolveSolidColor(anc, solidBg);
-      }
-      return '#FFFFFF';
-    };
-
-    for (let pid = n.parentId; pid; pid = doc.nodes[pid]?.parentId ?? '') {
-      const anc = doc.nodes[pid];
-      if (!anc) {
-        const page = doc.pages[pid];
-        if (page?.background) {
-          const res = contrastRatio(colors[0].hex, page.background);
-          if (res) contrast = { fg: colors[0].hex, bg: page.background.toLowerCase(), result: res };
-        }
-        break;
-      }
-      const ancFills = visiblePaints(anc.fills).reverse();
-      const topIdx = ancFills.findIndex((p) => p.type === 'solid' || p.type === 'linear' || p.type === 'radial' || p.type === 'angular' || p.type === 'diamond');
-      if (topIdx < 0) continue;
-      const topFill = ancFills[topIdx];
-      const lowerSolid = ancFills.slice(topIdx + 1).find((p): p is Extract<Paint, { type: 'solid' }> => p.type === 'solid');
-      const underHex = lowerSolid ? resolveSolidColor(anc, lowerSolid) : resolveBackdropSolid(anc.parentId);
-
-      if (topFill.type === 'solid') {
-        const rawHex = resolveSolidColor(anc, topFill);
-        const effBg = compositeHex(rawHex, underHex, topFill.opacity * anc.opacity) ?? rawHex;
-        const res = contrastRatio(colors[0].hex, effBg);
-        if (res) contrast = { fg: colors[0].hex, bg: effBg.toLowerCase(), result: res };
-        break;
-      }
-      if ((topFill.type === 'linear' || topFill.type === 'radial' || topFill.type === 'angular' || topFill.type === 'diamond') && topFill.stops.length > 0) {
-        const stopHexes = topFill.stops.map(
-          (stop) => compositeHex(stop.color, underHex, topFill.opacity * anc.opacity) ?? stop.color,
-        );
-        const worst = worstContrastRatio(colors[0].hex, stopHexes);
-        if (worst) {
-          contrast = { fg: colors[0].hex, bg: worst.bg, result: worst.result };
-          break;
-        }
-      }
-    }
-  }
+  const contrast = n.type === 'text' ? textContrast(doc, id) : null;
 
   return {
     id: n.id,

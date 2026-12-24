@@ -337,7 +337,7 @@ export interface DesignNode {
   clip?: boolean;
   /** Frames only: lines up the children by itself. */
   layout?: AutoLayout;
-  /** `hug` is for frames with auto layout, `fill` for layers inside one. Missing means fixed. */
+  /** `hug` is for frames, `fill` for layers inside auto layout. Missing means fixed. */
   sizeX?: Sizing;
   sizeY?: Sizing;
   minWidth?: number;

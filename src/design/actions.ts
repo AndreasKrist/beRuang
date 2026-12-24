@@ -1,12 +1,13 @@
 import type { Editor, Tool } from './editorStore';
-import { shownName } from './strings';
+import { spotFor, viewOf, type Spot } from './spot';
+import { shownName, type StringKey } from './strings';
 import { turnTo,
   flattenRepeat, setSize,
-  addLayout, align, canCombine, canOutlineStroke, createBooleanGroup, createComponents, flattenBoolean, flattenShapes, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setNetwork, setPaths, setText, tidyUpSelection, toVector, withPoints, arrange, canClipBelow, distribute, duplicate, isInFlow, maskTogether, toggleClipBelow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
+  addLayout, align, moveInto, canCombine, canOutlineStroke, createBooleanGroup, createComponents, flattenBoolean, flattenShapes, maskWith, outlineStroke, replaceColorAcrossDoc, replaceFontAcrossDoc, replaceWithShapes, scaleSelection, setNetwork, setPaths, setText, tidyUpSelection, toVector, withPoints, arrange, canClipBelow, distribute, duplicate, isInFlow, maskTogether, toggleClipBelow, moveBy, pasteNodes, removeAll, removeLayout, unwrap, wrap, type AlignTo, type Arrange, type BooleanOp, type Clip,
 } from './model/commands';
 import { addPointAfter, deleteVectorPoint, joinEnds, localPaths, splitPathAt } from './model/vector';
-import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides, resetSlot, resolveInstanceInsertTarget, toggleSlot } from './model/components';
-import { ancestorsOf, childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix, type Edit } from './model/document';
+import { addInstance, componentAbove, detach, instanceRoot, isInsideInstance, resetNodeOverride, resetOverrides, resetSlot, resolveInstanceInsertTarget, toggleSlot, wouldCreateComponentCycle } from './model/components';
+import { childrenOf, createNode, hasChildren, newId, pageOf, topLevel, worldBounds, worldMatrix, type Edit } from './model/document';
 import { imageOf } from './model/crop';
 import { canHoldPhoto, fillWithImage, hasPhoto, isWaiting, togglePlaceholder } from './model/photos';
 import { flip, quarterTurn, type FlipAxis } from './model/flip';
@@ -16,7 +17,12 @@ import { addVariant, combineVariants } from './model/variants';
 import { applyTo, intersects, invert, unionRects } from './model/geometry';
 import { shownBounds } from './model/repeat';
 import { placeSvg, readSvg, type SvgDrawing } from './engine/svgImport';
-import { frameAt, holdsData } from './model/hit';
+import { frameAt } from './model/hit';
+import { dressNew, dressWithStyles } from './model/defaults';
+import { framesFor, restingOn } from './model/place';
+import { duplicateAsMobile } from './model/mobile';
+import { insertStarterKitItem, STARTER_KIT_ITEMS, type StarterKitId } from './model/starterKit';
+import { prefs } from './prefs';
 import { alignPoints, deletePoints, movePoints, setPointModes, widenPoints, type PointRef } from './model/points';
 import type { DesignImage, DesignNode, Point, PrintSettings, Repeat, VectorNetwork, VectorPath, VectorShape } from './model/types';
 
@@ -31,6 +37,8 @@ export class Actions {
   readonly editor: Editor;
   private pastes = 0;
   private copiedStyle: Partial<DesignNode> | null = null;
+  /** Says something about what an action did, in the words of the person. */
+  onTell: ((key: StringKey, vars?: Record<string, string | number>) => void) | null = null;
   constructor(editor: Editor) { this.editor = editor; }
 
   private get s() { return this.editor.state; }
@@ -380,12 +388,62 @@ export class Actions {
     // Screens go side by side; everything else lands just off the original.
     const screens = ids.every((id) => doc.nodes[id].type === 'frame' && doc.pages[doc.nodes[id].parentId]);
     this.editor.edit((e) => duplicate(e, ids, screens ? { x: box.width + 80, y: 0 } : { x: 10, y: 10 }));
+    this.follow();
   });
+  /** Brings the selection into view when it ended up off the screen, for people who want that. */
+  follow = (): void => {
+    const { doc: { nodes }, selection } = this.s;
+    const box = prefs().follow ? unionRects(selection.filter((id) => nodes[id]).map((id) => shownBounds(nodes, id))) : null;
+    if (box) this.editor.bringIntoView(box);
+  };
+  /** A phone version of the selected screen, next to it. */
+  duplicateAsMobile = () => {
+    const { selection } = this.s;
+    if (selection.length !== 1) return;
+    let made: string | null = null;
+    this.editor.edit((e) => { made = duplicateAsMobile(e, selection[0]); return made ? [made] : undefined; });
+    if (made) { this.editor.zoomToSelection(); this.onTell?.('mobileMade'); }
+  };
+  get canMobile(): boolean {
+    const { doc, selection } = this.s;
+    const n = selection.length === 1 ? doc.nodes[selection[0]] : null;
+    return n?.type === 'frame' && !!doc.pages[n.parentId] && n.width > 480 && !isInsideInstance(doc.nodes, n.id);
+  }
+  /** Frames the selection can move into. */
+  get destinations(): DesignNode[] { return this.has ? framesFor(this.s.doc.nodes, this.s.selection) : []; }
+  moveTo = (parentId: string) => this.withSelection((ids) => {
+    const { doc } = this.s;
+    const page = doc.pages[parentId] ? parentId : pageOf(doc.nodes, parentId);
+    let moved: string[] = [];
+    this.editor.edit((e) => { moved = moveInto(e, ids, parentId); return moved.length ? moved : undefined; });
+    if (!moved.length) return;
+    if (page !== this.s.pageId) { this.editor.openPage(page); this.editor.select(moved); }
+    this.follow();
+    const to = this.s.doc.nodes[parentId];
+    this.onTell?.('movedTo', { count: moved.length, name: to ? layerName(to) : this.s.doc.pages[parentId].name });
+  });
+  /** Loose layers on top of the one selected shape. */
+  get resting(): string[] { return this.s.selection.length === 1 ? restingOn(this.s.doc.nodes, this.s.selection[0]) : []; }
+  groupWithResting = () => this.withSelection((ids) => { const all = [...ids, ...this.resting]; this.editor.edit((e) => [wrap(e, all, 'group')!]); });
 
   group = () => this.withSelection((ids) => this.editor.edit((e) => [wrap(e, ids, 'group')!]));
   frame = () => this.withSelection((ids) => this.editor.edit((e) => [wrap(e, ids, 'frame')!]));
   ungroup = () => this.withSelection((ids) => this.editor.edit((e) => unwrap(e, ids)));
-  arrange = (how: Arrange) => this.withSelection((ids) => this.editor.edit((e) => arrange(e, ids, how)));
+  /** Up or down in the stack, and says where that is: behind something bigger a change can't be seen. */
+  arrange = (how: Arrange) => this.withSelection((ids) => {
+    const before = this.s.doc;
+    this.editor.edit((e) => arrange(e, ids, how));
+    const { nodes, pages } = this.s.doc;
+    const [id] = topLevel(nodes, ids);
+    const { parentId } = nodes[id];
+    const kids = childrenOf(nodes, parentId);
+    const at = kids.findIndex((k) => k.id === id) + 1;
+    const name = nodes[parentId] ? layerName(nodes[parentId]) : pages[parentId]?.name ?? '';
+    const vars = { layer: ids.length > 1 ? ids.length : layerName(nodes[id]), name, at, count: kids.length };
+    if (nodes[parentId]?.layout && !nodes[id].absolute) this.onTell?.('orderPlace', vars);
+    else if (this.s.doc === before) this.onTell?.(kids.length < 2 ? 'orderAlone' : how === 'front' || how === 'forward' ? 'orderAlreadyFront' : 'orderAlreadyBack', vars);
+    else this.onTell?.(at === 1 ? 'orderBack' : at === kids.length ? 'orderFront' : 'orderNow', vars);
+  });
   align = (to: AlignTo) => (this.points.length > 1 ? this.editPoints((paths, list) => alignPoints(paths, list, to)) : this.alignLayers(to));
   private alignLayers = (to: AlignTo) => this.withSelection((ids) => this.editor.edit((e) => align(e, ids, to)));
   distribute = (axis: 'x' | 'y') => this.withSelection((ids) => this.editor.edit((e) => distribute(e, ids, axis)));
@@ -468,7 +526,13 @@ export class Actions {
   insertInstance = (mainId: string) => {
     const { doc, pageId, selection } = this.s;
     if (!doc.nodes[mainId]) return;
-    const target = resolveInstanceInsertTarget(doc.nodes, pageId, mainId, this.center(), selection);
+    let target = resolveInstanceInsertTarget(doc.nodes, pageId, mainId, this.center(), selection);
+    const inSelf = selection.some((id) => pageOf(doc.nodes, id) && componentAbove(doc.nodes, id));
+    if (selection.length && !inSelf && !doc.nodes[target.parentId]?.slot) {
+      const { parentId, x, y } = this.spot();
+      const { width, height } = doc.nodes[mainId];
+      if (doc.nodes[parentId] && !wouldCreateComponentCycle(doc.nodes, mainId, parentId)) target = { parentId, x: Math.round(x - width / 2), y: Math.round(y - height / 2) };
+    }
     this.editor.edit((e) => {
       const id = addInstance(e, mainId, target.parentId, target.x, target.y);
       return id ? [id] : undefined;
@@ -539,11 +603,45 @@ export class Actions {
 
   // ---------------------------------------------------------------- clipboard
 
+  /**
+   * What was copied last in this window. The system clipboard can be closed to a page, or only open to a key press; then
+   * the menu still works with this. `sent` tells whether the system has it too, and so may have something newer by now.
+   */
+  private static kept: { text: string; sent: boolean } | null = null;
+
   /** Text for the system clipboard, so copies also work between files and tabs. */
   clipboardText(): string | null {
     const clip = this.editor.copy();
     this.pastes = 0;
-    return clip && CLIP_PREFIX + JSON.stringify(clip);
+    if (!clip) return null;
+    const text = CLIP_PREFIX + JSON.stringify(clip);
+    Actions.kept = { text, sent: true };
+    return text;
+  }
+
+  /** Copy or cut from a menu. */
+  copyOut = (cut: boolean): void => {
+    const text = this.clipboardText();
+    if (!text) return;
+    const { kept } = Actions;
+    const count = topLevel(this.s.doc.nodes, this.s.selection).length;
+    // Without permission this fails, or never answers; the copy in this window is there either way.
+    kept!.sent = false;
+    void navigator.clipboard?.writeText(text).then(() => { kept!.sent = true; }, () => {});
+    if (cut) this.delete();
+    this.onTell?.(cut ? 'cutDone' : 'copyDone', { count });
+  };
+
+  /** What a menu should paste. Null when nothing can be found out. */
+  async clipboardRead(): Promise<string | null> {
+    const { kept } = Actions;
+    if (kept && !kept.sent) return kept.text;
+    const text = await Promise.race([
+      navigator.clipboard?.readText().catch(() => null) ?? null,
+      // A question about permission may never be answered.
+      new Promise<null>((done) => { window.setTimeout(() => done(null), kept ? 1500 : 20_000); }),
+    ]).catch(() => null);
+    return text?.trim() ? text : kept?.text ?? null;
   }
 
   static readClip(text: string): Clip | null {
@@ -572,22 +670,41 @@ export class Actions {
     return n.type === 'frame' && !roots.includes(n.id) ? n.id : n.parentId;
   }
 
-  paste(clip: Clip): void {
-    const { doc, camera: c, viewport: v } = this.s;
+  /** `inPlace`: exactly where it was, in the selected frame or else in the frame it came from. */
+  paste(clip: Clip, inPlace = false): void {
+    const { doc, selection } = this.s;
     const roots = clip.nodes.filter((n) => clip.roots.includes(n.id));
     const box = unionRects(roots.map((n) => ({ x: n.x, y: n.y, width: n.width, height: n.height })));
     if (!box) return;
-    const parentId = this.pasteParent(clip.roots);
+    let parentId = this.pasteParent(clip.roots);
+    if (inPlace) {
+      const from = clip.places?.[0]?.parentId;
+      if (!selection.length && from && doc.nodes[from]) parentId = from;
+      this.editor.edit((e) => pasteNodes(e, clip, parentId, 'same-place'));
+      this.follow();
+      return;
+    }
     const parent = doc.nodes[parentId];
-    const view = { x: c.x, y: c.y, width: v.width / c.zoom, height: v.height / c.zoom };
+    const view = viewOf(this.editor);
     const area = parent ? worldBounds(doc.nodes, parentId) : view;
     let offset: Point;
     if (intersects(box, area) && intersects(box, view)) {
       // Step aside from the original, and from earlier pastes of it.
       const step = 10 * ++this.pastes;
       offset = { x: step, y: step };
-    } else offset = { x: Math.round(area.x + (area.width - box.width) / 2 - box.x), y: Math.round(area.y + (area.height - box.height) / 2 - box.y) };
+    } else {
+      // The middle of the part of the frame that can be seen, or of all of it.
+      const [x1, y1] = [Math.max(area.x, view.x), Math.max(area.y, view.y)];
+      const [x2, y2] = [Math.min(area.x + area.width, view.x + view.width), Math.min(area.y + area.height, view.y + view.height)];
+      const on = x2 - x1 > 1 && y2 - y1 > 1 ? { x: x1, y: y1, width: x2 - x1, height: y2 - y1 } : area;
+      const within = (v: number, size: number, from: number, room: number) => (size >= room ? from + (room - size) / 2 : Math.min(from + room - size, Math.max(from, v)));
+      offset = {
+        x: Math.round((parent ? within(on.x + (on.width - box.width) / 2, box.width, area.x, area.width) : on.x + (on.width - box.width) / 2) - box.x),
+        y: Math.round((parent ? within(on.y + (on.height - box.height) / 2, box.height, area.y, area.height) : on.y + (on.height - box.height) / 2) - box.y),
+      };
+    }
     this.editor.edit((e) => pasteNodes(e, clip, parentId, offset));
+    this.follow();
   }
 
   pasteText(text: string): void {
@@ -597,10 +714,14 @@ export class Actions {
     }
     const { parentId, ...local } = this.spot();
     const long = text.length > 60;
-    this.editor.edit((e) => [e.insert(createNode('text', {
-      parentId, order: e.topOrder(parentId), text, x: Math.round(local.x - (long ? 200 : 60)), y: Math.round(local.y - 16),
-      width: long ? 400 : 120, textResize: long ? 'auto-height' : 'auto-width',
-    })).id]);
+    this.editor.edit((e) => {
+      const { id } = e.insert(createNode('text', {
+        parentId, order: e.topOrder(parentId), text, x: Math.round(local.x - (long ? 200 : 60)), y: Math.round(local.y - 16),
+        width: long ? 400 : 120, textResize: long ? 'auto-height' : 'auto-width',
+      }));
+      dressNew(e, id, this.editor.looks);
+      return [id];
+    });
   }
 
   /** Puts a picture into shapes. Ones that have a picture keep their crop, filters and effects. */
@@ -644,36 +765,48 @@ export class Actions {
     });
   }
 
+  spot(): Spot { return spotFor(this.editor); }
+
   /**
-   * Where a new thing goes: the middle of the selected frame, or of the frame in the middle of the screen.
-   * A frame that can't be seen there gets nothing: then it goes on the page. `room` is how wide it may be.
+   * A part from the starter kit. On the page it comes as a component. Into a frame goes an instance, with the component
+   * itself next to the screens, once; bigger parts, like a card, come as ordinary layers there, to be changed freely.
    */
-  spot(): { parentId: string; x: number; y: number; room: number; space: { width: number; height: number } } {
-    const { doc: { nodes }, pageId, camera: c, viewport: v } = this.s;
-    // Something small, like the icon that was just added, is not a place to put things in. Neither is a chart.
-    const roomy = (id: string): string => {
-      const data = nodes[id] && [id, ...ancestorsOf(nodes, id)].filter((a) => nodes[a] && holdsData(nodes[a])).at(-1);
-      let at = data ? nodes[data].parentId : id;
-      while (nodes[at] && Math.min(nodes[at].width, nodes[at].height) < 100) at = nodes[at].parentId;
-      return at;
-    };
-    const middleOf = (id: string): Point => applyTo(worldMatrix(nodes, id), { x: nodes[id].width / 2, y: nodes[id].height / 2 });
-    const seen = (id: string): boolean => { const p = middleOf(id); return p.x >= c.x && p.y >= c.y && p.x <= c.x + v.width / c.zoom && p.y <= c.y + v.height / c.zoom; };
-    const center = this.center();
-    let parentId = roomy(this.pasteParent());
-    if (!nodes[parentId] || !seen(parentId)) parentId = roomy(frameAt(nodes, pageId, center));
-    const parent = nodes[parentId];
-    const at = !parent ? center : seen(parentId) ? { x: parent.width / 2, y: parent.height / 2 } : applyTo(invert(worldMatrix(nodes, parentId)), center);
-    const view = { x: c.x, y: c.y, width: v.width / c.zoom, height: v.height / c.zoom };
-    // Next to frames, things shouldn't be bigger than those, however far the page is zoomed out.
-    const frame = parent ?? childrenOf(nodes, pageId).filter((n) => n.type === 'frame' && n.visible && Math.min(n.width, n.height) >= 100 && intersects(worldBounds(nodes, n.id), view)).sort((a, b) => b.width * b.height - a.width * a.height)[0];
-    const space = parent ? { width: parent.width, height: parent.height } : { width: Math.min(view.width, frame?.width ?? Infinity), height: Math.min(view.height, frame?.height ?? Infinity) };
-    const room = Math.round(Math.min(space.width, space.height));
-    // Step aside when the same spot was just used.
-    const middles = childrenOf(nodes, parentId).map((n) => ({ x: n.x + n.width / 2, y: n.y + n.height / 2, big: parent && n.width >= parent.width }));
-    const step = Math.max(8, Math.round(room * 0.04));
-    while (middles.some((m) => !m.big && Math.abs(m.x - at.x) < 2 && Math.abs(m.y - at.y) < 2)) { at.x += step; at.y += step; }
-    return { parentId, ...at, room, space };
+  placeKit(id: StarterKitId, lang: string): void {
+    const { parentId } = this.spot();
+    const { doc: { nodes }, pageId } = this.s;
+    const control = STARTER_KIT_ITEMS.find((k) => k.id === id)?.category === 'Controls';
+    this.placeIn(null, (e, home, x, y) => {
+      if (!nodes[parentId] || !control) {
+        const made = insertStarterKitItem(e, id, home, x, y, lang);
+        if (nodes[parentId] && !e.nodes[made].variantSet) e.patch(made, { component: undefined });
+        return made;
+      }
+      const all = unionRects(childrenOf(nodes, pageId).map((n) => shownBounds(nodes, n.id)))!;
+      const fresh = insertStarterKitItem(e, id, pageId, Math.round(all.x + all.width + 80), Math.round(all.y), lang);
+      const kids = (set: string) => e.children(set).map((k) => k.name).join();
+      const twin = Object.values(nodes).find((n) => n.name === e.nodes[fresh].name && (n.variantSet || n.component) && !!n.variantSet === !!e.nodes[fresh].variantSet && kids(n.id) === kids(fresh));
+      if (twin) e.remove(fresh); else dressWithStyles(e, fresh);
+      const main = twin?.id ?? fresh;
+      return addInstance(e, e.nodes[main].variantSet ? e.children(main)[0].id : main, home, x, y) || null;
+    });
+  }
+
+  /** Puts something made of several layers into the selected frame, around the spot where new things go. Text styles of the file dress it. */
+  placeIn(size: { width: number; height: number } | null, make: (edit: Edit, parentId: string, x: number, y: number) => string | null): void {
+    const { parentId, x, y } = this.spot();
+    const { doc } = this.s;
+    this.editor.edit((e) => {
+      const made = make(e, parentId, Math.round(x - (size?.width ?? 0) / 2), Math.round(y - (size?.height ?? 0) / 2));
+      if (!made) return undefined;
+      if (!size) {
+        const n = e.nodes[made];
+        const [width, height] = [Math.min(n.width, doc.nodes[parentId]?.width ?? Infinity), n.height];
+        e.patch(made, { x: Math.round(x - width / 2), y: Math.round(y - height / 2) });
+        dressWithStyles(e, made);
+      }
+      return [made];
+    });
+    this.follow();
   }
 
   /** Puts a whole screen or poster on the page, next to what is there, and shows it. */

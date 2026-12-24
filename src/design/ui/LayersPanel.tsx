@@ -7,10 +7,11 @@ import { layerName, type Actions } from '../actions';
 import { FONTS } from '../engine/fonts';
 import { FontPicker } from './FontPicker';
 import { addPage, removePage, reparent } from '../model/commands';
-import { instanceRoot } from '../model/components';
+import { canAcceptChildren, instanceRoot } from '../model/components';
 import { ancestorsOf, childrenOf, hasChildren, pageOf, sortedPages } from '../model/document';
 import { isPlainList, runsOf } from '../model/runs';
 import type { DesignNode } from '../model/types';
+import { prefs, setPrefs } from '../prefs';
 import { useSay, shownName } from '../strings';
 import { announce } from './announce';
 import { EditableName, focusCanvas, IconButton, Menu } from './controls';
@@ -36,7 +37,10 @@ const MaskIcon = ({ light, inverted }: { light: boolean; inverted: boolean }) =>
 );
 
 interface Row { node: DesignNode; depth: number; full: boolean; open: boolean; faded: boolean; held: boolean }
-interface Drop { id: string; where: 'above' | 'inside' | 'below' }
+/** `first`: under the row of an open frame, which is in it, before everything else. */
+interface Drop { id: string; where: 'above' | 'inside' | 'below' | 'first' }
+/** This close to the top or bottom, dragging scrolls the list. */
+const EDGE = 36;
 
 interface Props {
   actions: Actions;
@@ -143,17 +147,36 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
     setDrop(null);
     if (!target) return;
     const ids = editor.state.selection;
-    if (ids.includes(target.id) && drop.where !== 'inside') return;
+    if (ids.includes(target.id)) return;
+    const into = drop.where === 'inside' || drop.where === 'first';
     editor.edit((e) => {
-      if (drop.where === 'inside') { reparent(e, ids, target.id); return; }
+      // First in the list is the front of a frame, but the start of an auto layout.
+      if (into) { reparent(e, ids, target.id, target.layout && drop.where === 'first' ? e.children(target.id).find((k) => !ids.includes(k.id))?.id ?? null : null); return; }
       const siblings = e.children(target.parentId).filter((n) => !ids.includes(n.id));
       const i = siblings.findIndex((n) => n.id === target.id);
       // The list normally runs front to back, so "below" a row means just behind it.
       const behind = nodes[target.parentId]?.layout ? 'above' : 'below';
       reparent(e, ids, target.parentId, drop.where === behind ? target.id : siblings[i + 1]?.id ?? null);
     });
-    if (drop.where === 'inside') setOpened((was) => new Set([...was, target.id]));
+    if (into) setOpened((was) => new Set([...was, target.id]));
   };
+
+  // The list goes on scrolling while something is held near its edge, also when the pointer stays still.
+  const scrolling = useRef({ by: 0, frame: 0 });
+  const scrollBy = (by: number) => {
+    const s = scrolling.current;
+    s.by = by;
+    if (!by || s.frame) return;
+    const step = () => {
+      s.frame = 0;
+      if (!s.by || !list.current) return;
+      list.current.scrollTop += s.by;
+      s.frame = requestAnimationFrame(step);
+    };
+    s.frame = requestAnimationFrame(step);
+  };
+  useEffect(() => { const s = scrolling.current; return () => { s.by = 0; cancelAnimationFrame(s.frame); s.frame = 0; }; }, []);
+  const letGo = () => { scrollBy(0); setDrop(null); };
 
   const onKey = (e: React.KeyboardEvent) => {
     if (!rows.length || e.target instanceof HTMLInputElement) return;
@@ -214,7 +237,13 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
             const row = at >= 0 && e.target === e.currentTarget ? document.getElementById(`de-row-${last}`)?.getBoundingClientRect() : null;
             if (row) { e.preventDefault(); onMenu(row.left + 24, row.bottom); }
           }}
-          onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop(null); }}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes('application/x-beruang-layer')) return;
+            const r = e.currentTarget.getBoundingClientRect();
+            const [up, down] = [EDGE - (e.clientY - r.top), EDGE - (r.bottom - e.clientY)];
+            scrollBy(up > 0 ? -Math.ceil(up / 3) : down > 0 ? Math.ceil(down / 3) : 0);
+          }}
+          onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) letGo(); }}
         >
           {!rows.length && <p className="de-hint">{say('noLayers')}</p>}
           <div style={{ height: rows.length * ROW, position: 'relative' }}>
@@ -229,7 +258,8 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
                   aria-expanded={full ? open : undefined}
                   className="de-row" data-hover={hover === node.id || undefined} data-faded={faded || undefined} data-mask={node.mask ? (node.maskOff ? 'off' : 'on') : undefined} data-masked={masked.has(node.id) || undefined} data-component={node.component || !!instanceRoot(nodes, node.id) || undefined} data-slot={node.slot || undefined}
                   data-drop={drop?.id === node.id ? drop.where : undefined}
-                  style={{ top: (first + i) * ROW, paddingLeft: 6 + depth * 14 }}
+                  data-drop-label={drop?.id === node.id && drop.where === 'inside' ? say('dropInto') : undefined}
+                  style={{ top: (first + i) * ROW, paddingLeft: 6 + depth * 14, '--line': `${20 + (depth + (drop?.where === 'first' ? 1 : 0)) * 14}px` } as React.CSSProperties}
                   draggable={renaming !== node.id}
                   onClick={(e) => {
                     if (e.altKey) {
@@ -258,11 +288,14 @@ export function LayersPanel({ actions, renaming, onRenaming, finding, onFinding,
                     e.preventDefault();
                     const r = e.currentTarget.getBoundingClientRect();
                     const part = (e.clientY - r.top) / r.height;
-                    const where = hasChildren(node) && part > 0.25 && part < 0.75 ? 'inside' : part < 0.5 ? 'above' : 'below';
+                    const takes = hasChildren(node) && !picked && canAcceptChildren(nodes, node.id);
+                    // Into a frame only over the middle of its row; the edges are for the lines between rows.
+                    const where = takes && part > 0.3 && part < 0.7 ? 'inside' : part < 0.5 ? 'above' : takes && open ? 'first' : 'below';
+                    if (picked) { setDrop(null); return; }
                     if (drop?.id !== node.id || drop.where !== where) setDrop({ id: node.id, where });
                   }}
-                  onDrop={(e) => { e.preventDefault(); finishDrop(); }}
-                  onDragEnd={() => setDrop(null)}
+                  onDrop={(e) => { e.preventDefault(); scrollBy(0); finishDrop(); }}
+                  onDragEnd={letGo}
                 >
                   {full ? (
                     <button
@@ -397,6 +430,7 @@ function Find({ actions, onClose }: { actions: Actions; onClose: () => void }) {
   const [query, setQuery] = useState('');
   const [by, setBy] = useState('');
   const [done, setDone] = useState<string | null>(null);
+  const [close, setClose] = useState(prefs().findZoom);
   const field = useRef<HTMLInputElement>(null);
 
   const usedColors = useMemo(() => {
@@ -451,7 +485,7 @@ function Find({ actions, onClose }: { actions: Actions; onClose: () => void }) {
       {mode === 'text' && (
         <>
           <input ref={field} className="de-hex" type="search" autoFocus aria-label={say('find')} placeholder={say('findHint')} value={query} onChange={(e) => { setQuery(e.target.value); setDone(null); }}
-            onKeyDown={(e) => { if (e.key === 'Enter' && found[0]) actions.editor.reveal(found[0].id); }} />
+            onKeyDown={(e) => { if (e.key === 'Enter' && found[0]) actions.editor.reveal(found[0].id, close); }} />
           {inText && (
             <div className="de-with-button">
               <input className="de-hex" type="text" aria-label={say('replaceWith')} placeholder={say('replaceWith')} value={by} onChange={(e) => setBy(e.target.value)} />
@@ -459,11 +493,12 @@ function Find({ actions, onClose }: { actions: Actions; onClose: () => void }) {
             </div>
           )}
           <p className="de-hint" role="status">{done ?? (words ? say('foundCount', { count: found.length }) : '')}</p>
+          {found.length > 0 && <label className="de-check"><input type="checkbox" checked={close} onChange={(e) => { setClose(e.target.checked); setPrefs({ findZoom: e.target.checked }); }} />{say('findZoom')}</label>}
           {found.length > 0 && (
             <ul>
               {found.slice(0, MOST).map((n) => (
                 <li key={n.id} className="de-page">
-                  <button type="button" title={pages[pageOf(nodes, n.id)]?.name} onClick={() => actions.editor.reveal(n.id)}><NodeIcon node={n} /><span>{layerName(n)}</span></button>
+                  <button type="button" title={pages[pageOf(nodes, n.id)]?.name} onClick={() => actions.editor.reveal(n.id, close)}><NodeIcon node={n} /><span>{layerName(n)}</span></button>
                 </li>
               ))}
             </ul>

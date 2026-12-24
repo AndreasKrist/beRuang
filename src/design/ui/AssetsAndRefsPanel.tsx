@@ -5,7 +5,7 @@ import { useLanguage } from '../../i18n/translations';
 import type { Actions } from '../actions';
 import { childrenOf } from '../model/document';
 import { extractSpaceLibrary, insertLibraryComponent, type LibraryComponentEntry, type SpaceComponentLibrary } from '../model/library';
-import { insertStarterKitItem, STARTER_KIT_ITEMS, type StarterKitId } from '../model/starterKit';
+import { STARTER_KIT_ITEMS, type StarterKitId } from '../model/starterKit';
 import { insertTemplate, type DesignTemplate } from '../model/templates';
 import { importPaletteColors } from '../model/styles';
 import { useSay, kitSize, KIT_NAMES, shownName, type StringKey } from '../strings';
@@ -73,7 +73,6 @@ export function AssetsPanel({
   const say = useSay();
   const [lang] = useLanguage();
   const doc = useStore(actions.editor.store, (s) => s.doc);
-  const pageId = useStore(actions.editor.store, (s) => s.pageId);
   const selection = useStore(actions.editor.store, (s) => s.selection);
   const nodes = doc.nodes;
   const [query, setQuery] = useState('');
@@ -107,11 +106,11 @@ export function AssetsPanel({
 
   const handleInsertTemplate = (tpl: DesignTemplate) => {
     if (readOnly) return;
-    const c = viewCenter();
-    actions.editor.edit((e) => {
-      const made = insertTemplate(e, tpl, pageId, c.x - tpl.width / 2, c.y - tpl.height / 2);
-      return made ? [made] : undefined;
-    });
+    const { doc: { nodes: all } } = actions.editor.state;
+    const room = all[actions.spot().parentId];
+    // A whole screen is a frame of its own; something smaller goes into the selected frame.
+    if (room && tpl.width <= room.width && tpl.height <= room.height && (tpl.width < room.width || tpl.height < room.height)) actions.placeIn(tpl, (e, parentId, x, y) => insertTemplate(e, tpl, parentId, x, y));
+    else actions.placeFrame(tpl.width, tpl.height, (e, parentId, x, y) => insertTemplate(e, tpl, parentId, x, y));
     focusCanvas();
   };
 
@@ -123,11 +122,6 @@ export function AssetsPanel({
     } finally {
       setSavingTpl(false);
     }
-  };
-
-  const viewCenter = () => {
-    const { camera: c, viewport: v } = actions.editor.state;
-    return { x: Math.round(c.x + v.width / 2 / c.zoom), y: Math.round(c.y + v.height / 2 / c.zoom) };
   };
 
   const handlePublish = async () => {
@@ -147,21 +141,13 @@ export function AssetsPanel({
 
   const handleInsertLib = (entry: LibraryComponentEntry) => {
     if (readOnly) return;
-    const c = viewCenter();
-    actions.editor.edit((e) => {
-      const made = insertLibraryComponent(e, entry, spaceLibrary?.version ?? 1, pageId, c.x - entry.width / 2, c.y - entry.height / 2);
-      return made ? [made] : undefined;
-    });
+    actions.placeIn(entry, (e, parentId, x, y) => insertLibraryComponent(e, entry, spaceLibrary?.version ?? 1, parentId, x, y));
     focusCanvas();
   };
 
   const handleInsertStarter = (kitId: StarterKitId) => {
     if (readOnly) return;
-    const c = viewCenter();
-    actions.editor.edit((e) => {
-      const made = insertStarterKitItem(e, kitId, pageId, c.x - 140, c.y - 60, lang);
-      return made ? [made] : undefined;
-    });
+    actions.placeKit(kitId, lang);
     focusCanvas();
   };
 

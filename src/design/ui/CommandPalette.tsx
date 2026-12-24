@@ -20,9 +20,12 @@ interface Props {
   onClose: () => void;
   /** Everything there is, by category, to look through instead of to type. */
   browse?: boolean;
+  /** To pick one thing from a list instead of running a command: what for, and what to type. */
+  title?: string;
+  hint?: string;
 }
 
-export function CommandPalette({ commands, onClose, browse }: Props) {
+export function CommandPalette({ commands, onClose, browse, title, hint }: Props) {
   const say = useSay();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
@@ -70,7 +73,8 @@ export function CommandPalette({ commands, onClose, browse }: Props) {
 
   return (
     <div className="de-cmd-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={box} tabIndex={-1} className={`de-cmd${browse ? ' de-cmd--browse' : ''}`} role="dialog" aria-modal="true" aria-label={say(browse ? 'allTools' : 'quickActions')} onKeyDown={onKeyDown}>
+      <div ref={box} tabIndex={-1} className={`de-cmd${browse ? ' de-cmd--browse' : ''}`} role="dialog" aria-modal="true" aria-label={title ?? say(browse ? 'allTools' : 'quickActions')} onKeyDown={onKeyDown}>
+        {title && <h2 className="de-cmd__title">{title}</h2>}
         <div className="de-cmd__input">
           <Search size={15} aria-hidden="true" />
           <input
@@ -83,8 +87,8 @@ export function CommandPalette({ commands, onClose, browse }: Props) {
             aria-controls="de-cmd-list"
             aria-activedescendant={filtered[index] ? `de-cmd-${filtered[index].id}` : undefined}
             value={query}
-            placeholder={say(browse ? 'allToolsHint' : 'quickActionsHint')}
-            aria-label={say('quickActions')}
+            placeholder={hint ?? say(browse ? 'allToolsHint' : 'quickActionsHint')}
+            aria-label={title ?? say('quickActions')}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
@@ -94,8 +98,8 @@ export function CommandPalette({ commands, onClose, browse }: Props) {
             {groups.map((g) => <button key={g} type="button" aria-pressed={group === g} onClick={() => setGroup(group === g ? null : g)}>{g}</button>)}
           </div>
         )}
-        <div ref={list} id="de-cmd-list" className="de-cmd__list" role="listbox" tabIndex={-1} aria-label={say(browse ? 'allTools' : 'quickActions')}>
-          {filtered.slice(0, browse ? 400 : 40).map((cmd, i, all) => (
+        <div ref={list} id="de-cmd-list" className="de-cmd__list" role="listbox" tabIndex={-1} aria-label={title ?? say(browse ? 'allTools' : 'quickActions')}>
+          {filtered.slice(0, browse || title ? 400 : 40).map((cmd, i, all) => (
             <React.Fragment key={cmd.id}>
               {browse && cmd.group !== all[i - 1]?.group && <div className="de-cmd__group" role="presentation">{cmd.group}</div>}
               <div

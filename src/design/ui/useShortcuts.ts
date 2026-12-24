@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import type { Actions } from '../actions';
 import { Actions as ActionsClass } from '../actions';
 import type { Tool } from '../editorStore';
+import { focusCanvas } from './controls';
 
 interface Extra {
   pickImage: () => void;
@@ -32,6 +33,8 @@ const busyElsewhere = (t: EventTarget | null): boolean =>
 export function useShortcuts(actions: Actions, extra: Extra): void {
   useEffect(() => {
     const { editor } = actions;
+    /** When Ctrl+Shift+V was pressed: the paste that follows goes to the same place as the original. */
+    let inPlace = 0;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || busyElsewhere(e.target) || document.querySelector('dialog[open]')) return;
       const ctrl = e.ctrlKey || e.metaKey;
@@ -49,8 +52,8 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
         if (ctrl) {
           if (key === 'f') return on(extra.find);
           if (e.code === 'Backslash') return on(() => editor.set({ panelsHidden: !editor.state.panelsHidden }));
-          if (e.code === 'Equal') return on(() => editor.zoomBy(1.25));
-          if (e.code === 'Minus') return on(() => editor.zoomBy(0.8));
+          if (e.code === 'Equal') return on(() => editor.zoomStep(1));
+          if (e.code === 'Minus') return on(() => editor.zoomStep(-1));
           if (key === '0') return on(() => editor.zoomTo(1));
           if (key === 's' || (key === 'k' && !e.shiftKey)) return on(() => {});
           return;
@@ -61,8 +64,8 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
           if (e.code === 'Digit2') return on(() => editor.zoomToSelection());
         }
         if (key === 'escape') return on(() => editor.select([]));
-        if (key === '+' || key === '=') return on(() => editor.zoomBy(1.25));
-        if (key === '-') return on(() => editor.zoomBy(0.8));
+        if (key === '+' || key === '=') return on(() => editor.zoomStep(1));
+        if (key === '-') return on(() => editor.zoomStep(-1));
         return;
       }
 
@@ -77,7 +80,9 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
         if (key === 'f') return on(extra.find);
         if (key === 'y') return on(() => editor.redo());
         if (key === 'a') return on(actions.selectAll);
-        if (key === 'd') return on(actions.duplicate);
+        // From here on the keys are about the copy, not about the list the original was picked in.
+        if (key === 'd') return on(() => { actions.duplicate(); focusCanvas(); });
+        if (e.shiftKey && key === 'v') { inPlace = Date.now(); return; }
         if (e.altKey && key === 'k') return on(actions.makeComponents);
         if (e.altKey && key === 'b') return on(actions.detachInstances);
         if (key === 'g') return on(e.altKey ? actions.frame : e.shiftKey ? actions.ungroup : actions.group);
@@ -89,8 +94,8 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
         if (e.shiftKey && key === 'h') return on(actions.toggleHidden);
         if (e.shiftKey && key === 'l') return on(actions.toggleLocked);
         if (e.shiftKey && key === 'k') return on(extra.pickImage);
-        if (e.code === 'Equal') return on(() => editor.zoomBy(1.25));
-        if (e.code === 'Minus') return on(() => editor.zoomBy(0.8));
+        if (e.code === 'Equal') return on(() => editor.zoomStep(1));
+        if (e.code === 'Minus') return on(() => editor.zoomStep(-1));
         if (key === '0') return on(() => editor.zoomTo(1));
         return;
       }
@@ -141,8 +146,8 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
       }
       if (e.code === 'BracketRight') return on(() => actions.arrange('front'));
       if (e.code === 'BracketLeft') return on(() => actions.arrange('back'));
-      if (key === '+' || key === '=') return on(() => editor.zoomBy(1.25));
-      if (key === '-') return on(() => editor.zoomBy(0.8));
+      if (key === '+' || key === '=') return on(() => editor.zoomStep(1));
+      if (key === '-') return on(() => editor.zoomStep(-1));
       if (TOOLS[key] && !e.shiftKey) return on(() => actions.setTool(TOOLS[key]));
       if (/^\d$/.test(key) && actions.has) return on(() => actions.patch({ opacity: key === '0' ? 1 : Number(key) / 10 }));
     };
@@ -163,7 +168,7 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
       if (files.length) { extra.addFiles(files); return; }
       const text = e.clipboardData?.getData('text/plain') ?? '';
       const clip = ActionsClass.readClip(text);
-      if (clip) actions.paste(clip);
+      if (clip) actions.paste(clip, Date.now() - inPlace < 1000);
       else if (!text.trim() && /\(figma\)|figmeta/.test(e.clipboardData?.getData('text/html') ?? '')) extra.figmaPasted();
       else if (/^\s*(<!doctype html|<html[\s>]|<(body|main|section|header|footer|div|article|nav|form|table|ul)[\s>])/i.test(text) && /<\/\w+>\s*$/.test(text)) extra.importHtml(text);
       else if (isSvg(text)) extra.addFiles([new File([text], 'SVG.svg', { type: 'image/svg+xml' })]);
@@ -178,7 +183,8 @@ export function useShortcuts(actions: Actions, extra: Extra): void {
       const now = stops.findIndex((el) => el.closest('.de-side, .de-canvas, .de-toolbar')?.contains(document.activeElement));
       e.preventDefault();
       e.stopPropagation();
-      stops[now < 0 ? 0 : (now + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
+      // From nowhere in particular it goes to the canvas, so that is never more than one press away.
+      stops[now < 0 ? Math.max(0, stops.findIndex((el) => el.classList.contains('de-canvas'))) : (now + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
     };
     window.addEventListener('keydown', onPart, true);
     document.addEventListener('keydown', onKey);

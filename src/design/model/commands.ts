@@ -3,7 +3,7 @@ import {
   ancestorsOf, BASE_NAMES, childrenOf, createNode, Edit, hasChildren, newId, pageOf, placeLocalBox, topLevel, worldBounds, worldMatrix, worldRotation,
   type Nodes,
 } from './document.ts';
-import { applyTo, applyVector, invert, multiply, normalizeAngle, round, unionRects } from './geometry.ts';
+import { applyTo, applyVector, containsRect, invert, localMatrix, multiply, normalizeAngle, round, transformRect, unionRects } from './geometry.ts';
 import { canAcceptChildren, claimSlot, componentAbove, detach, instanceRoot, instanceSlotAbove, isInsideInstance, isInstanceSlot, linkCopies, makeComponent } from './components.ts';
 import { DEFAULT_LAYOUT, inFlow, keepTextSize, scaleAlong, stretch } from './layout.ts';
 import { orderBetween, ordersBetween } from './order.ts';
@@ -68,6 +68,31 @@ export function reparent(edit: Edit, ids: string[], parentId: string, before: st
   });
 }
 
+/**
+ * Moves layers into a frame somewhere else, also on another page. They keep the place they had in their old frame when
+ * that is in the new one as well; otherwise they come to lie in the middle of it.
+ */
+export function moveInto(edit: Edit, ids: string[], parentId: string): string[] {
+  const moving = topLevel(edit.nodes, ids).filter((id) => id !== parentId && !ancestorsOf(edit.nodes, parentId).includes(id) && !isInsideInstance(edit.nodes, id));
+  if (!moving.length || !canAcceptChildren(edit.nodes, parentId)) return [];
+  const homes = new Set(moving.map((id) => edit.nodes[id].parentId));
+  const old = new Map(moving.map((id) => [id, edit.nodes[id]]));
+  reparent(edit, moving, parentId);
+  const to = edit.nodes[parentId];
+  if (!to) return moving;
+  const boxes = [...old.values()];
+  const box = unionRects(boxes.map((n) => transformRect(localMatrix(n), { x: 0, y: 0, width: n.width, height: n.height })))!;
+  const fits = homes.size === 1 && !!edit.nodes[[...homes][0]] && box.x + box.width > 0 && box.y + box.height > 0 && box.x < to.width && box.y < to.height;
+  if (fits) for (const n of boxes) edit.patch(n.id, { x: n.x, y: n.y, rotation: n.rotation });
+  else {
+    const now = unionRects(moving.map((id) => { const n = edit.nodes[id]; return transformRect(localMatrix(n), { x: 0, y: 0, width: n.width, height: n.height }); }))!;
+    const inside = now.x >= 0 && now.y >= 0 && now.x + now.width <= to.width && now.y + now.height <= to.height;
+    const by = inside ? { x: 0, y: 0 } : { x: Math.round((to.width - now.width) / 2 - now.x), y: Math.round((to.height - now.height) / 2 - now.y) };
+    for (const id of moving) edit.patch(id, { x: edit.nodes[id].x + by.x, y: edit.nodes[id].y + by.y });
+  }
+  return moving;
+}
+
 /** Resizes a node inside its own space. A size set by hand is fixed from then on. */
 export function resizeLocal(edit: Edit, id: string, box: Rect): void {
   const n = edit.nodes[id];
@@ -122,7 +147,8 @@ export function scaleSelection(edit: Edit, ids: string[], factor: number, anchor
     const patch: Partial<DesignNode> = {
       width: Math.max(1, s(n.width)),
       height: n.type === 'line' ? 0 : Math.max(1, s(n.height)),
-      strokeWidth: n.strokeWidth > 0 ? Math.max(0.5, s(n.strokeWidth)) : 0,
+      // Without a stroke this is only the width the next one starts with.
+      strokeWidth: n.strokeWidth > 0 && n.strokes.length ? Math.max(0.5, s(n.strokeWidth)) : n.strokeWidth,
       strokeDash: n.strokeDash > 0 ? s(n.strokeDash) : 0,
       radius: n.radius.map((r) => (r > 0 ? s(r) : 0)) as DesignNode['radius'],
     };
@@ -293,8 +319,16 @@ export const pivotOf = (nodes: Nodes, id: string): Point => {
   return applyTo(worldMatrix(nodes, id), { x: width * (pivot?.x ?? 0.5), y: height * (pivot?.y ?? 0.5) });
 };
 
-/** Gives layers this rotation. Each one turns around its own pivot. */
+/** Gives a layer this rotation, around its own pivot. Several turn together around their middle, as if they were one. */
 export function turnTo(edit: Edit, ids: string[], rotation: number): void {
+  const items = topLevel(edit.nodes, ids);
+  if (items.length > 1) {
+    const now = edit.nodes[items[0]].rotation;
+    const from = items.every((id) => edit.nodes[id].rotation === now) ? now : 0;
+    const b = unionRects(items.map((id) => worldBounds(edit.nodes, id)))!;
+    rotateBy(edit, items, normalizeAngle(rotation) - from, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    return;
+  }
   for (const id of ids) {
     const n = edit.nodes[id];
     if (n.pivot) rotateBy(edit, [id], normalizeAngle(rotation) - n.rotation, pivotOf(edit.nodes, id));
@@ -416,7 +450,11 @@ export function distribute(edit: Edit, ids: string[], axis: 'x' | 'y', gap?: num
   }
 }
 
-export interface Clip { roots: string[]; nodes: DesignNode[]; images: DesignImage[] }
+export interface Clip {
+  roots: string[]; nodes: DesignNode[]; images: DesignImage[];
+  /** Where each of the roots was in its own frame, to put it in the same place in another one. */
+  places?: { parentId: string; x: number; y: number; rotation: number }[];
+}
 
 const withDescendants = (nodes: Nodes, id: string): DesignNode[] =>
   childrenOf(nodes, id).flatMap((c) => [c, ...withDescendants(nodes, c.id)]);
@@ -430,12 +468,15 @@ export function copyNodes(nodes: Nodes, images: Record<string, DesignImage>, ids
     const root = { ...n, x: c.x - n.width / 2, y: c.y - n.height / 2, rotation: normalizeAngle(worldRotation(nodes, id)) };
     return [root, ...withDescendants(nodes, id)];
   });
-  const used = new Set(list.flatMap((n) => [...n.fills, ...n.strokes]).flatMap((p) => (p.type === 'image' ? [p.imageId] : [])));
-  return { roots, nodes: list, images: Object.values(images).filter((i) => used.has(i.id)) };
+  const used = new Set(list.flatMap((n) => [...n.fills, ...n.strokes]).flatMap((p) => (p.type === 'image' || (p.type === 'pattern' && p.imageId) ? [p.imageId!] : [])));
+  return {
+    roots, nodes: list, images: Object.values(images).filter((i) => used.has(i.id)),
+    places: roots.map((id) => { const { parentId, x, y, rotation } = nodes[id]; return { parentId, x, y, rotation }; }),
+  };
 }
 
-/** Adds copies with fresh ids, on top of `parentId` (or right above `above`). Returns the new roots. */
-export function pasteNodes(edit: Edit, clip: Clip, parentId: string, offset: Point, above?: string): string[] {
+/** Adds copies with fresh ids, on top of `parentId` (or right above `above`). `same-place` keeps where they were in their old frame. Returns the new roots. */
+export function pasteNodes(edit: Edit, clip: Clip, parentId: string, offset: Point | 'same-place', above?: string): string[] {
   const ids = new Map(clip.nodes.map((n) => [n.id, newId()]));
   const roots = new Set(clip.roots);
   // Nothing can be added to a non-slot instance layer, so land next to the instance instead.
@@ -459,8 +500,11 @@ export function pasteNodes(edit: Edit, clip: Clip, parentId: string, offset: Poi
   const rotation = worldRotation(edit.nodes, parentId);
   for (const n of clip.nodes) {
     const id = ids.get(n.id)!;
-    if (roots.has(n.id)) {
-      const c = applyTo(toParent, { x: n.x + n.width / 2 + offset.x, y: n.y + n.height / 2 + offset.y });
+    const place = offset === 'same-place' && roots.has(n.id) ? clip.places?.[clip.roots.indexOf(n.id)] : undefined;
+    if (place) edit.insert({ ...n, id, parentId, order: orders[clip.roots.indexOf(n.id)], x: place.x, y: place.y, rotation: place.rotation });
+    else if (roots.has(n.id)) {
+      const by = offset === 'same-place' ? { x: 0, y: 0 } : offset;
+      const c = applyTo(toParent, { x: n.x + n.width / 2 + by.x, y: n.y + n.height / 2 + by.y });
       edit.insert({
         ...n, id, parentId, order: orders[clip.roots.indexOf(n.id)],
         x: round(c.x - n.width / 2, 4), y: round(c.y - n.height / 2, 4), rotation: normalizeAngle(n.rotation - rotation),
@@ -547,12 +591,43 @@ function guessLayout(edit: Edit, id: string): AutoLayout {
   };
 }
 
+/** What makes a frame look like the shape that was drawn as its background. */
+const boxLook = ({ fills, strokes, strokeWidth, strokeSides, strokeAlign, strokeDash, radius, effects, tokenRefs }: DesignNode): Partial<DesignNode> =>
+  ({ fills, strokes, strokeWidth, strokeSides, strokeAlign, strokeDash, radius, effects, ...(tokenRefs ? { tokenRefs } : {}) });
+
+/** The shape at the back, when everything else that is selected lies on it: a button or card drawn from loose parts. */
+function backingOf(edit: Edit, items: string[]): string | null {
+  if (items.length < 2) return null;
+  const n = edit.nodes[items[0]];
+  if (n.type !== 'rectangle' || n.rotation || n.warp || n.mask || n.repeat || n.opacity < 1 || n.blendMode !== 'normal') return null;
+  const box = worldBounds(edit.nodes, n.id);
+  return items.slice(1).every((id) => edit.nodes[id].parentId === n.parentId && containsRect(box, worldBounds(edit.nodes, id))) ? n.id : null;
+}
+
+/** Puts layers in a frame of their own. A shape behind all of them becomes that frame; a lone text gets the room of a button. */
+function boxAround(edit: Edit, items: string[]): string {
+  const back = backingOf(edit, items);
+  const id = wrap(edit, items, 'frame')!;
+  if (back) {
+    const n = edit.nodes[back];
+    edit.patch(id, { ...boxLook(n), ...(n.name === BASE_NAMES.rectangle ? {} : { name: n.name }) });
+    edit.remove(back);
+  } else if (items.length === 1 && edit.nodes[items[0]].type === 'text') {
+    const [x, y] = [16, 10];
+    const { x: left, y: top, width, height } = edit.nodes[id];
+    edit.patch(id, { x: left - x, y: top - y, width: width + x * 2, height: height + y * 2 });
+    const text = edit.nodes[items[0]];
+    edit.patch(text.id, { x: text.x + x, y: text.y + y });
+  }
+  return id;
+}
+
 /** Turns frames into auto layouts. Anything else is wrapped in a new one first. */
 export function addLayout(edit: Edit, ids: string[]): string[] {
   const items = topLevel(edit.nodes, ids).filter((id) => !instanceRoot(edit.nodes, id));
   if (!items.length) return ids;
   const wrapped = !items.every((id) => edit.nodes[id].type === 'frame');
-  const boxes = wrapped ? [wrap(edit, items, 'frame')!] : items;
+  const boxes = wrapped ? [boxAround(edit, items)] : items;
   for (const id of boxes) {
     const layout = guessLayout(edit, id);
     // A big screen keeps its size; a box around a few layers hugs them.
@@ -589,9 +664,18 @@ export function dropBefore(nodes: Nodes, frameId: string, point: Point, moving: 
 
 export const isInFlow = (nodes: Nodes, id: string): boolean => !!nodes[id] && inFlow({ nodes }, nodes[id]);
 
-/** One component per selected layer. Anything that isn't a frame yet gets one around it. */
+/** One component from the whole selection, or one for each when only frames are selected. Anything that isn't a frame yet gets one around it. */
 export function createComponents(edit: Edit, ids: string[]): string[] {
-  return topLevel(edit.nodes, ids).map((id) => {
+  let items = topLevel(edit.nodes, ids);
+  if (items.length > 1 && items.some((id) => edit.nodes[id].type !== 'frame') && items.every((id) => !instanceRoot(edit.nodes, id) && !componentAbove(edit.nodes, id))) {
+    const back = backingOf(edit, items);
+    const made = wrap(edit, items, 'frame')!;
+    // The background of a card grows with it.
+    if (back) edit.patch(back, { constraints: { h: 'left-right', v: 'top-bottom' } });
+    edit.patch(made, { name: 'Component' });
+    items = [made];
+  }
+  return items.map((id) => {
     if (instanceRoot(edit.nodes, id) || componentAbove(edit.nodes, id)) return id;
     const n = edit.nodes[id];
     const frame = n.type === 'frame' ? id : wrap(edit, [id], 'frame')!;

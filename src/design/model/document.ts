@@ -1,7 +1,7 @@
 import { plainStyle } from './paragraphs.ts';
 import { isOnPath, resolveTextPathInLocalSpace, textPathBox } from './textPath.ts';
 import { followComponents, instanceRoot, recordOverrides } from './components.ts';
-import { arrangeFrame } from './layout.ts';
+import { arrangeFrame, hugs } from './layout.ts';
 import { isNetwork } from './network.ts';
 import { isWarp } from './warp.ts';
 import { byOrder, orderBetween } from './order.ts';
@@ -412,11 +412,11 @@ export class Edit {
     for (const id of this.touched) {
       const chain = [id, ...ancestorsOf(this.nodes, id)];
       chain.forEach((g, i) => {
-        if (this.nodes[g]?.type === 'group' || this.nodes[g]?.layout) boxes.set(g, chain.length - i);
+        if (this.nodes[g] && (this.nodes[g].type === 'group' || this.nodes[g].layout || hugs(this.nodes[g]))) boxes.set(g, chain.length - i);
       });
     }
     for (const [id] of [...boxes].sort((a, b) => b[1] - a[1])) {
-      if (this.nodes[id]?.layout) arrangeFrame(this, id);
+      if (this.nodes[id]?.type === 'frame') arrangeFrame(this, id);
       else this.fitGroup(id);
     }
   }

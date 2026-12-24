@@ -2,7 +2,7 @@ import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'rea
 import {
   AlignCenter, AlignCenterHorizontal, AlignLeft, AlignRight, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignHorizontalSpaceBetween, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, CheckSquare, Columns3, ExternalLink, Eye, EyeOff, FileText, FlipHorizontal2, FlipVertical2, FoldVertical,
-  Italic, LayoutGrid, Minus, MoveHorizontal, MoveVertical, Plus, Proportions, RotateCw, RotateCwSquare, Scan, Spline, Square, SquareDashed, Strikethrough, Trash2, Triangle, Type, Underline, WrapText,
+  Italic, LayoutGrid, Minus, MoveHorizontal, MoveVertical, Plus, Proportions, RotateCw, Scaling, RotateCwSquare, Scan, Spline, Square, SquareDashed, Strikethrough, Trash2, Triangle, Type, Underline, WrapText,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
@@ -30,7 +30,7 @@ import { newId, pageOf } from '../model/document';
 import { imageOf } from '../model/crop';
 import { ownFills } from '../model/network';
 import { isTextPathTarget, pathNames } from '../model/textPath';
-import { normalizeAngle } from '../model/geometry';
+import { localMatrix, round, transformRect } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
 import { addShadowToken, booleanIn, booleanTokens, firstMode, numberTokens, resolveNumberToken, shadowTokens, sorted } from '../model/styles';
 import { applyLook, pickedRange } from './TextBox';
@@ -140,6 +140,8 @@ export function PropertiesPanel({ actions, onPickImage, onTrace, customFonts, on
               </button>
             ))}
           </div>
+          <NumberField label={say('scalePercent')} icon={<Scaling size={13} />} unit="%" min={5} max={2000} value={100} mixedLabel="" onChange={(v) => actions.scaleBy(v / 100)} />
+          <p className="de-hint">{say('scaleHint')}</p>
         </Section>
       )}
       <Layout
@@ -274,11 +276,12 @@ const nodeKind = (n: DesignNode): StringKey =>
   (n.variantSet ? 'variantSet' : n.component ? 'component' : n.instanceOf ? 'instance' : n.slot && n.type === 'frame' ? 'slot' : n.type === 'polygon' && (n.starRatio ?? 1) < 1 ? 'star' : isPhoto(n) ? 'image' : n.type === 'line' && (n.arrowEnd || n.arrowStart) ? 'arrow' : n.type);
 
 function ComponentRow({ actions, say }: { actions: Actions; say: Say }) {
-  const { main, changed, instances, isMain, canCombine } = actions.components;
-  if (!main && !changed && !instances && !isMain && !canCombine) return null;
+  const { main, changed, instances, isMain, canCombine, canMake } = actions.components;
+  if (!main && !changed && !instances && !isMain && !canCombine && !canMake) return null;
   return (
     <div className="de-component-row">
       {isMain && <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.addVariant(say('variant'))}>{say('addVariant')}</button>}
+      {canMake && !canCombine && <button type="button" className="btn btn--secondary btn--sm" title="Ctrl+Alt+K" onClick={actions.makeComponents}>{say('makeComponent')}</button>}
       {canCombine && <button type="button" className="btn btn--secondary btn--sm" onClick={() => actions.combineVariants(say('variant'))}>{say('combineVariants')}</button>}
       {main && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.goToMain}>{say('goToMain')}</button>}
       {changed && <button type="button" className="btn btn--secondary btn--sm" onClick={actions.resetChanges}>{say('resetChanges')}</button>}
@@ -532,24 +535,39 @@ function Layout({ actions, nodes, say, inFrame, flows, inLayout }: Part & { inFr
     editor.edit((e) => ids.forEach((id) => setSize(e, id, size)), `size:${Object.keys(size)}:${ids}`);
   const text = nodes.every((n) => n.type === 'text');
   const line = nodes.some((n) => n.type === 'line');
+  const scaling = useStore(editor.store, (s) => s.tool === 'scale');
+  // A turned layer is where people see it: at the box around it, not at the one it had before it was turned.
+  const box = (n: DesignNode) => transformRect(localMatrix(n), { x: 0, y: 0, width: n.width, height: n.height });
+  const moveTo = (axis: 'x' | 'y', to: (now: number) => number) => {
+    actions.patch((n) => { const now = box(n)[axis]; return { [axis]: round(n[axis] + to(now) - now, 4) }; }, axis);
+    actions.follow();
+  };
+  const sizeEach = (key: 'width' | 'height', step: (v: number) => number) => (scaling
+    ? actions.scaleBy(step(nodes[0][key]) / nodes[0][key])
+    : editor.edit((e) => ids.forEach((id) => setSize(e, id, { [key]: step(e.nodes[id][key]) })), `each:${key}:${ids}`));
+  const setTo = (key: 'width' | 'height', value: number) => (scaling && nodes[0][key] ? actions.scaleBy(value / nodes[0][key]) : resize({ [key]: value }));
+  const turned = nodes.length === 1 && nodes[0].rotation && !line ? box(nodes[0]) : null;
+  const resting = nodes.length === 1 && !nodes[0].rotation ? actions.resting.length : 0;
+  const frames = nodes.every((n) => n.type === 'frame');
   return (
     <Section title={say('position')}>
       <div className="de-grid">
-        <NumberField label="X" icon="X" value={shared(nodes, (n) => n.x)} disabled={flows} mixedLabel={mixed} onChange={(x) => actions.patch({ x }, 'x')} />
-        <NumberField label="Y" icon="Y" value={shared(nodes, (n) => n.y)} disabled={flows} mixedLabel={mixed} onChange={(y) => actions.patch({ y }, 'y')} />
-        <NumberField label={say('width')} icon={<MoveHorizontal size={13} />} min={1} value={shared(nodes, (n) => n.width)} mixedLabel={mixed} onChange={(width) => resize({ width })} />
-        <NumberField label={say('height')} icon={<MoveVertical size={13} />} min={1} disabled={line} value={shared(nodes, (n) => n.height)} mixedLabel={mixed} onChange={(height) => resize({ height })} />
-        {(flows || nodes.every((n) => n.layout)) && (['sizeX', 'sizeY'] as const).map((key) => (
+        <NumberField label="X" icon="X" value={shared(nodes, (n) => round(box(n).x))} disabled={flows} mixedLabel={mixed} onChange={(x) => moveTo('x', () => x)} onEach={(step) => moveTo('x', step)} />
+        <NumberField label="Y" icon="Y" value={shared(nodes, (n) => round(box(n).y))} disabled={flows} mixedLabel={mixed} onChange={(y) => moveTo('y', () => y)} onEach={(step) => moveTo('y', step)} />
+        <NumberField label={say('width')} icon={<MoveHorizontal size={13} />} min={1} value={shared(nodes, (n) => n.width)} mixedLabel={mixed} onChange={(width) => setTo('width', width)} onEach={(step) => sizeEach('width', step)} />
+        <NumberField label={say('height')} icon={<MoveVertical size={13} />} min={1} disabled={line} value={shared(nodes, (n) => n.height)} mixedLabel={mixed} onChange={(height) => setTo('height', height)} onEach={(step) => sizeEach('height', step)} />
+        {turned && <p className="de-hint de-grid__wide">{say('turnedBox', { width: round(turned.width, 1), height: round(turned.height, 1) })}</p>}
+        {(flows || frames) && (['sizeX', 'sizeY'] as const).map((key) => (
           <SelectField<Sizing> key={key} label={say(key === 'sizeX' ? 'sizingX' : 'sizingY')} value={shared(nodes, (n) => n[key] ?? 'fixed')} mixedLabel={mixed}
             options={[
               { value: 'fixed', label: say(nodes.every((n) => n.type === 'text') ? 'sOwn' : 'sFixed') },
-              ...(nodes.every((n) => n.layout) ? [{ value: 'hug' as const, label: say('sHug') }] : []),
+              ...(frames ? [{ value: 'hug' as const, label: say('sHug') }] : []),
               ...(flows && !line ? [{ value: 'fill' as const, label: say('sFill') }] : []),
             ]}
             onChange={(next) => actions.patch({ [key]: next === 'fixed' ? undefined : next })} />
         ))}
         <NumberField label={say('rotation')} icon={<RotateCw size={12} />} unit="°" value={shared(nodes, (n) => n.rotation)} mixedLabel={mixed}
-          onChange={actions.turnTo} />
+          onChange={actions.turnTo} onEach={(step) => actions.turnTo(step(0))} />
         <div className="de-buttons">
           <div role="group" aria-label={say('turnAndFlip')}>
             <IconButton label={say('quarterTurn')} onClick={actions.quarterTurn}><RotateCwSquare size={15} /></IconButton>
@@ -564,6 +582,8 @@ function Layout({ actions, nodes, say, inFrame, flows, inLayout }: Part & { inFr
             onChange={(textResize) => actions.patch({ textResize })} />
         )}
       </div>
+      {nodes.length > 1 && nodes.every((n) => n.type !== 'frame') && <button type="button" className="de-link" title="Ctrl+G" onClick={actions.group}>{say('groupToTurn')}</button>}
+      {resting > 0 && <button type="button" className="de-link" onClick={actions.groupWithResting}>{say('groupResting', { count: resting })}</button>}
       {(flows || nodes.every((n) => n.layout)) && <Limits actions={actions} nodes={nodes} say={say} />}
       {inLayout && (
         <label className="de-check">
@@ -657,7 +677,11 @@ function AutoLayoutSettings({ actions, nodes, say }: Part) {
   const spacings = numberTokens(styles, 'spacing');
   const on = nodes.filter((n) => n.layout);
   if (!on.length) {
-    return <Section title={say('autoLayout')} action={<IconButton label={say('addLayout')} hint="Shift+A" onClick={actions.autoLayout}><Plus size={15} /></IconButton>} />;
+    return (
+      <Section title={say('autoLayout')} action={<IconButton label={say('addLayout')} hint="Shift+A" onClick={actions.autoLayout}><Plus size={15} /></IconButton>}>
+        <p className="de-hint">{say('layoutHint')}</p>
+      </Section>
+    );
   }
   const set = (change: Partial<AutoLayout>, key?: string) => actions.patch((n) => (n.layout ? {
     layout: { ...n.layout, ...change },

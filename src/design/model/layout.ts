@@ -1,4 +1,5 @@
 import { hasChildren, placeLocalBox, type Edit } from './document.ts';
+import { localMatrix, transformRect } from './geometry.ts';
 import type { AutoLayout, DesignNode, Rect } from './types.ts';
 
 /*
@@ -119,6 +120,21 @@ function shareOut(fills: DesignNode[], a: Axis, room: number): Map<string, numbe
   return out;
 }
 
+/**
+ * How big a frame without auto layout has to be for what is in it, with as much room after it as there is before. Layers
+ * that hold on to the far side of the frame, or stretch along with it, follow its size and have no say in it.
+ */
+function aroundContent(edit: Edit, n: DesignNode, a: Axis): number {
+  const kids = edit.children(n.id).filter((k) => k.visible && (a === 'x' ? H[k.constraints.h] : V[k.constraints.v]) === 'start');
+  if (!kids.length) return n[sizeOf(a)];
+  const boxes = kids.map((k) => transformRect(localMatrix(k), { x: 0, y: 0, width: k.width, height: k.height }));
+  const start = Math.max(0, Math.min(...boxes.map((b) => b[a])));
+  return Math.max(1, Math.round((Math.max(...boxes.map((b) => b[a] + b[sizeOf(a)])) + start) * 100) / 100);
+}
+
+/** A frame that takes its size from what is in it, with or without auto layout. */
+export const hugs = (n: DesignNode): boolean => n.type === 'frame' && (n.sizeX === 'hug' || n.sizeY === 'hug');
+
 function ownSize(edit: Edit, id: string, a: Axis): number {
   const n = edit.nodes[id];
   if (n.type === 'text' && edit.measure) {
@@ -126,7 +142,8 @@ function ownSize(edit: Edit, id: string, a: Axis): number {
     if (a === 'y' && n.textResize !== 'fixed') return edit.measure(n)?.height ?? n.height;
   }
   const l = n.layout;
-  if (!l || sizingOf(n, a) !== 'hug') return n[sizeOf(a)];
+  if (sizingOf(n, a) !== 'hug') return n[sizeOf(a)];
+  if (!l) return n.type === 'frame' ? aroundContent(edit, n, a) : n[sizeOf(a)];
   const kids = flowOf(edit, id);
   if (!kids.length) return n[sizeOf(a)];
   const sizes = (list: DesignNode[]) => list.map((k) => wanted(edit, k.id, a));

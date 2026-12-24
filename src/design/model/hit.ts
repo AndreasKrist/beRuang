@@ -39,6 +39,9 @@ function touches(n: DesignNode, p: Point, slop: number): boolean {
   return within(reach) && (!hollow || !within(-rim));
 }
 
+/** Whether the fill of a layer reaches this spot in its own space. */
+export const covers = (n: DesignNode, p: Point): boolean => touches(n.fills.some((f) => f.visible) ? n : { ...n, fills: [{ id: '', type: 'solid', color: '#000000', opacity: 1, visible: true }] }, p, 0);
+
 /** Whether masks let something show at `p`, in their parent's space. */
 function maskShows(nodes: Nodes, masks: DesignNode[], p: Point): boolean {
   const covers = (n: DesignNode, at: Point): boolean => {

@@ -72,7 +72,7 @@ export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDro
       overlayEl.height = Math.round(height * dpr);
       editor.set({ viewport: { width, height } });
       // Whoever chose a zoom keeps it, whatever happens around the canvas.
-      if (first || editor.isFitted) editor.zoomToFit();
+      if (first) editor.zoomToFit(); else editor.refit();
       sceneDirty = true;
       // Paint now: resizing just blanked the canvas, and waiting a frame would flash.
       if (frame) cancelAnimationFrame(frame);
@@ -240,7 +240,7 @@ export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDro
         else if ((e.key === 'Escape' || e.key === 'Enter') && editing) { take(); editor.set({ editingVector: null }); }
         else if ((e.key === 'Delete' || e.key === 'Backspace') && editing) { take(); tools.pen.deletePoint(); }
         // Without a mouse, Enter puts the shape in the middle of the screen. Arrow keys and the panel do the rest.
-        else if (e.key === 'Enter' && e.target === el && !tools.active && tools.placesShapes) { take(); tools.placeInMiddle(); }
+        else if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !tools.active && tools.placesShapes && !(e.target as HTMLElement).closest?.('button, a, [role=dialog], [role=tab]')) { take(); tools.placeInMiddle(); }
       }
       if (e.key === 'Alt' && el.matches(':hover')) e.preventDefault(); // Or Windows focuses the browser menu.
       if (['Shift', 'Alt', 'Control', 'Meta'].includes(e.key)) tools.modifiers({ shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey });

@@ -2,7 +2,7 @@ import type { Editor } from '../editorStore';
 import { setNetwork, setPaths, withPoints } from '../model/commands';
 import { createNode, newId, solid, worldMatrix, type Edit } from '../model/document';
 import { applyTo, invert, localMatrix, multiply, type Matrix } from '../model/geometry';
-import { frameAt } from '../model/hit';
+import { drawParent } from '../model/place';
 import { addVertex, bendSegment, connect, deleteSegments, deleteVertices, keepFills, localNetwork, mergeVertices, moveVertices, nearestLine, setHandle, setVertexMode, splitSegment, toChains, type Chains } from '../model/network';
 import type { DesignNode, Point, VectorNetwork, VectorPath, VectorPoint } from '../model/types';
 import { hasPoint, samePoint, type PointRef } from '../model/points';
@@ -183,8 +183,8 @@ export class PenTool {
       return { move: (q) => { const to = this.toPage(q); this.branch = { id, from, out: { x: Math.round(to.x - from.x), y: Math.round(to.y - from.y) } }; }, end: () => {} };
     }
     if (!this.draft) {
-      const { doc, pageId } = this.editor.state;
-      this.draft = { id: newId(), parentId: frameAt(doc.nodes, pageId, page), points: [], written: null };
+      const { doc, pageId, selection } = this.editor.state;
+      this.draft = { id: newId(), parentId: drawParent(doc.nodes, pageId, selection, page), points: [], written: null };
       this.editor.select([]);
     }
     const d = this.draft;

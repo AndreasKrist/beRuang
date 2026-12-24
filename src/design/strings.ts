@@ -45,6 +45,6 @@ export function shownName(name: string): string {
 export const kitSize = (label: string, say: Say): string => (label === 'Variants' ? say('kitVariants') : label === 'Auto hug' ? say('kitHug') : label);
 
 export const KIT_NAMES: Record<StarterKitId, StringKey> = {
-  'button-set': 'kitButton', 'input-field': 'kitInput', badge: 'kitBadge', card: 'kitCard', navbar: 'kitNavbar', 'tab-bar': 'kitTabBar', dialog: 'kitDialog',
+  'button-set': 'kitButton', chip: 'kitChip', 'input-field': 'kitInput', badge: 'kitBadge', card: 'kitCard', navbar: 'kitNavbar', 'tab-bar': 'kitTabBar', dialog: 'kitDialog',
   'checkbox': 'kitCheckbox', 'radio': 'kitRadio', 'switch': 'kitSwitch', 'select': 'kitSelect', 'search-bar': 'kitSearchBar', 'login-form': 'kitLoginForm', 'contact-form': 'kitContactForm', 'data-table': 'kitDataTable', 'pagination': 'kitPagination', 'breadcrumb': 'kitBreadcrumb', 'sidebar': 'kitSidebar', 'footer': 'kitFooter', 'product-card': 'kitProductCard', 'product-grid': 'kitProductGrid', 'pricing-card': 'kitPricingCard', 'toast': 'kitToast', 'mobile-header': 'kitMobileHeader', 'mobile-list': 'kitMobileList',
 };
