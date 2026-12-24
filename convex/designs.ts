@@ -4,6 +4,7 @@ import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { requireSessionUser, type SessionUser } from './auth';
+import { coverOf, dropCover, moveCover, PICTURE_RE, setCover } from './designCovers';
 import { dropExports } from './designExports';
 import { addOp, dropLive, liveOf, logAfter, markSaved } from './designLog';
 import { collectFontFamilies, deleteFont, planFontSweep } from './fontCleanup';
@@ -26,8 +27,6 @@ const vAccess = v.union(v.literal('view'), v.literal('comment'), v.literal('edit
 export const MAX_PART_CHARS = 250_000;
 export const MAX_DESIGN_CHARS = 6_000_000;
 const MAX_PICTURE_CHARS = 400_000;
-const MAX_LIST_PICTURE_CHARS = 90_000;
-const PICTURE_RE = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/]+=*$/;
 const IMAGE_MIME = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
 
 function assertId(value: string): void {
@@ -110,9 +109,9 @@ export const list = query({
       .withIndex('by_owner_spaceId', (q) => q.eq('ownerId', access.spaceOwnerId).eq('spaceId', spaceId))
       .take(MAX_LIST_SCAN);
     // Branches show up in the design they belong to, not next to it.
-    return rows.filter((d) => !d.branchOf).map((d) => ({
-      id: d.clientId, spaceId: d.spaceId, name: d.name, updatedAt: d.updatedAt, revision: d.revision, preview: d.preview ?? null,
-    }));
+    return await Promise.all(rows.filter((d) => !d.branchOf).map(async (d) => ({
+      id: d.clientId, spaceId: d.spaceId, name: d.name, updatedAt: d.updatedAt, revision: d.revision, preview: await coverOf(ctx, d),
+    })));
   },
 });
 
@@ -315,17 +314,17 @@ export const save = mutation({
     // Pictures of changes that came after this copy are in use too.
     const later = live && args.seq !== undefined ? (await logAfter(ctx, targetOwnerId, args.id, args.seq).take(500)).flatMap((o) => o.images ?? []) : [];
     const imageStorageIds = [...new Set([...images.filter((i) => !missing.includes(i)), ...later])];
-    const preview = args.preview && args.preview.length <= MAX_LIST_PICTURE_CHARS && PICTURE_RE.test(args.preview) ? args.preview : existing?.preview;
     const fields = {
       name: args.name.trim().slice(0, 120) || 'Untitled',
       revision: (existing?.revision ?? 0) + 1,
       saveId: args.saveId,
       imageStorageIds,
       fontFamilies: collectFontFamilies(args.parts.join('')),
-      preview,
       updatedAt: Date.now(),
     };
+    await setCover(ctx, targetOwnerId, args.id, args.preview);
     if (existing) {
+      await moveCover(ctx, existing);
       await ctx.db.patch(existing._id, fields);
       await releaseImages(ctx, targetOwnerId, existing.imageStorageIds.filter((i) => !imageStorageIds.includes(i)), args.id);
     } else {
@@ -385,6 +384,7 @@ export async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: 
     .collect();
   for (const row of shares) await ctx.db.delete(row._id);
   await dropExports(ctx, ownerId, clientId);
+  await dropCover(ctx, ownerId, clientId);
   await dropLive(ctx, ownerId, clientId);
   await ctx.db.delete(design._id);
   // Links from tasks, notes and cards would lead nowhere.
@@ -1001,15 +1001,15 @@ export const listOwnedForBackup = query({
       })),
     );
     return {
-      designs: designs.filter((d) => !d.branchOf).map((d) => ({
+      designs: await Promise.all(designs.filter((d) => !d.branchOf).map(async (d) => ({
         id: d.clientId,
         spaceId: d.spaceId,
         name: d.name,
-        preview: d.preview ?? null,
+        preview: await coverOf(ctx, d),
         createdAt: d.createdAt,
         updatedAt: d.updatedAt,
         imageStorageIds: d.imageStorageIds,
-      })),
+      }))),
       designSystems: systems.map((s) => ({
         spaceId: s.spaceId,
         tokensJson: s.tokensJson,
@@ -1044,7 +1044,7 @@ export const exportDesignForBackup = query({
       id: design.clientId,
       spaceId: design.spaceId,
       name: design.name,
-      preview: design.preview ?? null,
+      preview: await coverOf(ctx, design),
       createdAt: design.createdAt,
       updatedAt: design.updatedAt,
       parts: parts.sort((a, b) => a.part - b.part).map((p) => p.data),
@@ -1147,10 +1147,6 @@ export const restoreDesignFromBackup = mutation({
     const images = [...new Set(args.imageStorageIds)].slice(0, 500);
     const missing = await claimImages(ctx, user, userId, args.spaceId, images);
     const imageStorageIds = images.filter((i) => !missing.includes(i));
-    const preview =
-      args.preview && args.preview.length <= MAX_LIST_PICTURE_CHARS && PICTURE_RE.test(args.preview)
-        ? args.preview
-        : existing?.preview;
     const now = Date.now();
     const fields = {
       spaceId: args.spaceId,
@@ -1159,13 +1155,14 @@ export const restoreDesignFromBackup = mutation({
       saveId: `restore-${now.toString(36)}`,
       imageStorageIds,
       fontFamilies: collectFontFamilies(args.parts.join('')),
-      preview,
       updatedAt: args.updatedAt && Number.isFinite(args.updatedAt) ? args.updatedAt : now,
     };
 
     const live = existing ? await liveOf(ctx, userId, args.id) : null;
     if (live) await addOp(ctx, userId, args.id, live, { clientId: 'restore', opId: `restore-${now}` });
+    await setCover(ctx, userId, args.id, args.preview);
     if (existing) {
+      await moveCover(ctx, existing);
       await ctx.db.patch(existing._id, fields);
       await releaseImages(ctx, userId, existing.imageStorageIds.filter((i) => !imageStorageIds.includes(i)), args.id);
     } else {

@@ -38,9 +38,9 @@ export const push = mutation({
     const missing = fresh.length ? await claimImages(ctx, user, spaceOwnerId, design.spaceId, fresh, guest ? await picturesAround(ctx, design) : undefined) : [];
     const claimed = fresh.filter((i) => !missing.includes(i));
     const now = Date.now();
-    // The row of a design is big because of its picture, so it isn't written for every change.
+    // Everything that lists designs reads this row again when it changes, so it isn't written for every change.
     const renamed = typeof name === 'string' && name.trim() ? { name: name.trim().slice(0, 120) } : {};
-    if (claimed.length || 'name' in renamed || now - design.updatedAt > 60_000) await ctx.db.patch(design._id, { updatedAt: now, ...renamed, ...(claimed.length ? { imageStorageIds: [...design.imageStorageIds, ...claimed] } : {}) });
+    if (claimed.length || 'name' in renamed || now - design.updatedAt > 5 * 60_000) await ctx.db.patch(design._id, { updatedAt: now, ...renamed, ...(claimed.length ? { imageStorageIds: [...design.imageStorageIds, ...claimed] } : {}) });
     const seq = await addOp(ctx, spaceOwnerId, designId, await liveOf(ctx, spaceOwnerId, designId), { clientId, opId, patch, last, ...(claimed.length ? { images: claimed } : {}) });
     return { ok: true as const, seq, missing };
   },

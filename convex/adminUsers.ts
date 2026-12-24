@@ -233,6 +233,7 @@ const OWNED = [
   (ctx, o) => ctx.db.query('designLive').withIndex('by_owner_design', (q) => q.eq('ownerId', o)).take(200),
   (ctx, o) => ctx.db.query('designOps').withIndex('by_owner_design_seq', (q) => q.eq('ownerId', o)).take(20),
   (ctx, o) => ctx.db.query('designs').withIndex('by_ownerId', (q) => q.eq('ownerId', o)).take(40),
+  (ctx, o) => ctx.db.query('designCovers').withIndex('by_owner_design', (q) => q.eq('ownerId', o)).take(60),
   (ctx, o) => ctx.db.query('designParts').withIndex('by_owner_design_part', (q) => q.eq('ownerId', o)).take(8),
   (ctx, o) => ctx.db.query('designBranchBases').withIndex('by_owner_design_part', (q) => q.eq('ownerId', o)).take(8),
   (ctx, o) => ctx.db.query('designPictures').withIndex('by_owner_design_node', (q) => q.eq('ownerId', o)).take(10),

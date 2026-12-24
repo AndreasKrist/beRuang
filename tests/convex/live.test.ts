@@ -232,7 +232,7 @@ describe('editing together', () => {
     b.editor.edit((e) => { e.insert(createNode('ellipse', { id: 'dot', parentId: 'frame', order: 'C' })); });
     move(b.editor, 'box', 7);
     for (let i = 0; i < 25; i++) { a.editor.edit((e) => { e.patch('frame', { width: 400 + i }); e.patch('box', { y: i }); }); await vi.advanceTimersByTimeAsync(400); await a.deliver(); }
-    await vi.advanceTimersByTimeAsync(130_000);
+    await vi.advanceTimersByTimeAsync(600_000);
     await a.deliver();
     b.online.is = true;
     await settle(); await settle();
@@ -297,7 +297,7 @@ describe('editing together', () => {
       const server = plain((await load(t, ana)).doc);
       for (const p of all) { expect(plain(p.editor.state.doc)).toEqual(server); expect(p.saver.status.getState().status).toBe('saved'); }
       // And later, with everything in the full copy.
-      await vi.advanceTimersByTimeAsync(120_000);
+      await vi.advanceTimersByTimeAsync(600_000);
       const later = await load(t, ana);
       expect(later.ops).toHaveLength(0);
       expect(plain(later.doc)).toEqual(server);

@@ -45,8 +45,15 @@ Riwayat undo menyimpan keadaan dokumen. Supaya undo tidak membatalkan kerja oran
 **Kenapa bukan komponen `@convex-dev/presence`:** ia menggabungkan semua tab satu orang jadi satu baris dan menyarankan tidak mengirim kursor lewat sana. Di sini tiap tab punya kursor sendiri, dan izin link harus dicek di tiap pembacaan.
 
 ## Kecepatan dan biaya
-- Sendirian: kirim tiap ±1,2 detik saat ada perubahan, file lengkap setelah 8 detik diam. Data yang terkirim jauh lebih sedikit daripada sekarang.
-- Ada orang lain: kirim tiap ±0,12 detik. Kursor tiap 0,25 detik, dihaluskan dengan transisi CSS.
+- Sendirian: kirim tiap ±1,2 detik saat ada perubahan. Kabar "aku di sini" hanya tiap 2,5 menit, dan pilihan tidak dikirim; siapa pun yang masuk langsung diberi tahu (`see` di `live.ts`).
+- Ada orang lain: kirim tiap ±0,2 detik. Kursor tiap 0,5 detik, dihaluskan dengan transisi CSS.
+- File lengkap: setelah 1 menit diam, paling lama 5 menit, atau lebih cepat kalau sudah 150 perubahan atau 400 KB. Perubahannya sudah aman di `designOps`, jadi menunda tidak berisiko.
+- Perubahan dibaca lagi dari nomor baru setelah 15 perubahan atau 8 KB.
+
+**Batas Database I/O.** Paket Free Convex memberi 1 GB sebulan untuk semua project. Tanggal 24 Desember 2026 satu hari mengedit memakai 960 MB, karena gambar sampul (±40 KB) ada di baris `designs` yang dibaca di setiap perubahan, gerakan kursor, dan kabar. Aturannya sejak itu:
+- **Baris `designs` harus tetap kecil.** Sampul ada di `designCovers`. Data besar yang baru masuk tabel sendiri.
+- Fungsi yang dipanggil terus-menerus (`push`, `changes`, `here`, `people`) hanya membaca yang benar-benar perlu.
+- `tests/live/usage.test.mjs` mengukur baca-tulis di backend sungguhan dan gagal kalau naik lagi. Terakhir: 20 perubahan sendirian dari 4,5 MB jadi ±0,16 MB, 20 detik berdua dari 12,1 MB jadi ±0,9 MB. Lihat rinciannya dengan `MEASURE=1`.
 - WebSocket terputus: periksa lewat HTTPS tiap 2,5 detik.
 
 ## Urutan pengerjaan

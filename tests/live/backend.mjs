@@ -50,6 +50,6 @@ export async function startBackend() {
       if (r.status !== 'success') throw new Error(`${path}: ${JSON.stringify(r).slice(0, 400)}`);
       return r.value;
     };
-    return { url, stop, query: (path, args) => ask('query', path, args), mutation: (path, args) => ask('mutation', path, args) };
+    return { url, stop, home, env: { ...env, CONVEX_AGENT_MODE: 'anonymous' }, query: (path, args) => ask('query', path, args), mutation: (path, args) => ask('mutation', path, args) };
   } catch (e) { await stop(); throw e; }
 }

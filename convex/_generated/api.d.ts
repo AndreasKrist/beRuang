@@ -26,6 +26,7 @@ import type * as crons from "../crons.js";
 import type * as deletedItems from "../deletedItems.js";
 import type * as designAccess from "../designAccess.js";
 import type * as designBranches from "../designBranches.js";
+import type * as designCovers from "../designCovers.js";
 import type * as designExports from "../designExports.js";
 import type * as designLive from "../designLive.js";
 import type * as designLog from "../designLog.js";
@@ -67,6 +68,7 @@ declare const fullApi: ApiFromModules<{
   deletedItems: typeof deletedItems;
   designAccess: typeof designAccess;
   designBranches: typeof designBranches;
+  designCovers: typeof designCovers;
   designExports: typeof designExports;
   designLive: typeof designLive;
   designLog: typeof designLog;

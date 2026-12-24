@@ -489,7 +489,7 @@ export default defineSchema({
     imageStorageIds: v.array(v.id('_storage')),
     /** Font families its text uses. Missing on designs saved before this existed. */
     fontFamilies: v.optional(v.array(v.string())),
-    /** Small data: picture for the list. */
+    /** Only on designs from before `designCovers`. This row is read on every change and pointer move, so nothing big goes in. */
     preview: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -505,6 +505,10 @@ export default defineSchema({
     .index('by_owner_clientId', ['ownerId', 'clientId'])
     .index('by_owner_spaceId', ['ownerId', 'spaceId'])
     .index('by_owner_branchOf', ['ownerId', 'branchOf']),
+
+  /** The picture of a design in the list, a small data: address. See `designCovers.ts`. */
+  designCovers: defineTable({ ownerId: v.string(), designId: v.string(), preview: v.string() })
+    .index('by_owner_design', ['ownerId', 'designId']),
 
   /** The design as it was when a branch was made, to see at merging who changed what. */
   designBranchBases: defineTable({ ownerId: v.string(), designId: v.string(), part: v.number(), data: v.string() })

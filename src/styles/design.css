@@ -309,6 +309,7 @@
 .de-modes > span:has(input) { width: 90px; }
 .de-style-row { display: flex; align-items: center; gap: 5px; min-height: 28px; }
 .de-style-row small, .de-prop small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--de-text); color: var(--color-ink-muted); }
+.de-style-group { margin: 8px 0 2px; font-size: var(--de-text); font-weight: 600; color: var(--color-ink-muted); }
 .de-linked { display: flex; align-items: center; flex: 1; min-width: 0; height: var(--de-control); padding-left: 8px; border: 1px solid var(--color-line); border-radius: 6px; }
 .de-linked > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .de-linked .de-icon { width: 22px; height: 22px; }
@@ -882,7 +883,7 @@ button.branches__item[aria-pressed=true] { border-color: var(--color-accent); ba
 /* Other people in the same design. */
 .de-peers { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .de-peer { position: absolute; left: 0; top: 0; will-change: transform; }
-.de-peer[data-still] { transition: transform 260ms linear; }
+.de-peer[data-still] { transition: transform 500ms linear; }
 .de-peer svg { display: block; }
 .de-peer span { position: absolute; left: 13px; top: 15px; padding: 2px 7px; border-radius: 8px; color: #FFFFFF; font-size: 0.7rem; font-weight: 600; white-space: nowrap; }
 .de-people { display: flex; margin: 0 4px 0 0; padding: 0; list-style: none; }

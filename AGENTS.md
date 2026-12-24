@@ -56,6 +56,7 @@ work.
 
 ### Design Editor (`src/design/`)
 - **Designs are edited live.** Small changes go through `convex/designLive.ts` and the full copy in `designParts` lags behind, so anything that reads a design must apply its `ops` too (`assemble()` in `src/design/live.ts`). Rules and reasons: `design/realtime-editing.md`.
+- **Database I/O is limited** (1 GB a month on Convex's free plan) and live editing is what uses it. Keep the `designs` row small: pictures go in `designCovers`, other big data in a table of its own. `tests/live/usage.test.mjs` measures it on a real backend and fails when it grows.
 - **Who may open or change a design** is decided only in `convex/designAccess.ts` (`reachDesign`): owner, space member, or a signed-in person with a share link that allows it.
 - **Two people at once:** `npm run test:live` (part of `npm test`) starts a throwaway Convex backend on this computer (`tests/live/backend.mjs`) and edits one design from two accounts in two browsers. All Chrome tests go through `tests/run-browser.mjs`, which builds the app once; add words to pick files (`node tests/run-browser.mjs coedit`). Extend it when live editing changes.
 - **Branches** are rows in `designs` with `branchOf` set (`convex/designBranches.ts`). Anything that lists or counts designs must leave them out, `reachDesign` decides who gets in, and their size (`branchBytes`) counts towards storage through `convex/storageUse.ts`.

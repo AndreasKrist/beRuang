@@ -32,7 +32,7 @@ export async function addOp(ctx: MutationCtx, ownerId: string, designId: string,
 export async function markSaved(ctx: MutationCtx, live: Doc<'designLive'> | null, seq: number): Promise<void> {
   if (!live) return;
   if (seq > live.savedSeq) await ctx.db.patch(live._id, { savedSeq: seq });
-  const old = await ctx.db.query('designOps').withIndex('by_owner_design_seq', (q) => q.eq('ownerId', live.ownerId).eq('designId', live.designId).lte('seq', Math.max(seq, live.savedSeq))).take(100);
+  const old = await ctx.db.query('designOps').withIndex('by_owner_design_seq', (q) => q.eq('ownerId', live.ownerId).eq('designId', live.designId).lte('seq', Math.max(seq, live.savedSeq))).take(200);
   for (const op of old) if (op.createdAt < Date.now() - KEEP_MS) await ctx.db.delete(op._id);
 }
 

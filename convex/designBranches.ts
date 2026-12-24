@@ -3,6 +3,7 @@ import type { Doc } from './_generated/dataModel';
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { requireSessionUser, type SessionUser } from './auth';
 import { findDesign, mustReachDesign, reachDesign } from './designAccess';
+import { coverOf, setCover } from './designCovers';
 import { claimImages, deleteDesign, MAX_DESIGN_CHARS, MAX_PART_CHARS, resolvePlanForOwner } from './designs';
 import { collectFontFamilies } from './fontCleanup';
 import { storageLimitError } from './plansHelper';
@@ -77,8 +78,9 @@ export const create = mutation({
     const now = Date.now();
     await ctx.db.insert('designs', {
       ownerId, clientId: id, spaceId: main.spaceId, name: main.name, revision: 1, saveId: id, imageStorageIds: images.filter((i) => !missing.includes(i)), fontFamilies: collectFontFamilies(parts.join('')),
-      ...(main.preview ? { preview: main.preview } : {}), createdAt: now, updatedAt: now, branchOf: designId, branchName: name.trim().slice(0, 80) || 'Branch', branchBy: user.name.slice(0, 60), branchBytes: size,
+      createdAt: now, updatedAt: now, branchOf: designId, branchName: name.trim().slice(0, 80) || 'Branch', branchBy: user.name.slice(0, 60), branchBytes: size,
     });
+    await setCover(ctx, ownerId, id, await coverOf(ctx, main));
     for (const [part, data] of parts.entries()) {
       await ctx.db.insert('designParts', { ownerId, designId: id, part, data });
       await ctx.db.insert('designBranchBases', { ownerId, designId: id, part, data });

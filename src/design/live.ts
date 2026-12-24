@@ -37,12 +37,23 @@ export function assemble(saved: unknown, ops: string[] | undefined): DesignDocum
 }
 
 const ALONE_MS = 1_200;
-const TOGETHER_MS = 120;
-const IDLE_SAVE_MS = 8_000;
-const MOST_SAVE_MS = 45_000;
+const TOGETHER_MS = 200;
+/**
+ * The full copy costs the server twice its size, and the changes are safe without it. So it waits until nothing happened
+ * for a minute, until five minutes have passed, or until there are so many changes that opening the design gets slow.
+ */
+const IDLE_SAVE_MS = 60_000;
+const MOST_SAVE_MS = 5 * 60_000;
+const MOST_UNSAVED = 150;
+const MOST_UNSAVED_CHARS = 400_000;
 const RETRY_MS = 4_000;
-const HERE_MS = 250;
+/** Every message here makes the server look up again who is here, for everybody who has the design open. */
+const HERE_MS = 500;
 const STILL_HERE_MS = 15_000;
+/** Alone, one in this many: nobody is waiting for it, and whoever comes in is told right away. */
+const ALONE_BEATS = 10;
+/** Changes are read again with every new one until we ask from a later number. Asking costs about this much. */
+const READ_AGAIN_CHARS = 8_000;
 const GONE_MS = 45_000;
 /** Just under what the server takes. */
 const MOST_CHARS = 690_000;
@@ -91,6 +102,9 @@ export class LiveSaver {
   private from = -1;
   private timers: Record<string, number> = {};
   private firstUnsaved = 0;
+  /** How much was changed since the full copy, and since we last asked for changes. */
+  private unsaved = 0;
+  private repeated = 0;
   /** Who changed something last saves the full copy soon. The others only if that didn't happen. */
   private lastWasOurs = false;
   private previewStale = false;
@@ -177,6 +191,7 @@ export class LiveSaver {
         if (image.storageId && answer.missing.includes(image.storageId) && await localImages.get(image.id)) this.markImage(image.id, undefined);
       }
       this.firstUnsaved ||= Date.now();
+      this.unsaved += text.length;
       sent.at = answer.seq;
       if (answer.seq === this.seq + 1) this.land();
       else window.setTimeout(() => { if (this.sent === sent) void this.catchUp(); }, 3_000);
@@ -205,7 +220,8 @@ export class LiveSaver {
     this.plan('local', 250);
     if (this.seq > this.savedSeq) {
       const left = this.firstUnsaved ? this.firstUnsaved + MOST_SAVE_MS - Date.now() : IDLE_SAVE_MS;
-      this.soon('save', this.lastWasOurs ? Math.max(500, Math.min(IDLE_SAVE_MS, left)) : MOST_SAVE_MS * (0.7 + Math.random() * 0.6));
+      const many = this.seq - this.savedSeq >= MOST_UNSAVED || this.unsaved > MOST_UNSAVED_CHARS;
+      this.soon('save', this.lastWasOurs ? Math.max(500, many ? 0 : Math.min(IDLE_SAVE_MS, left)) : MOST_SAVE_MS * (1.2 + Math.random() * 0.6));
     }
   }
 
@@ -247,7 +263,7 @@ export class LiveSaver {
     const { base, seq } = this;
     try {
       const result = await this.cloud.save({ ...this.asSaved(base), seq, ...(preview ? { preview } : {}) });
-      if (result.ok) { this.revision = result.revision; this.savedSeq = Math.max(this.savedSeq, seq); this.firstUnsaved = 0; this.plan('local', 250); } else if (result.reason === 'too-large') this.setStatus('too-large');
+      if (result.ok) { this.revision = result.revision; this.savedSeq = Math.max(this.savedSeq, seq); this.firstUnsaved = 0; this.unsaved = 0; this.plan('local', 250); } else if (result.reason === 'too-large') this.setStatus('too-large');
     } catch { this.plan('save', RETRY_MS * 3); }
   }
 
@@ -282,6 +298,7 @@ export class LiveSaver {
     if (this.shut || this.from === this.seq) return;
     this.stopChanges();
     this.from = this.seq;
+    this.repeated = 0;
     this.stopChanges = this.link.changes(this.seq, (news) => this.receive(news), (e) => { if (refused(e)) this.lost(); });
   }
 
@@ -308,13 +325,15 @@ export class LiveSaver {
       const mine = this.sent?.opId === op.opId;
       const patch = mine ? this.sent!.patch : readPatch(op.patch);
       if (patch) next = applyPatch(next, patch);
+      this.repeated += op.patch.length;
+      if (!mine) this.unsaved += op.patch.length;
       if (mine) ours = true;
       at = op.seq;
     }
     if (at === this.seq) { if (news.seq > at && !news.ops.length) void this.catchUp(); return; }
     this.rebase(next, at, ours);
-    // Not after every change: a new question each time costs more than a few changes twice.
-    if (this.seq - this.from > 15) this.listen();
+    // Not after every change: a new question each time costs more than a few small changes twice.
+    if (this.seq - this.from > 15 || this.repeated > READ_AGAIN_CHARS) this.listen();
   }
 
   /** Puts our own unsent changes on top of the server's version, and shows the result. */
@@ -366,10 +385,16 @@ export class LiveSaver {
       // Done with a text means no longer being the first in it.
       if (!s.editingText) this.textSince = '';
       if (s.editingText && s.editingText !== old.editingText) this.askForText(s.editingText);
-      if (s.selection !== old.selection || s.pageId !== old.pageId || s.editingText !== old.editingText) this.plan('here', this.together ? 60 : HERE_MS);
+      // Alone, nobody needs to know. Whoever comes in is told by `see`.
+      if (this.together && (s.selection !== old.selection || s.pageId !== old.pageId || s.editingText !== old.editingText)) this.plan('here', 60);
     }));
     const moving = window.setInterval(() => { if (this.together && document.visibilityState === 'visible') void this.tell(); }, HERE_MS);
-    const beat = window.setInterval(() => { this.forget(); void this.tell(true); }, STILL_HERE_MS);
+    let beats = 0;
+    const beat = window.setInterval(() => {
+      const { together } = this;
+      this.forget();
+      if (together || ++beats % ALONE_BEATS === 0) void this.tell(true);
+    }, STILL_HERE_MS);
     this.stops.push(() => { window.clearInterval(moving); window.clearInterval(beat); });
     void this.tell(true);
   }
