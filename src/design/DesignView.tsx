@@ -15,7 +15,7 @@ import '../styles/design.css';
 import { LiveSaver, LOST } from './live';
 import { Notice } from './ui/Notice';
 import { type BranchesApi, type ShareAccess, DesignFiles, DesignSaver, type DesignSummary, type OpenedDesign, type SpaceTokensSnapshot } from './files';
-import { childrenOf, sortedPages } from './model/document';
+import { drawCover } from './thumbnail';
 import type { SpaceComponentLibrary } from './model/library';
 import { STARTER_KIT_ITEMS, type StarterKitId } from './model/starterKit';
 import type { DesignTemplate } from './model/templates';
@@ -219,6 +219,9 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
     setBusy(false);
   };
 
+  /** Shows a new name right away; the list from the server comes a moment later. */
+  const rename = (id: string, name: string) => setDesigns((list) => list?.map((d) => (d.id === id ? { ...d, name } : d)) ?? null);
+
   const when = (time: number) => {
     const minutes = Math.round((Date.now() - time) / 60_000);
     if (minutes < 1) return say('justNow');
@@ -383,12 +386,12 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
           <li key={d.id} className="design-card">
             <button type="button" className="design-card__open" aria-label={say('open', { name: d.name })} onClick={() => onOpen(d.id)}
               onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, design: d }); }}>
-              <span className="design-card__art">{d.preview ? <img src={d.preview} alt="" draggable={false} /> : <Frame size={34} strokeWidth={1.4} />}</span>
+              <span className="design-card__art"><CardPicture key={d.preview} src={d.preview} /></span>
             </button>
             <div className="design-card__meta">
               <div>
                 {renaming === d.id
-                  ? <EditableName value={d.name} label={say('rename')} editing onEditing={(on) => { if (!on) setRenaming(null); }} onSave={(name) => void act(() => files.rename(d.id, name))} />
+                  ? <EditableName value={d.name} label={say('rename')} editing onEditing={(on) => { if (!on) setRenaming(null); }} onSave={(name) => { rename(d.id, name); void act(() => files.rename(d.id, name)); }} />
                   : <strong title={d.name}>{d.name}</strong>}
                 <span>{d.onlyHere ? say(offlineList ? 'localDraft' : 'onlyHere') : say('edited', { when: when(d.updatedAt) })}</span>
               </div>
@@ -437,6 +440,7 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
           onNotice={setNotice}
           onGone={onDeleted}
           onClose={() => onOpen(null)}
+          onNamed={rename}
           onSwitch={onOpen}
           liveNodes={() => liveNodes(openId)}
           buildWorkspaceLinks={buildWorkspaceLinks}
@@ -449,11 +453,19 @@ export default function DesignView({ files, spaceId, spaceName, references, quot
   );
 }
 
-export function OpenDesign({ guest, files, id, spaceName, references, focusNode, onClose, onSwitch, onNotice, onGone, liveNodes, buildWorkspaceLinks, toCanvas }: {
+/** The picture of a design, or a sign for one when there is none or it can't be read. */
+function CardPicture({ src }: { src: string | null }) {
+  const [broken, setBroken] = useState(false);
+  return src && !broken ? <img src={src} alt="" draggable={false} onError={() => setBroken(true)} /> : <Frame size={34} strokeWidth={1.4} />;
+}
+
+export function OpenDesign({ guest, onNamed, files, id, spaceName, references, focusNode, onClose, onSwitch, onNotice, onGone, liveNodes, buildWorkspaceLinks, toCanvas }: {
   /** Opens another one instead: a branch, or the design a branch belongs to. */
   onSwitch?: (id: string) => void;
   /** Came in through a share link: what belongs to the space stays out of reach. */
   guest?: boolean;
+  /** What the design is called when it closes. */
+  onNamed?: (id: string, name: string) => void;
   onGone?: (id: string) => void;
   files: DesignFiles; liveNodes: () => string[]; buildWorkspaceLinks?: (designId: string, designName: string) => WorkspaceLinksApi; id: string; spaceName?: string; references?: SpaceReferences; focusNode: string | null; onClose: () => void; onNotice: (text: string) => void; toCanvas?: DesignHost['toCanvas'];
 }) {
@@ -515,8 +527,12 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
     return () => { root.inert = false; };
   }, []);
 
+  const named = useRef<string | null>(null);
+  const tellName = useRef(onNamed);
+  tellName.current = onNamed;
   const close = useCallback(async (next?: string) => {
     setClosing(true);
+    if (named.current && opened && !opened.branch) tellName.current?.(opened.doc.id, named.current);
     // Never trap someone here: the design is safe on this device even when the upload drags on.
     if (opened) await Promise.race([opened.saver.close().then(() => drawCards.current?.()), new Promise((r) => setTimeout(r, 6000))]).catch(() => {});
     if (next && onSwitch) onSwitch(next); else onClose();
@@ -571,6 +587,8 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
     revoke: () => files.revokeShareLink(opened.doc.id),
   } : undefined), [files, opened, guest]);
 
+  const exportsApi = useMemo(() => (opened && !guest ? files.cloud?.exports?.(opened.doc.id) : undefined), [files, opened, guest]);
+
   const templatesApi = useMemo(() => ({
     list: () => files.listTemplates(),
     save: (tpl: DesignTemplate) => files.saveTemplate(tpl),
@@ -590,13 +608,14 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
   );
 
   const host = useMemo<DesignHost | null>(() => opened && ({
-    onChange: (doc) => opened.saver.change(doc),
+    onChange: (doc) => { named.current = doc.name; opened.saver.change(doc); },
     onClose: () => void close(),
     onRetry: () => opened.saver.retry(),
     onNotice,
     loadImage: (image) => files.image(image),
     addImage: (file) => files.addImage(file),
     searchPhotos: files.cloud?.searchPhotos,
+    exports: exportsApi,
     toCanvas,
     spaceName,
     spaceTokens,
@@ -629,14 +648,10 @@ export function OpenDesign({ guest, files, id, spaceName, references, focusNode,
       opened.saver.onImageStored = (imageId, storageId) => editor.setImageStorage(imageId, storageId);
       opened.saver.drawPreview = async () => {
         const { doc } = editor.state;
-        const first = sortedPages(doc).map((p) => childrenOf(doc.nodes, p.id).find((n) => n.type === 'frame' && n.visible) ?? childrenOf(doc.nodes, p.id)[0]).find(Boolean);
-        if (!first) return null;
-        const box = engine.exportBounds(doc, first.id);
-        const scale = Math.min(1, 480 / Math.max(box.width, box.height));
-        return engine.exportNode(doc, first.id, scale, 'webp').catch(() => engine.exportNode(doc, first.id, scale, 'jpg'));
+        return await drawCover(engine, doc);
       };
     },
-  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, branches, comments, share, templatesApi, customFontsApi, workspaceLinks, references, guest]);
+  }), [opened, close, files, onNotice, toCanvas, spaceName, spaceTokens, onSaveSpaceTokens, spaceLibrary, onSaveSpaceLibrary, versions, branches, comments, share, templatesApi, customFontsApi, exportsApi, workspaceLinks, references, guest]);
 
   if (!opened || !host) {
     return (

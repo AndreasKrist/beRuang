@@ -182,6 +182,14 @@ export interface DesignCloud {
   uploadSpaceFont?: (payload: { spaceId: string; id: string; family: string; format: CustomFontFormat; blob: Blob }) => Promise<CustomFontRecord>;
   deleteSpaceFont?: (spaceId: string, id: string) => Promise<void>;
   searchPhotos?: StockSearch;
+  /** Exports that are kept with a design. */
+  exports?: (designId: string) => ExportsApi;
+}
+export interface SavedExport { id: string; name: string; format: string; width: number; height: number; sizeBytes: number; byName: string; createdAt: number; url: string }
+export interface ExportsApi {
+  list: () => Promise<SavedExport[]>;
+  save: (file: Blob, about: { name: string; width: number; height: number }) => Promise<{ id: string; url: string | null }>;
+  remove: (id: string) => Promise<void>;
 }
 
 export interface OpenedDesign { doc: DesignDocument; spaceId: string; revision?: number; /** There when it can be edited together with others. */ live?: LiveStart; /** Not reachable any more, but with changes of ours that never got there. */ lost?: boolean; /** When this one is a branch: of what. */ branch?: BranchInfo }

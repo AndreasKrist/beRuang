@@ -8,7 +8,7 @@ import { registerCustomFonts } from '../engine/fonts';
 import type { CustomFontRecord } from '../model/customFonts';
 import { readSvg, resolveSvgImages } from '../engine/svgImport';
 import { drawPicture } from '../engine/picture';
-import type { BranchesApi, BranchInfo, ShareAccess, DesignShareLink, DesignVersionSummary, SpaceTokensSnapshot } from '../files';
+import type { ExportsApi, BranchesApi, BranchInfo, ShareAccess, DesignShareLink, DesignVersionSummary, SpaceTokensSnapshot } from '../files';
 import type { SpaceComponentLibrary } from '../model/library';
 import { extractFrameTemplate, type DesignTemplate } from '../model/templates';
 import { friendlyError } from '../../utils/friendlyError';
@@ -24,7 +24,7 @@ import type { TraceKind } from '../model/trace';
 import { FRAME_SIZES } from '../model/sizes';
 import { NEW_PRINT } from '../model/units';
 import { componentAbove, isInsideInstance } from '../model/components';
-import { newId, pageOf, sortedPages } from '../model/document';
+import { childrenOf, newId, pageOf, sortedPages } from '../model/document';
 import { pathOf } from '../model/place';
 import { setOf, swapInstance } from '../model/variants';
 import { prefs, setPrefs } from '../prefs';
@@ -32,7 +32,8 @@ import type { DesignNode } from '../model/types';
 import { copyWithPicture, screenshot } from '../copyForAi';
 import type { StockSearch } from '../cloud';
 import { creditLines } from '../model/credits';
-import { cleanName, exportAll, savedExports, sizeText } from '../exportAll';
+import { cleanName, exportAll, savedExports, sizeText, zipFiles } from '../exportAll';
+import { SavedExports } from './SavedExports';
 import { losesBackdrop, pictureNames } from '../model/fallback';
 import { shownName, useSay, type Say, type StringKey } from '../strings';
 import { AssetsPanel, type AssetsPart, RefsPanel, type SpaceReferences } from './AssetsAndRefsPanel';
@@ -67,6 +68,8 @@ export interface DesignHost {
   addImage: (file: File) => Promise<DesignImage | null>;
   /** Free photos. Only there when signed in. */
   searchPhotos?: StockSearch;
+  /** Exports kept with the design, each with a link. Only there when signed in. */
+  exports?: ExportsApi;
   /** Puts a layer on the space's canvas. Left out where that isn't possible. */
   toCanvas?: (kind: 'live' | 'image', nodeId: string, name: string, picture: Blob, width: number, height: number) => Promise<void>;
   /** Hands the host a way to draw previews of the open design. */
@@ -462,13 +465,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     const [id] = editor.state.selection;
     if (!engine || !id) return;
     try {
-      const blob = await engine.exportNode(editor.state.doc, id, 2, 'png');
-      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        hostRef.current.onNotice(say('copied'));
-      } else {
-        hostRef.current.onNotice(say('copyFailed'));
-      }
+      // As a promise: the browser only allows this during the click, and drawing can take longer than that.
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': engine.exportNode(editor.state.doc, id, 2, 'png') })]);
+      hostRef.current.onNotice(say('copied'));
     } catch {
       hostRef.current.onNotice(say('copyFailed'));
     }
@@ -792,6 +791,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               onPublishLibrary={host.onSaveSpaceLibrary}
               brand={brandInUse}
               photos={photoSource}
+              exports={host.exports}
               part={assetsPart}
               onPart={setAssetsPart}
               templates={templates}
@@ -1197,6 +1197,19 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
   const nodesNow = useStore(editor.store, (s) => s.doc);
   const credits = useMemo(() => creditLines(nodesNow, selection), [nodesNow, selection]);
   const downloadAll = () => run(async () => { saveFile(await exportAll(engine, editor.state.doc, layerName), `${fileName(editor.state.doc.name)}.zip`); }, 'exportFailed');
+  const make = (id: string): Promise<Blob> => {
+    const { doc } = editor.state;
+    if (format === 'pdf') return engine.exportPdf(doc, [id], { mode: pdfMode, bleedMm: bleedFor(doc.nodes[id]), cropMarks: pdfCropMarks, colorSpace: pdfCmyk ? 'cmyk' : 'rgb' });
+    return format === 'svg' ? engine.exportSvg(doc, id, svgShapes) : engine.exportNode(doc, id, Number(scale), format);
+  };
+  const downloadZip = async (ids: string[]) => {
+    const { doc } = editor.state;
+    const files: { name: string; blob: Blob }[] = [];
+    for (const id of ids) files.push({ name: `${fileName(layerName(doc.nodes[id]))}${suffix}.${format}`, blob: await make(id) });
+    const lines = creditLines(doc, ids);
+    if (lines.length) files.push({ name: 'CREDITS.txt', blob: new Blob([`${lines.join('\n')}\n`], { type: 'text/plain' }) });
+    saveFile(await zipFiles(files), `${fileName(doc.name)}.zip`);
+  };
   const download = () => run(async () => {
     const { doc } = editor.state;
     if (format === 'pdf') {
@@ -1211,14 +1224,35 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
       );
       return;
     }
-    const used = new Map<string, number>();
-    for (const id of selection) {
-      const base = fileName(layerName(doc.nodes[id])) + suffix;
-      const n = (used.get(base) ?? 0) + 1;
-      used.set(base, n);
-      saveFile(format === 'svg' ? await engine.exportSvg(doc, id, svgShapes) : await engine.exportNode(doc, id, Number(scale), format), `${base}${n > 1 ? ` ${n}` : ''}.${format}`);
-    }
+    if (selection.length === 1) { saveFile(await make(selection[0]), `${fileName(layerName(doc.nodes[selection[0]])) + suffix}.${format}`); return; }
+    await downloadZip(selection);
   }, 'exportFailed');
+  /** Every screen of the page that is open, in the format picked above. */
+  const pageId = useStore(editor.store, (s) => s.pageId);
+  const screens = useMemo(() => childrenOf(nodes, pageId).filter((n) => n.type === 'frame' && n.visible).map((n) => n.id), [nodes, pageId]);
+  const [added, setAdded] = useState(0);
+  const [link, setLink] = useState<string | null>(null);
+  useEffect(() => setLink(null), [selection]);
+  const keepOnline = () => run(async () => {
+    const { doc } = editor.state;
+    let last: string | null = null;
+    for (const id of selection) {
+      const box = engine.exportBounds(doc, id);
+      const k = format === 'pdf' ? 1 : Number(scale);
+      last = (await host.exports!.save(await make(id), { name: fileName(layerName(doc.nodes[id])) + suffix, width: box.width * k, height: box.height * k })).url;
+    }
+    setAdded((n) => n + 1);
+    setLink(selection.length === 1 ? last : null);
+    // The browser may not allow it this long after the click. Then the link is there to be copied.
+    const copied = selection.length === 1 && last ? await navigator.clipboard.writeText(last).then(() => true, () => false) : false;
+    host.onNotice(say(copied ? 'exportSavedCopied' : 'exportSavedOnline', { count: selection.length }));
+  }, 'exportFailed');
+  const copyPng = () => run(async () => {
+    // Handed over as a promise, so it still counts as part of the click while the picture is made.
+    const picture = engine.exportNode(editor.state.doc, selection[0], Math.max(1, Number(scale) || 1), 'png');
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': picture })]);
+    host.onNotice(say('copied'));
+  }, 'copyFailed');
   const [withShot, setWithShot] = useState(true);
   const copyCode = (kind: 'brief' | 'page') => run(async () => {
     const { doc } = editor.state;
@@ -1288,8 +1322,15 @@ function ExportSection({ actions, engine, host, inspectOnly }: { actions: Action
         {size !== null && <p className="de-hint" role="status">{say('exportSize', { size: sizeText(size, lang) })}</p>}
         <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={busy} onClick={() => void download()}>
           <Download size={15} />
-          <span>{selection.length > 1 && format !== 'pdf' ? say('downloadMany', { count: selection.length }) : say('download', { name: nodes[selection[0]] ? layerName(nodes[selection[0]]) : '' })}</span>
+          <span>{selection.length > 1 && format !== 'pdf' ? say('downloadZip', { count: selection.length }) : say('download', { name: nodes[selection[0]] ? layerName(nodes[selection[0]]) : '' })}</span>
         </button>
+        <div className="de-grid">
+          {selection.length === 1 && <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void copyPng()}>{say('copyAsPng')}</button>}
+          {screens.length > 1 && <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void run(() => downloadZip(screens), 'exportFailed')}>{say('allScreensZip', { count: screens.length })}</button>}
+        </div>
+        {!inspectOnly && host.exports && format !== 'svg' && <button type="button" className="btn btn--secondary btn--sm btn--full" disabled={busy} onClick={() => void keepOnline()}>{say('exportToLink')}</button>}
+        {link && <label className="de-export-link"><span className="sr-only">{say('exportLink')}</span><input className="de-hex" type="text" readOnly value={link} onFocus={(e) => e.currentTarget.select()} /></label>}
+        {added > 0 && host.exports && <SavedExports api={host.exports} version={added} onNotice={host.onNotice} />}
         {!inspectOnly && <button type="button" className="de-link" onClick={keep}>{say('exportKeep')}</button>}
         {lone?.exports && lone.exports.length > 0 && (
           <ul className="de-saved-exports" aria-label={say('exportSaved')}>

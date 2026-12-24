@@ -2,7 +2,7 @@ import type { LiveNews, PeerRow } from './live';
 import { watchLive } from '../utils/liveClient';
 import { actionConvexOverHttp, cleanConvexArgs, getConvexHttpBaseUrl, mutateConvexOverHttp, queryConvexOverHttp, type ConvexHttpResult } from '../utils/convexHttpFallback';
 import { cutParts } from './model/parts';
-import type { BranchInfo, BranchList, DesignCloud, DesignSummary } from './files';
+import type { BranchInfo, BranchList, DesignCloud, DesignSummary, SavedExport } from './files';
 
 const SLOW = 45_000;
 
@@ -109,6 +109,18 @@ export function connectCloud(sessionToken: string, shareToken?: string): DesignC
       return tell('registerSpaceFont', { spaceId, id, family, format, storageId });
     },
     searchPhotos: stockSearch(sessionToken),
+    exports: (designId) => {
+      const send = async <T>(path: string, args: Record<string, unknown>) => unwrap(await mutateConvexOverHttp<T>(`designExports:${path}`, { sessionToken, designId, ...args }));
+      return {
+        list: async () => unwrap(await queryConvexOverHttp<SavedExport[]>('designExports:list', { sessionToken, designId })),
+        save: async (file, about) => {
+          const res = await fetch(await tell<string>('uploadUrl', {}), { method: 'POST', headers: { 'Content-Type': file.type }, body: file });
+          if (!res.ok) throw new Error('Upload failed');
+          return send('save', { storageId: ((await res.json()) as { storageId: string }).storageId, ...about });
+        },
+        remove: async (id) => { await send('remove', { id }); },
+      };
+    },
     deleteSpaceFont: async (spaceId, id) => { await tell('deleteSpaceFont', { spaceId, id }); },
   };
 }

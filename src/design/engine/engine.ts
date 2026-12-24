@@ -39,7 +39,11 @@ import { detectScripts, extractScriptChars, isRtlText, SCRIPT_FALLBACK_FONTS, ty
 export interface Camera { x: number; y: number; zoom: number }
 export type ExportFormat = 'png' | 'jpg' | 'webp' | 'svg' | 'pdf';
 type PictureFormat = 'png' | 'jpg' | 'webp';
-export const MAX_EXPORT_SIDE = 8192;
+/** What a browser can still make a picture of. A landing page of 1440 x 6240 fits at 2x. */
+export const MAX_EXPORT_SIDE = 16_384;
+const MAX_EXPORT_PIXELS = 80_000_000;
+/** Pages of a PDF that are pictures get no bigger than this. */
+const MAX_PDF_SIDE = 8192;
 
 let loading: Promise<CanvasKit> | null = null;
 function loadCanvasKit(): Promise<CanvasKit> {
@@ -2101,7 +2105,7 @@ export class Engine {
         const b = this.exportBounds(doc, id);
         const capW = b.width + bleedPx * 2;
         const capH = b.height + bleedPx * 2;
-        const scale = Math.min(3, MAX_EXPORT_SIDE / Math.max(capW, capH));
+        const scale = Math.min(3, MAX_PDF_SIDE / Math.max(capW, capH));
         const picture = await this.exportNode(doc, id, scale, profile ? 'png' : 'jpg', bleedPx);
         const inks = profile && await inksOf(picture, profile);
         pages.push({
@@ -2212,7 +2216,7 @@ export class Engine {
       : rawB;
     const width = Math.max(1, Math.round(b.width * scale));
     const height = Math.max(1, Math.round(b.height * scale));
-    if (Math.max(width, height) > MAX_EXPORT_SIDE) throw new Error('export-too-large');
+    if (Math.max(width, height) > MAX_EXPORT_SIDE || width * height > MAX_EXPORT_PIXELS) throw new Error('export-too-large');
     const surface = ck.MakeSurface(width, height);
     if (!surface) throw new Error('export-failed');
     try {

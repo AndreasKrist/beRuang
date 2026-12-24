@@ -4,6 +4,7 @@ import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { requireSessionUser, type SessionUser } from './auth';
+import { dropExports } from './designExports';
 import { addOp, dropLive, liveOf, logAfter, markSaved } from './designLog';
 import { collectFontFamilies, deleteFont, planFontSweep } from './fontCleanup';
 import { countPhotos, resolveEffectivePlanForUser, storageLimitError } from './plansHelper';
@@ -383,6 +384,7 @@ export async function deleteDesign(ctx: MutationCtx, ownerId: string, clientId: 
     .withIndex('by_owner_design', (q) => q.eq('ownerId', ownerId).eq('designId', clientId))
     .collect();
   for (const row of shares) await ctx.db.delete(row._id);
+  await dropExports(ctx, ownerId, clientId);
   await dropLive(ctx, ownerId, clientId);
   await ctx.db.delete(design._id);
   // Links from tasks, notes and cards would lead nowhere.

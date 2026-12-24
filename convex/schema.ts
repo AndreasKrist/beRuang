@@ -586,6 +586,21 @@ export default defineSchema({
     .index('by_token', ['token'])
     .index('by_owner_design', ['ownerId', 'designId']),
 
+  /** Pictures and PDFs exported from a design and kept with it. `ownerId` is who owns the space; the file itself is in `userFiles`. */
+  designExports: defineTable({
+    ownerId: v.string(),
+    designId: v.string(),
+    spaceId: v.string(),
+    storageId: v.id('_storage'),
+    name: v.string(),
+    format: v.string(),
+    sizeBytes: v.number(),
+    width: v.number(),
+    height: v.number(),
+    byName: v.string(),
+    createdAt: v.number(),
+  }).index('by_owner_design', ['ownerId', 'designId']),
+
   /** Editing together (design/realtime-editing.md): the last change of a design, and the last one its full copy has. */
   designLive: defineTable({ ownerId: v.string(), designId: v.string(), seq: v.number(), savedSeq: v.number(), updatedAt: v.number(), /** Changes sent by tabs while they closed. They never heard that these arrived. */ farewells: v.optional(v.array(v.string())) })
     .index('by_owner_design', ['ownerId', 'designId'])

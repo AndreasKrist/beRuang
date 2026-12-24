@@ -89,7 +89,7 @@ const en = {
   editColor: 'Edit {name}', close: 'Close',
   // export
   export: 'Export', exportScale: 'Scale', exportFormat: 'Format', download: 'Download {name}', downloadMany: 'Download {count} {count|image|images}',
-  exportTooLarge: 'That is larger than 8192 pixels. Pick a smaller scale.', exportFailed: 'The image could not be made. Try again.',
+  exportTooLarge: 'That is more than 16,384 pixels long or 80 million in all. Pick a smaller scale.', exportFailed: 'The image could not be made. Try again.',
   toCanvas: 'Put on canvas', toCanvasLive: 'Live card', toCanvasImage: 'Image', toCanvasDone: 'Added to your canvas', toCanvasFailed: 'It could not be added to your canvas. Try again.',
   // menu
   copy: 'Copy', cut: 'Cut', paste: 'Paste', duplicate: 'Duplicate', delete: 'Delete', rename: 'Rename', selectAll: 'Select all',
@@ -1059,6 +1059,21 @@ const en = {
   pcBlack: 'Black',
   pcGray: 'Gray',
   pcWhite: 'White',
+  savedExports: 'Saved exports',
+  savedExportsHint: 'Kept with this design. Anyone who has the link of one can open it, until you delete it.',
+  savedExportsNone: 'Nothing yet. Pick a frame and choose “Save online and get a link” under Export.',
+  exportLinkCopied: 'Link copied',
+  exportCopyLink: 'Copy the link to {name}',
+  exportOpen: 'Open {name}',
+  exportDelete: 'Delete {name}. Its link stops working.',
+  exportToLink: 'Save online and get a link',
+  exportLink: 'Link to the export',
+  exportSavedCopied: 'Saved with this design, and the link is copied. Anyone with the link can open it.',
+  exportSavedOnline: '{count} {count|export|exports} saved with this design. Anyone with a link can open it.',
+  downloadZip: 'Download {count} as zip',
+  allScreensZip: 'All {count} frames (zip)',
+  playWidth: 'Fit the width, and scroll',
+  playWhole: 'Show the whole screen',
 };
 
 export type StringKey = keyof typeof en;
@@ -1148,7 +1163,7 @@ const id: Record<StringKey, string> = {
   fit: 'Tampilan gambar', fitFill: 'Penuhi', fitFit: 'Muat semua', fitStretch: 'Tarik', cropZoom: 'Zoom', cropX: 'Kiri kanan', cropY: 'Atas bawah', replaceImage: 'Ganti gambar', chooseImage: 'Pilih gambar',
   editColor: 'Ubah {name}', close: 'Tutup',
   export: 'Ekspor', exportScale: 'Skala', exportFormat: 'Format', download: 'Unduh {name}', downloadMany: 'Unduh {count} gambar',
-  exportTooLarge: 'Lebih besar dari 8192 piksel. Pilih skala yang lebih kecil.', exportFailed: 'Gambar gagal dibuat. Coba lagi.',
+  exportTooLarge: 'Panjangnya lebih dari 16.384 piksel atau totalnya lebih dari 80 juta. Pilih skala yang lebih kecil.', exportFailed: 'Gambar gagal dibuat. Coba lagi.',
   toCanvas: 'Taruh di kanvas', toCanvasLive: 'Kartu live', toCanvasImage: 'Gambar', toCanvasDone: 'Ditambahkan ke kanvasmu', toCanvasFailed: 'Gagal ditambahkan ke kanvas. Coba lagi.',
   copy: 'Salin', cut: 'Potong', paste: 'Tempel', duplicate: 'Duplikat', delete: 'Hapus', rename: 'Ganti nama', selectAll: 'Pilih semua',
   groupIt: 'Grupkan', frameIt: 'Bungkus dengan frame', ungroup: 'Lepas grup',
@@ -2112,6 +2127,21 @@ const id: Record<StringKey, string> = {
   pcBlack: 'Hitam',
   pcGray: 'Abu-abu',
   pcWhite: 'Putih',
+  savedExports: 'Ekspor tersimpan',
+  savedExportsHint: 'Tersimpan bersama desain ini. Siapa pun yang punya tautannya bisa membukanya, sampai kamu menghapusnya.',
+  savedExportsNone: 'Belum ada. Pilih frame lalu “Simpan online dan ambil tautan” di bagian Ekspor.',
+  exportLinkCopied: 'Tautan disalin',
+  exportCopyLink: 'Salin tautan {name}',
+  exportOpen: 'Buka {name}',
+  exportDelete: 'Hapus {name}. Tautannya berhenti berfungsi.',
+  exportToLink: 'Simpan online dan ambil tautan',
+  exportLink: 'Tautan ekspor',
+  exportSavedCopied: 'Tersimpan bersama desain ini, dan tautannya sudah disalin. Siapa pun yang punya tautannya bisa membukanya.',
+  exportSavedOnline: '{count} ekspor tersimpan bersama desain ini. Siapa pun yang punya tautannya bisa membukanya.',
+  downloadZip: 'Unduh {count} sebagai zip',
+  allScreensZip: 'Semua {count} frame (zip)',
+  playWidth: 'Pas lebar, lalu gulir',
+  playWhole: 'Tampilkan seluruh layar',
 };
 
 export const tables = { en, id };

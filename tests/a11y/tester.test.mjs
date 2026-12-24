@@ -278,4 +278,62 @@ inChrome('crop sliders move the picture the way they go, and the small view can 
   assert.ok(Math.abs(await pan() - -0.5) < 0.05, String(await pan()));
   await page.context().close();
 });
+
+inChrome('a long page plays at full width and scrolls, zooms, and exports whole; several frames come as one zip', async () => {
+  const page = await openEditor(browser, server.url);
+  const [long] = await add(page, [{ type: 'frame', name: 'Landing', width: 1440, height: 6240, color: '#FAF7F0' }, { type: 'rectangle', into: 0, y: 6200, width: 1440, height: 40, color: '#2653F5' }, { type: 'frame', name: 'Phone', x: 1600, width: 390, height: 844 }]);
+  await page.evaluate((id) => ed.select([id]), long);
+  const got = async (name) => { const wait = page.waitForEvent('download'); await page.locator('.de-side--right').getByRole('button', { name }).click(); const d = await wait; const { readFile } = await import('node:fs/promises'); return [d.suggestedFilename(), await readFile(await d.path())]; };
+  await page.locator('.de-side--right').getByLabel('Scale', { exact: true }).selectOption('2');
+  const [name, png] = await got(/^Download Landing/);
+  assert.deepEqual([name, png.readUInt32BE(16), png.readUInt32BE(20)], ['Landing@2x.png', 2880, 12480]);
+  await page.locator('.de-side--right').getByLabel('Scale', { exact: true }).selectOption('0.5');
+  const [zip, bytes] = await got(/All 2 frames/);
+  const { unzipSync } = await import('fflate');
+  assert.match(zip, /\.zip$/);
+  assert.deepEqual(Object.keys(unzipSync(new Uint8Array(bytes))).sort(), ['Landing@0.5x.png', 'Phone@0.5x.png']);
+  await page.locator('.de-side--right').getByRole('button', { name: 'Play prototype' }).click();
+  const screen = page.locator('.de-player__screen');
+  await page.waitForSelector('.de-player__screen img');
+  const width = async () => Math.round((await screen.boundingBox()).width);
+  assert.ok(await width() > 1200, `${await width()} wide`);
+  const stage = page.locator('.de-player__stage');
+  const top = () => stage.evaluate((el) => el.scrollTop);
+  for (const key of [' ', 'PageDown', 'ArrowDown']) { const before = await top(); await page.keyboard.press(key === ' ' ? 'Space' : key); assert.ok(await top() > before, key); }
+  await stage.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  assert.ok((await screen.boundingBox()).y < -3000);
+  await page.keyboard.press('Space');
+  await page.getByText('2 / 2').waitFor();
+  assert.equal(await top(), 0, 'the next screen starts at its top');
+  assert.ok((await screen.boundingBox()).y >= 50, 'a small screen is shown whole');
+  const wide = (w) => page.waitForFunction((w) => Math.abs(document.querySelector('.de-player__screen').getBoundingClientRect().width - w) < 1, w);
+  await page.keyboard.press('0');
+  await wide(390);
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await wide(390 * 1.25);
+  await page.context().close();
+});
+
+inChrome('covers keep the cards of the design list apart, and a new name shows at once', async () => {
+  const page = await openEditor(browser, server.url);
+  await add(page, [{ type: 'frame', width: 300, height: 4000, color: '#16161A' }, { type: 'rectangle', into: 0, width: 300, height: 100, color: '#FFC928' }]);
+  await page.locator('.de-file').getByRole('button', { name: 'Back' }).first().click();
+  const cards = page.locator('.design-card');
+  await cards.first().locator('img').waitFor();
+  for (let i = 0; i < 2; i++) {
+    await cards.first().getByRole('button', { name: /^More/ }).click();
+    await page.getByRole('menuitem', { name: 'Duplicate' }).click();
+    await page.waitForFunction((n) => document.querySelectorAll('.design-card').length === n, i + 2);
+  }
+  const boxes = await cards.evaluateAll((l) => l.map((c) => { const r = c.getBoundingClientRect(); const a = c.querySelector('.design-card__art').getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, b: r.bottom, ratio: a.width / a.height }; }));
+  for (const [i, a] of boxes.entries()) { assert.ok(Math.abs(a.ratio - 4 / 3) < 0.02, String(a.ratio)); for (const b of boxes.slice(i + 1)) assert.ok(a.r <= b.x + 1 || b.r <= a.x + 1 || a.b <= b.y + 1 || b.b <= a.y + 1); }
+  const shape = await cards.first().locator('img').evaluate((img) => img.naturalHeight / img.naturalWidth);
+  assert.ok(shape < 1.4, `the top of a long page, not all of it (${shape})`);
+  await cards.first().getByRole('button', { name: /^More/ }).click();
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  await page.keyboard.type('Landing two');
+  await page.keyboard.press('Enter');
+  await page.getByText('Landing two').waitFor({ timeout: 1000 });
+  await page.context().close();
+});
 });

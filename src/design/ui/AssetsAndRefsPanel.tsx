@@ -8,6 +8,8 @@ import { extractSpaceLibrary, insertLibraryComponent, type LibraryComponentEntry
 import { STARTER_KIT_ITEMS, type StarterKitId } from '../model/starterKit';
 import { insertTemplate, type DesignTemplate } from '../model/templates';
 import { importPaletteColors } from '../model/styles';
+import type { ExportsApi } from '../files';
+import { SavedExports } from './SavedExports';
 import { useKept } from './kept';
 import { useSay, kitSize, KIT_NAMES, shownName, type StringKey } from '../strings';
 import { EditableName, focusCanvas, IconButton, Section } from './controls';
@@ -15,7 +17,7 @@ import type { BrandInUse, LibraryPart } from './Library';
 import type { PhotoSource } from './StockPhotos';
 
 const Library = lazy(() => import('./Library').then((m) => ({ default: m.Library })));
-export type AssetsPart = 'components' | LibraryPart;
+export type AssetsPart = 'components' | 'exports' | LibraryPart;
 /** Shown while a part is still on its way. */
 const WAIT: Record<LibraryPart, StringKey> = {
   templates: 'waitTemplates', text: 'waitText', elements: 'waitElements', icons: 'waitIcons', emoji: 'waitEmoji', photos: 'waitPhotos',
@@ -56,7 +58,9 @@ export function AssetsPanel({
   onPart,
   brand,
   photos,
+  exports: kept,
 }: {
+  exports?: ExportsApi;
   brand?: BrandInUse;
   photos?: PhotoSource;
   part: AssetsPart;
@@ -156,9 +160,9 @@ export function AssetsPanel({
     <div className="de-assets">
       <div className="de-assets__search">
         <div className="de-pills" role="group" aria-label={say('categories')}>
-          {PARTS.map(([id, key]) => <button key={id} type="button" aria-pressed={part === id} onClick={() => onPart(id)}>{say(key)}</button>)}
+          {[...PARTS, ...(kept ? [['exports', 'savedExports'] as const] : [])].map(([id, key]) => <button key={id} type="button" aria-pressed={part === id} onClick={() => onPart(id)}>{say(key)}</button>)}
         </div>
-        {part !== 'people' && <input
+        {part !== 'people' && part !== 'exports' && <input
           className="de-hex"
           type="search"
           aria-label={say(part === 'icons' ? 'searchIcons' : part === 'photos' ? 'searchPhotos' : 'searchAssets')}
@@ -174,7 +178,8 @@ export function AssetsPanel({
         )}
       </div>
 
-      {part !== 'components' && <Suspense fallback={<p className="de-hint de-library" role="status">{say(part === 'photos' && query.trim() ? 'searchingPhotos' : WAIT[part])}</p>}><Library part={part} query={query} onQuery={setQuery} actions={actions} brand={brand} photos={photos} onNotice={onNotice} readOnly={readOnly} /></Suspense>}
+      {part === 'exports' && kept && <SavedExports api={kept} onNotice={(text) => onNotice?.(text)} readOnly={readOnly} />}
+      {part !== 'components' && part !== 'exports' && <Suspense fallback={<p className="de-hint de-library" role="status">{say(part === 'photos' && query.trim() ? 'searchingPhotos' : WAIT[part])}</p>}><Library part={part} query={query} onQuery={setQuery} actions={actions} brand={brand} photos={photos} onNotice={onNotice} readOnly={readOnly} /></Suspense>}
       {part === 'components' && <Section title={say('fileComponents')}>
         {items.length === 0 ? (
           <p className="de-hint">{say('noAssetsHint')}</p>

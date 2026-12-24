@@ -238,6 +238,7 @@ const OWNED = [
   (ctx, o) => ctx.db.query('designPictures').withIndex('by_owner_design_node', (q) => q.eq('ownerId', o)).take(10),
   (ctx, o) => ctx.db.query('designVersions').withIndex('by_owner_design', (q) => q.eq('ownerId', o)).take(6),
   (ctx, o) => ctx.db.query('designComments').withIndex('by_owner_design', (q) => q.eq('ownerId', o)).take(50),
+  (ctx, o) => ctx.db.query('designExports').withIndex('by_owner_design', (q) => q.eq('ownerId', o)).take(200),
   (ctx, o) => ctx.db.query('designTemplates').withIndex('by_ownerId', (q) => q.eq('ownerId', o)).take(6),
   (ctx, o) => ctx.db.query('spaceDesignSystems').withIndex('by_ownerId', (q) => q.eq('ownerId', o)).take(6),
   (ctx, o) => ctx.db.query('deletedItems').withIndex('by_owner_item', (q) => q.eq('ownerId', o)).take(200),

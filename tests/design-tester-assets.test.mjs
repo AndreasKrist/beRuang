@@ -72,3 +72,13 @@ test('the color filter looks at the picture', () => {
   assert.equal(hasColor(of('#2653F5', 0.1), 'blue'), false);
   assert.equal(hasColor(of('#2653F5', 0.3), 'blue'), true);
 });
+
+test('the cover of a design: something with content, and the top of a long page instead of a strip', async () => {
+  const { coverOf, coverSize } = await import('../src/design/thumbnail.ts');
+  const { editor, ids } = open((put) => ({ empty: put('frame', null, {}), hidden: put('frame', null, { visible: false }), full: put('frame', null, { width: 1440, height: 6240 }) }));
+  assert.equal(coverOf(editor.state.doc).id, ids.empty, 'better than nothing');
+  editor.edit((e) => { e.insert(createNode('text', { parentId: ids.full, order: 'a', text: 'Hi' })); });
+  assert.equal(coverOf(editor.state.doc).id, ids.full);
+  assert.deepEqual(coverSize(1440, 6240), { scale: 1 / 3, crop: 600 });
+  assert.deepEqual(coverSize(1080, 1350).crop, null, 'a poster is shown whole');
+});
