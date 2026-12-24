@@ -12,7 +12,8 @@ import type { GradientPaint, Paint } from '../model/types';
 import { safeHttpUrl } from '../../utils/safeUrl';
 import { ownFills } from '../model/network';
 import { useSay, shownName, type StringKey } from '../strings';
-import { IconButton, NumberField, SelectField } from './controls';
+import { colorIn, firstMode, sorted } from '../model/styles';
+import { IconButton, NumberField, Popover, SelectField } from './controls';
 
 const PhotoLooks = lazy(() => import('./PhotoLooks'));
 const PhotoTone = lazy(() => import('./PhotoTone'));
@@ -235,6 +236,27 @@ export function useUsedColors(editor: Editor): string[] {
     return [...count].sort((a, b) => b[1] - a[1]).slice(0, 18).map(([c]) => c);
   }, [editor]);
 }
+
+/** A color with its picker. Named colors of the file come first. */
+export function ColorRow({ editor, label, color, onChange }: { editor: Editor; label: string; color: string; onChange: (color: string) => void }) {
+  const say = useSay();
+  const used = useUsedColors(editor);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  return (
+    <div className="de-paint-row">
+      <button type="button" className="de-chip" aria-label={say('editColor', { name: label })} aria-expanded={!!anchor} style={{ background: color }} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} />
+      <span className="de-paint-name">{label}</span>
+      <HexField value={color} label={label} onChange={onChange} />
+      {anchor && <Popover anchor={anchor} label={label} onClose={() => setAnchor(null)}><ColorArea color={color} opacity={1} used={[...new Set([...namedColors(editor), ...used])].slice(0, 24)} solidOnly onChange={onChange} /></Popover>}
+    </div>
+  );
+}
+
+/** The named colors of the file, as they are in the first mode. */
+export const namedColors = (editor: Editor): string[] => {
+  const { styles } = editor.state.doc;
+  return sorted(styles.colors).map((c) => colorIn(styles, c, firstMode(styles)).slice(0, 7).toUpperCase());
+};
 
 interface Props {
   editor: Editor;

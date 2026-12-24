@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import type { Editor } from '../editorStore';
 import { fontAlias, hasItalic } from '../engine/fonts';
-import { isRtlText } from '../model/fontCatalog';
+import { isRtlText, SIGN_FONTS } from '../model/fontCatalog';
 import { fontFeatureSettingsCss, fontVariationSettingsCss } from '../model/typography';
 import { setText } from '../model/commands';
 import { worldMatrix } from '../model/document';
@@ -20,6 +20,7 @@ const SCRIPT_FALLBACK_CSS = [
   '"Design Fallback cjk-kr"',
   '"Design Fallback devanagari"',
   '"Design Fallback thai"',
+  ...SIGN_FONTS.map((k) => `"Design Fallback ${k}"`),
 ].join(', ');
 
 const familyCss = (s: TextStyle): string =>
@@ -214,6 +215,24 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
     };
   }, [editor, restore, onSelect]);
 
+  /** Puts in words with line breaks. */
+  const lines = useRef<(words: string) => void>(() => {});
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // A line break can come without a key: from a phone, dictation or a program that types. The browser would make a
+    // box or a <br> of it, which the text knows nothing about.
+    const before = (e: InputEvent) => {
+      if (e.isComposing || composing.current) return;
+      const words = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak' ? '\n' : e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
+      if (!/^insert/.test(e.inputType) || !/[\r\n]/.test(words)) return;
+      e.preventDefault();
+      lines.current(words.replace(/\r\n?/g, '\n').slice(0, 50_000));
+    };
+    el.addEventListener('beforeinput', before);
+    return () => el.removeEventListener('beforeinput', before);
+  }, [id]);
+
   if (!node?.textStyle) return null;
 
   const write = (next: string, at: number) => {
@@ -263,6 +282,8 @@ function OpenTextBox({ id, editor }: { id: string; editor: Editor }) {
     if (key === 'delete' && r.start === para.end && r.start < text.length) { write(text.slice(0, r.start) + text.slice(r.start + 1), r.start); return true; }
     return false;
   };
+
+  lines.current = (words) => { onSelect(); if (words !== '\n' || !paragraphKey('enter')) type(words); };
 
   const s = node.textStyle;
   const m = multiply(cameraMatrix(camera), worldMatrix(nodes, id));

@@ -5,11 +5,13 @@ export interface Prefs {
   follow: boolean;
   /** Zooms in on what Find shows, instead of only bringing it into view. */
   findZoom: boolean;
+  /** Font families picked last, newest first. */
+  fonts: string[];
   iconSize: number;
   iconColor: string;
   iconStroke: number;
 }
-export const DEFAULT_PREFS: Prefs = { follow: true, findZoom: false, iconSize: 24, iconColor: '#16161A', iconStroke: 2 };
+export const DEFAULT_PREFS: Prefs = { follow: true, findZoom: false, fonts: [], iconSize: 24, iconColor: '#16161A', iconStroke: 2 };
 const KEY = 'beruang:design-prefs';
 let kept: Prefs | null = null;
 

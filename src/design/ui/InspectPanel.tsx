@@ -1,3 +1,4 @@
+import { ContrastPill } from './PropertiesPanel';
 import React, { useMemo, useState } from 'react';
 import { Check, Component, Copy } from 'lucide-react';
 import { useStore } from 'zustand';
@@ -156,9 +157,7 @@ export function InspectPanel({ actions, spaceName, onNotice, engine, children }:
             {info.contrast && (
               <div>
                 <dt>{say('contrastLabel')}</dt>
-                <dd className={info.contrast.result.aa ? 'de-contrast-ok' : 'de-contrast-low'}>
-                  {info.contrast.result.ratio}:1 · {info.contrast.result.aaa ? 'AAA' : info.contrast.result.aa ? 'AA' : say('contrastLow')}
-                </dd>
+                <dd><ContrastPill contrast={info.contrast} say={say} /></dd>
               </div>
             )}
           </dl>

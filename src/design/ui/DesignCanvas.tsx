@@ -82,7 +82,7 @@ export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDro
     observer.observe(el);
 
     engine.onAssets = (kind) => {
-      if (kind === 'font') editor.refitText();
+      if (kind === 'font') { editor.refitText(); editor.set({ fontsSeen: editor.state.fontsSeen + 1 }); }
       repaint();
     };
     let swept = editor.state.doc;

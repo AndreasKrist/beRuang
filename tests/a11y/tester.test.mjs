@@ -122,4 +122,46 @@ inChrome('Enter adds a shape also when a picture is selected or the list has the
   assert.notEqual(await page.evaluate(() => ed.state.editingText), null);
   await page.context().close();
 });
+
+inChrome('line breaks stay: with Enter, pasted, and put in by a program without a key', async () => {
+  const page = await openEditor(browser, server.url);
+  const [id] = await add(page, [{ type: 'text', x: 50, y: 50, text: 'x' }]);
+  const words = async (go) => { await page.evaluate((id) => { ed.edit((e) => e.patch(id, { text: 'x' })); ed.select([id]); ed.set({ editingText: id }); }, id); await page.waitForSelector('.de-textbox [contenteditable]'); await go(); const { text } = await node(page, id); await page.keyboard.press('Escape'); return text; };
+  assert.equal(await words(async () => { await page.keyboard.type('One'); await page.keyboard.press('Enter'); await page.keyboard.type('Two'); }), 'One\nTwo');
+  assert.equal(await words(() => page.keyboard.insertText('One\nTwo\n\nThree')), 'One\nTwo\n\nThree');
+  assert.equal(await words(async () => {
+    const cdp = await page.context().newCDPSession(page);
+    await page.keyboard.insertText('One');
+    await cdp.send('Input.dispatchKeyEvent', { type: 'char', text: '\r' });
+    await page.keyboard.insertText('Two');
+  }), 'One\nTwo');
+  assert.equal(await words(() => page.evaluate(() => { const d = new DataTransfer(); d.setData('text/plain', 'One\r\nTwo'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })), 'One\nTwo');
+  await page.context().close();
+});
+
+inChrome('a text style gets a name, and the panel tells about signs no font has, cut off words and what is behind them', async () => {
+  const page = await openEditor(browser, server.url);
+  await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  const [, , id, over] = await add(page, [{ type: 'frame', width: 600, height: 500 }, { type: 'rectangle', into: 0, width: 300, height: 200, color: '#16161A' }, { type: 'text', into: 0, x: 20, y: 20, width: 90, height: 20, textResize: 'fixed', text: 'Go ✦ with far too many words', color: '#FFFFFF' }, { type: 'text', into: 0, x: 20, y: 300, text: 'Plain', color: '#FFFFFF' }]);
+  await page.evaluate((id) => ed.select([id]), id);
+  const side = page.locator('.de-side--right');
+  await side.getByText(/No font has these characters.*✦/).waitFor();
+  assert.match(await side.locator('.de-contrast-pill').innerText(), /^18.*AAA/);
+  await side.getByRole('button', { name: 'Fit the height' }).click();
+  assert.ok((await node(page, id)).height > 60);
+  await page.evaluate((id) => ed.select([id]), over);
+  assert.match(await side.locator('.de-contrast-pill').innerText(), /^1:1 Low/i);
+  await side.getByRole('button', { name: 'Save as text style' }).click();
+  await page.keyboard.type('Lead');
+  await page.keyboard.press('Enter');
+  const style = await page.evaluate((id) => { const { nodes, styles } = ed.state.doc; return styles.texts[nodes[id].textStyleId]; }, over);
+  assert.deepEqual([style.name, style.loose], ['Lead', ['letterSpacing']]);
+  await side.getByRole('button', { name: 'Rename text style' }).click();
+  await page.keyboard.type('Intro');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate((id) => ed.state.doc.styles.texts[id].name, style.id), 'Intro');
+  await side.getByRole('button', { name: /^Font: / }).click();
+  await page.getByRole('dialog', { name: 'Font' }).getByText('Used in this file').waitFor();
+  await page.context().close();
+});
 });

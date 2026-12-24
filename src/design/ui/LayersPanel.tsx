@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronRight, Circle, CornerDownRight, Component, Diamond, Eye, EyeOff, Frame, Group, Image as ImageIcon, Lock, LockOpen, Minus, MoveRight, Plus, Search, Spline, Square, SquareDashed, Star, Triangle, Type,
+  ChevronDown, ChevronRight, Circle, CornerDownRight, Component, Diamond, Eye, EyeOff, Frame, Group, Image as ImageIcon, List, Lock, LockOpen, Minus, MoveRight, Plus, Search, Spline, Square, SquareDashed, Star, Triangle, Type,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
@@ -19,7 +19,7 @@ import { EditableName, focusCanvas, IconButton, Menu } from './controls';
 const ROW = 28;
 
 export function NodeIcon({ node }: { node: DesignNode }) {
-  const Icon = node.component ? Component : node.instanceOf ? Diamond : node.slot && node.type === 'frame' ? SquareDashed : node.type === 'frame' ? Frame : node.type === 'group' ? Group : node.type === 'text' ? Type : node.type === 'ellipse' ? Circle
+  const Icon = node.component ? Component : node.instanceOf ? Diamond : node.slot && node.type === 'frame' ? SquareDashed : node.type === 'frame' ? Frame : node.type === 'group' ? Group : node.type === 'text' ? (node.textStyle?.list && node.textStyle.list !== 'none' ? List : Type) : node.type === 'ellipse' ? Circle
     : node.type === 'vector' ? Spline : node.type === 'line' ? (node.arrowEnd || node.arrowStart ? MoveRight : Minus)
       : node.type === 'polygon' ? ((node.starRatio ?? 1) < 1 ? Star : Triangle)
         : node.fills.some((f) => f.type === 'image') ? ImageIcon : Square;

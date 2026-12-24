@@ -201,7 +201,12 @@ export interface ColorStyle {
   /** Optional per-mode alias to another ColorStyle id (semantic → primitive). */
   aliases?: Record<string, string>;
 }
-export interface NamedTextStyle { id: string; name: string; order: string; look: TextLook }
+export interface NamedTextStyle {
+  id: string; name: string; order: string; look: TextLook;
+  /** What the style leaves to the text itself. Missing means letter spacing, as long as the style has none. See `looseOf`. */
+  loose?: LooseLook[];
+}
+export type LooseLook = 'fontWeight' | 'letterSpacing';
 export type NumberTokenGroup = 'spacing' | 'radius';
 export interface NumberToken {
   id: string;
@@ -277,6 +282,17 @@ export interface QrSpec { text: string; /** How much of it may be damaged or cov
 
 /** One way a layer gets exported, kept with the layer. */
 export interface ExportSetting { id: string; format: 'png' | 'jpg' | 'webp' | 'svg' | 'pdf'; scale: number; /** Goes after the name, like "@2x". */ suffix: string }
+
+export type TextFxKind = 'shadow' | 'lift' | 'outline' | 'neon' | 'echo' | 'splice' | 'glitch';
+export interface TextFx {
+  kind: TextFxKind;
+  /** The color of the words without it. */
+  own: SolidPaint;
+  /** Colors picked instead of the ones that come with it. */
+  line?: string; shade?: string; second?: string;
+  /** How strong it is; 1 is as it comes. */
+  size?: number;
+}
 
 /** Draws a layer several times. See `repeat.ts`. */
 export interface Repeat {
@@ -386,6 +402,8 @@ export interface DesignNode {
   chart?: ChartSpec;
   /** Vectors only: this one is a QR code. */
   qr?: QrSpec;
+  /** The ready-made look a text has, to change as one. Its fills, strokes and shadows are made from this. */
+  fx?: TextFx;
   /** The dark color of a text that was made to glow in a bright one. */
   neonBase?: string;
   /** Drawn more than once, in a row or around a circle. */

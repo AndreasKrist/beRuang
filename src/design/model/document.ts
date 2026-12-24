@@ -357,6 +357,7 @@ export class Edit {
     if (!this.measure) return;
     for (const id of [...this.touched]) {
       const n = this.nodes[id];
+      if (n?.type === 'text' && n.textResize === 'fixed') this.growFixed(n);
       if (n?.type !== 'text' || n.textResize === 'fixed' || resolveTextPathInLocalSpace(this.nodes, n)) continue;
       const size = this.measure(n);
       if (!size) continue;
@@ -377,6 +378,15 @@ export class Edit {
       const pull = { left: 0, center: 0.5, right: 1 }[n.textStyle!.align];
       placeLocalBox(this, id, { x: (n.width - width) * pull, y: 0, width, height: size.height });
     }
+  }
+
+  /** A box with a fixed size gets higher when a change of type would cut words off. Making it smaller by hand still does. */
+  private growFixed(n: DesignNode): void {
+    const old = this.base.nodes[n.id];
+    if (!old?.textStyle || old.textResize !== 'fixed' || (old.textStyle === n.textStyle && old.runs === n.runs) || n.sizeY === 'fill' || n.textStyle!.vertical || n.textPath || old.height !== n.height) return;
+    const had = this.measure!(old)?.height ?? 0;
+    const needs = this.measure!(n)?.height ?? 0;
+    if (needs > n.height + 0.5 && needs > had + 0.5) placeLocalBox(this, n.id, { x: 0, y: 0, width: n.width, height: Math.ceil(needs) });
   }
 
   /** Text on a path is wherever its path is, also after only the path moved. */

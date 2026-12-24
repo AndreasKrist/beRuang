@@ -94,6 +94,13 @@
 .de-file p[data-status=failed], .de-file p[data-status=too-large] { color: var(--color-danger); }
 .de-name { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .de-grid__wide { grid-column: 1 / -1; }
+.de-paint-row > .de-paint-name + .de-hex { flex: 0 0 84px; width: 84px; }
+.de-warn { margin: 0; padding: 7px 9px; border: 1px solid var(--color-line); border-left: 3px solid var(--color-coral, #FF5626); border-radius: 6px; background: var(--color-panel); font-size: 12px; line-height: 1.4; }
+.de-fx, .de-new-style { display: grid; gap: 6px; }
+.de-new-style { padding: 8px; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-panel); }
+.de-new-style .de-hex { width: 100%; padding: 6px 8px; text-align: left; }
+.de-style-parts { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; border: 0; }
+.de-style-parts legend { padding: 0 0 4px; font-size: 11px; color: var(--color-ink-muted); }
 .de-name-input { flex: 1; width: 100%; min-width: 0; height: 22px; padding: 0 4px; border: 1px solid var(--color-focus); border-radius: 4px; background: var(--color-surface); font: inherit; outline: none; user-select: text; -webkit-user-select: text; }
 .de-pages { flex: none; max-height: 30%; display: flex; flex-direction: column; padding: 6px 6px 8px; border-bottom: 1px solid var(--color-line); }
 .de-pages header, .de-layers > header { display: flex; align-items: center; justify-content: space-between; min-height: 28px; padding: 0 2px 0 8px; }
@@ -510,6 +517,7 @@
 /* WCAG contrast pill & canvas comments */
 .de-contrast-pill { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 0.66rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .de-contrast-pill.is-ok, .de-contrast-ok { color: var(--color-mint-ink); background: color-mix(in srgb, var(--color-mint) 16%, transparent); }
+.de-contrast-pill.is-unsure { color: var(--color-ink-muted); background: var(--color-panel); }
 .de-contrast-pill.is-low, .de-contrast-low { color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 14%, transparent); }
 .de-contrast-ok, .de-contrast-low { padding: 0 5px; border-radius: 4px; }
 

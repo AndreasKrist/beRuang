@@ -1,7 +1,7 @@
 import { ancestorsOf, hasChildren, newId, type Edit, type Nodes } from './document.ts';
 import { byOrder, orderBetween } from './order.ts';
 import type {
-  BooleanToken, ColorStyle, DesignNode, DesignStyles, Effect, NodeTokenRefs, NumberToken, NumberTokenGroup, Paint, ShadowToken, TextLook,
+  BooleanToken, ColorStyle, DesignNode, DesignStyles, Effect, LooseLook, NamedTextStyle, NodeTokenRefs, NumberToken, NumberTokenGroup, Paint, ShadowToken, TextLook,
 } from './types.ts';
 
 /*
@@ -229,6 +229,14 @@ export const lookOf = (n: DesignNode): TextLook => {
   return { fontFamily, fontWeight, fontSize, lineHeight, letterSpacing, italic };
 };
 
+/** What a text keeps of its own under this style. */
+export const looseOf = (style: NamedTextStyle): LooseLook[] => style.loose ?? (style.look.letterSpacing === 0 ? ['letterSpacing'] : []);
+/** What the style does decide. */
+export const boundLook = (style: NamedTextStyle): Partial<TextLook> => {
+  const loose = new Set<string>(looseOf(style));
+  return Object.fromEntries(Object.entries(style.look).filter(([k]) => !loose.has(k))) as Partial<TextLook>;
+};
+
 /** Text styles change how big text is, so this runs before anything is measured. */
 export function applyTextStyles(edit: Edit, ids: Iterable<string>): void {
   const all = edit.styles.texts !== edit.base.styles.texts;
@@ -237,8 +245,9 @@ export function applyTextStyles(edit: Edit, ids: Iterable<string>): void {
     if (!n?.textStyleId) continue;
     const style = edit.styles.texts[n.textStyleId];
     if (!style) edit.patch(id, { textStyleId: undefined });
-    else if ((Object.keys(style.look) as (keyof TextLook)[]).some((k) => style.look[k] !== n.textStyle![k])) {
-      edit.patch(id, { textStyle: { ...n.textStyle!, ...style.look } });
+    else {
+      const look = boundLook(style);
+      if ((Object.keys(look) as (keyof TextLook)[]).some((k) => look[k] !== n.textStyle![k])) edit.patch(id, { textStyle: { ...n.textStyle!, ...look } });
     }
   }
 }
@@ -460,13 +469,13 @@ export function removeMode(edit: Edit, id: string): void {
   set(edit, { modes, colors, booleans });
 }
 
-export function addTextStyle(edit: Edit, name: string, look: TextLook): string {
+export function addTextStyle(edit: Edit, name: string, look: TextLook, loose?: LooseLook[]): string {
   const id = newId();
-  set(edit, { texts: { ...edit.styles.texts, [id]: { id, name, order: next(edit.styles.texts), look } } });
+  set(edit, { texts: { ...edit.styles.texts, [id]: { id, name, order: next(edit.styles.texts), look, ...(loose ? { loose } : {}) } } });
   return id;
 }
 
-export function patchTextStyle(edit: Edit, id: string, change: { name?: string; look?: TextLook }): void {
+export function patchTextStyle(edit: Edit, id: string, change: { name?: string; look?: TextLook; loose?: LooseLook[] }): void {
   const style = edit.styles.texts[id];
   if (style) set(edit, { texts: { ...edit.styles.texts, [id]: { ...style, ...change } } });
 }

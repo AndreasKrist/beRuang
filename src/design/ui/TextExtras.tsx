@@ -2,12 +2,14 @@ import { List, ListOrdered, Pilcrow, WrapText } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { Actions } from '../actions';
 import { setList, parasOf, type ListKind } from '../model/paragraphs';
-import { TEXT_EFFECTS, textEffect, type TextEffect } from '../model/textEffects';
+import { FX_COLORS, FX_OWN, fileShade, fxColors, TEXT_EFFECTS, textEffect, type TextEffect } from '../model/textEffects';
 import type { DesignNode } from '../model/types';
 import { turnText } from '../model/verticalText';
 import { presetPicture, presetWarp, WARP_PRESETS, type WarpPreset } from '../model/warpPresets';
 import type { StringKey } from '../strings';
 import { IconButton, NumberField, SelectField, shared } from './controls';
+import type { TextFx } from '../model/types';
+import { ColorRow, namedColors } from './PaintEditor';
 import type { Part } from './PropertiesPanel';
 
 /** The paragraphs a list button is about: where the cursor or selection is, or all of them. */
@@ -36,6 +38,9 @@ export function ParagraphControls({ actions, nodes, say, range }: Part & { range
           <IconButton label={say('listNumbers')} on={listed('number')} onClick={() => toggleList(actions, nodes, 'number')}><ListOrdered size={15} /></IconButton>
         </div>
       </div>}
+      {!upright && (listed('bullet') || listed('number')) && (
+        <p className="de-hint">{say(listed('bullet') ? 'listOnBullets' : 'listOnNumbers')} <button type="button" className="de-link" onClick={() => toggleList(actions, nodes, listed('bullet') ? 'bullet' : 'number')}>{say('listOff')}</button></p>
+      )}
       <div className="de-grid">
         <NumberField label={say('paragraphSpacing')} icon={<Pilcrow size={13} />} min={0} max={1000} value={shared(nodes, (n) => n.textStyle!.paragraphSpacing ?? 0)} mixedLabel={say('mixed')} onChange={(v) => set({ paragraphSpacing: v || undefined }, 'paragraphSpacing')} />
         {!upright && <NumberField label={say('maxLines')} icon={<WrapText size={13} />} min={0} max={999} places={0} value={shared(nodes, (n) => n.textStyle!.maxLines ?? 0)} mixedLabel={say('mixed')} onChange={(v) => set({ maxLines: v || undefined }, 'maxLines')} />}
@@ -78,6 +83,27 @@ function WarpPresets({ actions, nodes, say }: Part) {
   );
 }
 
+const FX_LABELS: Record<'line' | 'shade' | 'second', StringKey> = { line: 'fxLine', shade: 'fxShade', second: 'fxSecond' };
+/** The colors and strength of a ready-made look, changed together instead of as loose strokes and shadows. */
+function EffectSettings({ actions, nodes, say }: Part) {
+  const [first] = nodes;
+  const kind = first.fx?.kind;
+  if (!kind || nodes.some((n) => n.fx?.kind !== kind)) return null;
+  const change = (to: Partial<Omit<TextFx, 'kind'>>, key: string) => actions.patch((n) => textEffect(n, kind, to), `fx-${key}`);
+  const colors = fxColors(first);
+  const size = Math.round((first.fx!.size ?? 1) * 100);
+  return (
+    <div role="group" aria-label={say('fxSettings', { name: say(FX_NAMES[kind]) })} className="de-fx">
+      {FX_OWN.has(kind) && <ColorRow editor={actions.editor} label={say('fxOwn')} color={first.fx!.own.color} onChange={(color) => change({ own: { ...first.fx!.own, color, style: undefined } }, 'own')} />}
+      {FX_COLORS[kind].map((what) => <ColorRow key={what} editor={actions.editor} label={say(kind === 'splice' && what === 'second' ? 'fxInside' : FX_LABELS[what])} color={colors[what]} onChange={(color) => change({ [what]: color }, what)} />)}
+      <label className="de-range">
+        <span>{say('fxSize')} ({size}%)</span>
+        <input type="range" min={25} max={300} step={5} value={size} onChange={(e) => change({ size: Number(e.target.value) / 100 }, 'size')} />
+      </label>
+    </div>
+  );
+}
+
 /** One-click looks, and a slider that bends the line. */
 export function TextEffectControls({ actions, nodes, say }: Part) {
   const curve = shared(nodes, (n) => Math.round((n.textPath?.curve ?? 0) * 100));
@@ -91,10 +117,11 @@ export function TextEffectControls({ actions, nodes, say }: Part) {
       <ul className="de-effects" aria-label={say('textEffects')}>
         {TEXT_EFFECTS.map((kind) => (
           <li key={kind}>
-            <button type="button" onClick={() => actions.patch((n) => textEffect(n, kind))}><b aria-hidden="true" style={LOOKS[kind]}>Aa</b><span>{say(FX_NAMES[kind])}</span></button>
+            <button type="button" aria-pressed={nodes.every((n) => (n.fx?.kind ?? 'none') === kind)} onClick={() => { const colors = namedColors(actions.editor); actions.patch((n) => textEffect(n, kind, n.fx?.kind === kind ? {} : fileShade(n, kind, colors))); }}><b aria-hidden="true" style={LOOKS[kind]}>Aa</b><span>{say(FX_NAMES[kind])}</span></button>
           </li>
         ))}
       </ul>
+      <EffectSettings actions={actions} nodes={nodes} say={say} />
       {nodes.every((n) => !n.textPath?.targetId && !n.textStyle?.vertical) && (
         <label className="de-range">
           <span>{say('textCurve')} ({typeof curve === 'number' ? `${curve}%` : say('mixed')})</span>

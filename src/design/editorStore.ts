@@ -59,6 +59,8 @@ export interface EditorState {
   peers: Peer[];
   canUndo: boolean;
   canRedo: boolean;
+  /** Goes up when a font arrives, for whatever is worked out from letters. */
+  fontsSeen: number;
   /** Increments ONLY when the user edits, undoes, redoes, or restores the document (not on font refit, selection, zoom, or pan). */
   userChangeVersion: number;
 }
@@ -79,6 +81,8 @@ export class Editor {
   combine?: CombineShapes;
   outline?: (n: DesignNode) => Promise<{ color?: string; paths: VectorPath[] }[] | null>;
   outlineStroke?: OutlineStroke;
+  /** What of a text no font can draw. */
+  missing?: (n: DesignNode) => string;
   /** How often every brightness occurs in a picture, once it is loaded. */
   histogram?: (imageId: string) => Record<ToneChannel, number[]> | null;
   /** Told after every undo and redo, with the layers it changed. Null when there was nothing to do. */
@@ -98,7 +102,7 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, showPivot: false, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, proof: false, brushWidth: 14, bucketColor: '#2653F5', peers: [], canUndo: false, canRedo: false, userChangeVersion: 0,
+      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, showPivot: false, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, proof: false, brushWidth: 14, bucketColor: '#2653F5', peers: [], canUndo: false, canRedo: false, fontsSeen: 0, userChangeVersion: 0,
     }));
   }
 

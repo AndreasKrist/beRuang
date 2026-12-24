@@ -4,7 +4,7 @@ import { childrenOf, type Edit } from './document.ts';
 import { localMatrix, transformRect, unionRects } from './geometry.ts';
 import { arrangeFrame } from './layout.ts';
 import { shownBounds } from './repeat.ts';
-import { addTextStyle, sorted } from './styles.ts';
+import { addTextStyle, boundLook, looseOf, sorted } from './styles.ts';
 import type { AutoLayout, DesignNode, Rect } from './types.ts';
 
 /*
@@ -42,10 +42,10 @@ function shrinkType(edit: Edit, id: string): void {
     const style = n.textStyleId ? edit.styles.texts[n.textStyleId] : undefined;
     if (style) {
       const name = `${style.name} / Mobile`;
-      textStyleId = twins.get(style.id) ?? sorted(edit.styles.texts).find((s) => s.name === name)?.id ?? addTextStyle(edit, name, { ...style.look, ...look });
+      textStyleId = twins.get(style.id) ?? sorted(edit.styles.texts).find((s) => s.name === name)?.id ?? addTextStyle(edit, name, { ...style.look, ...look }, looseOf(style));
       twins.set(style.id, textStyleId);
     }
-    edit.patch(n.id, { textStyle: { ...n.textStyle, ...(textStyleId ? edit.styles.texts[textStyleId].look : look) }, textStyleId, ...(runs ? { runs } : {}) });
+    edit.patch(n.id, { textStyle: { ...n.textStyle, ...look, ...(textStyleId ? boundLook(edit.styles.texts[textStyleId]) : {}) }, textStyleId, ...(runs ? { runs } : {}) });
   }
 }
 

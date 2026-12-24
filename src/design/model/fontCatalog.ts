@@ -21,13 +21,18 @@ export interface FontFamily {
   subsets?: string[];
 }
 
-export type ScriptKind = 'emoji' | 'arabic' | 'cjk-jp' | 'cjk-kr' | 'cjk-sc' | 'devanagari' | 'thai';
+export type ScriptKind = 'emoji' | 'arabic' | 'cjk-jp' | 'cjk-kr' | 'cjk-sc' | 'devanagari' | 'thai' | SignFont;
+/** Arrows, stars, shapes and other signs. No single font has them all, so several are asked, the one that fits text best first. */
+export type SignFont = 'signs-text' | 'signs-shapes' | 'signs-more' | 'signs-math';
+export const SIGN_FONTS: SignFont[] = ['signs-text', 'signs-shapes', 'signs-more', 'signs-math'];
 
 export interface ScriptFallbackSpec {
   family: string;
   /** True for large scripts (emoji, CJK) where Google Fonts `&text=` subsetting keeps downloads tiny. */
   subsetText: boolean;
   rtl?: boolean;
+  /** A variable font, from this weight to that one. */
+  weights?: [number, number];
 }
 
 export const SCRIPT_FALLBACK_FONTS: Record<ScriptKind, ScriptFallbackSpec> = {
@@ -38,9 +43,20 @@ export const SCRIPT_FALLBACK_FONTS: Record<ScriptKind, ScriptFallbackSpec> = {
   'cjk-sc': { family: 'Noto Sans SC', subsetText: true },
   devanagari: { family: 'Noto Sans Devanagari', subsetText: false },
   thai: { family: 'Noto Sans Thai', subsetText: false },
+  'signs-text': { family: 'Inter', subsetText: true, weights: [100, 900] },
+  'signs-shapes': { family: 'Noto Sans Symbols 2', subsetText: true },
+  'signs-more': { family: 'Noto Sans Symbols', subsetText: true },
+  'signs-math': { family: 'Noto Sans Math', subsetText: true },
 };
 
 const EMOJI_RE = /\p{Extended_Pictographic}|[\u{1F1E6}-\u{1F1FF}]/u;
+/** Drawn as text unless the next character asks for the colored picture. */
+const ARROW_RE = /[\u2190-\u21FF\u2934\u2935\u2B05-\u2B07]/;
+const SIGN_RE = /[\u2070-\u209F\u20D0-\u20FF\u2100-\u2BFF\u2E00-\u2E7F\uA700-\uA71F\u{1D400}-\u{1D7FF}\u{1F100}-\u{1F1E5}\u{1F650}-\u{1F67F}\u{1F700}-\u{1F8FF}]/u;
+/** Some signs count as pictographs without being an emoji, like a black star. Those have no colored picture either. */
+const isEmoji = (ch: string, next?: string): boolean => EMOJI_RE.test(ch) && (/[\u{1F1E6}-\u{1F1FF}]/u.test(ch) || /\p{Emoji}/u.test(ch)) && (next === '\uFE0F' || !ARROW_RE.test(ch));
+const isSign = (ch: string, next?: string): boolean => SIGN_RE.test(ch) && !isEmoji(ch, next) && ch !== '\u20E3';
+const some = (text: string, test: (ch: string, next?: string) => boolean): boolean => { const all = [...text]; return all.some((ch, i) => test(ch, all[i + 1])); };
 const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const DEVANAGARI_RE = /[\u0900-\u097F\uA8E0-\uA8FF]/;
 const THAI_RE = /[\u0E00-\u0E7F]/;
@@ -54,7 +70,7 @@ const LTR_CHAR_RE = /[A-Za-z\u00C0-\u024F\u0900-\u097F\u0E00-\u0E7F\u3040-\u30FF
 export function detectScripts(text: string): ScriptKind[] {
   if (!text) return [];
   const out: ScriptKind[] = [];
-  if (EMOJI_RE.test(text)) out.push('emoji');
+  if (EMOJI_RE.test(text) && some(text, isEmoji)) out.push('emoji');
   if (ARABIC_RE.test(text)) out.push('arabic');
   if (DEVANAGARI_RE.test(text)) out.push('devanagari');
   if (THAI_RE.test(text)) out.push('thai');
@@ -64,15 +80,19 @@ export function detectScripts(text: string): ScriptKind[] {
   if (hasKana) out.push('cjk-jp');
   if (hasHangul) out.push('cjk-kr');
   if (hasHan) out.push('cjk-sc');
+  if (SIGN_RE.test(text) && some(text, isSign)) out.push(...SIGN_FONTS);
   return out;
 }
 
 /** Extracts unique sorted characters belonging to `script` for compact Google Fonts `&text=` subsetting. */
 export function extractScriptChars(text: string, script: ScriptKind): string {
   const chars = new Set<string>();
-  for (const ch of text) {
-    if (script === 'emoji') {
-      if (EMOJI_RE.test(ch) || ch === '\u200D' || ch === '\uFE0F' || ch === '\u20E3') chars.add(ch);
+  const all = [...text];
+  for (const [i, ch] of all.entries()) {
+    if (script.startsWith('signs-')) {
+      if (isSign(ch, all[i + 1])) chars.add(ch);
+    } else if (script === 'emoji') {
+      if (isEmoji(ch, all[i + 1]) || ch === '\u200D' || ch === '\uFE0F' || ch === '\u20E3') chars.add(ch);
     } else if (script === 'arabic') {
       if (ARABIC_RE.test(ch)) chars.add(ch);
     } else if (script === 'devanagari') {

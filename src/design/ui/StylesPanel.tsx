@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
-import { Minus, Plus, Unlink } from 'lucide-react';
+import { Minus, Pencil, Plus, SlidersHorizontal, Unlink } from 'lucide-react';
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
 import { addComponentProp, componentAbove, instanceTargetForProp, removeComponentProp, setInstanceProp } from '../model/components';
 import { childrenOf } from '../model/document';
 import {
-  addColor, addMode, addTextStyle, colorIn, firstMode, lookOf, patchColor, patchTextStyle, removeColor, removeMode, removeTextStyle, renameMode, sorted,
+  addColor, addMode, addTextStyle, colorIn, firstMode, lookOf, looseOf, patchColor, patchTextStyle, removeColor, removeMode, removeTextStyle, renameMode, sorted,
 } from '../model/styles';
-import type { DesignNode, SolidPaint } from '../model/types';
+import type { DesignNode, LooseLook, SolidPaint } from '../model/types';
 import {
   addProperty, findVariant, propertiesOf, removeProperty, renameProperty, setOf, setVariantValue, swapInstance,
 } from '../model/variants';
@@ -37,6 +37,8 @@ export function FileStyles({ actions }: { actions: Actions }) {
   const name = (id: string, value: string, save: (name: string) => void) => (
     <EditableName value={shownName(value)} label={say('rename')} editing={renaming === id} onEditing={(on) => setRenaming(on ? id : null)} onSave={save} />
   );
+  const [parts, setParts] = useState<{ id: string; anchor: HTMLElement } | null>(null);
+  const text = parts && styles.texts[parts.id];
   const current = open && styles.colors[open.id];
   return (
     <>
@@ -79,10 +81,17 @@ export function FileStyles({ actions }: { actions: Actions }) {
             <div key={t.id} className="de-style-row">
               {name(t.id, t.name, (next) => editor.edit((e) => patchTextStyle(e, t.id, { name: next })))}
               <small>{t.look.fontFamily} {t.look.fontSize}</small>
+              <IconButton label={say('styleOptions', { name: t.name })} aria-expanded={parts?.id === t.id} onClick={(e) => setParts(parts?.id === t.id ? null : { id: t.id, anchor: e.currentTarget })}><SlidersHorizontal size={13} /></IconButton>
               <IconButton label={say('removeNamed', { name: t.name })} onClick={() => editor.edit((e) => removeTextStyle(e, t.id))}><Minus size={14} /></IconButton>
             </div>
           ))}
         </Section>
+      )}
+      {parts && text && (
+        <Popover anchor={parts.anchor} label={text.name} onClose={() => setParts(null)}>
+          <StyleParts bound={{ fontWeight: !looseOf(text).includes('fontWeight'), letterSpacing: !looseOf(text).includes('letterSpacing') }}
+            onChange={(next) => editor.edit((e) => patchTextStyle(e, text.id, { loose: (['fontWeight', 'letterSpacing'] as const).filter((k) => !next[k]) }))} />
+        </Popover>
       )}
       {open && current && (
         <Popover anchor={open.anchor} label={current.name} onClose={() => setOpen(null)}>
@@ -150,23 +159,71 @@ export function TextStylePicker({ actions, nodes }: { actions: Actions; nodes: D
   const texts = useStore(editor.store, (s) => s.doc.styles.texts);
   const list = sorted(texts);
   const value = shared(nodes, (n) => n.textStyleId ?? NONE);
+  const linked = value === MIXED || value === NONE ? null : texts[value];
+  const [naming, setNaming] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const opened = naming === nodes[0].id && nodes.length === 1;
   return (
-    <div className="de-with-button">
-      {list.length > 0 && (
-        <SelectField label={say('textStyle')} value={value} mixedLabel={say('mixed')}
-          options={[{ value: NONE, label: say('noTextStyle') }, ...list.map((t) => ({ value: t.id, label: t.name }))]}
-          onChange={(id) => actions.patch({ textStyleId: id === NONE ? undefined : id })} />
-      )}
-      {nodes.length === 1 && value === NONE && (
-        <button type="button" className="btn btn--secondary btn--sm" onClick={() => {
-          const [n] = nodes;
-          editor.edit((e) => {
-            const id = addTextStyle(e, fresh(`${n.textStyle!.fontFamily} ${n.textStyle!.fontSize}`, list.map((t) => t.name)), lookOf(n));
-            e.patch(n.id, { textStyleId: id });
-          });
-        }}>{say('saveTextStyle')}</button>
-      )}
-    </div>
+    <>
+      <div className="de-with-button">
+        {linked && renaming ? (
+          <EditableName value={linked.name} label={say('renameStyle')} editing onEditing={setRenaming} onSave={(name) => editor.edit((e) => patchTextStyle(e, linked.id, { name }))} />
+        ) : list.length > 0 && (
+          <SelectField label={say('textStyle')} value={value} mixedLabel={say('mixed')}
+            options={[{ value: NONE, label: say('noTextStyle') }, ...list.map((t) => ({ value: t.id, label: t.name }))]}
+            onChange={(id) => actions.patch({ textStyleId: id === NONE ? undefined : id })} />
+        )}
+        {linked && !renaming && <IconButton label={say('renameStyle')} onClick={() => setRenaming(true)}><Pencil size={14} /></IconButton>}
+        {nodes.length === 1 && value === NONE && !opened && (
+          <button type="button" className="btn btn--secondary btn--sm" onClick={() => setNaming(nodes[0].id)}>{say('saveTextStyle')}</button>
+        )}
+      </div>
+      {opened && <NewTextStyle actions={actions} node={nodes[0]} taken={list.map((t) => t.name)} onDone={() => setNaming(null)} />}
+    </>
+  );
+}
+
+/** What a style is called by its size, until somebody says what it is for. */
+const styleIdea = (n: DesignNode, say: ReturnType<typeof useSay>): string => {
+  const { fontSize } = n.textStyle!;
+  return say(fontSize >= 56 ? 'styleDisplay' : fontSize >= 28 ? 'styleHeading' : fontSize >= 20 ? 'styleTitle' : fontSize >= 14 ? 'styleBody' : 'styleCaption');
+};
+
+/** Asks for a name, and for what the style decides about a text. */
+function NewTextStyle({ actions, node, taken, onDone }: { actions: Actions; node: DesignNode; taken: string[]; onDone: () => void }) {
+  const say = useSay();
+  const [name, setName] = useState(() => fresh(styleIdea(node, say), taken));
+  const [bound, setBound] = useState<Record<LooseLook, boolean>>({ fontWeight: true, letterSpacing: node.textStyle!.letterSpacing !== 0 });
+  const save = () => {
+    const called = name.trim().slice(0, 80);
+    if (!called) return;
+    actions.editor.edit((e) => {
+      const id = addTextStyle(e, fresh(called, taken), lookOf(node), (['fontWeight', 'letterSpacing'] as const).filter((k) => !bound[k]));
+      e.patch(node.id, { textStyleId: id });
+    });
+    onDone();
+  };
+  return (
+    <form className="de-new-style" aria-label={say('saveTextStyle')} onSubmit={(e) => { e.preventDefault(); save(); }} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onDone(); } }}>
+      <input className="de-hex" type="text" autoFocus aria-label={say('styleName')} placeholder={say('styleName')} maxLength={80} value={name} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setName(e.target.value)} />
+      <StyleParts bound={bound} onChange={setBound} />
+      <div className="de-grid">
+        <button type="submit" className="btn btn--primary btn--sm" disabled={!name.trim()}>{say('saveStyle')}</button>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={onDone}>{say('cancel')}</button>
+      </div>
+    </form>
+  );
+}
+
+function StyleParts({ bound, onChange }: { bound: Record<LooseLook, boolean>; onChange: (next: Record<LooseLook, boolean>) => void }) {
+  const say = useSay();
+  return (
+    <fieldset className="de-style-parts">
+      <legend>{say('styleSets')}</legend>
+      {(['fontWeight', 'letterSpacing'] as const).map((k) => (
+        <label key={k} className="de-check"><input type="checkbox" checked={bound[k]} onChange={(e) => onChange({ ...bound, [k]: e.target.checked })} />{say(k === 'fontWeight' ? 'weight' : 'letterSpacing')}</label>
+      ))}
+    </fieldset>
   );
 }
 

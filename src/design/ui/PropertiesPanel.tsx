@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter, AlignCenterHorizontal, AlignLeft, AlignRight, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignHorizontalSpaceBetween, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceAround, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine, Baseline, Blend, CheckSquare, Columns3, ExternalLink, Eye, EyeOff, FileText, FlipHorizontal2, FlipVertical2, FoldVertical,
@@ -26,13 +26,14 @@ import type { CustomFontRecord } from '../model/customFonts';
 import type { WorkspaceLinksApi } from './LayerLinksOverlay';
 import { isInFlow, setSize, setBooleanOp, withPoints } from '../model/commands';
 import { canMarkSlot, isInstanceSlot, slotsInInstance, isInsideInstance } from '../model/components';
-import { newId, pageOf } from '../model/document';
+import { newId, pageOf, placeLocalBox } from '../model/document';
 import { imageOf } from '../model/crop';
 import { ownFills } from '../model/network';
 import { isTextPathTarget, pathNames } from '../model/textPath';
 import { localMatrix, round, transformRect } from '../model/geometry';
 import { isRunKey, looksIn, piecesOf, styleWith, withoutKeys } from '../model/richText';
-import { addShadowToken, booleanIn, booleanTokens, firstMode, numberTokens, resolveNumberToken, shadowTokens, sorted } from '../model/styles';
+import { textContrast, type TextContrast } from '../model/backdrop';
+import { addShadowToken, booleanIn, looseOf, booleanTokens, firstMode, numberTokens, resolveNumberToken, shadowTokens, sorted } from '../model/styles';
 import { applyLook, pickedRange } from './TextBox';
 import { inspectNode } from '../model/tokenExport';
 import type { AutoLayout, BlendMode, BooleanOp, ColumnGrid, DesignNode, Effect, HConstraint, Paint, Sizing, SolidPaint, StrokeAlign, StrokeCap, StrokeJoin, TextCase, TextStyle, VConstraint } from '../model/types';
@@ -40,7 +41,7 @@ import type { Tool } from '../editorStore';
 import { useSay, type Say, type StringKey, shownName } from '../strings';
 import { focusCanvas, IconButton, MIXED, NumberField, Popover, readNumber, Section, SelectField, shared, type Maybe } from './controls';
 import { ColorStylePicker, FileStyles, LinkedColor, TextStylePicker, VariantSettings } from './StylesPanel';
-import { ColorArea, HexField, newSolid, paintBackground, PaintEditor, useUsedColors } from './PaintEditor';
+import { ColorArea, ColorRow, HexField, newSolid, paintBackground, PaintEditor, useUsedColors } from './PaintEditor';
 
 interface Props {
   actions: Actions;
@@ -461,20 +462,6 @@ function OverrideChips({ actions, nodes, say }: Part) {
           <RotateCw size={10} aria-hidden="true" />
         </button>
       ))}
-    </div>
-  );
-}
-
-/** A color with its picker. */
-function ColorRow({ editor, label, color, onChange }: { editor: Editor; label: string; color: string; onChange: (color: string) => void }) {
-  const say = useSay();
-  const used = useUsedColors(editor);
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  return (
-    <div className="de-paint-row">
-      <button type="button" className="de-chip" aria-label={say('editColor', { name: label })} aria-expanded={!!anchor} style={{ background: color }} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} />
-      <HexField value={color} label={label} onChange={onChange} />
-      {anchor && <Popover anchor={anchor} label={label} onClose={() => setAnchor(null)}><ColorArea color={color} opacity={1} used={used} onChange={onChange} /></Popover>}
     </div>
   );
 }
@@ -947,6 +934,19 @@ const CornerIcon = ({ turn }: { turn: number }) => (
 
 const percent = (v: Maybe<number>): Maybe<number> => (v === MIXED ? MIXED : v * 100);
 
+/** How readable the words are on what is behind them, or why that can't be told. */
+export function ContrastPill({ contrast: c, say }: { contrast: TextContrast; say: Say }) {
+  const unknown = c.doubt === 'picture' || c.doubt === 'blend';
+  const grade = c.result.ratio >= (c.large ? 4.5 : 7) ? 'AAA' : c.ok ? 'AA' : say('contrastLow');
+  const title = unknown ? say(c.doubt === 'picture' ? 'contrastPicture' : 'contrastBlend') : `${say('contrastLabel')}: ${c.result.ratio}:1 (${c.fg} / ${c.bg}). ${c.doubt ? `${say('contrastGradient')} ` : ''}${say(c.large ? 'contrastLarge' : 'contrastSmall')}`;
+  return (
+    <span className={`de-contrast-pill ${unknown ? 'is-unsure' : c.ok ? 'is-ok' : 'is-low'}`} title={title}>
+      {unknown ? say('contrastUnsure') : `${c.doubt ? '≥ ' : ''}${c.result.ratio}:1 ${grade}`}
+      <span className="sr-only">. {title}</span>
+    </span>
+  );
+}
+
 function TextSettings({
   actions, nodes, say, customFonts, onUploadFont, onDeleteFont,
 }: Part & {
@@ -981,7 +981,9 @@ function TextSettings({
       const next = { ...n.textStyle!, ...change };
       next.fontWeight = fitWeight(next);
       // Alignment and underline are the layer's own; anything else steps away from the text style.
-      const own = Object.keys(change).every((k) => k === 'align' || k === 'verticalAlign' || k === 'decoration');
+      const style = n.textStyleId ? styles.texts[n.textStyleId] : undefined;
+      const loose: string[] = style ? looseOf(style) : [];
+      const own = Object.keys(change).every((k) => k === 'align' || k === 'verticalAlign' || k === 'decoration' || k === 'textCase' || loose.includes(k));
       return { textStyle: next, runs: withoutKeys(n, Object.keys(change)), ...(own ? {} : { textStyleId: undefined }) };
     }, key);
   };
@@ -1002,21 +1004,21 @@ function TextSettings({
   const vertical = read('verticalAlign');
   const decoration = read('decoration');
   const textCase = shared(nodes, (n) => n.textStyle?.textCase ?? 'none');
-  const contrast = useMemo(
-    () => (nodes.length === 1 ? inspectNode(editor.state.doc, nodes[0].id)?.contrast ?? null : null),
-    [editor.state.doc, nodes],
-  );
+  const styles = useStore(editor.store, (st) => st.doc.styles);
+  const allNodes = useStore(editor.store, (st) => st.doc.nodes);
+  const contrast = useMemo(() => (nodes.length === 1 ? textContrast(editor.state.doc, nodes[0].id) : null), [editor, allNodes, nodes]);
+  const fontsSeen = useStore(editor.store, (st) => st.fontsSeen);
+  const missing = useMemo(() => [...new Set(nodes.slice(0, 40).flatMap((n) => (editor.missing?.(n) ?? '').split(' ').filter(Boolean)))].join(' '), [editor, nodes, fontsSeen]);
+  const tooHigh = useMemo(() => Math.max(0, ...nodes.slice(0, 40).map((n) => (n.textResize === 'fixed' && !n.textStyle!.vertical && !n.textPath ? Math.round((editor.measure?.(n)?.height ?? 0) - n.height) : 0))), [editor, nodes, fontsSeen]);
+  const fontsInFile = useCallback(() => {
+    const count = new Map<string, number>();
+    for (const n of Object.values(editor.state.doc.nodes)) if (n.textStyle) count.set(n.textStyle.fontFamily, (count.get(n.textStyle.fontFamily) ?? 0) + 1);
+    return [...count].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  }, [editor]);
   return (
     <Section
       title={say('text')}
-      action={contrast ? (
-        <span
-          className={`de-contrast-pill ${contrast.result.aa ? 'is-ok' : 'is-low'}`}
-          title={`${say('contrastLabel')}: ${contrast.result.ratio}:1 (${contrast.fg} / ${contrast.bg})`}
-        >
-          {contrast.result.ratio}:1 {contrast.result.aaa ? 'AAA' : contrast.result.aa ? 'AA' : say('contrastLow')}
-        </span>
-      ) : undefined}
+      action={contrast ? <ContrastPill contrast={contrast} say={say} /> : undefined}
     >
       {picked ? (
         <>
@@ -1043,7 +1045,14 @@ function TextSettings({
         onUploadFont={onUploadFont}
         onDeleteFont={onDeleteFont}
         onChange={(fontFamily) => set({ fontFamily })}
+        inFile={fontsInFile}
       />
+      {missing && <p className="de-warn" role="status">{say('glyphsMissing', { signs: missing })}</p>}
+      {tooHigh > 0 && (
+        <p className="de-warn" role="status">
+          {say('textCut', { px: tooHigh })} <button type="button" className="de-link" onClick={() => editor.edit((e) => { for (const n of nodes) { const size = editor.measure?.(n); if (n.textResize === 'fixed' && size && size.height > n.height) placeLocalBox(e, n.id, { x: 0, y: 0, width: n.width, height: Math.ceil(size.height) }); } })}>{say('textFitHeight')}</button>
+        </p>
+      )}
       <div className="de-grid">
         <SelectField label={say('weight')} value={weight === MIXED ? MIXED : String(weight)} mixedLabel={mixed}
           options={weights.map((w) => ({ value: String(w), label: weightLabel(w) }))} onChange={(w) => set({ fontWeight: Number(w) })} />

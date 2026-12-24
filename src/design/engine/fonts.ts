@@ -327,10 +327,9 @@ export async function fetchScriptFallback(script: ScriptKind, textSubset?: strin
   if (!spec) return [];
   if (spec.subsetText) {
     if (!textSubset) return [];
-    const faces = await fetchGoogleCssFaces(spec.family, {
-      weight: script === 'emoji' ? undefined : 400,
-      text: textSubset,
-    });
+    const faces = await fetchGoogleCssFaces(spec.family, spec.weights
+      ? { variable: true, minWeight: spec.weights[0], maxWeight: spec.weights[1], text: textSubset }
+      : { weight: script === 'emoji' ? undefined : 400, text: textSubset });
     // Secondary fallback to monochrome Noto Emoji if Noto Color Emoji fails
     if (!faces.length && script === 'emoji') {
       return fetchGoogleCssFaces('Noto Emoji', { weight: 400, text: textSubset });

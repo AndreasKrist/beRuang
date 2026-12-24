@@ -263,6 +263,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       if (gone) { e.dispose(); return; }
       made = e;
       editor.measure = e.measureText;
+      editor.missing = e.missingGlyphs;
       editor.combine = e.combine;
       editor.outline = (n) => e.outlineText(n);
       editor.outlineStroke = e.outlineStroke;
@@ -273,6 +274,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     return () => {
       gone = true;
       editor.measure = undefined;
+      editor.missing = undefined;
       editor.combine = undefined;
       editor.outline = undefined;
       editor.outlineStroke = undefined;

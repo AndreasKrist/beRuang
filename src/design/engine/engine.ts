@@ -207,6 +207,8 @@ export class Engine {
   private trackScriptTask(run: () => Promise<void>): void {
     const p = run().finally(() => {
       this.scriptPromises.delete(p);
+      // Only now is it certain which signs have no font at all.
+      if (!this.scriptPromises.size) this.onAssets('font');
     });
     this.scriptPromises.add(p);
   }
@@ -593,6 +595,14 @@ export class Engine {
   private drawBlocks(c: Canvas, l: TextLayout, top: number): void {
     for (const b of l.blocks) c.drawParagraph(b.p, b.x, top + b.y);
   }
+
+  /** Characters of a text that no font could draw. Empty while fonts are still on their way. */
+  missingGlyphs = (n: DesignNode): string => {
+    if (this.fontPromises.size || this.scriptPromises.size) return '';
+    const codes = new Set(this.textFor(n).blocks.flatMap((b) => b.p.unresolvedCodepoints()));
+    // Joiners and the like have no shape of their own.
+    return [...codes].map((c) => String.fromCodePoint(c)).filter((ch) => !/[\p{C}\p{Z}\p{M}\uFE0E\uFE0F]/u.test(ch)).join(' ');
+  };
 
   measureText = (n: DesignNode): { width: number; height: number } => {
     const l = this.textFor(n);
