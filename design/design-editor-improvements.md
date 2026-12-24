@@ -84,7 +84,7 @@ Pasangan dari [design-editor-roadmap.md](./design-editor-roadmap.md). Bedanya:
 | 4.12 | Mockup buatan sendiri, 4 sudut pandang | Foto suasana, tangan, kaos, dan kemasan | 👍 |
 | 3.25 | Pisau memotong gradien jadi gradien baru di tiap potongan | Gradien tetap menyambung seperti foto | 💭 |
 | 4.21 | Foto Unsplash CC0 dan Wikimedia Commons, Pexels dengan kunci | Simpan favorit; warna dicari di server juga tanpa Pexels (sekarang dilihat di gambar kecilnya) | 👍 |
-| 2.22 | Versi mobile adalah salinan lepas, isi instance hanya mengecil teksnya | Isi yang tetap terhubung dengan versi desktop, pilihan lebar lain, menu jadi ikon ☰ | 🔥 |
+| 2.22 | Versi mobile adalah salinan lepas; mockup, instance, dan kartu hanya diskalakan utuh | Isi yang tetap terhubung dengan versi desktop, pilihan lebar lain, menu yang bisa dibuka di prototipe | 🔥 |
 | 2.20 | Frame tanpa auto layout yang hug: sisa ruang di akhir sama dengan di awal | Atur sendiri ruang di akhir | 👍 |
 | 4.20 | Logo, warna, font, template | Aturan pemakaian, beberapa versi logo, ganti seluruh desain ke merek dengan sekali klik | 👍 |
 

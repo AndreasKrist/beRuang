@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Fragment, useState } from 'react';
 import { Minus, Pencil, Plus, SlidersHorizontal, Unlink } from 'lucide-react';
 import { useStore } from 'zustand';
 import { layerName, type Actions } from '../actions';
@@ -33,7 +33,9 @@ export function FileStyles({ actions }: { actions: Actions }) {
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const modes = sorted(styles.modes);
   const colors = sorted(styles.colors);
-  const texts = sorted(styles.texts);
+  // "Mobile / Title" is the style Title in the group Mobile. Groups come after the styles without one.
+  const groupOf = (name: string) => /^(.+?)\s*\/\s*\S/.exec(name)?.[1] ?? '';
+  const texts = sorted(styles.texts).sort((a, b) => groupOf(a.name).localeCompare(groupOf(b.name)));
   const name = (id: string, value: string, save: (name: string) => void) => (
     <EditableName value={shownName(value)} label={say('rename')} editing={renaming === id} onEditing={(on) => setRenaming(on ? id : null)} onSave={save} />
   );
@@ -77,13 +79,16 @@ export function FileStyles({ actions }: { actions: Actions }) {
       </Section>
       {texts.length > 0 && (
         <Section title={say('textStyles')}>
-          {texts.map((t) => (
-            <div key={t.id} className="de-style-row">
+          {texts.map((t, i) => (
+            <Fragment key={t.id}>
+            {groupOf(t.name) && groupOf(t.name) !== groupOf(texts[i - 1]?.name ?? '') && <h4 className="de-style-group">{groupOf(t.name)}</h4>}
+            <div className="de-style-row">
               {name(t.id, t.name, (next) => editor.edit((e) => patchTextStyle(e, t.id, { name: next })))}
               <small>{t.look.fontFamily} {t.look.fontSize}</small>
               <IconButton label={say('styleOptions', { name: t.name })} aria-expanded={parts?.id === t.id} onClick={(e) => setParts(parts?.id === t.id ? null : { id: t.id, anchor: e.currentTarget })}><SlidersHorizontal size={13} /></IconButton>
               <IconButton label={say('removeNamed', { name: t.name })} onClick={() => editor.edit((e) => removeTextStyle(e, t.id))}><Minus size={14} /></IconButton>
             </div>
+            </Fragment>
           ))}
         </Section>
       )}

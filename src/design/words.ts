@@ -1085,6 +1085,7 @@ const en = {
   repeatCut: 'The frame cuts off some of the copies.',
   repeatUnclip: 'Show them all',
   layerShort: 'Layer',
+  mobileMadeStyles: 'Mobile version made: check it and adjust. {count} text {count|style|styles} in the group “Mobile” came along, sized for a phone.',
 };
 
 export type StringKey = keyof typeof en;
@@ -2164,6 +2165,7 @@ const id: Record<StringKey, string> = {
   repeatCut: 'Frame-nya memotong sebagian salinan.',
   repeatUnclip: 'Tampilkan semua',
   layerShort: 'Layer',
+  mobileMadeStyles: 'Versi mobile dibuat: cek lagi dan rapikan. {count} style teks di grup “Mobile” ikut dibuat, seukuran HP.',
 };
 
 export const tables = { en, id };

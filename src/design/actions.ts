@@ -404,9 +404,11 @@ export class Actions {
   duplicateAsMobile = () => {
     const { selection } = this.s;
     if (selection.length !== 1) return;
-    let made: string | null = null;
-    this.editor.edit((e) => { made = duplicateAsMobile(e, selection[0]); return made ? [made] : undefined; });
-    if (made) { this.editor.zoomToSelection(); this.onTell?.('mobileMade'); }
+    let made = null as ReturnType<typeof duplicateAsMobile>;
+    this.editor.edit((e) => { made = duplicateAsMobile(e, selection[0]); return made ? [made.id] : undefined; });
+    if (!made) return;
+    this.editor.zoomToSelection();
+    this.onTell?.(made.styles ? 'mobileMadeStyles' : 'mobileMade', { count: made.styles });
   };
   get canMobile(): boolean {
     const { doc, selection } = this.s;

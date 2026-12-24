@@ -7,6 +7,7 @@ import { childrenOf, createDocument, createNode, Edit, solid, worldBounds } from
 import { drawParent, framesFor, placeFor, restingOn } from '../src/design/model/place.ts';
 import { duplicateAsMobile, mobileSize } from '../src/design/model/mobile.ts';
 import { addTextStyle } from '../src/design/model/styles.ts';
+import { desktopLanding } from './helpers/desktop-landing.mjs';
 const { Actions } = await import('../src/design/actions.ts');
 
 /* What a tester ran into while building an app, a poster and a landing page: structure and layout. */
@@ -241,15 +242,15 @@ test('a desktop screen as a phone screen: smaller type with a style of its own, 
     return { a, style };
   });
   let made = '';
-  const next = run(doc, (e) => { made = duplicateAsMobile(e, ids.a); }).doc;
+  const next = run(doc, (e) => { const out = duplicateAsMobile(e, ids.a); made = out.id; assert.equal(out.styles, 1); }).doc;
   const { nodes } = next;
   const n = nodes[made];
   assert.deepEqual([n.name, n.parentId, n.width, n.x, n.sizeY], ['Home / Mobile', page, 390, 1520, 'hug']);
   const by = (name) => childrenOf(nodes, made).find((k) => k.name === name);
   const size = (name) => by(name).textStyle.fontSize;
-  assert.deepEqual([size('Title'), size('Lead'), size('Head 1')], [46, 17, 24]);
+  assert.deepEqual([size('Title'), size('Lead'), size('Head 1')], [46, 17, 31.11]);
   const twin = next.styles.texts[by('Title').textStyleId];
-  assert.deepEqual([twin.name, twin.look.fontSize, next.styles.texts[ids.style].look.fontSize], ['Display / Mobile', 46, 80]);
+  assert.deepEqual([twin.name, twin.look.fontSize, next.styles.texts[ids.style].look.fontSize], ['Mobile / Display', 46, 80]);
   assert.equal(nodes[ids.a], doc.nodes[ids.a], 'the original stays');
   const cards = [0, 1, 2].map((i) => by(`Card ${i}`));
   assert.ok(cards.every((c) => c.x === 20 && c.width === 350));
@@ -259,8 +260,92 @@ test('a desktop screen as a phone screen: smaller type with a style of its own, 
   assert.ok(by('Lead').y >= by('Title').y + by('Title').height);
   const all = childrenOf(nodes, made);
   for (const k of all) assert.ok(k.x >= 0 && k.x + k.width <= 390.5, `${k.name}: ${k.x} + ${k.width}`);
-  for (const k of childrenOf(nodes, by('Nav').id)) assert.ok(k.x + k.width <= 390, `${k.text} fits`);
+  // Of the bar the logo stays, and a menu takes the place of the links.
+  const bar = childrenOf(nodes, by('Nav').id).filter((k) => k.visible);
+  assert.deepEqual(bar.map((k) => k.text || k.name), ['beRuang', 'Menu']);
+  for (const k of bar) assert.ok(k.x + k.width <= 390, `${k.name} fits`);
   assert.ok(n.height >= Math.max(...all.map((k) => k.y + k.height)) - 1);
+});
+
+/** Everything in a layer: where it is on the layer, and how big. */
+const looks = (nodes, id) => { const out = []; const visit = (k) => { for (const c of childrenOf(nodes, k)) { out.push([c.name, c.visible, c.x, c.y, c.width, c.height, c.rotation, c.textStyle?.fontSize ?? 0]); visit(c.id); } }; visit(id); return out; };
+const named = (nodes, id, name) => childrenOf(nodes, id).flatMap((k) => [...(k.name === name ? [k] : []), ...named(nodes, k.id, name)]);
+const near = (a, b, by = 1.5) => Math.abs(a - b) <= by;
+
+for (const flat of [false, true]) test(`a whole landing page as a phone screen, ${flat ? 'with everything loose' : 'in sections'}`, () => {
+  const { doc, ids } = start((e, p) => ({ root: desktopLanding(e, p, { flat }) }));
+  let made = '';
+  const { nodes, styles } = run(doc, (e) => { made = duplicateAsMobile(e, ids.root).id; }).doc;
+  const at = (name, i = 0) => { const n = named(nodes, made, name)[i]; const [b, root] = [worldBounds(nodes, n.id), worldBounds(nodes, made)]; return { ...b, x: b.x - root.x, y: b.y - root.y, node: n, end: b.y - root.y + b.height }; };
+  assert.ok(nodes[made].width === 390 && nodes[made].height < 8200, `${nodes[made].height} high`);
+
+  // Phones and cards keep what is in them exactly, only smaller.
+  for (const [name, count] of [['Reels feed', 4], ['Screen', 6], ...[0, 1, 2].map((i) => [`Feature ${i}`, 1]), ['Wide 0', 1], ['Quote 1', 1]]) {
+    const [before, after] = [named(doc.nodes, ids.root, name), named(nodes, made, name)];
+    assert.equal(after.length, count);
+    after.forEach((n, i) => {
+      const k = n.width / before[i].width;
+      assert.ok(k <= 1.001 && near(n.height, before[i].height * k) && n.rotation === before[i].rotation, name);
+      const [was, is] = [looks(doc.nodes, before[i].id), looks(nodes, n.id)];
+      assert.equal(is.length, was.length);
+      is.forEach((v, j) => { assert.deepEqual(v.slice(0, 2), was[j].slice(0, 2)); for (const c of [2, 3, 4, 5, 7]) assert.ok(near(v[c], was[j][c] * k), `${name} > ${v[0]}: ${v[c]} instead of ${was[j][c] * k}`); });
+    });
+  }
+  // The three tilted ones stay a fan that fits, right under the words.
+  const fan = [0, 1, 2].map((i) => at('Reels feed', i));
+  assert.ok(fan.every((f) => f.x >= 19 && f.x + f.width <= 371), JSON.stringify(fan.map((f) => [f.x, f.width])));
+  assert.ok(Math.max(...fan.map((f) => f.y)) - Math.min(...fan.map((f) => f.y)) < 60);
+  assert.ok(Math.min(...fan.map((f) => f.y)) - at('Rating').end < 60);
+
+  // Each number over its own label, two by two.
+  for (let i = 0; i < 4; i++) { const [n, l] = [at(`Number ${i}`), at(`Label ${i}`)]; assert.ok(near(n.x, l.x) && l.y >= n.end && l.y - n.end < 20, `pair ${i}`); }
+  assert.ok(near(at('Number 0').y, at('Number 1').y) && at('Number 2').y > at('Label 0').end && at('Number 1').x > at('Number 0').x + 100);
+  assert.ok(named(nodes, made, 'Divider').every((d) => !d.visible));
+
+  // Words with room between them, then both buttons, then the stars.
+  const order = ['Badge', 'Title', 'Lead', 'App Store', 'Rating'].map((n) => at(n));
+  order.slice(1).forEach((n, i) => assert.ok(n.y - order[i].end >= 12, `${n.node.name}: ${n.y - order[i].end}`));
+  assert.ok(near(at('App Store').y, at('Google Play').y) && at('Google Play').x > at('App Store').x);
+
+  // A logo, the button and a menu; the links are still there, but hidden.
+  assert.ok(['Fitur', 'Kreator', 'Cerita', 'Harga', 'Bantuan'].every((l) => named(nodes, made, `Link ${l}`).length === 1 && !at(`Link ${l}`).node.visible));
+  const [logo, cta, menu] = [at('Logo'), at('Unduh'), at('Menu')];
+  assert.ok(logo.x === 20 && cta.x > logo.x + logo.width && menu.x > cta.x + cta.width && near(menu.x + menu.width, 370) && logo.end < 100);
+
+  // Columns of links stay under their own head, and sections that touched still do.
+  for (let c = 0; c < 4; c++) assert.ok(near(at(`Kolom ${c}`).x, at(`Tautan ${c}3`).x));
+  if (!flat) { const parts = childrenOf(nodes, made).filter((n) => n.visible).sort((a, b) => a.y - b.y); parts.slice(1).forEach((s, i) => assert.ok(near(s.y, parts[i].y + parts[i].height), s.name)); }
+  assert.deepEqual(Object.values(styles.texts).map((s) => s.name).sort(), ['Bricolage Grotesque 80', 'Mobile / Bricolage Grotesque 80']);
+  assert.equal(JSON.stringify(looks(nodes, ids.root)), JSON.stringify(looks(doc.nodes, ids.root)), 'the original stays');
+});
+
+test('a phone screen from auto layout: numbers in a grid, cards under each other, a menu, and the frame as long as that takes', () => {
+  const { doc, ids } = start((e, p, put) => {
+    const row = (gap, padding = [0, 0, 0, 0], more = {}) => ({ direction: 'row', gap, padding, justify: 'start', align: 'center', wrap: false, ...more });
+    const col = (gap, padding = [0, 0, 0, 0]) => ({ ...row(gap, padding, { align: 'start' }), direction: 'column' });
+    const hug = { sizeX: 'hug', sizeY: 'hug', fills: [] };
+    const words = (into, text, fontSize, props) => put('text', into, { name: text, text, textStyle: { fontSize }, ...props });
+    const root = put('frame', p, { name: 'L', width: 1440, height: 900, layout: col(0), sizeY: 'hug' });
+    const nav = put('frame', root, { name: 'Nav', height: 80, sizeX: 'fill', layout: row(40, [16, 120, 16, 120], { justify: 'between' }) });
+    words(nav, 'Loopin', 28);
+    const links = put('frame', nav, { name: 'Links', layout: row(32), ...hug });
+    for (const l of ['Fitur', 'Cerita', 'Harga']) words(links, l, 16);
+    words(put('frame', nav, { name: 'Unduh', layout: row(8, [12, 24, 12, 24]), ...hug, fills: [solid('#16161A')] }), 'Unduh', 16);
+    const stats = put('frame', root, { name: 'Stats', height: 200, sizeX: 'fill', layout: row(40, [60, 120, 60, 120], { justify: 'between' }) });
+    for (const [n, l] of [['2,4 jt', 'kreator aktif'], ['68%', 'menonton sampai habis'], ['4,8/5', 'rata-rata ulasan']]) { const s = put('frame', stats, { name: `Stat ${n}`, layout: col(4), ...hug }); words(s, n, 56); words(s, l, 18); put('rectangle', stats, { name: 'Line', width: 1, height: 60 }); }
+    const cards = put('frame', root, { name: 'Cards', height: 500, sizeX: 'fill', layout: row(24, [80, 120, 80, 120]) });
+    for (let i = 0; i < 3; i++) { const c = put('frame', cards, { name: `Card ${i}`, height: 360, sizeX: 'fill', layout: col(12, [28, 28, 28, 28]) }); words(c, 'Judul fitur', 28); }
+    return { root };
+  });
+  let made = '';
+  const { nodes } = run(doc, (e) => { made = duplicateAsMobile(e, ids.root).id; }).doc;
+  const get = (name) => named(nodes, made, name)[0];
+  assert.deepEqual([get('Links').visible, get('Actions').visible, get('Menu').width], [false, true, 28]);
+  assert.deepEqual([get('Stats').layout.mode, get('Stats').layout.columns, get('Line').visible], ['grid', 2, false]);
+  assert.ok(near(get('Stat 2,4 jt').y, get('Stat 68%').y) && get('Stat 4,8/5').y > get('Stat 68%').y + 50);
+  const cards = [0, 1, 2].map((i) => get(`Card ${i}`));
+  assert.ok(cards.every((c) => c.width === 350 && c.x === 20) && cards[1].y >= cards[0].y + 360);
+  assert.ok(near(nodes[made].height, get('Cards').y + get('Cards').height));
 });
 
 test('copies carry where they were, and older copies without it still paste', () => {
