@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Minus, Pipette, Plus, RotateCw } from 'lucide-react';
 import type { Editor } from '../editorStore';
 import {
@@ -8,7 +8,8 @@ import { newId, patternSources } from '../model/document';
 import { FILTERS, NO_ADJUST, tidyAdjust } from '../model/adjust';
 import { GRADIENTS, gradientStops } from '../model/colorPresets';
 import { round } from '../model/geometry';
-import type { GradientPaint, Paint } from '../model/types';
+import { cropTo, imageBox } from '../model/crop';
+import type { DesignImage, GradientPaint, ImagePaint, Paint } from '../model/types';
 import { safeHttpUrl } from '../../utils/safeUrl';
 import { ownFills } from '../model/network';
 import { useSay, shownName, type StringKey } from '../strings';
@@ -269,12 +270,17 @@ interface Props {
   onPickImage: () => void;
   onEditGradientOnCanvas?: () => void;
   onEditCropOnCanvas?: () => void;
+  /** Another picture from the photo search. */
+  onPickPhoto?: () => void;
+  /** The layer a picture is cropped in. */
+  box?: { width: number; height: number };
 }
 
-export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange, onPickImage, onEditGradientOnCanvas, onEditCropOnCanvas }: Props) {
+export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange, onPickImage, onEditGradientOnCanvas, onEditCropOnCanvas, onPickPhoto, box }: Props) {
   const say = useSay();
   const used = useUsedColors(editor);
   const credit = paint.type === 'image' ? editor.state.doc.images[paint.imageId]?.credit : undefined;
+  const file = paint.type === 'image' ? editor.state.doc.images[paint.imageId] : undefined;
   const [active, setActive] = useState(0);
   const types = [
     { value: 'solid', label: say('solid') },
@@ -351,6 +357,7 @@ export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange,
         <div className="de-image-fill">
           <div className="de-with-button">
             <button type="button" className="btn btn--secondary btn--sm" onClick={onPickImage}>{say('replaceImage')}</button>
+            {onPickPhoto && <button type="button" className="btn btn--secondary btn--sm" onClick={onPickPhoto}>{say('fromPhotos')}</button>}
             {onEditCropOnCanvas && (
               <button
                 type="button"
@@ -367,13 +374,20 @@ export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange,
           <SelectField label={say('fit')} value={paint.fit} onChange={(fit) => onChange({ ...paint, fit })} options={[
             { value: 'fill', label: say('fitFill') }, { value: 'fit', label: say('fitFit') }, { value: 'stretch', label: say('fitStretch') },
           ]} />
+          {paint.fit === 'fill' && file && box && <CropPreview editor={editor} paint={paint} file={file} box={box} onChange={onChange} />}
           <p className="de-hint">{say('cropHint')}</p>
-          {paint.fit === 'fill' && ([['cropZoom', 'zoom', 1, 10], ['cropX', 'panX', -1, 1], ['cropY', 'panY', -1, 1]] as const).map(([name, key, min, max]) => (
-            <label key={key} className="de-range">
-              <span>{say(name)}</span>
-              <input type="range" min={min} max={max} step={0.01} value={paint[key]} onChange={(e) => onChange({ ...paint, [key]: Number(e.target.value) })} />
-            </label>
-          ))}
+          {paint.fit === 'fill' && ([['cropZoom', 'zoom', 1, 10], ['cropX', 'panX', -1, 1], ['cropY', 'panY', -1, 1]] as const).map(([name, key, min, max]) => {
+            // The picture goes the way the slider goes. Without anything cut off on that side there is nothing to move.
+            const way = key === 'zoom' ? 1 : -1;
+            const shown = file && box ? imageBox(paint, file.width, file.height, box.width, box.height) : null;
+            const stuck = !!shown && ((key === 'panX' && shown.width <= box!.width + 0.5) || (key === 'panY' && shown.height <= box!.height + 0.5));
+            return (
+              <label key={key} className="de-range" title={stuck ? say('cropStuck') : undefined}>
+                <span>{say(name)}</span>
+                <input type="range" min={min} max={max} step={0.01} disabled={stuck} value={paint[key] * way || 0} onChange={(e) => onChange({ ...paint, [key]: Number(e.target.value) * way || 0 })} />
+              </label>
+            );
+          })}
           {paint.fit === 'fill' && (paint.zoom !== 1 || paint.panX !== 0 || paint.panY !== 0) && (
             <button type="button" className="de-link" onClick={() => onChange({ ...paint, zoom: 1, panX: 0, panY: 0 })}>
               {say('resetCrop')}
@@ -453,6 +467,52 @@ export function PaintEditor({ editor, paint, nodeIds = [], allowImage, onChange,
           <NumberField label={say('opacity')} icon="%" value={Math.round(paint.opacity * 100)} min={0} max={100} mixedLabel="" onChange={(v) => onChange({ ...paint, opacity: v / 100 })} />
         </div>
       )}
+    </div>
+  );
+}
+
+/** The layer in small, with what is cut off around it. Dragging moves the picture; so do the arrow keys. */
+function CropPreview({ editor, paint, file, box, onChange }: { editor: Editor; paint: ImagePaint; file: DesignImage; box: { width: number; height: number }; onChange: (p: Paint) => void }) {
+  const say = useSay();
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setUrl(null);
+    void editor.picture?.(file.id).then((u) => { if (live) setUrl(u); });
+    return () => { live = false; };
+  }, [editor, file.id]);
+  const drag = useRef<{ x: number; y: number; from: ImagePaint } | null>(null);
+  const el = useRef<HTMLDivElement>(null);
+  const image = imageBox(paint, file.width, file.height, box.width, box.height);
+  const moveBy = (from: ImagePaint, dx: number, dy: number) => {
+    const at = imageBox(from, file.width, file.height, box.width, box.height);
+    const x = Math.min(0, Math.max(box.width - at.width, at.x + dx));
+    const y = Math.min(0, Math.max(box.height - at.height, at.y + dy));
+    onChange({ ...paint, ...cropTo({ ...at, x, y }, file.width, file.height, box.width, box.height) });
+  };
+  const part = (v: number, of: number) => `${(v / of) * 100}%`;
+  if (!url) return null;
+  const wide = box.width / box.height;
+  return (
+    <div
+      ref={el} className="de-crop-view" role="group" tabIndex={0} aria-label={say('cropDrag')} title={say('cropDrag')}
+      style={{ aspectRatio: `${box.width} / ${box.height}`, width: wide >= 1.4 ? '100%' : `${Math.max(20, Math.round((wide / 1.4) * 100))}%` }}
+      onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, from: paint }; }}
+      onPointerMove={(e) => {
+        if (!drag.current) return;
+        const k = box.width / el.current!.clientWidth;
+        moveBy(drag.current.from, (e.clientX - drag.current.x) * k, (e.clientY - drag.current.y) * k);
+      }}
+      onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
+      onKeyDown={(e) => {
+        const d = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
+        if (!d) return;
+        e.preventDefault();
+        const step = (e.shiftKey ? 0.1 : 0.02) * Math.min(box.width, box.height);
+        moveBy(paint, d[0] * step, d[1] * step);
+      }}
+    >
+      <img src={url} alt="" draggable={false} style={{ left: part(image.x, box.width), top: part(image.y, box.height), width: part(image.width, box.width), height: part(image.height, box.height), transform: paint.flipX || paint.flipY ? `scale(${paint.flipX ? -1 : 1}, ${paint.flipY ? -1 : 1})` : undefined }} />
     </div>
   );
 }

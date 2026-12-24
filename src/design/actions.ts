@@ -37,6 +37,10 @@ export class Actions {
   readonly editor: Editor;
   private pastes = 0;
   private copiedStyle: Partial<DesignNode> | null = null;
+  /** What panels want to remember while they are closed. See `useKept`. */
+  readonly kept = new Map<string, unknown>();
+  /** While a photo is dragged out of the library: puts it where it is let go. */
+  dropPhoto: ((at: Point, into: string | null) => void) | null = null;
   /** Says something about what an action did, in the words of the person. */
   onTell: ((key: StringKey, vars?: Record<string, string | number>) => void) | null = null;
   constructor(editor: Editor) { this.editor = editor; }
@@ -729,11 +733,22 @@ export class Actions {
   togglePlaceholder = () => this.withSelection((ids) => this.editor.edit((e) => togglePlaceholder(e, ids)));
   get holdsPhoto(): boolean { return this.has && this.s.selection.every((id) => canHoldPhoto(this.s.doc.nodes[id])); }
   get hasPhoto(): boolean { return this.has && this.s.selection.every((id) => hasPhoto(this.s.doc.nodes[id])); }
+  get isIcon(): boolean { return this.has && this.s.selection.every((id) => this.s.doc.nodes[id].icon && !isInsideInstance(this.s.doc.nodes, id)); }
   get isPlaceholder(): boolean { return this.has && this.s.selection.every((id) => this.s.doc.nodes[id].placeholder); }
 
   addImages(images: DesignImage[], at?: Point, into: string | null = null): void {
     if (!images.length) return;
-    const waiting = !at && this.s.selection.length === 1 && isWaiting(this.s.doc.nodes[this.s.selection[0]]) ? this.s.selection[0] : null;
+    const { nodes } = this.s.doc;
+    const { replacing } = this.s;
+    if (replacing?.kind === 'photo' && !at && images.length === 1) {
+      const [image] = images;
+      this.editor.edit((e) => { e.images = { ...e.images, [image.id]: image }; for (const id of replacing.ids) fillWithImage(e, id, image.id); return replacing.ids; });
+      this.editor.set({ replacing: null });
+      return;
+    }
+    const lone = !at && this.s.selection.length === 1 ? nodes[this.s.selection[0]] : null;
+    // A selected place for a picture takes it, and so does a frame with nothing in it.
+    const waiting = lone && (isWaiting(lone) || (lone.type === 'frame' && !hasPhoto(lone) && !childrenOf(nodes, lone.id).length && !isInsideInstance(nodes, lone.id))) ? lone.id : null;
     const target = into ?? waiting;
     if (target && images.length === 1) {
       const [image] = images;

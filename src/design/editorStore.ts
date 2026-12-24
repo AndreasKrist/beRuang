@@ -59,6 +59,8 @@ export interface EditorState {
   peers: Peer[];
   canUndo: boolean;
   canRedo: boolean;
+  /** Layers that wait for another picture or icon to be picked from the library. */
+  replacing: { kind: 'photo' | 'icon'; ids: string[] } | null;
   /** Goes up when a font arrives, for whatever is worked out from letters. */
   fontsSeen: number;
   /** Increments ONLY when the user edits, undoes, redoes, or restores the document (not on font refit, selection, zoom, or pan). */
@@ -81,6 +83,8 @@ export class Editor {
   combine?: CombineShapes;
   outline?: (n: DesignNode) => Promise<{ color?: string; paths: VectorPath[] }[] | null>;
   outlineStroke?: OutlineStroke;
+  /** An address to show a picture of the design with, in a panel. */
+  picture?: (imageId: string) => Promise<string | null>;
   /** What of a text no font can draw. */
   missing?: (n: DesignNode) => string;
   /** How often every brightness occurs in a picture, once it is loaded. */
@@ -102,7 +106,7 @@ export class Editor {
     this.store = createStore<EditorState>(() => ({
       doc, pageId: sortedPages(doc)[0].id, selection: [], hover: null, tool: 'select',
       camera: { x: 0, y: 0, zoom: 1 }, viewport: { width: 0, height: 0 },
-      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, showPivot: false, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, proof: false, brushWidth: 14, bucketColor: '#2653F5', peers: [], canUndo: false, canRedo: false, fontsSeen: 0, userChangeVersion: 0,
+      editingText: null, editingVector: null, selectedVectorPoint: null, vectorPoints: [], editingCrop: null, editingWarp: null, showPivot: false, textRange: null, busy: false, panelsHidden: false, devMode: false, protoMode: false, editingGradient: null, showRulers: false, proof: false, brushWidth: 14, bucketColor: '#2653F5', peers: [], canUndo: false, canRedo: false, replacing: null, fontsSeen: 0, userChangeVersion: 0,
     }));
   }
 
@@ -321,6 +325,7 @@ export class Editor {
     const { editingVector } = this.state;
     this.set({
       selection: ids.filter((id, i) => this.state.doc.nodes[id] && ids.indexOf(id) === i),
+      ...(this.state.replacing?.ids.some((id) => !ids.includes(id)) ? { replacing: null } : {}),
       ...(editingVector && !ids.includes(editingVector) ? { editingVector: null } : {}),
       ...(this.state.editingCrop && !ids.includes(this.state.editingCrop) ? { editingCrop: null } : {}),
       ...(this.state.editingWarp && !ids.includes(this.state.editingWarp.id) ? { editingWarp: null } : {}),

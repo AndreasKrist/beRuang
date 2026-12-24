@@ -1,5 +1,6 @@
 import { hasChildren, placeLocalBox, type Edit } from './document.ts';
 import { localMatrix, transformRect } from './geometry.ts';
+import { fitIconLine } from './iconLayer.ts';
 import type { AutoLayout, DesignNode, Rect } from './types.ts';
 
 /*
@@ -58,6 +59,7 @@ export function stretch(edit: Edit, id: string, box: Rect): void {
       edit.patch(k.id, { x: x + (width - w) / 2, y: y + (height - h) / 2 });
     } else edit.patch(k.id, { x, y });
   }
+  if (n.icon) fitIconLine(edit, edit.nodes[id]);
 }
 
 /** Text that was given a size stops sizing itself in that direction. */

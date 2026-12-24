@@ -11,6 +11,8 @@ import { findFont, hasItalic } from '../engine/fonts';
 import { hasPhoto, isWaiting } from '../model/photos';
 import { tableAbove } from '../model/table';
 import type { TraceKind } from '../model/trace';
+import { dressIcon, iconPaint } from '../model/iconLayer';
+import { ICON_SETS, type IconSet } from '../model/icons';
 import { EffectsPanel } from './EffectsPanel';
 import { PrintSettings } from './PrintSettings';
 import { RepeatSettings } from './RepeatSettings';
@@ -46,6 +48,8 @@ import { ColorArea, ColorRow, HexField, newSolid, paintBackground, PaintEditor, 
 interface Props {
   actions: Actions;
   onPickImage: (use: (imageId: string) => void) => void;
+  /** Opens the library to pick another photo or icon for what is selected. */
+  onReplaceFrom?: (kind: 'photo' | 'icon') => void;
   customFonts?: CustomFontRecord[];
   onUploadFont?: (file: File) => Promise<string | null>;
   onDeleteFont?: (id: string) => Promise<void>;
@@ -56,7 +60,7 @@ interface Props {
   children?: React.ReactNode;
 }
 
-export function PropertiesPanel({ actions, onPickImage, onTrace, customFonts, onUploadFont, onDeleteFont, workspaceLinks, onNotice, children }: Props) {
+export function PropertiesPanel({ actions, onPickImage, onReplaceFrom, onTrace, customFonts, onUploadFont, onDeleteFont, workspaceLinks, onNotice, children }: Props) {
   const say = useSay();
   const { editor } = actions;
   const nodeMap = useStore(editor.store, (s) => s.doc.nodes);
@@ -123,6 +127,7 @@ export function PropertiesPanel({ actions, onPickImage, onTrace, customFonts, on
       {nodes.length === 1 && !isInsideInstance(nodeMap, nodes[0].id) && (nodes[0].chart || nodes[0].qr || tableAbove(nodeMap, nodes[0].id)) && <Suspense fallback={null}><DataSettings actions={actions} node={nodes[0]} say={say} /></Suspense>}
       <OverrideChips actions={actions} nodes={nodes} say={say} />
       <VariantSettings actions={actions} />
+      {actions.isIcon && <IconSettings actions={actions} nodes={nodes} say={say} onSwap={onReplaceFrom && (() => onReplaceFrom('icon'))} />}
       {actions.canCombine && (
         <div className="de-align" role="group" aria-label={say('combine')}>
           <IconButton label={say('union')} hint="Alt+Shift+U" onClick={() => actions.combineShapes('union')}><CombineIcon op="union" /></IconButton>
@@ -162,12 +167,13 @@ export function PropertiesPanel({ actions, onPickImage, onTrace, customFonts, on
         <Section title={say('image')}>
           <p className="de-hint">{say('placeholderHint')}</p>
           <button type="button" className="btn btn--secondary btn--sm btn--full" onClick={() => onPickImage((imageId) => actions.fillWithImage(nodes.map((n) => n.id), imageId))}>{say('choosePhoto')}</button>
+          {onReplaceFrom && <button type="button" className="btn btn--secondary btn--sm btn--full" onClick={() => onReplaceFrom('photo')}>{say('fromPhotos')}</button>}
         </Section>
       )}
       <Appearance actions={actions} nodes={nodes} say={say} />
       {all((n) => n.type === 'text') && <Section title={say('textEffects')}><TextEffectControls actions={actions} nodes={nodes} say={say} /></Section>}
       {all((n) => (n.type !== 'group' || Boolean(n.booleanOp)) && n.type !== 'line') && (
-        <Paints actions={actions} nodes={nodes} field="fills" title={say('fill')} add={say('addFill')} say={say} onPickImage={onPickImage} />
+        <Paints actions={actions} nodes={nodes} field="fills" title={say('fill')} add={say('addFill')} say={say} onPickImage={onPickImage} onReplaceFrom={onReplaceFrom} />
       )}
       {all((n) => n.type !== 'group' || Boolean(n.booleanOp)) && (
         <Paints actions={actions} nodes={nodes} field="strokes" title={say('stroke')} add={say('addStroke')} say={say} onPickImage={onPickImage}>
@@ -367,6 +373,22 @@ function VectorPathSettings({ actions, nodes, say, onNotice }: Part & { onNotice
           />
         </div>
       )}
+    </Section>
+  );
+}
+
+/** An icon as one thing: another drawing, its color and its line. */
+function IconSettings({ actions, nodes, say, onSwap }: Part & { onSwap?: () => void }) {
+  const { editor } = actions;
+  const paint = iconPaint(editor.state.doc, nodes[0].id);
+  const lined = nodes.every((n) => ICON_SETS[n.icon!.set as IconSet]?.line);
+  const each = (change: Parameters<typeof dressIcon>[2], key: string) => editor.edit((e) => nodes.forEach((n) => dressIcon(e, n.id, change)), `icon-${key}`);
+  return (
+    <Section title={say('icon')}>
+      {paint?.type === 'solid' && <ColorRow editor={editor} label={say('color')} color={paint.color} onChange={(color) => each({ paint: { ...paint, color, style: undefined } }, 'color')} />}
+      {lined && <NumberField label={say('strokeWidth')} icon={<Minus size={13} />} min={0.5} max={6} step={0.25} value={shared(nodes, (n) => n.icon!.weight)} mixedLabel={say('mixed')} onChange={(weight) => each({ weight }, 'weight')} />}
+      {lined && <p className="de-hint">{say('iconLineHint')}</p>}
+      {onSwap && <button type="button" className="btn btn--secondary btn--sm btn--full" onClick={onSwap}>{say('swapIcon')}</button>}
     </Section>
   );
 }
@@ -1164,8 +1186,8 @@ function TextPathControls({ actions, node, say }: { actions: Actions; node: Desi
 const samePaints = (a: Paint[], b: Paint[]) =>
   a === b || (a.length === b.length && a.every((p, i) => JSON.stringify({ ...p, id: 0 }) === JSON.stringify({ ...b[i], id: 0 })));
 
-function Paints({ actions, nodes, field, title, add, say, onPickImage, children }: Part & {
-  field: 'fills' | 'strokes'; title: string; add: string; children?: React.ReactNode; onPickImage: Props['onPickImage'];
+function Paints({ actions, nodes, field, title, add, say, onPickImage, onReplaceFrom, children }: Part & {
+  field: 'fills' | 'strokes'; title: string; add: string; children?: React.ReactNode; onPickImage: Props['onPickImage']; onReplaceFrom?: Props['onReplaceFrom'];
 }) {
   const [open, setOpen] = useState<{ index: number; anchor: HTMLElement } | null>(null);
   const list = nodes[0][field];
@@ -1219,6 +1241,8 @@ function Paints({ actions, nodes, field, title, add, say, onPickImage, children 
                 : q.type === 'image' ? { ...q, imageId }
                 : { id: q.id, visible: q.visible, opacity: q.opacity, ...(q.blendMode ? { blendMode: q.blendMode } : {}), type: 'image', imageId, fit: 'fill', zoom: 1, panX: 0, panY: 0 })
               : q))))}
+            box={nodes.length === 1 ? nodes[0] : undefined}
+            onPickPhoto={onReplaceFrom && current.type === 'image' ? () => { setOpen(null); onReplaceFrom('photo'); } : undefined}
             onEditGradientOnCanvas={field === 'fills' && nodes.length === 1 && current.type === 'linear'
               ? () => { actions.editor.set({ editingGradient: { nodeId: nodes[0].id, fillIndex: open.index } }); setOpen(null); }
               : undefined}

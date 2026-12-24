@@ -1,6 +1,12 @@
+import { Minus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useStore } from 'zustand';
 import { useLanguage } from '../../i18n/translations';
-import type { Actions } from '../actions';
+import { layerName, type Actions } from '../actions';
+import { ICON_SIZES } from '../model/iconLayer';
+import { prefs, setPrefs, type Prefs } from '../prefs';
+import { useKept } from './kept';
+import { ColorRow } from './PaintEditor';
 import { assetUrl } from '../builtins';
 import { loadTemplate, type GalleryEntry } from '../gallery';
 import { BUILTIN_IMAGES } from '../model/builtinImages';
@@ -16,7 +22,7 @@ import { placeElement, placeFontPair, placeFonts, placeLogo, placeIcon, placeMoc
 import { insertTemplate } from '../model/templates';
 import type { DesignImage } from '../model/types';
 import { useSay, type StringKey } from '../strings';
-import { focusCanvas, Section } from './controls';
+import { focusCanvas, NumberField, Section } from './controls';
 import { EmojiLibrary } from './EmojiLibrary';
 import { PeepsLibrary } from './PeepsLibrary';
 import { StockPhotos, type PhotoSource } from './StockPhotos';
@@ -46,7 +52,7 @@ export function Library({ part, query, onQuery, actions, brand, photos, onNotice
   const say = useSay();
   const [lang] = useLanguage();
   if (part === 'elements') return <Elements query={query} readOnly={readOnly} onGrid={(g) => { placePhotoGrid(actions, g, say('photoGrid')); focusCanvas(); }} onPick={(e, name) => { placeElement(actions, e, name); focusCanvas(); }} />;
-  if (part === 'icons') return <Icons query={query} readOnly={readOnly} onPick={(icon, set) => { placeIcon(actions, icon, set); focusCanvas(); }} />;
+  if (part === 'icons') return <Icons actions={actions} query={query} readOnly={readOnly} onPick={(icon, set) => { placeIcon(actions, icon, set); focusCanvas(); }} />;
   if (part === 'textures') return <Textures query={query} actions={actions} readOnly={readOnly} />;
   if (part === 'text') return <Pairs query={query} readOnly={readOnly} onPick={(pair) => { placeFontPair(actions, pair, say('pairHeading'), say('pairBody')); focusCanvas(); }} />;
   if (part === 'brand') return <BrandLibrary actions={actions} brand={brand} readOnly={readOnly} onNotice={onNotice} />;
@@ -139,10 +145,23 @@ function Elements({ query, readOnly, onGrid, onPick }: { query: string; readOnly
   );
 }
 
-const PAGE = 180;
-function Icons({ query, readOnly, onPick }: { query: string; readOnly?: boolean; onPick: (icon: IconEntry, set: IconSet) => void }) {
+/** Says that the next pick goes into what is selected, and lets people out of that. */
+export function Replacing({ actions }: { actions: Actions }) {
   const say = useSay();
-  const [set, setSet] = useState<IconSet>('lucide');
+  const replacing = useStore(actions.editor.store, (s) => s.replacing);
+  const nodes = useStore(actions.editor.store, (s) => s.doc.nodes);
+  if (!replacing) return null;
+  const [first] = replacing.ids;
+  return <p className="de-warn" role="status">{say(replacing.kind === 'icon' ? 'replacingIcon' : 'replacingPhoto', { name: replacing.ids.length > 1 ? say('selected', { count: replacing.ids.length }) : nodes[first] ? layerName(nodes[first]) : '' })} <button type="button" className="de-link" onClick={() => actions.editor.set({ replacing: null })}>{say('cancel')}</button></p>;
+}
+
+const PAGE = 180;
+function Icons({ actions, query, readOnly, onPick }: { actions: Actions; query: string; readOnly?: boolean; onPick: (icon: IconEntry, set: IconSet) => void }) {
+  const say = useSay();
+  const [set, setSet] = useKept<IconSet>(actions, 'icon-set', 'lucide');
+  const [look, setLook] = useState(prefs());
+  const change = (to: Partial<Prefs>) => { setPrefs(to); setLook(prefs()); };
+  const replacing = useStore(actions.editor.store, (s) => s.replacing?.kind === 'icon');
   const [icons, setIcons] = useState<IconEntry[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [most, setMost] = useState(PAGE);
@@ -162,6 +181,16 @@ function Icons({ query, readOnly, onPick }: { query: string; readOnly?: boolean;
       <div className="de-pills" role="group" aria-label={say('iconSet')}>
         {(Object.keys(ICON_SETS) as IconSet[]).map((s) => <button key={s} type="button" aria-pressed={set === s} onClick={() => setSet(s)}>{ICON_SETS[s].name}</button>)}
       </div>
+      {replacing ? <Replacing actions={actions} /> : (
+        <div className="de-icon-look" role="group" aria-label={say('iconLook')}>
+          <div className="de-pills" role="group" aria-label={say('size')}>
+            {ICON_SIZES.map((s) => <button key={s} type="button" aria-pressed={look.iconSize === s} onClick={() => change({ iconSize: s })}>{s}</button>)}
+          </div>
+          <label className="de-check"><input type="checkbox" checked={!look.iconColor} onChange={(e) => change({ iconColor: e.target.checked ? '' : '#16161A' })} />{say('iconAutoColor')}</label>
+          {look.iconColor && <ColorRow editor={actions.editor} label={say('color')} color={look.iconColor} onChange={(iconColor) => change({ iconColor })} />}
+          {line && <NumberField label={say('strokeWidth')} icon={<Minus size={13} />} min={0.5} max={6} step={0.25} value={look.iconStroke} mixedLabel="" onChange={(iconStroke) => change({ iconStroke })} />}
+        </div>
+      )}
       {failed && <p className="de-hint" role="alert">{say('libraryLoadFailed')} <button type="button" className="de-link" onClick={() => setAttempt((n) => n + 1)}>{say('tryAgain')}</button></p>}
       {!icons && !failed && <p className="de-hint" role="status">{say('waitIcons')}</p>}
       {icons && !found.length && <p className="de-hint">{say('nothingFound')}</p>}
@@ -169,7 +198,7 @@ function Icons({ query, readOnly, onPick }: { query: string; readOnly?: boolean;
         {found.slice(0, most).map((icon) => (
           <li key={icon.name}>
             <button type="button" disabled={readOnly} title={icon.name} aria-label={say('insertTemplate', { name: icon.name })} onClick={() => onPick(icon, set)}>
-              <svg viewBox={`0 0 ${size} ${size}`} aria-hidden="true"><path d={icon.d} {...(line ? { fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const } : { fill: 'currentColor' })} /></svg>
+              <svg viewBox={`0 0 ${size} ${size}`} aria-hidden="true"><path d={icon.d} {...(line ? { fill: 'none', stroke: 'currentColor', strokeWidth: look.iconStroke, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const } : { fill: 'currentColor' })} /></svg>
             </button>
           </li>
         ))}
@@ -181,7 +210,7 @@ function Icons({ query, readOnly, onPick }: { query: string; readOnly?: boolean;
 
 function Textures({ query, actions, readOnly }: { query: string; actions: Actions; readOnly?: boolean }) {
   const say = useSay();
-  const [asFill, setAsFill] = useState(false);
+  const [asFill, setAsFill] = useKept(actions, 'texture-fill', false);
   const words = query.trim().toLowerCase();
   const list = BUILTIN_IMAGES.filter((b) => !words || say(TEXTURE_NAMES[b.asset]).toLowerCase().includes(words));
   return (

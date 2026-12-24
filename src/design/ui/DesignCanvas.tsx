@@ -16,14 +16,18 @@ interface Props {
   hint?: string;
   onDropFiles: (files: File[], at: { x: number; y: number }, into: string | null) => void;
   onCommentAt?: (at: { x: number; y: number }) => void;
+  /** A photo from the library was let go here. */
+  onDropPhoto?: (at: { x: number; y: number }, into: string | null) => void;
 }
+
+export const PHOTO_DRAG = 'application/x-beruang-photo';
 
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest('input, textarea, select, [contenteditable=true]');
 
-export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDropFiles, onCommentAt }: Props) {
+export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDropFiles, onCommentAt, onDropPhoto }: Props) {
   const host = useRef<HTMLDivElement>(null);
-  const callbacks = useRef({ onContextMenu, onDropFiles, onCommentAt });
-  callbacks.current = { onContextMenu, onDropFiles, onCommentAt };
+  const callbacks = useRef({ onContextMenu, onDropFiles, onCommentAt, onDropPhoto });
+  callbacks.current = { onContextMenu, onDropFiles, onCommentAt, onDropPhoto };
 
   useEffect(() => {
     const el = host.current!;
@@ -204,13 +208,14 @@ export function DesignCanvas({ editor, engine, label, hint, onContextMenu, onDro
     };
     const under = (e: DragEvent) => { const s = editor.state; return e.altKey || s.devMode ? null : photoTarget(s.doc.nodes, s.pageId, tools.toPage(at(e))); };
     const onDrag = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
+      if (!e.dataTransfer?.types.includes('Files') && !e.dataTransfer?.types.includes(PHOTO_DRAG)) return;
       e.preventDefault();
       tools.overlay.target = under(e);
       schedule();
     };
     const onDragOut = () => { tools.overlay.target = null; schedule(); };
     const onDrop = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes(PHOTO_DRAG)) { e.preventDefault(); onDragOut(); callbacks.current.onDropPhoto?.(tools.toPage(at(e)), under(e)); return; }
       const files = [...(e.dataTransfer?.files ?? [])];
       if (!files.length) return;
       e.preventDefault();

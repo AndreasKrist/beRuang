@@ -5,8 +5,9 @@ import { requireSessionUser } from './auth';
 import { enforceRateLimit } from './rateLimit';
 
 /*
- * Free photos for the design editor, from Wikimedia Commons: no key, no cost, and it can search by license.
- * Only CC0 and CC BY come through, checked again on every result. Everyone shares this server's address
+ * Free photos for the design editor. Wikimedia Commons needs no key, costs nothing and can search by license: only CC0
+ * and CC BY come through, checked again on every result. Among its files are some thirty thousand photos from Unsplash,
+ * given away as CC0, which are the modern stock photos people expect. With PEXELS_API_KEY set, Pexels is asked first. Everyone shares this server's address
  * there, so answers are kept for a few days. The pictures themselves go straight from Commons to the browser.
  */
 
@@ -16,11 +17,30 @@ const PAGE = 30;
 /** CC0 and CC BY 4.0, 3.0, 2.5 and 2.0 as Commons writes them down. */
 const LICENSES = ['Q6938433', 'Q20007257', 'Q14947546', 'Q18810333', 'Q19125117'].map((q) => `P275=${q}`).join('|');
 const HOSTS = new Set(['upload.wikimedia.org', 'thumb.wikimedia.org']);
+const PEXELS = 'https://api.pexels.com/v1/search';
+const COLORS = ['red', 'orange', 'yellow', 'green', 'turquoise', 'blue', 'violet', 'pink', 'brown', 'black', 'gray', 'white'] as const;
 
 export interface StockPhoto {
   id: string; title: string; by: string; license: string; licenseUrl: string; source: string;
   width: number; height: number; thumb: string; image: string;
 }
+export interface Wanted {
+  /** `modern` is stock photography, `commons` everything on Wikimedia Commons. */
+  source: 'modern' | 'commons';
+  orientation?: 'landscape' | 'portrait' | 'square';
+  people?: 'with' | 'without';
+  color?: string;
+  /** Also old photos, art and people with a name. */
+  known?: boolean;
+}
+
+const PEOPLE = /\b(wom[ae]n|m[ae]n|girls?|boys?|child(ren)?|kids?|bab(y|ies)|people|persons?|humans?|crowds?|famil(y|ies)|couples?|portraits?|faces?|smiling|bride|groom|friends|mothers?|fathers?|daughters?|sons?|teen(ager)?s?|students?|adults?|hands?|selfies?|models?)\b/i;
+/** What gives away a picture of somebody known, or one from long ago. */
+const KNOWN = /\b(births|deaths|politicians?|presidents?|ministers?|senators?|governors?|kings?|queens?|princess(es)?|princes?|royalty|actors?|actress(es)?|singers?|musicians?|celebrit(y|ies)|footballers?|players|athletes|journalists|writers|activists|people by name|portraits? of|portrait paintings?|paintings?|drawings?|engravings?|etchings?|lithographs?|illustrations?|sculptures?|statues?|posters?|postcards?|museum|archives?|collections? of|library of congress|bundesarchiv|black[- ]and[- ]white|1[0-8]\d\ds?|19[0-8]\ds?)\b/i;
+/** The few of them among stock photos. */
+const FAMOUS = /\b(politicians?|presidents?|ministers?|celebrit(y|ies)|actors?|actress(es)?|singers?|people by name)\b/i;
+/** "Ada Lovelace in 2015", "Barack Obama": two or three words with capitals and nothing else. */
+const NAME = /^\p{Lu}[\p{L}'’.-]+(?: \p{Lu}[\p{L}'’.-]*){1,3}(?: (?:in|at|on) .*\d{4}.*)?$/u;
 
 const plain = (html: unknown, most = 120): string => String(html ?? '')
   .replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, '’').replace(/&(?:nbsp|#160);/g, ' ').replace(/&[a-z#0-9]+;/gi, '')
@@ -36,9 +56,11 @@ export function licenseOf(code: unknown): { license: string; licenseUrl: string 
 }
 
 type Meta = Record<string, { value?: unknown } | undefined>;
+const shapeOf = (p: { width: number; height: number }): 'landscape' | 'portrait' | 'square' => (p.width > p.height * 1.1 ? 'landscape' : p.height > p.width * 1.1 ? 'portrait' : 'square');
+
 interface Page { pageid?: number; title?: string; index?: number; imageinfo?: { width?: number; height?: number; mime?: string; url?: string; thumburl?: string; descriptionurl?: string; extmetadata?: Meta }[] }
 
-export function readResults(answer: unknown): StockPhoto[] {
+export function readResults(answer: unknown, wanted: Partial<Wanted> = { known: true }): StockPhoto[] {
   const pages = (answer as { query?: { pages?: Page[] } })?.query?.pages;
   if (!Array.isArray(pages)) return [];
   return [...pages].sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).flatMap((p): StockPhoto[] => {
@@ -47,6 +69,13 @@ export function readResults(answer: unknown): StockPhoto[] {
     const license = licenseOf(meta.License?.value);
     const [thumb, file] = [onCommons(i?.thumburl), onCommons(i?.url)];
     if (!i || !license || !thumb || !file || !i.width || !i.height || !/^image\/(jpeg|png|webp)$/.test(i.mime ?? '')) return [];
+    const title = plain(p.title).replace(/^File:|\.\w+$/g, '');
+    const kinds = plain(meta.Categories?.value, 4000).split('|');
+    if (wanted.orientation && shapeOf({ width: i.width, height: i.height }) !== wanted.orientation) return [];
+    const shown = PEOPLE.test(`${title} ${kinds.join(' ')}`);
+    if (wanted.people && shown !== (wanted.people === 'with')) return [];
+    // A name only means a person when there is one in the picture; otherwise it is a town or a flower.
+    if (!wanted.known && [title, ...kinds].some((k) => (wanted.source === 'modern' ? FAMOUS.test(k) : KNOWN.test(k) || (shown && NAME.test(k))))) return [];
     // Big originals can be tens of megabytes; Commons makes this size itself.
     const image = i.width > 1920 && thumb.includes('/330px-') ? thumb.replace('/330px-', '/1920px-') : file;
     return [{
@@ -54,6 +83,58 @@ export function readResults(answer: unknown): StockPhoto[] {
       source: /^https:\/\/commons\.wikimedia\.org\//.test(i.descriptionurl ?? '') ? i.descriptionurl! : 'https://commons.wikimedia.org/', width: i.width, height: i.height, thumb, image,
     }];
   });
+}
+
+interface PexelsPhoto { id?: number; width?: number; height?: number; url?: string; photographer?: string; alt?: string; src?: { original?: string; large2x?: string; medium?: string } }
+const onPexels = (url: unknown): string | null => { try { const u = new URL(String(url)); return u.protocol === 'https:' && u.hostname === 'images.pexels.com' ? u.href : null; } catch { return null; } };
+export function readPexels(answer: unknown, wanted: Wanted): StockPhoto[] {
+  const photos = (answer as { photos?: PexelsPhoto[] })?.photos;
+  if (!Array.isArray(photos)) return [];
+  return photos.flatMap((p): StockPhoto[] => {
+    const [thumb, image] = [onPexels(p.src?.medium), onPexels(p.src?.large2x ?? p.src?.original)];
+    if (!p.id || !thumb || !image || !p.width || !p.height) return [];
+    if (wanted.people && PEOPLE.test(p.alt ?? '') !== (wanted.people === 'with')) return [];
+    return [{
+      id: `pexels:${p.id}`, title: plain(p.alt) || 'Photo', by: plain(p.photographer, 80) || 'Pexels', license: 'Pexels', licenseUrl: 'https://www.pexels.com/license/',
+      source: /^https:\/\/www\.pexels\.com\//.test(p.url ?? '') ? p.url! : 'https://www.pexels.com/', width: p.width, height: p.height, thumb, image,
+    }];
+  });
+}
+
+/** Null when Pexels can't be asked or doesn't answer; then there is still Commons. */
+async function fromPexels(words: string, at: number, wanted: Wanted): Promise<{ photos: StockPhoto[]; more: boolean } | null> {
+  const key = process.env.PEXELS_API_KEY;
+  if (!key) return null;
+  const params = new URLSearchParams({ query: words, page: String(at + 1), per_page: String(PAGE), ...(wanted.orientation ? { orientation: wanted.orientation } : {}), ...(wanted.color ? { color: wanted.color } : {}) });
+  try {
+    const res = await fetch(`${PEXELS}?${params}`, { headers: { Authorization: key }, signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return null;
+    const answer = await res.json() as { next_page?: string };
+    return { photos: readPexels(answer, wanted), more: !!answer.next_page };
+  } catch { return null; }
+}
+
+/** Null when Commons doesn't answer, also after asking again. */
+async function fromCommons(words: string, at: number, wanted: Wanted): Promise<{ photos: StockPhoto[]; more: boolean } | null> {
+  // What gets sorted out here afterwards has to be made up for.
+  const picky = !wanted.known || !!wanted.orientation || !!wanted.people;
+  const page = picky ? 50 : PAGE;
+  const params = new URLSearchParams({
+    action: 'query', format: 'json', formatversion: '2', generator: 'search', gsrnamespace: '6', gsrlimit: String(page), gsroffset: String(at * page),
+    gsrsearch: `${words} filetype:bitmap filew:>1000 ${wanted.source === 'modern' ? 'hastemplate:Unsplash' : `haswbstatement:${LICENSES}`}`,
+    prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '330', iiextmetadatafilter: `License|Artist|ObjectName${picky ? '|Categories' : ''}`,
+  });
+  for (let tries = 0; tries < 5; tries++) {
+    // Commons says "too busy" to several searches at once and is fine a moment later.
+    if (tries) await new Promise((r) => setTimeout(r, 800 * tries));
+    try {
+      const res = await fetch(`${API}?${params}`, { headers: { 'User-Agent': 'beRuang/1.0 (https://getberuang.com)' }, signal: AbortSignal.timeout(8000) });
+      const answer = res.ok ? await res.json() as { error?: unknown; continue?: unknown } : null;
+      if (!answer || answer.error) continue;
+      return { photos: readResults(answer, wanted), more: !!answer.continue };
+    } catch { /* Try again. */ }
+  }
+  return null;
 }
 
 export const begin = internalMutation({
@@ -86,32 +167,29 @@ export const clean = internalMutation({
 });
 
 export const search = action({
-  args: { sessionToken: v.string(), query: v.string(), page: v.optional(v.number()) },
-  handler: async (ctx, { sessionToken, query, page = 0 }): Promise<{ photos: StockPhoto[]; more: boolean }> => {
+  args: {
+    sessionToken: v.string(), query: v.string(), page: v.optional(v.number()),
+    source: v.optional(v.union(v.literal('modern'), v.literal('commons'))),
+    orientation: v.optional(v.union(v.literal('landscape'), v.literal('portrait'), v.literal('square'))),
+    people: v.optional(v.union(v.literal('with'), v.literal('without'))),
+    color: v.optional(v.string()),
+    known: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { sessionToken, query, page = 0, source, orientation, people, color, known }): Promise<{ photos: StockPhoto[]; more: boolean }> => {
     // Only words: the search language of Commons has operators that could undo the license filter.
     const words = query.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
     const at = Math.max(0, Math.min(9, Math.floor(page) || 0));
-    const key = `${at}:${words}`;
+    // Editors from before there was a choice ask for all of Commons, as they always did.
+    const wanted: Wanted = { source: source ?? 'commons', orientation, people, color: (COLORS as readonly string[]).includes(color ?? '') ? color : undefined, known: source ? !!known : true };
+    // Only Pexels can search by color itself; for the rest the editor looks at the pictures.
+    const native = wanted.source === 'modern' && !!process.env.PEXELS_API_KEY;
+    const key = source ? [native ? 'pexels' : source, orientation ?? '', people ?? '', (native && wanted.color) || '', wanted.known ? 'known' : '', at, words].join(':') : `${at}:${words}`;
     const kept = await ctx.runMutation(internal.stockPhotos.begin, { sessionToken, key });
     if (kept) return JSON.parse(kept) as { photos: StockPhoto[]; more: boolean };
     if (!words) return { photos: [], more: false };
-    const params = new URLSearchParams({
-      action: 'query', format: 'json', formatversion: '2', generator: 'search', gsrnamespace: '6', gsrlimit: String(PAGE), gsroffset: String(at * PAGE),
-      gsrsearch: `${words} filetype:bitmap filew:>1000 haswbstatement:${LICENSES}`,
-      prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '330', iiextmetadatafilter: 'License|Artist|ObjectName',
-    });
-    for (let tries = 0; tries < 5; tries++) {
-      // Commons says "too busy" to several searches at once and is fine a moment later.
-      if (tries) await new Promise((r) => setTimeout(r, 800 * tries));
-      try {
-        const res = await fetch(`${API}?${params}`, { headers: { 'User-Agent': 'beRuang/1.0 (https://getberuang.com)' }, signal: AbortSignal.timeout(8000) });
-        const answer = res.ok ? await res.json() as { error?: unknown; continue?: unknown } : null;
-        if (!answer || answer.error) continue;
-        const found = { photos: readResults(answer), more: !!answer.continue };
-        await ctx.runMutation(internal.stockPhotos.keep, { key, photos: JSON.stringify(found) });
-        return found;
-      } catch { /* Try again. */ }
-    }
-    throw new ConvexError('The photo search isn’t answering. Try again in a moment.');
+    const found = (native ? await fromPexels(words, at, wanted) : null) ?? await fromCommons(words, at, wanted);
+    if (!found) throw new ConvexError('The photo search isn’t answering. Try again in a moment.');
+    await ctx.runMutation(internal.stockPhotos.keep, { key, photos: JSON.stringify(found) });
+    return found;
   },
 });

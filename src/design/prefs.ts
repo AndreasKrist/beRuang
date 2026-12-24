@@ -8,10 +8,11 @@ export interface Prefs {
   /** Font families picked last, newest first. */
   fonts: string[];
   iconSize: number;
+  /** Empty picks what can be seen best where the icon lands. */
   iconColor: string;
   iconStroke: number;
 }
-export const DEFAULT_PREFS: Prefs = { follow: true, findZoom: false, fonts: [], iconSize: 24, iconColor: '#16161A', iconStroke: 2 };
+export const DEFAULT_PREFS: Prefs = { follow: true, findZoom: false, fonts: [], iconSize: 24, iconColor: '', iconStroke: 2 };
 const KEY = 'beruang:design-prefs';
 let kept: Prefs | null = null;
 

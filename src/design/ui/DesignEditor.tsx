@@ -298,6 +298,17 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
   }, [engine, focusNode, editor]);
 
   useEffect(() => {
+    const urls = new Map<string, Promise<string | null>>();
+    editor.picture = (id) => {
+      let url = urls.get(id);
+      const image = editor.state.doc.images[id];
+      if (!url) urls.set(id, url = image ? hostRef.current.loadImage(image).then((b) => b && URL.createObjectURL(b), () => null) : Promise.resolve(null));
+      return url;
+    };
+    return () => { editor.picture = undefined; for (const url of urls.values()) void url.then((u) => { if (u) URL.revokeObjectURL(u); }); };
+  }, [editor]);
+
+  useEffect(() => {
     actions.onTell = (key, vars) => hostRef.current.onNotice(say(key, vars));
     return () => { actions.onTell = null; };
   }, [actions, say]);
@@ -339,6 +350,14 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
     const ids = editor.state.selection;
     pickImage((imageId) => actions.fillWithImage(ids, imageId));
   }, [editor, actions, pickImage]);
+
+  /** Opens the library to pick another photo or icon for what is selected. */
+  const replaceFrom = useCallback((kind: 'photo' | 'icon') => {
+    editor.set({ replacing: { kind, ids: editor.state.selection }, panelsHidden: false });
+    setLeftTab('assets');
+    setAssetsPart(kind === 'photo' ? 'photos' : 'icons');
+    if (window.innerWidth < 900) setMobileSheet('layers');
+  }, [editor]);
 
   const traceImage = useCallback(async (id: string, kind: TraceKind, colors: number): Promise<boolean> => {
     const { doc, pageId } = editor.state;
@@ -533,6 +552,8 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       }))),
       ...TEXT_EFFECTS.map((kind) => ({ id: `text-${kind}`, label: say(FX_NAMES[kind]), group: say('textEffects'), disabled: devMode || !actions.isText, run: () => actions.patch((n) => textEffect(n, kind)) })),
       { id: 'replace-image', label: say(actions.hasPhoto ? 'replaceImage' : 'choosePhoto'), group: say('image'), disabled: !actions.holdsPhoto || devMode, run: replaceImage },
+      { id: 'replace-from-photos', label: say('fromPhotos'), group: say('image'), disabled: !actions.holdsPhoto || devMode, run: () => replaceFrom('photo') },
+      { id: 'swap-icon', label: say('swapIcon'), group: say('partIcons'), disabled: !actions.isIcon || devMode, run: () => replaceFrom('icon') },
       { id: 'placeholder', label: say(actions.isPlaceholder ? 'placeholderOff' : 'placeholderOn'), group: say('image'), disabled: !actions.holdsPhoto || devMode, run: actions.togglePlaceholder },
       ...FRAME_SIZES.map((s) => ({ id: `size-${s.id}`, label: `${say('frame')}: ${lang === 'id' ? s.idn : s.en} (${s.width} × ${s.height})`, group: say('framePresets'), find: s.find, disabled: devMode, run: () => actions.addFrame(lang === 'id' ? s.idn : s.en, s.width, s.height, s.mm ? NEW_PRINT : undefined) })),
     ];
@@ -593,8 +614,9 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
       actions.isText ? { label: say('outlineText'), keys: 'Ctrl+E', run: outlineText } : { label: say('flatten'), keys: 'Ctrl+E', disabled: none, run: actions.flatten },
       ...(actions.canOutlineStroke ? [{ label: say('outlineStroke'), keys: 'Ctrl+Shift+O', run: actions.outlineStroke }] : []),
       ...(oneFrame() ? [{ label: say('resizeMenu'), run: () => setResizing(oneFrame()) }] : []),
+      ...(actions.isIcon ? [{ label: say('swapIcon'), run: () => replaceFrom('icon') }] : []),
       ...(actions.canCrop ? [{ label: say('cropImage'), run: actions.startCrop }] : []),
-      ...(actions.holdsPhoto ? [{ label: say(actions.hasPhoto ? 'replaceImage' : 'choosePhoto'), run: replaceImage }, { label: say(actions.isPlaceholder ? 'placeholderOff' : 'placeholderOn'), run: actions.togglePlaceholder }] : []),
+      ...(actions.holdsPhoto ? [{ label: say(actions.hasPhoto ? 'replaceImage' : 'choosePhoto'), run: replaceImage }, { label: say('fromPhotos'), run: () => replaceFrom('photo') }, { label: say(actions.isPlaceholder ? 'placeholderOff' : 'placeholderOn'), run: actions.togglePlaceholder }] : []),
       ...(editor.state.selection.length >= 2 ? [{ label: say('tidyUp'), run: actions.tidyUp }] : []),
       { label: say('flipX'), keys: 'Shift+H', disabled: none, run: () => actions.flip('x') },
       { label: say('flipY'), keys: 'Shift+V', disabled: none, run: () => actions.flip('y') },
@@ -808,6 +830,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
               onContextMenu={(x, y) => { if (!editor.state.devMode) setMenu({ x, y }); }}
               onDropFiles={(files, at, into) => { if (!editor.state.devMode) void addFiles(files, at, into); }}
               onCommentAt={setCommentDraft}
+              onDropPhoto={(at, into) => { if (!editor.state.devMode) actions.dropPhoto?.(at, into); }}
             />
             {host.workspaceLinks && (
               <LayerLinksOverlay editor={editor} workspaceLinks={host.workspaceLinks} />
@@ -960,6 +983,7 @@ export function DesignEditor({ doc, status, host, focusNode }: Props) {
             <PropertiesPanel onTrace={devMode ? undefined : traceImage}
               actions={actions}
               onPickImage={pickImage}
+              onReplaceFrom={replaceFrom}
               customFonts={customFonts}
               onUploadFont={host.customFonts ? handleUploadCustomFont : undefined}
               onDeleteFont={host.customFonts ? handleDeleteCustomFont : undefined}

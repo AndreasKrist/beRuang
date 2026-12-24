@@ -7,11 +7,13 @@ import type { BranchInfo, BranchList, DesignCloud, DesignSummary } from './files
 const SLOW = 45_000;
 
 export interface StockPhoto { id: string; title: string; by: string; license: string; licenseUrl: string; source: string; width: number; height: number; thumb: string; image: string }
-export type StockSearch = (query: string, page: number) => Promise<{ photos: StockPhoto[]; more: boolean }>;
+/** `color` is one of the names in `PHOTO_COLORS`. */
+export interface PhotoFilter { source: 'modern' | 'commons'; orientation?: 'landscape' | 'portrait' | 'square'; people?: 'with' | 'without'; color?: string; known?: boolean }
+export type StockSearch = (query: string, page: number, filter: PhotoFilter) => Promise<{ photos: StockPhoto[]; more: boolean }>;
 
 /** Free photos, looked up by our own server. */
-export const stockSearch = (sessionToken: string): StockSearch => async (query, page) => {
-  const r = await actionConvexOverHttp<{ photos: StockPhoto[]; more: boolean }>('stockPhotos:search', { sessionToken, query, page });
+export const stockSearch = (sessionToken: string): StockSearch => async (query, page, filter) => {
+  const r = await actionConvexOverHttp<{ photos: StockPhoto[]; more: boolean }>('stockPhotos:search', cleanConvexArgs({ sessionToken, query, page, ...filter }));
   if (!r.ok || !r.value) throw new Error(r.error || 'Network error');
   return r.value;
 };

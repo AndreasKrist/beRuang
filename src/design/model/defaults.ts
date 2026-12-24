@@ -14,6 +14,8 @@ export interface LastLooks {
 const INK = '#16161A';
 const PAPER = '#FFFFFF';
 export const SHAPE_FILL = '#D5CEBE';
+/** Ink, or paper where ink can't be seen. */
+export const inkOn = (behind: string): string => ((contrastRatio(INK, behind)?.ratio ?? 9) >= 3 ? INK : PAPER);
 
 const solidOf = (n: DesignNode): SolidPaint | undefined => {
   const top = n.fills.filter((f) => f.visible).at(-1);

@@ -8,6 +8,7 @@ import type { DesignNode, Point } from './types.ts';
 
 /** A small frame with nothing but shapes, like an icon that was just added: not a place to put things in. */
 function isDrawing(nodes: Nodes, n: DesignNode): boolean {
+  if (n.icon) return true;
   if (Math.min(n.width, n.height) >= 100 || n.layout || n.component || n.fills.some((p) => p.visible)) return false;
   const shapesOnly = (id: string): boolean => childrenOf(nodes, id).every((k) => k.type !== 'text' && k.type !== 'frame' && (k.type !== 'group' || shapesOnly(k.id)));
   return childrenOf(nodes, n.id).length > 0 && shapesOnly(n.id);

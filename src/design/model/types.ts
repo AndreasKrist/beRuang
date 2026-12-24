@@ -402,6 +402,8 @@ export interface DesignNode {
   chart?: ChartSpec;
   /** Vectors only: this one is a QR code. */
   qr?: QrSpec;
+  /** Frames only: this one is an icon from the library, with a line of this thickness on a grid of 24. */
+  icon?: { set: string; name: string; weight: number };
   /** The ready-made look a text has, to change as one. Its fills, strokes and shadows are made from this. */
   fx?: TextFx;
   /** The dark color of a text that was made to glow in a bright one. */

@@ -164,4 +164,118 @@ inChrome('a text style gets a name, and the panel tells about signs no font has,
   await page.getByRole('dialog', { name: 'Font' }).getByText('Used in this file').waitFor();
   await page.context().close();
 });
+
+/** A photo search without a server. */
+const withPhotos = (page) => page.evaluate(() => {
+  const el = document.querySelector('.de-canvas'); let f = el[Object.keys(el).find((k) => k.startsWith('__reactFiber'))]; while (f && !f.memoizedProps?.host) f = f.return;
+  const picture = (color) => { const c = document.createElement('canvas'); [c.width, c.height] = [90, 60]; const p = c.getContext('2d'); p.fillStyle = color; p.fillRect(0, 0, 90, 60); return c.toDataURL(); };
+  window.asked = [];
+  f.memoizedProps.host.searchPhotos = async (query, page, filter) => {
+    window.asked.push([query, page, filter]);
+    if (query === 'slow') await new Promise((r) => setTimeout(r, 1500));
+    if (query === 'broken') throw new Error('The photo search isn’t answering. Try again in a moment.');
+    return { more: false, photos: [['blue', '#2653F5'], ['red', '#E0322B']].map(([name, color]) => ({ id: `${query}-${name}`, title: `${query} ${name}`, by: 'Ana', license: 'CC0', licenseUrl: 'https://x.test', source: 'https://x.test', width: 90, height: 60, thumb: picture(color), image: picture(color) })) };
+  };
+});
+
+inChrome('photos: only answers to the last question show, filters, and another photo in the same crop', async () => {
+  const page = await openEditor(browser, server.url);
+  await withPhotos(page);
+  const [box] = await add(page, [{ type: 'rectangle', width: 300, height: 300, fills: [{ id: 'p', type: 'image', imageId: 'x', fit: 'fill', zoom: 2, panX: 0.5, panY: 0, opacity: 1, visible: true }] }]);
+  await page.getByRole('tab', { name: 'Assets' }).click();
+  await page.getByRole('button', { name: 'Photos', exact: true }).click();
+  const field = page.getByRole('searchbox', { name: /photos/i });
+  const shown = () => page.locator('.de-photos li button').evaluateAll((l) => l.map((b) => b.getAttribute('aria-label')));
+  await field.fill('tea');
+  await page.waitForFunction(() => document.querySelectorAll('.de-photos li').length === 2);
+  await field.fill('slow');
+  await page.waitForTimeout(900);
+  assert.deepEqual(await shown(), [], 'the old answer is gone while the new one is on its way');
+  await field.fill('coffee');
+  await page.waitForFunction(() => document.querySelectorAll('.de-photos li').length === 2);
+  await page.waitForTimeout(1200);
+  assert.match((await shown())[0], /coffee blue/, 'the slow answer came too late');
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByRole('button', { name: 'Blue', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.de-photos li').length === 1);
+  await page.getByLabel('People', { exact: true }).selectOption('with');
+  await page.waitForFunction(() => window.asked.at(-1)[2].people === 'with');
+  await field.fill('broken');
+  await page.getByRole('alert').getByText(/isn’t answering/).waitFor();
+  assert.deepEqual(await shown(), []);
+  // Another tab and back: everything is still there.
+  await field.fill('coffee');
+  await page.waitForFunction(() => document.querySelectorAll('.de-photos li').length === 1);
+  await page.getByRole('tab', { name: 'Layers' }).click();
+  await page.getByRole('tab', { name: 'Assets' }).click();
+  assert.equal(await field.inputValue(), 'coffee');
+  assert.equal(await page.locator('.de-photos li').count(), 1);
+  await page.getByRole('tab', { name: 'Layers' }).click();
+  await page.evaluate((id) => ed.select([id]), box);
+  await menu(page, /From photos/);
+  await page.getByText(/Its crop stays/).waitFor();
+  await page.locator('.de-photos li button').first().click();
+  await page.waitForFunction((id) => ed.state.doc.nodes[id].fills[0].imageId !== 'x', box);
+  const [fill] = (await node(page, box)).fills;
+  assert.deepEqual([fill.zoom, fill.panX], [2, 0.5]);
+  // Dragged out of the panel into a frame.
+  const [frame] = await add(page, [{ type: 'frame', x: 400, width: 300, height: 300 }]);
+  const to = await at(page, 550, 150);
+  const r = await page.locator('.de-canvas').boundingBox();
+  await page.locator('.de-photos li button').first().dragTo(page.locator('.de-canvas'), { targetPosition: { x: to[0] - r.x, y: to[1] - r.y } });
+  await page.waitForFunction((id) => ed.state.doc.nodes[id].fills[0]?.type === 'image', frame);
+  await page.context().close();
+});
+
+inChrome('icons: size, color and line are set before, the set and the search are remembered, and an icon can be swapped', async () => {
+  const page = await openEditor(browser, server.url);
+  const [frame] = await add(page, [{ type: 'frame', width: 400, height: 400, color: '#16161A' }]);
+  await page.evaluate((id) => ed.select([id]), frame);
+  await page.getByRole('tab', { name: 'Assets' }).click();
+  await page.getByRole('button', { name: 'Icons', exact: true }).click();
+  await page.getByRole('button', { name: 'Tabler', exact: true }).click();
+  const field = page.getByRole('searchbox', { name: /icons/i });
+  await field.fill('heart');
+  await page.getByRole('button', { name: '32', exact: true }).click();
+  await page.locator('.de-tiles--icons button').first().click();
+  let [icon] = await picked(page);
+  assert.deepEqual([icon.parentId, icon.width, icon.icon.set], [frame, 32, 'tabler']);
+  const line = () => page.evaluate((id) => { const k = Object.values(ed.state.doc.nodes).find((n) => n.parentId === id); return [k.strokes[0].color, Math.round(k.strokeWidth * 100) / 100]; }, icon.id);
+  assert.deepEqual(await line(), ['#FFFFFF', 2.67], 'white on a dark frame');
+  await page.getByRole('tab', { name: 'Layers' }).click();
+  await page.locator('.de-side--right').getByRole('button', { name: 'Swap icon…' }).click();
+  assert.equal(await field.inputValue(), 'heart');
+  assert.equal(await page.getByRole('button', { name: 'Tabler', exact: true }).getAttribute('aria-pressed'), 'true');
+  await field.fill('star');
+  await page.locator('.de-tiles--icons button').first().click();
+  const before = icon;
+  [icon] = await picked(page);
+  assert.deepEqual([icon.id, icon.width, icon.x], [before.id, 32, before.x]);
+  assert.match(icon.icon.name, /star/);
+  assert.deepEqual(await line(), ['#FFFFFF', 2.67]);
+  await page.context().close();
+});
+
+inChrome('crop sliders move the picture the way they go, and the small view can be dragged', async () => {
+  const page = await openEditor(browser, server.url);
+  await page.setInputFiles('input[type=file][accept="image/*"]', { name: 'wide.svg.png', mimeType: 'image/png', buffer: Buffer.from(await page.evaluate(() => { const c = document.createElement('canvas'); [c.width, c.height] = [400, 200]; const p = c.getContext('2d'); p.fillStyle = '#2653F5'; p.fillRect(0, 0, 200, 200); p.fillStyle = '#FFC928'; p.fillRect(200, 0, 200, 200); return c.toDataURL('image/png').split(',')[1]; }), 'base64') });
+  await page.waitForFunction(() => ed.state.selection.length === 1);
+  await page.evaluate(() => ed.edit((e) => e.patch(ed.state.selection[0], { width: 200, height: 200, lockRatio: undefined })));
+  await page.locator('.de-side--right .de-section').filter({ has: page.getByRole('heading', { name: 'Fill', exact: true }) }).locator('.de-chip').first().click();
+  const pan = () => page.evaluate(() => ed.state.doc.nodes[ed.state.selection[0]].fills[0].panX);
+  const dialog = page.getByRole('dialog', { name: 'Fill' });
+  const slider = dialog.locator('.de-range input').nth(1);
+  await slider.focus();
+  await page.keyboard.press('End');
+  assert.equal(await pan(), -1, 'to the right shows the left end');
+  assert.equal(await dialog.locator('.de-range input').nth(2).isDisabled(), true, 'nothing to move up or down');
+  await dialog.locator('.de-crop-view').scrollIntoViewIfNeeded();
+  const view = await dialog.locator('.de-crop-view').boundingBox();
+  await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(view.x + view.width / 2 - view.width / 4, view.y + view.height / 2, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(Math.abs(await pan() - -0.5) < 0.05, String(await pan()));
+  await page.context().close();
+});
 });

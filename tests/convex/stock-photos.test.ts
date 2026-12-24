@@ -56,3 +56,40 @@ test('tries again when Commons is busy, and says so when it stays that way', asy
   await expect(t.action(api.stockPhotos.search, { sessionToken, query: 'susu' })).rejects.toThrow('isn’t answering');
   expect(await t.run(async (ctx) => (await ctx.db.query('stockSearches').collect()).length)).toBe(1);
 });
+
+const kind = (id: number, title: string, categories: string, extra: object = {}) => { const p = page(id, 'cc0', extra); p.title = `File:${title}.jpg`; Object.assign(p.imageinfo[0].extmetadata, { Categories: { value: categories } }); return p; };
+
+test('modern photos come from the Unsplash files, and everything else leaves out known people, art and old photos unless asked', async () => {
+  const list = [kind(1, 'Woman by a window (Unsplash)', 'CC-Zero|Images from Unsplash|Women at windows'), kind(2, 'Ada Example', 'Ada Example in 2015|Women of Norway'), kind(3, 'Smiling woman', 'Paintings of women'), kind(4, 'Woman with hat', '1912 births|Women'), kind(5, 'New York City', 'New York City|Skylines'), kind(6, 'Tall tower', 'Towers', { width: 2000, height: 3000 })];
+  const ids = (wanted: object) => readResults({ query: { pages: list } }, wanted).map((p) => p.id);
+  expect(ids({ source: 'commons' })).toEqual(['1', '5', '6']);
+  expect(ids({ source: 'commons', known: true })).toEqual(['1', '2', '3', '4', '5', '6']);
+  expect(ids({ source: 'commons', known: true, people: 'without' })).toEqual(['5', '6']);
+  expect(ids({ source: 'commons', people: 'with' })).toEqual(['1']);
+  expect(ids({ source: 'commons', orientation: 'portrait' })).toEqual(['6']);
+  answers = [{ query: { pages: [list[0]] } }];
+  const t = start();
+  const sessionToken = await join(t);
+  const ask = (more: object) => t.action(api.stockPhotos.search, { sessionToken, query: 'woman', ...more });
+  expect((await ask({ source: 'modern' })).photos).toHaveLength(1);
+  expect(asked[0].searchParams.get('gsrsearch')).toBe('woman filetype:bitmap filew:>1000 hastemplate:Unsplash');
+  await ask({ source: 'modern', color: 'red' });
+  expect(asked).toHaveLength(1);
+  await ask({ source: 'modern', people: 'with' });
+  expect(asked).toHaveLength(2);
+});
+
+test('with a key, Pexels is asked first, and Commons steps in when it doesn’t answer', async () => {
+  vi.stubEnv('PEXELS_API_KEY', 'secret-key');
+  try {
+    const t = start();
+    const sessionToken = await join(t);
+    const photo = { id: 9, width: 3000, height: 2000, url: 'https://www.pexels.com/photo/9/', photographer: 'Ana', alt: 'Smiling young woman', src: { medium: 'https://images.pexels.com/photos/9/a.jpeg?h=350', large2x: 'https://images.pexels.com/photos/9/a.jpeg?h=1300' } };
+    answers = [{ photos: [photo, { ...photo, id: 10, src: { medium: 'https://evil.test/a.jpg', large2x: 'https://evil.test/b.jpg' } }], next_page: 'x' }];
+    const found = await t.action(api.stockPhotos.search, { sessionToken, query: 'woman', source: 'modern', color: 'red', orientation: 'landscape' });
+    expect(found).toMatchObject({ more: true, photos: [{ id: 'pexels:9', by: 'Ana', license: 'Pexels', source: 'https://www.pexels.com/photo/9/' }] });
+    expect(asked[0].href).toBe('https://api.pexels.com/v1/search?query=woman&page=1&per_page=30&orientation=landscape&color=red');
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => { asked.push(new URL(url)); return url.includes('pexels') ? new Response('', { status: 429 }) : new Response(JSON.stringify({ query: { pages: [kind(1, 'Tea', 'Tea')] } })); }));
+    expect((await t.action(api.stockPhotos.search, { sessionToken, query: 'tea', source: 'modern' })).photos[0].id).toBe('1');
+  } finally { vi.unstubAllEnvs(); }
+});

@@ -1,11 +1,17 @@
 import { ImageIcon, ImageOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Actions } from '../actions';
-import type { StockPhoto, StockSearch } from '../cloud';
-import type { DesignImage } from '../model/types';
-import { useSay } from '../strings';
+import { useLanguage } from '../../i18n/translations';
+import type { PhotoFilter, StockPhoto, StockSearch } from '../cloud';
+import { englishWords } from '../model/icons';
+import { hasColor, PHOTO_COLORS, type PhotoColor } from '../model/photoColors';
+import type { DesignImage, Point } from '../model/types';
+import { useSay, type StringKey } from '../strings';
 import { friendlyError } from '../../utils/friendlyError';
-import { focusCanvas } from './controls';
+import { focusCanvas, SelectField } from './controls';
+import { PHOTO_DRAG } from './DesignCanvas';
+import { useKept } from './kept';
+import { Replacing } from './Library';
 import { photoQueue, TRIES } from './photoQueue';
 
 export interface PhotoSource { search?: StockSearch; addImage: (file: File) => Promise<DesignImage | null> }
@@ -34,7 +40,7 @@ async function fileOf(photo: StockPhoto): Promise<File> {
 }
 
 /** A small picture that waits its turn, and says so when it can't be shown. */
-function Thumb({ photo }: { photo: StockPhoto }) {
+function Thumb({ photo, onSeen }: { photo: StockPhoto; /** Gets a few pixels of it, for a filter that has to look. */ onSeen?: (pixels: ArrayLike<number>) => void }) {
   const say = useSay();
   const box = useRef<HTMLSpanElement>(null);
   const [near, setNear] = useState(false);
@@ -57,7 +63,16 @@ function Thumb({ photo }: { photo: StockPhoto }) {
       {(stage === 'loading' || stage === 'there') && (
         <img
           key={tries} src={photo.thumb} alt="" referrerPolicy="no-referrer" draggable={false}
-          onLoad={() => { report.current(true); setStage('there'); }}
+          crossOrigin={onSeen ? 'anonymous' : undefined}
+          onLoad={(e) => {
+            report.current(true);
+            setStage('there');
+            if (!onSeen) return;
+            const c = document.createElement('canvas');
+            [c.width, c.height] = [24, 24];
+            const pen = c.getContext('2d', { willReadFrequently: true })!;
+            try { pen.drawImage(e.currentTarget, 0, 0, 24, 24); onSeen(pen.getImageData(0, 0, 24, 24).data); } catch { /* It may not be looked at: then it stays. */ }
+          }}
           onError={() => { report.current(false); setStage(tries + 1 < TRIES ? 'waiting' : 'failed'); setTries(tries + 1); }}
         />
       )}
@@ -71,71 +86,112 @@ const START = ['texture', 'nature', 'coffee', 'batik', 'city', 'food'];
 /** Free photos with an open license. Whoever took one stays with it, all the way into the export. */
 export function StockPhotos({ actions, source, query, onQuery, onNotice, readOnly }: { actions: Actions; source?: PhotoSource; query: string; onQuery: (q: string) => void; onNotice?: (text: string) => void; readOnly?: boolean }) {
   const say = useSay();
-  const [found, setFound] = useState<{ words: string; photos: StockPhoto[]; more: boolean; page: number } | null>(null);
+  const [lang] = useLanguage();
+  const [found, setFound] = useKept<{ key: string; words: string; photos: StockPhoto[]; more: boolean; page: number } | null>(actions, 'photos-found', null);
+  const [filter, setFilter] = useKept<PhotoFilter>(actions, 'photos-filter', { source: 'modern' });
+  const [open, setOpen] = useKept(actions, 'photos-filter-open', false);
+  /** Photos that were looked at and don't have the color. */
+  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const search = source?.search;
   const words = query.trim();
-  const latest = useRef('');
+  // The files are named in English, whatever people type.
+  const asked = lang === 'id' ? words.toLowerCase().split(/\s+/).map((w) => englishWords(w)[0] ?? w).join(' ') : words;
+  const key = JSON.stringify([asked, filter]);
+  const latest = useRef(key);
+  latest.current = key;
+  const now = found?.key === key ? found : null;
   const look = async (page: number) => {
     if (!search || !words) return;
-    latest.current = words;
     setBusy(true);
     setProblem(null);
     try {
-      const next = await search(words, page);
-      if (latest.current !== words) return;
-      setFound((old) => ({ words, page, more: next.more, photos: page && old ? [...old.photos, ...next.photos.filter((p) => !old.photos.some((q) => q.id === p.id))] : next.photos }));
+      const next = await search(asked, page, filter);
+      // Only an answer to what is asked now counts; a slow one to an older question comes too late.
+      if (latest.current !== key) return;
+      const old = page && actions.kept.get('photos-found') as typeof found;
+      setFound({ key, words, page, more: next.more, photos: old && old.key === key ? [...old.photos, ...next.photos.filter((p) => !old.photos.some((q) => q.id === p.id))] : next.photos });
     } catch (e) {
-      if (latest.current === words) setProblem(friendlyError(e, say('photosFailed')));
+      if (latest.current === key) setProblem(friendlyError(e, say('photosFailed')));
     } finally {
-      if (latest.current === words) setBusy(false);
+      if (latest.current === key) setBusy(false);
     }
   };
   const run = useRef(look);
   run.current = look;
+  const had = useRef(!!now);
+  had.current = !!now;
   useEffect(() => {
-    if (!words) { latest.current = ''; setFound(null); setProblem(null); setBusy(false); return; }
+    setOff(new Set());
+    setProblem(null);
+    setBusy(false);
+    if (!words || had.current) return;
     // Waits until the typing stops, so half words aren't looked up.
     const timer = window.setTimeout(() => void run.current(0), 700);
     return () => window.clearTimeout(timer);
-  }, [words]);
-  const add = async (photo: StockPhoto) => {
+  }, [key, words]);
+  const color = filter.color as PhotoColor | undefined;
+  const shown = now?.photos.filter((p) => !off.has(p.id)) ?? [];
+  const change = (to: Partial<PhotoFilter>) => setFilter({ ...filter, ...to });
+  const set = (['orientation', 'people', 'color'] as const).filter((k) => filter[k]).length + (filter.known ? 1 : 0);
+  const add = async (photo: StockPhoto, at?: Point, into: string | null = null) => {
     if (!source || adding) return;
     setAdding(photo.id);
     try {
       const image = await source.addImage(await fileOf(photo));
       if (!image) throw new Error('no-photo');
       const { title, by, license, licenseUrl, source: page } = photo;
-      actions.addImages([{ ...image, name: title || image.name, credit: { title, by, license, licenseUrl, source: page } }]);
+      actions.addImages([{ ...image, name: title || image.name, credit: { title, by, license, licenseUrl, source: page } }], at, into);
       focusCanvas();
     } catch (e) { onNotice?.(friendlyError(e, say('photoAddFailed'))); } finally { setAdding(null); }
   };
   if (!search) return <div className="de-library"><p className="de-hint">{say('photosSignIn')}</p></div>;
   return (
     <div className="de-library" aria-busy={busy}>
+      <Replacing actions={actions} />
+      <div className="de-pills" role="group" aria-label={say('photosFrom')}>
+        {(['modern', 'commons'] as const).map((s) => <button key={s} type="button" aria-pressed={filter.source === s} onClick={() => change({ source: s })}>{say(s === 'modern' ? 'photosModern' : 'photosCommons')}</button>)}
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{set ? say('photoFiltersOn', { count: set }) : say('photoFilters')}</button>
+      </div>
+      {open && (
+        <div className="de-photo-filter" role="group" aria-label={say('photoFilters')}>
+          <SelectField label={say('photoPeople')} value={filter.people ?? 'any'} onChange={(v) => change({ people: v === 'any' ? undefined : v as 'with' })} options={[{ value: 'any', label: say('photoPeopleAny') }, { value: 'with', label: say('photoPeopleWith') }, { value: 'without', label: say('photoPeopleWithout') }]} />
+          <SelectField label={say('photoShape')} value={filter.orientation ?? 'any'} onChange={(v) => change({ orientation: v === 'any' ? undefined : v as 'portrait' })} options={[{ value: 'any', label: say('photoShapeAny') }, { value: 'landscape', label: say('photoLandscape') }, { value: 'portrait', label: say('photoPortrait') }, { value: 'square', label: say('photoSquare') }]} />
+          <div className="de-photo-colors" role="group" aria-label={say('photoColor')}>
+            {(Object.keys(PHOTO_COLORS) as PhotoColor[]).map((c) => <button key={c} type="button" className="de-chip" aria-label={say(`pc${c[0].toUpperCase()}${c.slice(1)}` as StringKey)} title={say(`pc${c[0].toUpperCase()}${c.slice(1)}` as StringKey)} aria-pressed={color === c} style={{ background: PHOTO_COLORS[c] }} onClick={() => change({ color: color === c ? undefined : c })} />)}
+          </div>
+          {filter.source === 'commons' && <label className="de-check"><input type="checkbox" checked={!!filter.known} onChange={(e) => change({ known: e.target.checked || undefined })} />{say('photoKnown')}</label>}
+        </div>
+      )}
       {!words && (
         <>
           <p className="de-hint">{say('photosStart')}</p>
           <div className="de-pills">{START.map((w) => <button key={w} type="button" onClick={() => onQuery(w)}>{w}</button>)}</div>
         </>
       )}
-      {problem && <p className="de-hint" role="alert">{problem} <button type="button" className="de-link" onClick={() => void look(0)}>{say('retry')}</button></p>}
-      {busy && !found && <p className="de-hint" role="status">{say('searchingPhotos')}</p>}
-      {found && !busy && !found.photos.length && !problem && <p className="de-hint" role="status">{say('nothingFound')}</p>}
+      {words && problem && <p className="de-hint" role="alert">{problem} <button type="button" className="de-link" onClick={() => void look(now ? now.page + 1 : 0)}>{say('retry')}</button></p>}
+      {words && !now && !problem && <p className="de-hint" role="status">{say('searchingPhotos')}</p>}
+      {now && !busy && !shown.length && !problem && <p className="de-hint" role="status">{say(set || filter.source === 'modern' ? 'photosNoneHere' : 'nothingFound')}{filter.source === 'modern' && <> <button type="button" className="de-link" onClick={() => change({ source: 'commons' })}>{say('photosTryAll')}</button></>}</p>}
       <ul className="de-photos">
-        {found?.photos.map((p) => (
+        {shown.map((p) => (
           <li key={p.id} data-busy={adding === p.id || undefined}>
-            <button type="button" disabled={readOnly || !!adding} aria-label={say('photoAdd', { name: p.title, by: p.by })} onClick={() => void add(p)}>
-              <Thumb photo={p} />
+            <button
+              type="button" disabled={readOnly || !!adding} aria-label={say('photoAdd', { name: p.title, by: p.by })} onClick={() => void add(p)}
+              draggable={!readOnly}
+              onDragStart={(e) => { e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData(PHOTO_DRAG, p.id); actions.dropPhoto = (at, into) => { void add(p, at, into); }; }}
+              onDragEnd={() => { actions.dropPhoto = null; }}
+            >
+              <Thumb key={color ?? ''} photo={p} onSeen={color ? (pixels) => { if (!hasColor(pixels, color)) setOff((was) => new Set([...was, p.id])); } : undefined} />
             </button>
             <a href={p.source} target="_blank" rel="noopener noreferrer" title={`${p.title} · ${p.by}`}>{p.by} · {p.license}</a>
           </li>
         ))}
       </ul>
-      {found?.more && !busy && <button type="button" className="btn btn--secondary btn--sm btn--full" onClick={() => void look(found.page + 1)}>{say('photosMore')}</button>}
-      {found && <p className="de-hint">{say('photosHint')}</p>}
+      {now?.more && !busy && <button type="button" className="btn btn--secondary btn--sm btn--full" onClick={() => void look(now.page + 1)}>{say('photosMore')}</button>}
+      {now && busy && <p className="de-hint" role="status">{say('searchingPhotos')}</p>}
+      {shown.length > 0 && <p className="de-hint">{say('photosHint')}</p>}
     </div>
   );
 }

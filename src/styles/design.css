@@ -843,6 +843,14 @@ button.branches__item[aria-pressed=true] { border-color: var(--color-accent); ba
 .de-photos li { min-width: 0; margin-bottom: 8px; }
 .de-photos button { display: block; width: 100%; padding: 0; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-panel); overflow: hidden; }
 .de-photos button:hover { border-color: var(--color-accent); }
+.de-photo-filter, .de-icon-look { display: grid; gap: 8px; margin: 8px 0; padding: 8px; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-panel); }
+.de-photo-filter .de-field, .de-icon-look .de-field, .de-photo-filter .de-select, .de-icon-look .de-hex { background: var(--color-surface); }
+.de-range input:disabled { opacity: 0.35; }
+.de-photo-colors { display: flex; flex-wrap: wrap; gap: 6px; }
+.de-photo-colors .de-chip[aria-pressed=true] { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.de-crop-view { position: relative; justify-self: center; margin: 0 auto; overflow: hidden; border: 1px solid var(--color-line); border-radius: 6px; background: var(--color-panel); cursor: grab; touch-action: none; }
+.de-crop-view:active { cursor: grabbing; }
+.de-crop-view img { position: absolute; max-width: none; user-select: none; -webkit-user-select: none; }
 .de-thumb { position: relative; display: block; width: 100%; background: var(--color-panel); }
 .de-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .de-thumb[data-stage=loading] img { opacity: 0; }

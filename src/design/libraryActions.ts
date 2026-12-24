@@ -2,10 +2,13 @@ import type { Actions } from './actions';
 import { builtinEntry, type BuiltinImage } from './model/builtinImages';
 import { isInsideInstance } from './model/components';
 import { ancestorsOf, childrenOf, createNode, newId, solid } from './model/document';
-import { drawPath } from './model/drawPath';
 import { insertElement, type ElementShape } from './model/elements';
 import { applyFontPair, insertFontPair, type FontPair } from './model/fontPairs';
-import { ICON_SETS, type IconEntry, type IconSet } from './model/icons';
+import type { IconEntry, IconSet } from './model/icons';
+import { dressIcon, insertIcon, swapIcon } from './model/iconLayer';
+import { colorBehind } from './model/backdrop';
+import { inkOn } from './model/defaults';
+import { prefs } from './prefs';
 import { unionRects } from './model/geometry';
 import { insertMockup, mockupScreen, type MockupFit, type MockupKind, type MockupView } from './model/mockups';
 import { insertPhotoGrid, type PhotoGrid } from './model/photoGrids';
@@ -24,18 +27,21 @@ export function placeElement(actions: Actions, element: ElementShape, name: stri
   actions.editor.edit((e) => [insertElement(e, element, parentId, Math.round(x - size / 2), Math.round(y - high), size, name)]);
 }
 
+/** A new icon in the size, color and line that were picked for it, or another drawing for the icons that wait for one. */
 export function placeIcon(actions: Actions, icon: IconEntry, set: IconSet): void {
-  const { parentId, x, y, room } = actions.spot();
-  const { size: grid, line } = ICON_SETS[set];
-  const size = Math.max(24, Math.min(96, Math.round(room * 0.15)));
-  actions.editor.edit((e) => {
-    // The empty box around the drawing stays, so icons line up with each other and with text.
-    const box = e.insert(createNode('frame', { parentId, order: e.topOrder(parentId), name: icon.name, x: Math.round(x - size / 2), y: Math.round(y - size / 2), width: size, height: size, fills: [], clip: false, lockRatio: true })).id;
-    drawPath(e, icon.d, box, 0, 0, size / grid, {
-      name: 'Vector', constraints: { h: 'scale', v: 'scale' },
-      ...(line ? { fills: [], strokes: [solid('#16161A')], strokeWidth: (2 * size) / grid, strokeCap: 'round', strokeJoin: 'round' } : { fills: [solid('#16161A')], strokes: [] }),
-    });
-    return [box];
+  const { editor } = actions;
+  const { replacing } = editor.state;
+  if (replacing?.kind === 'icon') {
+    editor.edit((e) => { for (const id of replacing.ids) swapIcon(e, id, icon, set); return replacing.ids; });
+    editor.set({ replacing: null });
+    return;
+  }
+  const { parentId, x, y } = actions.spot();
+  const { iconSize: size, iconColor, iconStroke: weight } = prefs();
+  editor.edit((e) => {
+    const id = insertIcon(e, icon, set, parentId, x, y, { size, color: iconColor || '#16161A', weight });
+    if (!iconColor) dressIcon(e, id, { paint: solid(inkOn(colorBehind(e, id).hex)) });
+    return [id];
   });
 }
 

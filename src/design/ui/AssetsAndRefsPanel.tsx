@@ -8,6 +8,7 @@ import { extractSpaceLibrary, insertLibraryComponent, type LibraryComponentEntry
 import { STARTER_KIT_ITEMS, type StarterKitId } from '../model/starterKit';
 import { insertTemplate, type DesignTemplate } from '../model/templates';
 import { importPaletteColors } from '../model/styles';
+import { useKept } from './kept';
 import { useSay, kitSize, KIT_NAMES, shownName, type StringKey } from '../strings';
 import { EditableName, focusCanvas, IconButton, Section } from './controls';
 import type { BrandInUse, LibraryPart } from './Library';
@@ -75,7 +76,7 @@ export function AssetsPanel({
   const doc = useStore(actions.editor.store, (s) => s.doc);
   const selection = useStore(actions.editor.store, (s) => s.selection);
   const nodes = doc.nodes;
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useKept(actions, 'assets-query', '');
   const [publishing, setPublishing] = useState(false);
   const [savingTpl, setSavingTpl] = useState(false);
   const [renamingTpl, setRenamingTpl] = useState<string | null>(null);
