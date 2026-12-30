@@ -15,12 +15,20 @@ export function usageOf(backend) {
 
 /** Asks each time what was used since the last time, in KB, the most expensive first. */
 export function meter(backend) {
-  let last = usageOf(backend);
+  /** The log is read by a program that is stopped after a while. On a busy computer it may not have said anything yet. */
+  const read = (before) => {
+    for (let i = 0; i < 6; i++) {
+      const now = usageOf(backend);
+      if (Object.keys(now).length && Object.entries(before).every(([name, u]) => (now[name]?.calls ?? 0) >= u.calls)) return now;
+    }
+    throw new Error('The log of the backend couldn’t be read, so nothing was measured.');
+  };
+  let last = read({});
   const spent = () => {
-    const now = usageOf(backend);
+    const now = read(last);
     const rows = Object.entries(now).map(([name, u]) => { const o = last[name] ?? { calls: 0, read: 0, write: 0 }; return { name, calls: u.calls - o.calls, read: Math.round((u.read - o.read) / 1000), write: Math.round((u.write - o.write) / 1000) }; }).filter((r) => r.calls > 0).sort((a, b) => b.read + b.write - a.read - a.write);
     last = now;
-    return { total: rows.reduce((s, r) => s + r.read + r.write, 0), rows };
+    return { total: rows.reduce((s, r) => s + r.read + r.write, 0), rows, calls: (name) => rows.find((r) => r.name === name)?.calls ?? 0 };
   };
   spent.table = (what, s) => console.log(`# ${what}: ${s.total} KB\n${s.rows.slice(0, 12).map((r) => `#   ${r.name.padEnd(30)} ${String(r.calls).padStart(4)} calls ${String(r.read).padStart(6)} KB read ${String(r.write).padStart(6)} KB written`).join('\n')}`);
   return spent;

@@ -75,6 +75,7 @@ describe('what notes and tasks cost', { concurrency: 1, skip: missingBackend() ?
     await page.waitForTimeout(600);
     const typing = spent();
     spent.table('20 changes to one thought', typing);
+    assert.equal(typing.calls('workspace:upsertThought'), 20, 'every change was saved and measured');
     // It was 17,500 KB when every save read the whole account again.
     assert.ok(process.env.MEASURE || typing.total < 1_100, `${typing.total} KB`);
     assert.match((await saved()).thoughts.find((x) => x.id === 'th-299').body, / more19$/);
@@ -89,6 +90,7 @@ describe('what notes and tasks cost', { concurrency: 1, skip: missingBackend() ?
     await page.waitForTimeout(600);
     const ticking = spent();
     spent.table('5 tasks ticked off', ticking);
+    assert.equal(ticking.calls('workspace:upsertTodo'), 5, 'every tick was saved and measured');
     // It was 4,300 KB.
     assert.ok(process.env.MEASURE || ticking.total < 380, `${ticking.total} KB`);
     assert.equal((await saved()).todos.filter((x) => x.done).length, before + 5);
