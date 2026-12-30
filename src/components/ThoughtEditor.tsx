@@ -128,7 +128,7 @@ export function ThoughtEditor({
 }: ThoughtEditorProps) {
   const tr = useT();
   const [lang] = useLanguage();
-  const { fetchLinkPreview } = useWorkspace();
+  const { fetchLinkPreview, isSaving } = useWorkspace();
   const rows = useMemo(() => parseNote(thought.body || ''), [thought.body]);
   const open = rows.flatMap((row, i) => (row.done ? [] : [i]));
   const checked = rows.flatMap((row, i) => (row.done ? [i] : []));
@@ -145,8 +145,8 @@ export function ThoughtEditor({
   const [tag, setTag] = useState('');
   const [followUpDraft, setFollowUpDraft] = useState('');
   const [wikiState, setWikiState] = useState<{ rowIndex: number; trigger: WikiTrigger } | null>(null);
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const saveTimerRef = useRef<number | null>(null);
+  const [touched, setTouched] = useState(false);
+  const saveState = isSaving(thought.id) ? 'saving' : touched ? 'saved' : 'idle';
 
   const page = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -162,17 +162,8 @@ export function ThoughtEditor({
     history.current = { past: [], future: [], field: '', time: 0 };
   }, [thought.id]);
 
-  const markSaved = () => {
-    setSaveState('saving');
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 450);
-  };
-
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    };
-  }, []);
+  /** The words "Saving…" and "Saved" follow what the server really has. */
+  const markSaved = () => setTouched(true);
 
   const focus = ({ index, caret, grip }: Focus) => {
     const row = page.current?.querySelector<HTMLElement>('[data-row="' + index + '"]');

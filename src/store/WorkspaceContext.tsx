@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { WorkspaceEdits } from './WorkspaceEdits';
+import { draftPlan, OTHER_TAB_MS, WorkspaceEdits } from './WorkspaceEdits';
+import { putPending, useWorkspaceRows, type LiveWorkspace } from './useWorkspaceRows';
 import {
   PENDING_ITEM_DELETES_KEY,
   PENDING_SPACE_DELETES_KEY,
@@ -14,7 +15,6 @@ import {
   type PendingItemDelete,
 } from './PendingDeletes';
 import { removeItems, removeSpaces } from './removeItems';
-import type { OptimisticLocalStore } from 'convex/browser';
 import { useAction, useConvexConnectionState, useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { createStarterWorkspace } from '../data/starterWorkspace';
@@ -296,7 +296,6 @@ const mVerifyEmail = makeFunctionReference<'mutation'>('authEmail:verifyEmail');
 const mResendVerification = makeFunctionReference<'mutation'>('authEmail:resendVerification');
 
 // Workspace function references
-const qGetWorkspace = makeFunctionReference<'query'>('workspace:getWorkspace');
 const mEnsureFirstEmptySpace = makeFunctionReference<'mutation'>('workspace:ensureFirstEmptySpace');
 const mUpsertSpace = makeFunctionReference<'mutation'>('workspace:upsertSpace');
 const mDeleteSpace = makeFunctionReference<'mutation'>('workspace:deleteSpace');
@@ -329,30 +328,19 @@ const DELETE_PATHS: Record<ItemKind, string> = {
   connections: 'workspace:deleteConnection',
 };
 
+const SAVE_PATHS = {
+  thoughts: 'workspace:upsertThought',
+  notes: 'workspace:upsertNote',
+  todos: 'workspace:upsertTodo',
+  canvasItems: 'workspace:upsertCanvasItem',
+} as const;
+
 /** Designs changed offline live on this device until they're sent. Signing out is the last chance to. */
 async function sendUnsentDesigns(userId: string, sessionToken: string): Promise<void> {
   const { localDesigns } = await import('../design/localDb');
   if (!(await localDesigns.byOwner(userId)).some((d) => d.dirty)) return;
   const [{ DesignFiles }, { connectCloud }] = await Promise.all([import('../design/files'), import('../design/cloud')]);
   await new DesignFiles(userId, connectCloud(sessionToken)).sendUnsent();
-}
-
-function putPending<K extends keyof WorkspaceState>(
-  sessionToken: string, collection: K, item: NonNullable<WorkspaceState[K]>[number]
-) {
-  return (store: OptimisticLocalStore) => {
-    const args = { sessionToken };
-    const state = store.getQuery(qGetWorkspace, args) as WorkspaceState | null | undefined;
-    if (!state) return;
-    const items = (state[collection] ?? []) as NonNullable<WorkspaceState[K]>;
-    const newestFirst = collection === 'thoughts' || collection === 'todos' || collection === 'notes' || collection === 'commonplace';
-    const known = items.some((row) => row.id === item.id);
-    store.setQuery(qGetWorkspace, args, {
-      ...state,
-      [collection]: known ? items.map((row) => (row.id === item.id ? item : row))
-        : newestFirst ? [item, ...items] : [...items, item],
-    });
-  };
 }
 
 export interface AuthUser {
@@ -419,6 +407,8 @@ export interface WorkspaceActions {
   isReconnecting: boolean;
   reconnectFailed: boolean;
   savingCount: number;
+  /** Whether a change to this item is still on its way to the server. */
+  isSaving: (id: string) => boolean;
   refreshWorkspace: () => void;
   /** Fetches the workspace over HTTPS when live sync is down; resolves at once when it is up. */
   pullIfNotLive: () => Promise<void>;
@@ -1202,6 +1192,7 @@ export const LocalWorkspaceProvider: React.FC<{
       isReconnecting: false,
       reconnectFailed: false,
       savingCount: 0,
+      isSaving: () => false,
       refreshWorkspace: () => {},
       pullIfNotLive: async () => {},
       lastError: null,
@@ -1304,7 +1295,7 @@ export const ConvexWorkspaceProvider: React.FC<{
 
   const [httpAuthFallback, setHttpAuthFallback] = useState<AuthStatus | null>(null);
   const [designCountAdjustment, setDesignCountAdjustment] = useState<{ base: number; delta: number } | null>(null);
-  const [httpWorkspaceFallback, setHttpWorkspaceFallback] = useState<(WorkspaceState & { skippedCount?: number }) | null>(null);
+  const [httpWorkspaceFallback, setHttpWorkspaceFallback] = useState<LiveWorkspace | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [savingCount, setSavingCount] = useState(0);
   const [failedWrites, setFailedWrites] = useState<Array<{ id: string; run: () => Promise<void> }>>([]);
@@ -1364,17 +1355,14 @@ export const ConvexWorkspaceProvider: React.FC<{
   const isAuthenticated = Boolean(effectiveAuthStatus?.authenticated);
   const authUserId = effectiveAuthStatus?.user?.id;
 
-  const remote = useQuery(
-    qGetWorkspace,
-    isAuthenticated && sessionToken ? { sessionToken } : 'skip'
-  ) as (WorkspaceState & { skippedCount?: number }) | null | undefined;
+  const remote = useWorkspaceRows(isAuthenticated && sessionToken ? sessionToken : null, authUserId);
   const remoteRef = useRef(remote);
   remoteRef.current = remote;
 
   const fetchWorkspaceOverHttp = useCallback(async (token: string) => {
     if (!token) return;
     const liveBefore = remoteRef.current;
-    const res = await queryConvexOverHttp<(WorkspaceState & { skippedCount?: number }) | null>(
+    const res = await queryConvexOverHttp<LiveWorkspace | null>(
       'workspace:getWorkspace',
       { sessionToken: token }
     );
@@ -1588,13 +1576,17 @@ export const ConvexWorkspaceProvider: React.FC<{
   const clearError = useCallback(() => setLastError(null), []);
   const edits = useMemo(() => new WorkspaceEdits(), [sessionToken]);
   const editVersion = React.useSyncExternalStore(edits.subscribe, edits.snapshot, edits.snapshot);
+  const savedState = httpWorkspaceFallback ?? remote;
+  const savedStateRef = useRef(savedState);
+  savedStateRef.current = savedState;
+  edits.known = (collection, id) => (savedStateRef.current?.[collection] as { id: string }[] | undefined)?.find((row) => row.id === id) as ReturnType<typeof edits.known>;
 
   const reportError = useCallback((err: unknown) => {
     setLastError(friendlyError(err));
   }, []);
 
   const patchHttpWorkspace = useCallback(
-    (updater: (prev: WorkspaceState & { skippedCount?: number }) => WorkspaceState & { skippedCount?: number }) => {
+    (updater: (prev: LiveWorkspace) => LiveWorkspace) => {
       setHttpWorkspaceFallback((prev) => {
         // With the socket down, start from the last live copy so the change shows at once.
         const base = prev ?? (wsConnectedRef.current ? null : remoteRef.current ?? null);
@@ -1630,6 +1622,22 @@ export const ConvexWorkspaceProvider: React.FC<{
     [patchHttpWorkspace]
   );
 
+  // A copy of everything over HTTPS costs as much as the whole account, and what was just saved is already
+  // on screen. So after several saves there is one, and none when the live connection is back by then.
+  const refreshLaterRef = useRef<number | null>(null);
+  const refreshLater = useCallback(() => {
+    refreshLaterRef.current ??= window.setTimeout(() => {
+      refreshLaterRef.current = null;
+      if (!isLiveRef.current) void fetchWorkspaceOverHttp(sessionToken);
+    }, 20_000);
+  }, [fetchWorkspaceOverHttp, sessionToken]);
+  useEffect(() => () => {
+    if (refreshLaterRef.current) window.clearTimeout(refreshLaterRef.current);
+    refreshLaterRef.current = null;
+  }, [sessionToken]);
+  /** The page is closing: only a plain request that may outlive it still gets out. */
+  const leavingRef = useRef(false);
+
   const callMutation = useCallback(
     async <R = unknown>(
       path: string,
@@ -1647,7 +1655,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       const execute = async (): Promise<R> => {
         setSavingCount((n) => n + 1);
         try {
-          if (wsConnectedRef.current && remoteRef.current !== undefined) {
+          if (wsConnectedRef.current && remoteRef.current !== undefined && !leavingRef.current) {
             try {
               const res = await new Promise<unknown>((resolve, reject) => {
                 const timer = window.setTimeout(() => reject(new Error('__ws_timeout__')), 5000);
@@ -1670,12 +1678,12 @@ export const ConvexWorkspaceProvider: React.FC<{
             }
           }
           // WebSocket disconnected or timed out -> persist immediately over plain HTTPS.
-          const res = await mutateConvexOverHttp<R>(path, cleaned, 12000);
+          const res = await mutateConvexOverHttp<R>(path, cleaned, 12000, { keepalive: leavingRef.current });
           if (!res.ok) {
             throw new Error(res.error || 'Could not save right now.');
           }
           if (opts.refreshWorkspaceAfterHttp !== false && sessionToken) {
-            void fetchWorkspaceOverHttp(sessionToken);
+            refreshLater();
           }
           if (opts.refreshAuthAfterHttp && sessionToken) {
             void fetchAuthOverHttp(sessionToken);
@@ -1709,7 +1717,7 @@ export const ConvexWorkspaceProvider: React.FC<{
         throw err;
       }
     },
-    [sessionToken, fetchWorkspaceOverHttp, fetchAuthOverHttp]
+    [sessionToken, refreshLater, fetchAuthOverHttp]
   );
 
   const runSafe = useCallback(
@@ -2033,11 +2041,30 @@ export const ConvexWorkspaceProvider: React.FC<{
       // Convex reconnects by itself here, unless it is stuck in an old handshake.
       syncMonitor.abortStuckHandshakes();
     };
-    const onHide = () => { void edits.flush(); };
+    const onHide = () => {
+      leavingRef.current = true;
+      void edits.flush();
+      edits.leave();
+    };
+    const onShow = () => {
+      if (leavingRef.current) edits.keep();
+      leavingRef.current = false;
+    };
+    // Going to another field is a good moment to save. Moving between the lines of one note isn't.
+    const onFieldLeft = (e: FocusEvent) => {
+      const from = (e.target as Element | null)?.closest?.('.note-editor, .todo-row, form');
+      window.setTimeout(() => {
+        if (document.hasFocus() && !(from && document.activeElement && from.contains(document.activeElement))) void edits.flush();
+      }, 0);
+    };
+    document.addEventListener('focusout', onFieldLeft);
+    window.addEventListener('pageshow', onShow);
     window.addEventListener('pagehide', onHide);
     window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
+      document.removeEventListener('focusout', onFieldLeft);
+      window.removeEventListener('pageshow', onShow);
       window.removeEventListener('pagehide', onHide);
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisChange);
@@ -2050,7 +2077,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       const space: Space = { id: makeId('space'), name, accent, motif, createdAt: Date.now() };
       if (sessionToken) {
         upsertHttpCollection('spaces', space);
-        const create = upsertSpaceMut.withOptimisticUpdate(putPending(sessionToken, 'spaces', space));
+        const create = upsertSpaceMut.withOptimisticUpdate(putPending('spaces', space));
         runSafe(
           callMutation('workspace:upsertSpace', (a) => create(a), { ...sanitizeSpaceForServer(space), sessionToken }, {
             refreshAuthAfterHttp: true,
@@ -2068,7 +2095,7 @@ export const ConvexWorkspaceProvider: React.FC<{
     (space: Space) => {
       if (!sessionToken) return;
       upsertHttpCollection('spaces', space);
-      const save = upsertSpaceMut.withOptimisticUpdate(putPending(sessionToken, 'spaces', space));
+      const save = upsertSpaceMut.withOptimisticUpdate(putPending('spaces', space));
       runSafe(
         callMutation('workspace:upsertSpace', (a) => save(a), { ...sanitizeSpaceForServer(space), sessionToken }, {
           queueOnFailure: true,
@@ -2117,6 +2144,14 @@ export const ConvexWorkspaceProvider: React.FC<{
     },
     [edits, sessionToken, authUserId]
   );
+
+  const saveMuts = { thoughts: upsertThoughtMut, notes: upsertNoteMut, todos: upsertTodoMut, canvasItems: upsertCanvasItemMut };
+  const saveMutRef = useRef(saveMuts);
+  saveMutRef.current = saveMuts;
+  const sanitizeForServer = (collection: keyof typeof SAVE_PATHS, value: unknown): Record<string, unknown> =>
+    collection === 'thoughts' ? sanitizeThoughtForServer(value as Thought)
+      : collection === 'notes' ? sanitizeNoteForServer(value as Note)
+        : collection === 'todos' ? sanitizeTodoForServer(value as TodoItem) : sanitizeCanvasItemForServer(value as CanvasItem);
 
   const sanitizeThoughtForServer = (thought: Thought) => ({
     id: thought.id,
@@ -2169,15 +2204,14 @@ export const ConvexWorkspaceProvider: React.FC<{
             updatedAt: now,
           };
           upsertHttpCollection('thoughts', target);
-          const createTarget = upsertThoughtMut.withOptimisticUpdate(putPending(sessionToken, 'thoughts', target));
-          runSafe(
-            callMutation(
+          const createTarget = upsertThoughtMut.withOptimisticUpdate(putPending('thoughts', target));
+          edits.remember('thoughts', target);
+        runSafe(callMutation(
               'workspace:upsertThought',
               (a) => createTarget(a),
               { ...sanitizeThoughtForServer(target), sessionToken },
-              { queueOnFailure: true, retryKey: `thought:${target.id}` }
-            )
-          );
+              { queueOnFailure: true, retryKey: `thought:${target.id}`, onSuccess: () => edits.arrived('thoughts', target!.id) }
+            ));
         }
         const alreadyLinked = existingConns.some(
           (c) =>
@@ -2196,7 +2230,7 @@ export const ConvexWorkspaceProvider: React.FC<{
             createdAt: now,
           };
           upsertHttpCollection('connections', link);
-          const createConn = createConnectionMut.withOptimisticUpdate(putPending(sessionToken, 'connections', link));
+          const createConn = createConnectionMut.withOptimisticUpdate(putPending('connections', link));
           runSafe(
             callMutation(
               'workspace:createConnection',
@@ -2238,21 +2272,23 @@ export const ConvexWorkspaceProvider: React.FC<{
       };
       if (sessionToken) {
         upsertHttpCollection('thoughts', thought);
-        const create = upsertThoughtMut.withOptimisticUpdate(putPending(sessionToken, 'thoughts', thought));
-        runSafe(
-          callMutation(
+        const create = upsertThoughtMut.withOptimisticUpdate(putPending('thoughts', thought));
+        edits.remember('thoughts', thought);
+        runSafe(callMutation(
             'workspace:upsertThought',
             (a) => create(a),
             { ...sanitizeThoughtForServer(thought), sessionToken },
-            { queueOnFailure: true, retryKey: `thought:${thought.id}` }
-          )
-        );
+            { queueOnFailure: true, retryKey: `thought:${thought.id}`, onSuccess: () => edits.arrived('thoughts', thought.id) }
+          ));
         linkMentionedTitles(thought.id, spaceId, body);
       }
       return thought;
     },
     [sessionToken, upsertHttpCollection, upsertThoughtMut, callMutation, runSafe, linkMentionedTitles]
   );
+
+  const addThoughtRef = useRef(addThought);
+  addThoughtRef.current = addThought;
 
   const updateThought = useCallback(
     (thought: Thought) => {
@@ -2262,7 +2298,8 @@ export const ConvexWorkspaceProvider: React.FC<{
           callMutation(
             'workspace:upsertThought',
             (a) => upsertThoughtMut(a),
-            { ...sanitizeThoughtForServer(updated), sessionToken }
+            { ...sanitizeThoughtForServer(updated), sessionToken },
+            { onSuccess: () => upsertHttpCollection('thoughts', updated) }
           ).catch((err) => {
             reportError(err);
             throw err;
@@ -2277,14 +2314,51 @@ export const ConvexWorkspaceProvider: React.FC<{
               callMutation('workspace:upsertCanvasItem', (a) => upsertCanvasItemMut(a), {
                 ...sanitizeCanvasItemForServer(nextCard),
                 sessionToken,
-              }).catch(() => {})
+              }, { onSuccess: () => upsertHttpCollection('canvasItems', nextCard) }).catch(() => {})
             );
           }
         }
       }
     },
-    [edits, sessionToken, callMutation, upsertThoughtMut, upsertCanvasItemMut, state.canvasItems, reportError]
+    [edits, sessionToken, callMutation, upsertHttpCollection, upsertThoughtMut, upsertCanvasItemMut, state.canvasItems, reportError]
   );
+
+  // What an earlier visit couldn't send: the tab was closed, or the connection was gone.
+  const [draftsRound, setDraftsRound] = useState(0);
+  const draftsTakenRef = useRef('');
+  const canTakeDrafts = Boolean(remote && authUserId && sessionToken);
+  useEffect(() => {
+    if (!canTakeDrafts || !authUserId) return;
+    const round = `${sessionToken}:${draftsRound}`;
+    if (draftsTakenRef.current === round) return;
+    draftsTakenRef.current = round;
+    let copies = 0;
+    for (const draft of edits.takeDrafts(authUserId)) {
+      const plan = draftPlan(draft, edits.known(draft.collection, draft.value.id));
+      if (plan === 'drop') continue;
+      if (plan === 'copy') {
+        // Changed on another device meanwhile. Both versions stay.
+        const mine = draft.value as Thought;
+        copies++;
+        addThoughtRef.current(mine.spaceId, { ...mine, title: t('thoughts.unsentCopy', { name: thoughtHeadline(mine) }), attachments: undefined, pinned: false });
+        continue;
+      }
+      const args = { sessionToken, ...sanitizeForServer(draft.collection, draft.value) };
+      if (draft.created) edits.remember(draft.collection, draft.value as never);
+      edits.queue(draft.collection, draft.value as never, () =>
+        callMutation(SAVE_PATHS[draft.collection], (a) => saveMutRef.current[draft.collection](a), args, {
+          onSuccess: () => upsertHttpCollection(draft.collection, draft.value as never),
+        }).catch((err) => { reportError(err); throw err; }));
+    }
+    if (copies) setLastError(t('toast.unsentCopies', { count: copies }));
+    void edits.flush();
+  }, [canTakeDrafts, draftsRound, authUserId, sessionToken, edits, callMutation, upsertHttpCollection, reportError]);
+  // A tab that crashed can't say it has left, so look once more when its drafts are surely nobody's.
+  useEffect(() => {
+    if (!canTakeDrafts) return;
+    const timer = window.setTimeout(() => setDraftsRound((n) => n + 1), OTHER_TAB_MS + 5_000);
+    return () => window.clearTimeout(timer);
+  }, [canTakeDrafts]);
 
   const deleteThought = useCallback(
     (id: string) => {
@@ -2313,7 +2387,7 @@ export const ConvexWorkspaceProvider: React.FC<{
         updatedAt: Date.now(),
       };
       upsertHttpCollection('thoughts', updated);
-      const save = upsertThoughtMut.withOptimisticUpdate(putPending(sessionToken, 'thoughts', updated));
+      const save = upsertThoughtMut.withOptimisticUpdate(putPending('thoughts', updated));
       runSafe(
         callMutation(
           'workspace:upsertThought',
@@ -2381,13 +2455,12 @@ export const ConvexWorkspaceProvider: React.FC<{
       };
       if (sessionToken) {
         upsertHttpCollection('notes', note);
-        const create = upsertNoteMut.withOptimisticUpdate(putPending(sessionToken, 'notes', note));
-        runSafe(
-          callMutation('workspace:upsertNote', (a) => create(a), { ...sanitizeNoteForServer(note), sessionToken }, {
+        const create = upsertNoteMut.withOptimisticUpdate(putPending('notes', note));
+        edits.remember('notes', note);
+        runSafe(callMutation('workspace:upsertNote', (a) => create(a), { ...sanitizeNoteForServer(note), sessionToken }, {
             queueOnFailure: true,
-            retryKey: `note:${note.id}`,
-          })
-        );
+            retryKey: `note:${note.id}`, onSuccess: () => edits.arrived('notes', note.id),
+          }));
       }
       return note;
     },
@@ -2398,13 +2471,13 @@ export const ConvexWorkspaceProvider: React.FC<{
     (note: Note) => {
       const updated = { ...note, updatedAt: Date.now() };
       if (sessionToken) edits.queue('notes', updated, () =>
-        callMutation('workspace:upsertNote', (a) => upsertNoteMut(a), { ...sanitizeNoteForServer(updated), sessionToken }).catch((err) => {
+        callMutation('workspace:upsertNote', (a) => upsertNoteMut(a), { ...sanitizeNoteForServer(updated), sessionToken }, { onSuccess: () => upsertHttpCollection('notes', updated) }).catch((err) => {
           reportError(err);
           throw err;
         })
       );
     },
-    [edits, sessionToken, callMutation, upsertNoteMut, reportError]
+    [edits, sessionToken, callMutation, upsertHttpCollection, upsertNoteMut, reportError]
   );
 
   const deleteNote = useCallback(
@@ -2436,13 +2509,12 @@ export const ConvexWorkspaceProvider: React.FC<{
       };
       if (sessionToken) {
         upsertHttpCollection('todos', todo);
-        const create = upsertTodoMut.withOptimisticUpdate(putPending(sessionToken, 'todos', todo));
-        runSafe(
-          callMutation('workspace:upsertTodo', (a) => create(a), { ...sanitizeTodoForServer(todo), sessionToken }, {
+        const create = upsertTodoMut.withOptimisticUpdate(putPending('todos', todo));
+        edits.remember('todos', todo);
+        runSafe(callMutation('workspace:upsertTodo', (a) => create(a), { ...sanitizeTodoForServer(todo), sessionToken }, {
             queueOnFailure: true,
-            retryKey: `todo:${todo.id}`,
-          })
-        );
+            retryKey: `todo:${todo.id}`, onSuccess: () => edits.arrived('todos', todo.id),
+          }));
       }
       return todo;
     },
@@ -2452,11 +2524,9 @@ export const ConvexWorkspaceProvider: React.FC<{
   const updateTodo = useCallback(
     (todo: TodoItem) => {
       if (sessionToken) {
-        upsertHttpCollection('todos', todo);
         edits.queue('todos', todo, () =>
           callMutation('workspace:upsertTodo', (a) => upsertTodoMut(a), { ...sanitizeTodoForServer(todo), sessionToken }, {
-            queueOnFailure: true,
-            retryKey: `todo:${todo.id}`,
+            onSuccess: () => upsertHttpCollection('todos', todo),
           }).catch((err) => {
             reportError(err);
             throw err;
@@ -2487,14 +2557,13 @@ export const ConvexWorkspaceProvider: React.FC<{
       };
       if (sessionToken) {
         upsertHttpCollection('canvasItems', item);
-        const create = upsertCanvasItemMut.withOptimisticUpdate(putPending(sessionToken, 'canvasItems', item));
-        runSafe(
-          callMutation('workspace:upsertCanvasItem', (a) => create(a), { ...sanitizeCanvasItemForServer(item), sessionToken }, {
+        const create = upsertCanvasItemMut.withOptimisticUpdate(putPending('canvasItems', item));
+        edits.remember('canvasItems', item);
+        runSafe(callMutation('workspace:upsertCanvasItem', (a) => create(a), { ...sanitizeCanvasItemForServer(item), sessionToken }, {
             refreshAuthAfterHttp: Boolean(item.storageId),
             queueOnFailure: true,
-            retryKey: `ci:${item.id}`,
-          })
-        );
+            retryKey: `ci:${item.id}`, onSuccess: () => edits.arrived('canvasItems', item.id),
+          }));
       }
       return item;
     },
@@ -2508,13 +2577,13 @@ export const ConvexWorkspaceProvider: React.FC<{
         callMutation('workspace:upsertCanvasItem', (a) => upsertCanvasItemMut(a), {
           ...sanitizeCanvasItemForServer(updated),
           sessionToken,
-        }).catch((err) => {
+        }, { onSuccess: () => upsertHttpCollection('canvasItems', updated) }).catch((err) => {
           reportError(err);
           throw err;
         })
       );
     },
-    [edits, sessionToken, callMutation, upsertCanvasItemMut, reportError]
+    [edits, sessionToken, callMutation, upsertHttpCollection, upsertCanvasItemMut, reportError]
   );
 
   const deleteCanvasItem = useCallback(
@@ -2535,7 +2604,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       };
       if (sessionToken) {
         upsertHttpCollection('drawings', created);
-        const create = addDrawingMut.withOptimisticUpdate(putPending(sessionToken, 'drawings', created));
+        const create = addDrawingMut.withOptimisticUpdate(putPending('drawings', created));
         runSafe(
           callMutation(
             'workspace:addDrawing',
@@ -2594,7 +2663,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       };
       if (sessionToken) {
         upsertHttpCollection('commonplace', created);
-        const create = upsertCommonplaceMut.withOptimisticUpdate(putPending(sessionToken, 'commonplace', created));
+        const create = upsertCommonplaceMut.withOptimisticUpdate(putPending('commonplace', created));
         runSafe(
           callMutation('workspace:upsertCommonplace', (a) => create(a), { sessionToken, ...sanitizeCommonplaceForServer(created) }, {
             queueOnFailure: true,
@@ -2611,7 +2680,7 @@ export const ConvexWorkspaceProvider: React.FC<{
     (entry: CommonplaceEntry) => {
       if (!sessionToken) return;
       upsertHttpCollection('commonplace', entry);
-      const save = upsertCommonplaceMut.withOptimisticUpdate(putPending(sessionToken, 'commonplace', entry));
+      const save = upsertCommonplaceMut.withOptimisticUpdate(putPending('commonplace', entry));
       runSafe(
         callMutation('workspace:upsertCommonplace', (a) => save(a), { sessionToken, ...sanitizeCommonplaceForServer(entry) }, {
           queueOnFailure: true,
@@ -2701,7 +2770,7 @@ export const ConvexWorkspaceProvider: React.FC<{
         id: makeId('conn'), spaceId, fromId, fromType, toId, toType, label, createdAt: Date.now(),
       };
       upsertHttpCollection('connections', link);
-      const create = createConnectionMut.withOptimisticUpdate(putPending(sessionToken, 'connections', link));
+      const create = createConnectionMut.withOptimisticUpdate(putPending('connections', link));
       runSafe(
         callMutation('workspace:createConnection', (a) => create(a), { sessionToken, ...link }, {
           queueOnFailure: true,
@@ -2906,6 +2975,11 @@ export const ConvexWorkspaceProvider: React.FC<{
     return edits.failedCount + failedWrites.length;
   }, [edits, editVersion, failedWrites.length]);
   const retryUnsaved = useCallback(() => retryFailedWrites(), [retryFailedWrites]);
+  // A new function whenever the answer may have changed.
+  const isSaving = useMemo(() => {
+    void editVersion;
+    return (id: string) => edits.isPending(id);
+  }, [edits, editVersion]);
   const skippedCount = (httpWorkspaceFallback ?? remote)?.skippedCount ?? 0;
 
   const base = useMemo<WorkspaceBase>(
@@ -2918,6 +2992,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       isReconnecting,
       reconnectFailed,
       savingCount,
+      isSaving,
       refreshWorkspace,
       pullIfNotLive,
       lastError,
@@ -2970,6 +3045,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       isReconnecting,
       reconnectFailed,
       savingCount,
+      isSaving,
       refreshWorkspace,
       pullIfNotLive,
       lastError,

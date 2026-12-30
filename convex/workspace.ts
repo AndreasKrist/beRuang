@@ -16,6 +16,8 @@ import {
 import { canUsePhoto, hasConcurrentEditConflict } from './sharingRules';
 import { deleteDesignsForSpace } from './designs';
 import { isDeleted, markDeleted } from './deletedItems';
+import { countForNew } from './ownedCounts';
+import { cardRows, connectionRows, drawingRows, noteRows, quoteRows, spaceRows, thoughtRows, todoRows } from './workspaceShape';
 import { deleteRecallForSource, deleteRecallForSpace, markRecallSourceEdited } from './recall';
 
 const ALLOWED_IMAGE_MIME = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
@@ -313,6 +315,7 @@ export async function readWorkspaceRows(ctx: QueryCtx, userId: string) {
   return { spaces, thoughts, notes, todos, canvasItems, drawings, commonplace, connections, memberships, sharedSpaceIds };
 }
 
+/** Everything at once, for a copy over HTTPS when there is no live connection, and for tabs from before `workspaceRows.ts`. */
 export const getWorkspace = query({
   args: { sessionToken: v.optional(v.string()) },
   handler: async (ctx, { sessionToken }) => {
@@ -325,222 +328,24 @@ export const getWorkspace = query({
 
     const { userId } = user;
 
-    const { spaces, thoughts, notes, todos, canvasItems, drawings, commonplace, connections, memberships, sharedSpaceIds } =
+    const { spaces, thoughts, notes, todos, canvasItems, drawings, commonplace, connections, sharedSpaceIds } =
       await readWorkspaceRows(ctx, userId);
 
-    let skippedCount = 0;
-
-    const resolvedCanvasItems: Array<{
-      id: string;
-      spaceId: string;
-      kind: string;
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      zIndex: number;
-      tone: string;
-      title: string;
-      content: string;
-      imageUrl?: string;
-      storageId?: typeof canvasItems[number]['storageId'];
-      swatches?: string[];
-      refNoteId?: string;
-      linkUrl?: string;
-      tags: string[];
-      sourceLabel?: string;
-      collection?: string;
-      metaJson?: string;
-      updatedAt: number;
-    }> = [];
-
-    for (const item of canvasItems) {
-      try {
-        if (!item || typeof item.clientId !== 'string' || typeof item.spaceId !== 'string') {
-          skippedCount++;
-          continue;
-        }
-        let imageUrl = item.imageUrl;
-        if (item.storageId) {
-          try {
-            const url = await ctx.storage.getUrl(item.storageId);
-            if (url) imageUrl = url;
-          } catch {
-            // Keep the card readable even if a single storage blob lookup fails.
-          }
-        }
-        resolvedCanvasItems.push({
-          id: item.clientId,
-          spaceId: item.spaceId,
-          kind: item.kind,
-          x: Number.isFinite(item.x) ? item.x : 0,
-          y: Number.isFinite(item.y) ? item.y : 0,
-          width: Number.isFinite(item.width) ? item.width : 260,
-          height: Number.isFinite(item.height) ? item.height : 180,
-          zIndex: Number.isFinite(item.zIndex) ? item.zIndex : 1,
-          tone: item.tone || 'paper',
-          title: typeof item.title === 'string' ? item.title : '',
-          content: typeof item.content === 'string' ? item.content : '',
-          imageUrl,
-          storageId: item.storageId,
-          swatches: item.swatches,
-          refNoteId: item.refNoteId,
-          linkUrl: item.linkUrl,
-          tags: Array.isArray(item.tags) ? item.tags : [],
-          sourceLabel: item.sourceLabel,
-          collection: item.collection,
-          metaJson: item.metaJson,
-          updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : 0,
-        });
-      } catch {
-        skippedCount++;
-      }
-    }
-
-    const safeMap = <T, R>(rows: T[], fn: (row: T) => R): R[] => {
-      const out: R[] = [];
-      for (const row of rows) {
-        try {
-          out.push(fn(row));
-        } catch {
-          skippedCount++;
-        }
-      }
-      return out;
-    };
-
-    const resolvedThoughts = [];
-    for (const th of thoughts) {
-      try {
-        if (!th || typeof th.clientId !== 'string' || typeof th.spaceId !== 'string') {
-          skippedCount++;
-          continue;
-        }
-        const attachments = th.attachments
-          ? await Promise.all(
-              th.attachments.map(async (att) => {
-                let imageUrl = att.imageUrl;
-                if (att.storageId) {
-                  try {
-                    const url = await ctx.storage.getUrl(att.storageId);
-                    if (url) imageUrl = url;
-                  } catch {
-                    // Keep thought readable even if one image blob lookup fails.
-                  }
-                }
-                return {
-                  id: att.id,
-                  storageId: att.storageId,
-                  imageUrl,
-                  width: att.width,
-                  height: att.height,
-                  caption: att.caption,
-                };
-              })
-            )
-          : undefined;
-        resolvedThoughts.push({
-          id: th.clientId,
-          spaceId: th.spaceId,
-          title: typeof th.title === 'string' ? th.title : '',
-          body: typeof th.body === 'string' ? th.body : '',
-          passage: th.passage,
-          sourceTitle: th.sourceTitle,
-          sourceAuthor: th.sourceAuthor,
-          sourceUrl: th.sourceUrl,
-          sourceThumbnailUrl: th.sourceThumbnailUrl,
-          sourceMeta: th.sourceMeta,
-          attachments,
-          tags: Array.isArray(th.tags) ? th.tags : [],
-          pinned: Boolean(th.pinned),
-          followUps: Array.isArray(th.followUps) ? th.followUps : undefined,
-          needsThought: th.needsThought,
-          lastSurfacedAt: th.lastSurfacedAt,
-          legacyKind: th.legacyKind,
-          addedByName: th.addedByName,
-          isFromSharedSpace: sharedSpaceIds.has(th.spaceId),
-          createdAt: th.createdAt || 0,
-          updatedAt: th.updatedAt || 0,
-        });
-      } catch {
-        skippedCount++;
-      }
-    }
-
+    const skipped = { count: 0 };
+    const [resolvedCards, resolvedThoughts] = await Promise.all([
+      cardRows(ctx, canvasItems, skipped),
+      thoughtRows(ctx, thoughts, sharedSpaceIds, skipped),
+    ]);
     return {
-      skippedCount,
-      spaces: safeMap(spaces, (s) => ({
-        id: s.clientId,
-        name: s.name || 'Untitled space',
-        accent: s.accent || 'cobalt',
-        motif: s.motif || 'arch',
-        isShared: sharedSpaceIds.has(s.clientId),
-        createdAt: s.createdAt || 0,
-      })).sort((a, b) => a.createdAt - b.createdAt),
+      spaces: spaceRows(spaces, sharedSpaceIds, skipped).sort((a, b) => a.createdAt - b.createdAt),
       thoughts: resolvedThoughts.sort((a, b) => b.updatedAt - a.updatedAt),
-      notes: safeMap(notes, (n) => ({
-        id: n.clientId,
-        spaceId: n.spaceId,
-        title: typeof n.title === 'string' ? n.title : '',
-        body: typeof n.body === 'string' ? n.body : '',
-        tags: Array.isArray(n.tags) ? n.tags : [],
-        pinned: Boolean(n.pinned),
-        updatedAt: n.updatedAt || 0,
-      })).sort((a, b) => b.updatedAt - a.updatedAt),
-      todos: safeMap(todos, (t) => ({
-        id: t.clientId,
-        spaceId: t.spaceId,
-        title: typeof t.title === 'string' ? t.title : '',
-        done: Boolean(t.done),
-        priority: t.priority || 'medium',
-        dueDate: t.dueDate,
-        linkedNoteId: t.linkedNoteId,
-        createdAt: t.createdAt || 0,
-      })).sort((a, b) => b.createdAt - a.createdAt),
-      canvasItems: resolvedCanvasItems,
-      drawings: safeMap(drawings, (d) => {
-        let points: [number, number][] = [];
-        try {
-          const parsed = JSON.parse(d.pointsJson);
-          if (Array.isArray(parsed)) points = parsed as [number, number][];
-        } catch {
-          points = [];
-        }
-        return {
-          id: d.clientId,
-          spaceId: d.spaceId,
-          tool: d.tool || 'pen',
-          color: d.color || '#16161A',
-          size: Number.isFinite(d.size) ? d.size : 4,
-          points,
-          createdAt: d.createdAt || 0,
-        };
-      }).sort((a, b) => a.createdAt - b.createdAt),
-      commonplace: safeMap(commonplace, (c) => ({
-        id: c.clientId,
-        spaceId: c.spaceId,
-        kind: c.kind || 'quote',
-        content: typeof c.content === 'string' ? c.content : '',
-        reflection: c.reflection,
-        sourceTitle: typeof c.sourceTitle === 'string' ? c.sourceTitle : '',
-        sourceAuthor: c.sourceAuthor,
-        sourceUrl: c.sourceUrl,
-        sourceMeta: c.sourceMeta,
-        tags: Array.isArray(c.tags) ? c.tags : [],
-        tone: c.tone || 'paper',
-        linkedNoteId: c.linkedNoteId,
-        createdAt: c.createdAt || 0,
-      })).sort((a, b) => b.createdAt - a.createdAt),
-      connections: safeMap(connections, (c) => ({
-        id: c.clientId,
-        spaceId: c.spaceId,
-        fromId: c.fromId,
-        fromType: c.fromType,
-        toId: c.toId,
-        toType: c.toType,
-        label: c.label,
-        createdAt: c.createdAt || 0,
-      })),
+      notes: noteRows(notes, skipped).sort((a, b) => b.updatedAt - a.updatedAt),
+      todos: todoRows(todos, skipped).sort((a, b) => b.createdAt - a.createdAt),
+      canvasItems: resolvedCards,
+      drawings: drawingRows(drawings, skipped).sort((a, b) => a.createdAt - b.createdAt),
+      commonplace: quoteRows(commonplace, skipped).sort((a, b) => b.createdAt - a.createdAt),
+      connections: connectionRows(connections, skipped),
+      skippedCount: skipped.count,
     };
   },
 });
@@ -839,14 +644,8 @@ export const upsertTodo = mutation({
       await ctx.db.patch(existing._id, payload);
     } else {
       if (await isDeleted(ctx, [targetOwnerId, userId], 'todo', args.id, args.restore)) return;
-      const [plan, current] = await Promise.all([
-        resolveEffectivePlanForUser(ctx, userPlanInput(user)),
-        ctx.db
-          .query('todos')
-          .withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId))
-          .collect(),
-      ]);
-      if (plan.limits.maxTodos !== null && current.length >= plan.limits.maxTodos) {
+      const plan = await resolveEffectivePlanForUser(ctx, userPlanInput(user));
+      if (plan.limits.maxTodos !== null && (await countForNew(ctx, targetOwnerId, 'todos', plan.limits.maxTodos)) >= plan.limits.maxTodos) {
         throw new ConvexError(
           `You’ve reached your ${plan.name} plan limit of ${plan.limits.maxTodos} tasks. Delete some to make room.`
         );
@@ -1042,11 +841,7 @@ export const upsertCanvasItem = mutation({
       await patchWorkspaceNote(ctx, existing, payload);
       await markRecallSourceEdited(ctx, targetOwnerId, 'canvas_item', args.id);
     } else {
-      const current = await ctx.db
-        .query('canvasItems')
-        .withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId))
-        .collect();
-      if (plan.limits.maxCanvasItems !== null && current.length >= plan.limits.maxCanvasItems) {
+      if (plan.limits.maxCanvasItems !== null && (await countForNew(ctx, targetOwnerId, 'canvasItems', plan.limits.maxCanvasItems)) >= plan.limits.maxCanvasItems) {
         throw new ConvexError(
           `You’ve reached your ${plan.name} plan limit of ${plan.limits.maxCanvasItems} cards. Delete some to make room.`
         );
@@ -1148,14 +943,8 @@ export const addDrawing = mutation({
     if (dup) return;
     if (await isDeleted(ctx, [targetOwnerId, userId], 'drawing', args.id, args.restore)) return;
 
-    const [plan, current] = await Promise.all([
-      resolveEffectivePlanForUser(ctx, userPlanInput(user)),
-      ctx.db
-        .query('drawings')
-        .withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId))
-        .collect(),
-    ]);
-    if (plan.limits.maxDrawings !== null && current.length >= plan.limits.maxDrawings) {
+    const plan = await resolveEffectivePlanForUser(ctx, userPlanInput(user));
+    if (plan.limits.maxDrawings !== null && (await countForNew(ctx, targetOwnerId, 'drawings', plan.limits.maxDrawings)) >= plan.limits.maxDrawings) {
       throw new ConvexError(
         `You’ve reached your ${plan.name} plan limit of ${plan.limits.maxDrawings} strokes. Delete some to make room.`
       );
@@ -1333,17 +1122,14 @@ export const createConnection = mutation({
     if (dup) return;
     if (await isDeleted(ctx, [targetOwnerId, userId], 'connection', args.id, args.restore)) return;
 
-    const [plan, current] = await Promise.all([
+    const [plan, from, to] = await Promise.all([
       resolveEffectivePlanForUser(ctx, userPlanInput(user)),
-      ctx.db
-        .query('connections')
-        .withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId))
-        .collect(),
+      ctx.db.query('connections').withIndex('by_owner_fromId', (q) => q.eq('ownerId', targetOwnerId).eq('fromId', args.fromId)).collect(),
+      ctx.db.query('connections').withIndex('by_owner_toId', (q) => q.eq('ownerId', targetOwnerId).eq('toId', args.fromId)).collect(),
     ]);
     // The same two items are only ever linked once, whichever way round.
-    if (current.some((c) =>
-      (c.fromId === args.fromId && c.toId === args.toId) || (c.fromId === args.toId && c.toId === args.fromId))) return;
-    if (plan.limits.maxConnections !== null && current.length >= plan.limits.maxConnections) {
+    if (from.some((c) => c.toId === args.toId) || to.some((c) => c.fromId === args.toId)) return;
+    if (plan.limits.maxConnections !== null && (await countForNew(ctx, targetOwnerId, 'connections', plan.limits.maxConnections)) >= plan.limits.maxConnections) {
       throw new ConvexError(
         `You’ve reached your ${plan.name} plan limit of ${plan.limits.maxConnections} connections. Delete some to make room.`
       );
@@ -1703,15 +1489,11 @@ export const upsertThought = mutation({
       await patchWorkspaceNote(ctx, existing, payload);
       await markRecallSourceEdited(ctx, targetOwnerId, 'thought', args.id);
     } else {
-      const current = await ctx.db
-        .query('thoughts')
-        .withIndex('by_ownerId', (q) => q.eq('ownerId', targetOwnerId))
-        .collect();
       const maxThoughts =
         plan.limits.maxNotes !== null && plan.limits.maxCommonplace !== null
           ? plan.limits.maxNotes + plan.limits.maxCommonplace
           : null;
-      if (maxThoughts !== null && current.length >= maxThoughts) {
+      if (maxThoughts !== null && (await countForNew(ctx, targetOwnerId, 'thoughts', maxThoughts)) >= maxThoughts) {
         throw new ConvexError(
           `You’ve reached your ${plan.name} plan limit of ${maxThoughts} thoughts. Delete some to make room.`
         );

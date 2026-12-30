@@ -32,6 +32,7 @@ import type * as designLive from "../designLive.js";
 import type * as designLog from "../designLog.js";
 import type * as designs from "../designs.js";
 import type * as fontCleanup from "../fontCleanup.js";
+import type * as ownedCounts from "../ownedCounts.js";
 import type * as plansHelper from "../plansHelper.js";
 import type * as rateLimit from "../rateLimit.js";
 import type * as recall from "../recall.js";
@@ -42,6 +43,8 @@ import type * as starterContent from "../starterContent.js";
 import type * as stockPhotos from "../stockPhotos.js";
 import type * as storageUse from "../storageUse.js";
 import type * as workspace from "../workspace.js";
+import type * as workspaceRows from "../workspaceRows.js";
+import type * as workspaceShape from "../workspaceShape.js";
 
 import type {
   ApiFromModules,
@@ -74,6 +77,7 @@ declare const fullApi: ApiFromModules<{
   designLog: typeof designLog;
   designs: typeof designs;
   fontCleanup: typeof fontCleanup;
+  ownedCounts: typeof ownedCounts;
   plansHelper: typeof plansHelper;
   rateLimit: typeof rateLimit;
   recall: typeof recall;
@@ -84,6 +88,8 @@ declare const fullApi: ApiFromModules<{
   stockPhotos: typeof stockPhotos;
   storageUse: typeof storageUse;
   workspace: typeof workspace;
+  workspaceRows: typeof workspaceRows;
+  workspaceShape: typeof workspaceShape;
 }>;
 
 /**

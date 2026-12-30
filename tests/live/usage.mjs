@@ -12,3 +12,16 @@ export function usageOf(backend) {
   }
   return out;
 }
+
+/** Asks each time what was used since the last time, in KB, the most expensive first. */
+export function meter(backend) {
+  let last = usageOf(backend);
+  const spent = () => {
+    const now = usageOf(backend);
+    const rows = Object.entries(now).map(([name, u]) => { const o = last[name] ?? { calls: 0, read: 0, write: 0 }; return { name, calls: u.calls - o.calls, read: Math.round((u.read - o.read) / 1000), write: Math.round((u.write - o.write) / 1000) }; }).filter((r) => r.calls > 0).sort((a, b) => b.read + b.write - a.read - a.write);
+    last = now;
+    return { total: rows.reduce((s, r) => s + r.read + r.write, 0), rows };
+  };
+  spent.table = (what, s) => console.log(`# ${what}: ${s.total} KB\n${s.rows.slice(0, 12).map((r) => `#   ${r.name.padEnd(30)} ${String(r.calls).padStart(4)} calls ${String(r.read).padStart(6)} KB read ${String(r.write).padStart(6)} KB written`).join('\n')}`);
+  return spent;
+}

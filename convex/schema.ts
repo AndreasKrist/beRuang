@@ -150,6 +150,14 @@ export default defineSchema({
     .index('by_owner_item', ['ownerId', 'kind', 'clientId'])
     .index('by_deletedAt', ['deletedAt']),
 
+  /** About how many rows of a kind an account has, so that adding one doesn't read them all (`ownedCounts.ts`). */
+  ownedCounts: defineTable({
+    ownerId: v.string(),
+    kind: v.string(),
+    count: v.number(),
+    countedAt: v.number(),
+  }).index('by_owner_kind', ['ownerId', 'kind']),
+
   userFiles: defineTable({
     ownerId: v.string(),
     storageId: v.id('_storage'),
