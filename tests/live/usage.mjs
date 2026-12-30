@@ -16,7 +16,7 @@ export function fill(backend, table, rows) {
 
 /** What each function read and wrote so far, by the backend's own count: the numbers Convex bills as Database I/O. */
 export function usageOf(backend) {
-  const run = spawnSync(process.execPath, ['node_modules/convex/bin/main.js', 'logs', '--history', '1000', '--success', '--jsonl'], { cwd: backend.home, env: backend.env, encoding: 'utf8', timeout: 6_000, maxBuffer: 1 << 28 });
+  const run = spawnSync(process.execPath, ['node_modules/convex/bin/main.js', 'logs', '--history', '10000', '--success', '--jsonl'], { cwd: backend.home, env: backend.env, encoding: 'utf8', timeout: 6_000, maxBuffer: 1 << 28 });
   const out = {};
   for (const line of (run.stdout ?? '').split('\n')) {
     let d; try { d = JSON.parse(line); } catch { continue; }

@@ -39,7 +39,7 @@ async function serveFront(upstream) {
 }
 
 describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
-  let browser; let server; let backend; let page; let token; let site; let front; let direct; let access; let spent;
+  let browser; let server; let backend; let page; let token; let site; let front; let direct; let access; let spent; let ownerId;
   const convex = (...args) => {
     const run = spawnSync(process.execPath, ['node_modules/convex/bin/main.js', ...args], { cwd: backend.home, env: backend.env, encoding: 'utf8', timeout: 60_000 });
     if (run.status !== 0) throw new Error(`convex ${args[0]}: ${run.stdout}${run.stderr}`);
@@ -50,6 +50,9 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     assert.equal(res.status, 200, method);
     return (await res.json()).result;
   };
+  const shot = async (what, name) => { if (process.env.SHOTS) await what.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
+  const saved = async (id) => (await backend.query('workspace:getWorkspace', { sessionToken: token })).todos.find((t) => t.id === id);
+  const until = async (what, look, now = async () => '') => { for (let i = 0; i < 50; i++) { if (await look()) return; await new Promise((r) => setTimeout(r, 200)); } assert.fail(`never happened: ${what} ${JSON.stringify(await now())}`); };
   const tool = async (name, args = {}) => {
     const result = await rpc('tools/call', { name, arguments: args });
     assert.ok(result && !result.isError, `${name}: ${JSON.stringify(result)}`);
@@ -67,7 +70,7 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     convex('env', 'set', 'MCP_ORIGIN', site);
     token = (await backend.mutation('auth:registerWithEmail', { name: 'Ana', email: 'ana@example.test', password: `made-up-${crypto.randomUUID()}` })).sessionToken;
     convex('run', 'mcpAuth:allow', JSON.stringify({ email: 'ana@example.test', on: true }));
-    const ownerId = (await backend.query('auth:getAuthStatus', { sessionToken: token })).user.id;
+    ownerId = (await backend.query('auth:getAuthStatus', { sessionToken: token })).user.id;
     await backend.mutation('workspace:upsertSpace', { sessionToken: token, id: SPACE, name: 'Daily', accent: 'cobalt', motif: 'arch', createdAt: Date.now() });
     await backend.mutation('auth:completeOnboarding', { sessionToken: token });
     const old = Date.now() - 40 * 86_400_000;
@@ -82,12 +85,12 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
   test('someone allows Claude in the browser, and it gets in with that', { timeout: 60_000 }, async (t) => {
     if (!browser) { t.skip('needs Chrome or Edge'); return; }
     const first = await post('/mcp', '{}');
-    assert.deepEqual([first.status, first.headers.get('www-authenticate')], [401, `Bearer resource_metadata="${site}/.well-known/oauth-protected-resource", scope="beruang.read beruang.notes.write"`]);
+    assert.deepEqual([first.status, first.headers.get('www-authenticate')], [401, `Bearer resource_metadata="${site}/.well-known/oauth-protected-resource", scope="beruang.read beruang.notes.write beruang.write"`]);
     const { resource, authorization_servers: [issuer] } = await (await fetch(`${site}/.well-known/oauth-protected-resource`)).json();
     assert.deepEqual([resource, issuer], [`${site}/mcp`, site]);
     const about = await (await fetch(`${issuer}/.well-known/oauth-authorization-server`)).json();
     const { client_id: clientId } = await (await fetch(about.registration_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude', redirect_uris: [CALLBACK] }) })).json();
-    const ask = `${about.authorization_endpoint}?${new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: CALLBACK, state: 'abc', scope: 'beruang.read beruang.notes.write offline_access', resource, code_challenge: createHash('sha256').update(VERIFIER).digest('base64url'), code_challenge_method: 'S256' })}`;
+    const ask = `${about.authorization_endpoint}?${new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: CALLBACK, state: 'abc', scope: 'beruang.read beruang.notes.write beruang.write offline_access', resource, code_challenge: createHash('sha256').update(VERIFIER).digest('base64url'), code_challenge_method: 'S256' })}`;
 
     // Signed out first: the request waits behind the sign-in.
     const stranger = await newPage(browser, ask, { lang: 'id' });
@@ -98,8 +101,9 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     page = await newPage(browser, ask, { token });
     await page.getByRole('heading', { name: 'Allow Claude to open your beRuang?' }).waitFor();
     const text = await page.locator('main').innerText();
-    for (const part of ['claude.ai', 'ana@example.test', 'Read your spaces, tasks, thoughts, links and files', 'Add notes to tasks (marked as from Claude)']) assert.ok(text.includes(part), part);
+    for (const part of ['claude.ai', 'ana@example.test', 'Read your spaces, tasks, thoughts, links and files', 'Add notes to tasks (marked as from Claude)', 'Create and change tasks, thoughts, Board cards and the plan of the day']) assert.ok(text.includes(part), part);
     assert.deepEqual(await violations(page, 'connect'), []);
+    await shot(page, 'connect');
     let back = '';
     await page.route('https://claude.ai/**', (route) => { back = route.request().url(); return route.fulfill({ body: 'back at Claude' }); });
     await page.getByRole('button', { name: 'Allow' }).click();
@@ -170,6 +174,64 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     assert.match(await clipboard(), /^# Task 1 [\s\S]*Call them first[\s\S]*Thought 1/);
   });
 
+  test('Claude makes and changes tasks while the app is open: seen at once, and taken back', { timeout: 90_000 }, async (t) => {
+    if (!access) { t.skip('needs Chrome or Edge'); return; }
+    await page.goto(`${server.url}/?view=todos&space=${SPACE}`);
+    await page.waitForSelector('.todo-row');
+    const toast = page.locator('.studio-toast');
+    const made = await tool('create_tasks', { tasks: [{ space_id: SPACE, title: 'Make the banner', note: 'Blue', subtasks: ['Find a photo'], source: { label: 'Email from Carolyn, 30 Dec', url: 'https://mail.example.test/1' }, dedupe_key: 'mail-1' }] });
+    const { id } = made.tasks[0];
+    const row = page.locator(`#item-${id}`);
+    await row.waitFor();
+    await toast.getByText('Claude created “Make the banner”').waitFor();
+    assert.match(await row.locator('.todo-row__meta').innerText(), /by Claude/);
+    await row.locator('button.icon-btn[aria-expanded]').click();
+    const from = row.getByRole('link', { name: 'From: Email from Carolyn, 30 Dec' });
+    assert.deepEqual([await from.getAttribute('href'), await from.getAttribute('target'), await from.getAttribute('rel')], ['https://mail.example.test/1', '_blank', 'noopener noreferrer']);
+    assert.deepEqual(await violations(page, 'made by Claude'), []);
+    await shot(page, 'task');
+
+    // Someone types in the note while Claude changes the date, the steps and the end of the same note.
+    const note = row.getByRole('textbox', { name: 'Note' });
+    await note.click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' and gr');
+    await tool('update_task', { task_id: id, due_date: '2027-02-03', append_note: 'Size is 1080' });
+    await tool('add_subtasks', { task_id: id, titles: ['Write the text'], mark_first_as_next: true });
+    await page.keyboard.type('een');
+    await row.locator('.subtask__title').nth(1).waitFor();
+    await page.waitForFunction(() => document.querySelector('.todo-note').value.includes('Size is 1080'));
+    await page.keyboard.type(', big');
+    await until('both in one task', async () => { const x = await saved(id); return x.dueDate === '2027-02-03' && /^Blue and green, big\n\n\[Claude, .*\]\nSize is 1080$/.test(x.note) && x.subtasks.length === 2; }, () => saved(id));
+    assert.deepEqual((await saved(id)).subtasks.map((s) => s.title), ['Write the text', 'Find a photo']);
+    assert.equal(await note.inputValue(), (await saved(id)).note);
+
+    // What the person changed since stays, and the message leads there.
+    await toast.getByText('Claude added 1 sub-task to “Make the banner”').waitFor();
+    await toast.getByRole('button', { name: 'Undo' }).click();
+    await toast.getByText('You changed this after Claude').waitFor();
+    await toast.getByRole('button', { name: 'Open' }).click();
+    assert.equal((await saved(id)).subtasks.length, 2);
+
+    // Something nobody touched goes back with one press, and a new task goes and comes back.
+    await page.waitForTimeout(300);
+    await tool('update_task', { task_id: 'todo-2', title: 'Renamed by Claude', important: true });
+    await toast.getByText('Claude changed “Renamed by Claude”: title, importance').waitFor({ timeout: 15_000 });
+    await shot(page, 'toast');
+    await toast.getByRole('button', { name: 'Undo' }).click();
+    await until('the old title', async () => /^Task 2 /.test((await saved('todo-2')).title));
+    const two = await tool('create_tasks', { tasks: ['One of two', 'Two of two'].map((title) => ({ space_id: SPACE, title })) });
+    await toast.getByText('Claude created 2 tasks').waitFor({ timeout: 15_000 });
+    await toast.getByRole('button', { name: 'Undo' }).click();
+    await page.locator(`#item-${two.tasks[0].id}`).waitFor({ state: 'detached' });
+    await toast.getByText('Undone. 2 tasks removed.').waitFor();
+    await toast.getByRole('button', { name: 'Bring back' }).click();
+    await page.locator(`#item-${two.tasks[1].id}`).waitFor();
+    // Claude can take it back too.
+    await tool('undo_last_change', { action_id: two.action_id });
+    await page.locator(`#item-${two.tasks[1].id}`).waitFor({ state: 'detached' });
+  });
+
   test('what each question reads', { timeout: 120_000 }, async (t) => {
     if (!access) { t.skip('needs Chrome or Edge'); return; }
     await page.goto('about:blank');
@@ -196,6 +258,43 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     }
     const admit = all.rows.find((r) => r.name === 'mcpAuth:admit');
     console.log(`# letting each one in: ${(admit.read / admit.calls).toFixed(1)} KB read, ${(admit.write / admit.calls).toFixed(1)} KB written`);
+
+    await backend.mutation('mcpAuth:setMay', { sessionToken: token, ability: 'finishTasks', on: true });
+    const steps = [];
+    const changes = {
+      create_tasks: ['claudeTasks:createTasks', (i) => ({ tasks: [1, 2, 3].map((n) => ({ space_id: SPACE, title: `New ${i}-${n}`, due_date: '2027-01-05', note: words(20, i), subtasks: [`a${i}`, `b${i}`, `c${i}`], source: { label: 'Email from Carolyn' }, dedupe_key: `m-${i}-${n}` })) })],
+      update_task: ['claudeTasks:updateTask', (i) => ({ task_id: `todo-${i + 20}`, due_date: '2027-01-06', append_note: `more ${i}` })],
+      add_subtasks: ['claudeTasks:addSubtasks', (i) => ({ task_id: `todo-${i + 20}`, titles: ['one', 'two', 'three', 'four', 'five'] })],
+      set_subtask_done: ['claudeTasks:setSubtaskDone', (i) => ({ task_id: `todo-${i + 20}`, subtask_id: steps[i], done: true })],
+      complete_task: ['claudeTasks:completeTask', (i) => ({ task_id: `todo-${i * 3 + 40}`, done: true })],
+      undo_last_change: ['claudeActions:undoLast', () => ({})],
+    };
+    for (const [name, [, args]] of Object.entries(changes)) for (let i = 0; i < 10; i++) {
+      const got = await tool(name, args(i));
+      if (name === 'add_subtasks') steps.push(got.added[0].id);
+    }
+    const done = spent();
+    spent.table('10 of each change', done);
+    for (const [name, [fn]] of Object.entries(changes)) {
+      const row = done.rows.find((r) => r.name === fn);
+      assert.equal(row?.calls, 10, `every ${name} was measured`);
+      console.log(`# ${name}: ${(row.read / 10).toFixed(1)} KB read, ${(row.write / 10).toFixed(1)} KB written each`);
+      assert.ok(process.env.MEASURE || row.read / 10 <= MOST_KB, `${name}: ${row.read / 10} KB`);
+    }
+  });
+
+  test('what the app reads to hear about them', { timeout: 60_000 }, async (t) => {
+    if (!access) { t.skip('needs Chrome or Edge'); return; }
+    await page.goto(`${server.url}/?view=todos&space=${SPACE}`);
+    await page.waitForSelector('.todo-row');
+    await page.waitForTimeout(2000);
+    spent ??= meter(backend);
+    spent();
+    for (let i = 0; i < 5; i++) { await tool('update_task', { task_id: 'todo-30', title: `Seen ${i}` }); await page.waitForTimeout(500); }
+    const seen = spent();
+    spent.table('5 changes with the app open', seen);
+    const news = seen.rows.find((r) => r.name === 'claudeActions:news');
+    assert.ok(news && news.read / news.calls < 8, `${news?.read / news?.calls} KB for the news`);
   });
 
   test('Settings show the connection and what Claude wrote, and end it at once', { timeout: 60_000 }, async (t) => {
@@ -208,20 +307,46 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     const form = new URL(await add.getAttribute('href'));
     assert.deepEqual([form.origin + form.pathname, Object.fromEntries(form.searchParams)], ['https://claude.ai/customize/connectors', { modal: 'add-custom-connector', connectorName: 'beRuang', connectorUrl: `${site}/mcp` }]);
     assert.deepEqual([await add.getAttribute('target'), await add.getAttribute('rel')], ['_blank', 'noopener noreferrer']);
-    await card.getByText('Recent notes from Claude').click();
-    await card.getByText('First steps').waitFor();
+    await card.getByText('Activity', { exact: true }).click();
+    await card.getByText('Claude changed “Seen 4”: title').waitFor();
     await card.getByText('How to connect').click();
     assert.deepEqual(await violations(page, 'settings'), []);
-    if (process.env.SHOTS) await card.screenshot({ path: `${process.env.SHOTS}/claude-card.png` });
-    await card.getByRole('button', { name: /^Task 1 / }).click();
-    await page.locator('.claude-note').waitFor();
+    await shot(card, 'claude-card');
+    const undo = card.getByRole('button', { name: 'Undo: Claude changed “Seen 4”: title' });
+    await undo.click();
+    await undo.waitFor({ state: 'detached' });
+    assert.equal((await saved('todo-30')).title, 'Seen 3');
+    // Each kind of change has a switch, and the server listens to it.
+    const create = card.getByRole('switch', { name: 'Create new tasks' });
+    assert.equal(await create.getAttribute('aria-checked'), 'true');
+    await create.click();
+    await until('turned off', async () => (await rpc('tools/call', { name: 'create_tasks', arguments: { tasks: [{ space_id: SPACE, title: 'Not now' }] } })).isError);
+    await card.locator('.claude-list li', { hasText: 'changed “Seen 3”' }).getByRole('button', { name: 'Open: Seen 3' }).click();
+    await page.locator('#item-todo-30 .todo-edit').waitFor();
     await page.goto('about:blank');
     await page.goto(`${server.url}/#settings`);
     await card.getByRole('button', { name: 'Disconnect: Claude' }).click();
     await card.getByText('Not connected').waitFor();
-    if (process.env.SHOTS) { await page.setViewportSize({ width: 375, height: 812 }); await card.screenshot({ path: `${process.env.SHOTS}/claude-card-small.png` }); await page.setViewportSize({ width: 1280, height: 800 }); }
+    if (process.env.SHOTS) { await card.scrollIntoViewIfNeeded(); await page.setViewportSize({ width: 375, height: 812 }); await card.screenshot({ path: `${process.env.SHOTS}/claude-card-small.png` }); await page.setViewportSize({ width: 1280, height: 800 }); }
     const res = await post('/mcp', '{"jsonrpc":"2.0","id":1,"method":"ping"}', { Authorization: `Bearer ${access}` });
     assert.equal(res.status, 401);
+
+    // A connection from before Claude could change things: it says so, and how to connect again.
+    const old = { ownerId, clientId: 'dcr_old', clientName: 'Claude', host: 'claude.ai', scopes: ['beruang.read', 'beruang.notes.write'], createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 };
+    fill(backend, 'mcpConnections', [old]);
+    await card.getByText('Reads, and adds notes to tasks').waitFor();
+    await card.getByText('Claude can’t change anything yet', { exact: false }).waitFor();
+    await card.getByRole('button', { name: 'Update permission: Claude' }).click();
+    const renew = page.getByRole('dialog', { name: 'Let Claude change things too' });
+    const go = renew.getByRole('link', { name: 'End it and open Claude' });
+    assert.deepEqual([await go.getAttribute('href'), await go.getAttribute('rel')], ['https://claude.ai/customize/connectors', 'noopener noreferrer']);
+    assert.deepEqual(await violations(page, 'update permission'), []);
+    await shot(page, 'renew');
+    await page.context().route('https://claude.ai/**', (route) => route.fulfill({ body: 'Claude' }));
+    const [tab] = await Promise.all([page.context().waitForEvent('page'), go.click()]);
+    // With this page behind another one, axe can't tell that a window is open in it.
+    await tab.close();
+    await card.getByText('Not connected').waitFor();
 
     // Without a connection the button on a task explains it first, and leads here.
     await page.goto(`${server.url}/?task=todo-1`);
