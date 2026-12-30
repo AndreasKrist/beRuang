@@ -1,6 +1,6 @@
 # beRuang di Claude (server MCP)
 
-Claude membaca tugas, pikiran, link, dan file dari beRuang, menambah dan mengubah tugas, menyimpan pikiran, prompt, dan kartu Papan, dan menyimpan rencana atau draf ke sebuah tugas. Claude tidak pernah menghapus, dan semua perubahannya bisa diurungkan. Semua pemikiran terjadi di akun Claude milik orangnya. Server beRuang hanya menjawab pertanyaan data dan tidak pernah memanggil AI untuk fitur ini.
+Claude membaca tugas, pikiran, link, dan file dari beRuang, menambah dan mengubah tugas, menyimpan pikiran, prompt, dan kartu Papan, menulis rencana hari, dan menyimpan rencana atau draf ke sebuah tugas. Claude tidak pernah menghapus, dan semua perubahannya bisa diurungkan. Semua pemikiran terjadi di akun Claude milik orangnya. Server beRuang hanya menjawab pertanyaan data dan tidak pernah memanggil AI untuk fitur ini.
 
 ## Alamat
 
@@ -39,10 +39,14 @@ Settings mengambil URL connector dari server (`mcpAuth:status`), bukan dari env 
 | `convex/claudeTasks.ts` | Tool tugas |
 | `convex/claudeThoughts.ts` | Pikiran baru, tambahan di akhir pikiran, prompt |
 | `convex/claudeBoard.ts` | Kartu Papan |
+| `convex/dayPlans.ts` | Rencana hari: menulis, mengurungkan, dan yang ditampilkan di Beranda |
 | `convex/claudeActions.ts` | Mengurungkan, mengembalikan, Aktivitas, kabar untuk toast |
 | `convex/claudeContext.ts` | "Tentang aku", brief per ruang, dan usulan Claude untuk keduanya |
 | `convex/taskNotes.ts` | Catatan dari Claude: tambah, hapus, pulihkan |
 | `src/utils/claudeMay.ts` | Daftar kemampuan dan nilai awalnya |
+| `src/utils/claudePrompt.ts` | Semua prompt, untuk tombol di app dan untuk menu Claude |
+| `src/components/AskClaude.tsx` | Tombol dan menu "Start with Claude" di semua tempat |
+| `src/components/DayPlanCard.tsx` | Kartu "Rencana hari ini" di Beranda |
 | `src/utils/taskMerge.ts` | Dua perubahan di tugas yang sama, dipakai app dan server |
 | `src/components/ClaudeParts.tsx`, `ClaudeChanges.tsx`, `ClaudeContext.tsx`, `ClaudeSettingsCard.tsx` | Panel tugas, toast dan Aktivitas, kotak konteks dan kartu usulan, Settings |
 
@@ -69,10 +73,10 @@ Satu baris `mcpConnections` adalah satu keluarga token, jadi `mcpTokens` tidak p
 
 ## Tool
 
-- Scope `beruang.read`: `list_spaces`, `get_today`, `list_tasks`, `get_task`, `list_thoughts`, `get_thought`, `list_board`, `search`, `get_file`, `get_context`, `list_prompts`.
+- Scope `beruang.read`: `list_spaces`, `get_today`, `get_day_plan`, `get_week`, `list_tasks`, `get_task`, `list_thoughts`, `get_thought`, `list_board`, `search`, `get_file`, `get_context`, `list_prompts`.
 - Scope `beruang.notes.write`: `add_task_note`.
 - Scope `beruang.write`: tool di tabel ini.
-- Prompt di menu Claude: `siapkan_tugas`, `lanjutkan_tugas`, `request_jadi_tugas`, `apa_sekarang`.
+- Prompt di menu Claude: `rencana_hari`, `apa_sekarang`, `siapkan_tugas`, `pecah_tugas`, `lanjutkan_tugas`, `prompt_claude_code`, `request_jadi_tugas`, `review_mingguan`.
 - Resources, isinya sama dengan `get_context`: `beruang://context/me` dan `beruang://context/space/{space_id}`. Butuh token dan scope `beruang.read`. Tanpa subscriptions, karena Claude belum mendukungnya.
 
 | Tool | Kemampuan di Settings | Anotasi |
@@ -83,6 +87,7 @@ Satu baris `mcpConnections` adalah satu keluarga token, jadi `mcpTokens` tidak p
 | `complete_task` | Menandai tugas selesai (awalnya mati) | `destructiveHint` |
 | `create_thought`, `append_to_thought`, `save_prompt` | Membuat dan menambah pikiran | menambah |
 | `add_board_card` | Menambah kartu Papan | menambah |
+| `set_day_plan` | Menulis rencana hari | `destructiveHint` |
 | `suggest_context_update` | Mengusulkan perubahan konteks | menambah |
 | `undo_last_change` | selalu boleh | `destructiveHint` |
 
@@ -128,6 +133,38 @@ Tool baru wajib: lewat `requireMcpUser` dengan scope (yang mengubah: lewat `chan
 
 Catatan berjenis `progress` menyimpan sampai mana pekerjaan dan langkah berikutnya. `get_task` menaruh yang terbaru paling atas (`last_progress`), dan tugasnya punya tombol "Lanjutkan dengan Claude". Catatan berjenis `prompt` punya tombol "Salin prompt".
 
+## Rencana hari dan review mingguan
+
+- **Rencana hari** tersimpan di `dayPlans`, satu baris per hari: maksimal 12 langkah, dengan jam dan tugas kalau ada. Claude hanya bisa menulis untuk hari ini atau besok. Tugas di dalamnya tidak berubah.
+- Rencana baru menggantikan yang lama untuk hari itu. Yang lama disimpan di `claudeActions.before`, jadi mengurungkan mengembalikannya.
+- Beranda meminta satu hari saja (`dayPlans:forDay`), dan hanya untuk akun yang pernah menyambungkan Claude. Mencentang di sana sama dengan mencentang tugasnya di tempat lain.
+- "Hapus rencana" hanya menandainya (`removedAt`), jadi bisa diurungkan. Rencana dibuang 30 hari setelah harinya.
+- **`get_week`** menjawab review mingguan sekaligus: selesai 7 hari terakhir (index `by_owner_doneAt`), terlambat, 7 hari ke depan, tugas terbuka yang tidak berubah lebih dari 14 hari (index `by_owner_done_updatedAt`), dan 10 pikiran terbaru. Tiap daftar ada batasnya dan bilang kalau masih ada lagi. Tugas yang dicentang sebelum `doneAt` ada tidak ikut terhitung selesai.
+
+## Tombol yang membuka Claude
+
+`AskClaude` menampilkan satu tombol, atau menu kalau pilihannya lebih dari satu. Prompt disalin dulu, lalu Claude terbuka sesuai pilihan "Buka Claude di". Kalau belum tersambung, muncul penjelasan dan tombol ke Settings.
+
+| Tempat | Pilihan |
+|---|---|
+| Tugas | Lanjutkan (kalau ada progress), Siapkan, Pecah jadi langkah, Buat prompt Claude Code |
+| Beranda | Rencanakan hariku, Apa sekarang?, Review minggu ini |
+| Tugas satu ruang, dan formulir ubah ruang | Tanya Claude tentang ruang ini |
+| Pikiran | Kembangkan ide ini, Jadikan tugas |
+| Papan | Analisis moodboard ini |
+
+Tombolnya tidak ada di ruang yang dibagikan orang lain, karena Claude tidak bisa membacanya.
+
+## Claude Code
+
+Settings > Claude > Pakai di Claude Code menampilkan perintahnya, dengan URL dari `mcpAuth:status`:
+
+```powershell
+claude mcp add --transport http beruang https://mcp.getberuang.com/mcp
+```
+
+Setelah itu ketik `/mcp` di Claude Code dan masuk. Tambahkan `--scope user` sebelum `beruang` supaya berlaku di semua proyek.
+
 ## Pikiran, prompt, dan kartu Papan
 
 - **Pikiran.** `append_to_thought` hanya menambah di akhir, dengan baris `[Claude, 30 Des 2026]`. Teks yang sudah ada tidak bisa diganti.
@@ -163,6 +200,9 @@ Diukur `tests/live/claude.test.mjs` di akun berisi 300 pikiran (±2 KB), 150 tug
 | `list_tasks` | ±10 |
 | `get_thought` | ±4 |
 | `list_spaces` | ±1 |
+| `get_week` | ±52 |
+| `get_day_plan`, 12 langkah | ±10 |
+| `set_day_plan`, 12 langkah dengan tugas | ±24 (+10 ditulis) |
 | `undo_last_change` | ±31 sampai 48 (+2 sampai 4 ditulis) |
 | `add_board_card` | ±20 (+2,5 ditulis) |
 | `append_to_thought` | ±6 (+4,5 ditulis) |
@@ -236,10 +276,9 @@ Settings > Claude > Putuskan. Berlaku di permintaan berikutnya.
 
 ## Langkah berikutnya
 
-1. Tahap 4 ronde ini: rencana hari dan review mingguan.
-2. Protokol MCP 2026-07-28, untuk [elicitation](https://claude.com/docs/connectors/building/elicitation) (formulir konfirmasi di chat) dan [Skills over MCP](https://claude.com/docs/connectors/building/skills). Butuh `server/discover` dan tetap melayani versi lama.
-3. [MCP App](https://claude.com/docs/connectors/building/mcp-apps/quickstart): daftar tugas dan papan yang bisa dipakai di dalam chat Claude.
-4. Unggah dan unduh file lewat Claude. Masih eksperimental, dan host penyimpanannya harus disetujui.
-5. Thumbnail link disalin ke penyimpanan sendiri, dan transkrip YouTube.
-6. Ruang yang dibagikan orang lain, serta tool hapus atau arsip. Pencarian berdasarkan makna tidak, karena butuh AI di server.
-7. Tombol di Admin Console untuk membuka fitur ini per orang, serta catatan dari Claude dan brief ruang di cadangan JSON.
+1. Protokol MCP 2026-07-28, untuk [elicitation](https://claude.com/docs/connectors/building/elicitation) (formulir konfirmasi di chat) dan [Skills over MCP](https://claude.com/docs/connectors/building/skills). Butuh `server/discover` dan tetap melayani versi lama.
+2. [MCP App](https://claude.com/docs/connectors/building/mcp-apps/quickstart): daftar tugas dan papan yang bisa dipakai di dalam chat Claude.
+3. Unggah dan unduh file lewat Claude. Masih eksperimental, dan host penyimpanannya harus disetujui.
+4. Thumbnail link disalin ke penyimpanan sendiri, dan transkrip YouTube.
+5. Ruang yang dibagikan orang lain, serta tool hapus atau arsip. Pencarian berdasarkan makna tidak, karena butuh AI di server.
+6. Tombol di Admin Console untuk membuka fitur ini per orang, serta catatan dari Claude dan brief ruang di cadangan JSON.
