@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { newPage, openBrowser, serve } from '../a11y/browser.mjs';
 import { missingBackend, startBackend } from './backend.mjs';
-import { meter } from './usage.mjs';
+import { fill, meter, WORDS, words } from './usage.mjs';
 
 /*
  * How much the database is read and written while someone works on their notes and tasks. One query used to read
@@ -14,16 +11,6 @@ import { meter } from './usage.mjs';
 
 const SPACE = 'daily-space';
 const THOUGHTS = 300; const TODOS = 150; const CARDS = 60; const PHOTOS = 20; const STROKES = 20;
-const WORDS = 'coffee morning idea sketch layout client review color paper quiet window river note plan travel recipe garden music light'.split(' ');
-const words = (n, seed) => Array.from({ length: n }, (_, i) => WORDS[(i * 7 + seed * 3) % WORDS.length]).join(' ');
-
-/** Puts rows straight into the tables: saving them one by one would meet the limit of 150 changes a minute. */
-function fill(backend, table, rows) {
-  const file = join(backend.home, `${table}.jsonl`);
-  writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n'));
-  const run = spawnSync(process.execPath, ['node_modules/convex/bin/main.js', 'import', '--table', table, '--append', '-y', file], { cwd: backend.home, env: backend.env, encoding: 'utf8', timeout: 60_000 });
-  if (run.status !== 0) throw new Error(`import ${table}: ${run.stdout}${run.stderr}`);
-}
 
 describe('what notes and tasks cost', { concurrency: 1, skip: missingBackend() ?? false }, () => {
   let browser; let server; let backend; let page; let token; let spent;

@@ -1,4 +1,18 @@
 import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** Words that look like notes, for accounts as big as real ones. */
+export const WORDS = 'coffee morning idea sketch layout client review color paper quiet window river note plan travel recipe garden music light'.split(' ');
+export const words = (n, seed) => Array.from({ length: n }, (_, i) => WORDS[(i * 7 + seed * 3) % WORDS.length]).join(' ');
+
+/** Puts rows straight into the tables: saving them one by one would meet the limit of 150 changes a minute. */
+export function fill(backend, table, rows) {
+  const file = join(backend.home, `${table}.jsonl`);
+  writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n'));
+  const run = spawnSync(process.execPath, ['node_modules/convex/bin/main.js', 'import', '--table', table, '--append', '-y', file], { cwd: backend.home, env: backend.env, encoding: 'utf8', timeout: 60_000 });
+  if (run.status !== 0) throw new Error(`import ${table}: ${run.stdout}${run.stderr}`);
+}
 
 /** What each function read and wrote so far, by the backend's own count: the numbers Convex bills as Database I/O. */
 export function usageOf(backend) {
