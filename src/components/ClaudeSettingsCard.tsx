@@ -1,46 +1,90 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Copy, ExternalLink, Sparkles, Unplug } from 'lucide-react';
+import { Copy, ExternalLink, KeyRound, Sparkles, Unplug, X } from 'lucide-react';
 import { makeFunctionReference } from 'convex/server';
-import { useLanguage, useT } from '../i18n/translations';
-import { useWorkspace } from '../store/WorkspaceContext';
+import { useLanguage, useT, type TranslationKey } from '../i18n/translations';
 import type { ShowToast } from '../types/workspace';
 import { copyText } from '../utils/clipboard';
 import { friendlyError } from '../utils/friendlyError';
-import { addToClaudeUrl, useClaudePlace, type ClaudePlace } from '../utils/openClaude';
-import { plainTitle } from '../utils/plainTitle';
+import { ABILITIES, LATER, type ClaudeAbility } from '../utils/claudeMay';
+import { addToClaudeUrl, CONNECTORS_URL, useClaudePlace, type ClaudePlace } from '../utils/openClaude';
 import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
-import { noteKindKey, shortTime, useClaudeStatus, type NoteKind } from './ClaudeParts';
+import { ClaudeActivity, type OpenTask } from './ClaudeChanges';
+import { shortTime, useClaudeStatus, type ClaudeStatus } from './ClaudeParts';
+import { StudioDialog } from './StudioDialog';
 
 const mDisconnect = makeFunctionReference<'mutation'>('mcpAuth:disconnect');
-const qRecent = makeFunctionReference<'query'>('taskNotes:recent');
-interface RecentNote { id: string; taskId: string; spaceId: string; kind: NoteKind; title: string; createdAt: number; deleted: boolean }
-type OpenTask = (taskId: string, spaceId: string) => void;
+const WRITE = 'beruang.write';
+const mSetMay = makeFunctionReference<'mutation'>('mcpAuth:setMay');
 
-/** Asked for only when someone opens it: it reads the last 50 notes. */
-function Activity({ sessionToken, onOpenTask }: { sessionToken: string; onOpenTask: OpenTask }) {
+/** What Claude may do, each with a switch. The server checks it with every change. */
+function May({ sessionToken, may, writes, onToast }: { sessionToken: string; may: Record<ClaudeAbility, boolean>; writes: boolean; onToast: ShowToast }) {
   const tr = useT();
-  const [lang] = useLanguage();
-  const { state } = useWorkspace();
-  const { data } = useResilientQuery<RecentNote[] | null>(qRecent, 'taskNotes:recent', { sessionToken });
-  if (!data) return <p className="muted-hint">{tr('common.loading')}</p>;
-  if (!data.length) return <p className="muted-hint">{tr('claude.noActivity')}</p>;
+  const setMay = useResilientMutation(mSetMay, 'mcpAuth:setMay');
+  /** Shown at once, until the server has answered. */
+  const [wish, setWish] = useState<Partial<Record<ClaudeAbility, boolean>>>({});
+  const change = async (ability: ClaudeAbility, on: boolean) => {
+    setWish((w) => ({ ...w, [ability]: on }));
+    try {
+      await setMay({ sessionToken, ability, on });
+    } catch (err) {
+      setWish((w) => ({ ...w, [ability]: !on }));
+      onToast(friendlyError(err));
+    }
+  };
   return (
-    <ul className="claude-list">
-      {data.map((n) => {
-        const task = state.todos.find((t) => t.id === n.taskId);
-        return (
-          <li key={n.id}>
-            <span>
-              <strong>{n.title || tr(noteKindKey(n.kind))}</strong>
-              <span className="muted-hint">{shortTime(n.createdAt, lang)}{n.deleted ? ` · ${tr('claude.wasDeleted')}` : ''}</span>
-            </span>
-            {task && !n.deleted
-              ? <button type="button" className="btn btn--ghost btn--sm" onClick={() => onOpenTask(n.taskId, task.spaceId)}>{plainTitle(task.title) || tr('common.untitled')}</button>
-              : !task && <span className="muted-hint">{tr('claude.taskGone')}</span>}
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      <h3 className="settings-subheading">{tr('claude.mayTitle')}</h3>
+      <p className="muted-hint">{tr('claude.mayHint')}</p>
+      {!writes && <p className="muted-hint"><strong>{tr('claude.mayOff')}</strong></p>}
+      <ul className="claude-may">
+        {ABILITIES.map((ability) => {
+          const on = wish[ability] ?? may[ability];
+          const hint = ability === 'changeTasks' ? tr('claude.may.changeTasksHint') : LATER.includes(ability) ? tr('claude.later') : '';
+          return (
+            <li key={ability} className="settings-toggle-row">
+              <div className="settings-toggle-copy">
+                <strong id={`may-${ability}`}>{tr(`claude.may.${ability}`)}</strong>
+                {hint && <span id={`may-${ability}-hint`}>{hint}</span>}
+              </div>
+              <button type="button" role="switch" aria-checked={on} aria-labelledby={`may-${ability}`} aria-describedby={hint ? `may-${ability}-hint` : undefined}
+                className={`ai-switch-btn ${on ? 'is-on' : ''}`} onClick={() => void change(ability, !on)}>
+                <span>{tr(on ? 'switch.on' : 'switch.off')}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+type Connection = ClaudeStatus['connections'][number];
+
+/** Claude only asks for permission when it connects. So a connection with less than there is now has to be made once more. */
+function Renew({ connection, busy, onEnd, onClose }: { connection: Connection; busy: boolean; onEnd: () => Promise<boolean>; onClose: () => void }) {
+  const tr = useT();
+  const own = connection.host !== 'claude.ai' && connection.host !== 'claude.com';
+  const go = async () => { if (await onEnd()) onClose(); };
+  return (
+    <StudioDialog className="note-sheet" aria-labelledby="claude-renew" onCancel={onClose} onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
+      <div className="note-sheet-content">
+        <header>
+          <h3 id="claude-renew">{tr('claude.renewTitle')}</h3>
+          <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={onClose}><X size={20} /></button>
+        </header>
+        <p>{tr('claude.renewBody')}</p>
+        {own ? <p>{tr('claude.renewOwn')}</p> : (
+          <ol className="claude-steps">{(['claude.renewStep1', 'claude.renewStep2', 'claude.renewStep3'] as const).map((key) => <li key={key}>{tr(key)}</li>)}</ol>
+        )}
+        <div className="confirm-actions">
+          <button type="button" className="btn btn--secondary" onClick={onClose}>{tr('common.cancel')}</button>
+          {own
+            ? <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void go()}>{tr('claude.renewEnd')}</button>
+            // A link, so that no browser stops the new tab.
+            : <a className="btn btn--primary" href={CONNECTORS_URL} target="_blank" rel="noopener noreferrer" onClick={() => void go()}><ExternalLink size={16} aria-hidden="true" /><span>{tr('claude.renewGo')}</span></a>}
+        </div>
+      </div>
+    </StudioDialog>
   );
 }
 
@@ -52,6 +96,7 @@ export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenTask,
   const [place, setPlace] = useClaudePlace();
   const [showActivity, setShowActivity] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [renewing, setRenewing] = useState<Connection | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const ready = Boolean(data?.available);
   useEffect(() => {
@@ -64,14 +109,17 @@ export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenTask,
   if (!data?.available) return null;
 
   const connected = data.connections.length > 0;
-  const end = async (id: string) => {
+  const writes = data.connections.some((c) => c.scopes.includes(WRITE));
+  const end = async (id: string, said: TranslationKey = 'claude.disconnected') => {
     setBusy(true);
     try {
       await disconnect({ sessionToken, id });
       await refetch();
-      onToast(tr('claude.disconnected'));
+      onToast(tr(said));
+      return true;
     } catch (err) {
       onToast(friendlyError(err));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -116,16 +164,26 @@ export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenTask,
                   <span className="muted-hint">
                     {c.host} · {tr('claude.allowedAt', { when: shortTime(c.createdAt, lang) })} · {c.lastUsedAt ? tr('claude.lastUsed', { when: shortTime(c.lastUsedAt, lang) }) : tr('claude.neverUsed')}
                   </span>
-                  <span className="muted-hint">{tr(c.scopes.includes('beruang.notes.write') ? 'claude.mayBoth' : 'claude.mayRead')}</span>
+                  <span className="muted-hint">{tr(c.scopes.includes(WRITE) ? 'claude.mayAll' : c.scopes.includes('beruang.notes.write') ? 'claude.mayBoth' : 'claude.mayRead')}</span>
+                  {!c.scopes.includes(WRITE) && <span className="muted-hint">{tr('claude.renewWhy')}</span>}
                 </span>
+                <span className="claude-list__actions">
+                {!c.scopes.includes(WRITE) && (
+                  <button type="button" className="btn btn--secondary btn--sm" aria-label={`${tr('claude.renew')}: ${c.name}`} onClick={() => setRenewing(c)}>
+                    <KeyRound size={14} aria-hidden="true" /><span>{tr('claude.renew')}</span>
+                  </button>
+                )}
                 <button type="button" className="btn btn--ghost btn--danger btn--sm" disabled={busy} aria-label={`${tr('claude.disconnect')}: ${c.name}`} onClick={() => void end(c.id)}>
                   <Unplug size={14} /><span>{tr('claude.disconnect')}</span>
                 </button>
+                </span>
               </li>
             ))}
           </ul>
         </>
       )}
+
+      {data.may && <May sessionToken={sessionToken} may={data.may} writes={writes || !connected} onToast={onToast} />}
 
       <h3 className="settings-subheading" id="claude-place">{tr('claude.openIn')}</h3>
       <div className="choice-row" role="group" aria-labelledby="claude-place">
@@ -136,8 +194,9 @@ export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenTask,
 
       <details className="claude-how" onToggle={(e) => setShowActivity(e.currentTarget.open)}>
         <summary>{tr('claude.activity')}</summary>
-        {showActivity && <Activity sessionToken={sessionToken} onOpenTask={onOpenTask} />}
+        {showActivity && <ClaudeActivity sessionToken={sessionToken} onOpenTask={onOpenTask} onToast={onToast} />}
       </details>
+      {renewing && <Renew connection={renewing} busy={busy} onClose={() => setRenewing(null)} onEnd={() => end(renewing.id, 'claude.renewed')} />}
     </div>
   );
 }

@@ -43,6 +43,7 @@ import { InviteJoinBanner, ShareSpaceDialog } from './components/ShareSpaceDialo
 import { UpgradeDialog } from './components/UpgradeDialog';
 import { BearChatLauncher } from './components/BearChatLauncher';
 import { MorningMailZone } from './components/MorningMailCard';
+import { ClaudeNews } from './components/ClaudeChanges';
 import { ReminderHost } from './components/ReminderHost';
 import { ShareCaptureScreen } from './components/ShareCaptureScreen';
 import { ConnectPage } from './components/ConnectPage';
@@ -1339,6 +1340,9 @@ export const App: React.FC = () => {
     <div className={`app-shell ${rail ? 'is-rail' : ''}`}>
       {surface !== 'admin' && <ReminderHost todos={state.todos} onOpen={(t) => openItem('todo', t.id, t.spaceId)} onToast={showToast} />}
       {syncMode === 'convex' && auth.sessionToken && surface !== 'admin' && <MorningMailZone sessionToken={auth.sessionToken} />}
+      {syncMode === 'convex' && auth.sessionToken && auth.user?.hasClaude && surface !== 'admin' && (
+        <ClaudeNews sessionToken={auth.sessionToken} busy={() => Boolean(toastRef.current?.action)} onOpenTask={(id, spaceId) => openItem('todo', id, spaceId, true)} onToast={showToast} />
+      )}
       {captureOpen && !isShareRoute && activeSpace && (
         <ShareCaptureScreen
           initialShare={sharedPayload}

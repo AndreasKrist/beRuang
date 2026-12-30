@@ -366,6 +366,8 @@ export interface AuthUser {
   emailVerified?: boolean;
   hasPassword?: boolean;
   language?: Language;
+  /** Has connected Claude at least once. */
+  hasClaude?: boolean;
   plan?: UserPlanSummary;
   usage?: UserUsageSummary;
 }
@@ -2369,10 +2371,10 @@ export const ConvexWorkspaceProvider: React.FC<{
       }
       const args = { sessionToken, ...sanitizeForServer(draft.collection, draft.value) };
       if (draft.created) edits.remember(draft.collection, draft.value as never);
-      edits.queue(draft.collection, draft.value as never, () =>
-        callMutation(SAVE_PATHS[draft.collection], (a) => saveMutRef.current[draft.collection](a), args, {
+      edits.queue(draft.collection, draft.value as never, (edit) =>
+        callMutation(SAVE_PATHS[draft.collection], (a) => saveMutRef.current[draft.collection](a), edit ? { ...args, edit } : args, {
           onSuccess: () => upsertHttpCollection(draft.collection, draft.value as never),
-        }).catch((err) => { reportError(err); throw err; }));
+        }).catch((err) => { reportError(err); throw err; }), draft.edit);
     }
     if (copies) setLastError(t('toast.unsentCopies', { count: copies }));
     void edits.flush();
@@ -2550,8 +2552,8 @@ export const ConvexWorkspaceProvider: React.FC<{
   const updateTodo = useCallback(
     (todo: TodoItem) => {
       if (sessionToken) {
-        edits.queue('todos', todo, () =>
-          callMutation('workspace:upsertTodo', (a) => upsertTodoMut(a), { ...sanitizeTodoForServer(todo), sessionToken }, {
+        edits.queue('todos', todo, (edit) =>
+          callMutation('workspace:upsertTodo', (a) => upsertTodoMut(a), { ...sanitizeTodoForServer(todo), sessionToken, edit }, {
             onSuccess: () => upsertHttpCollection('todos', todo),
           }).catch((err) => {
             reportError(err);

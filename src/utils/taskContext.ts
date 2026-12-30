@@ -7,8 +7,8 @@ const MOST = 12_000;
 const cut = (text: string, most: number) => (text.length > most ? `${text.slice(0, most - 1).trimEnd()}…` : text);
 
 const WORDS = {
-  en: { due: 'Due', repeats: 'Repeats', note: 'Note', steps: 'Sub-tasks', thoughts: 'Connected thoughts', cards: 'Connected cards', links: 'Links' },
-  id: { due: 'Tenggat', repeats: 'Berulang', note: 'Catatan', steps: 'Sub-tugas', thoughts: 'Pikiran terkait', cards: 'Kartu terkait', links: 'Tautan' },
+  en: { from: 'From', due: 'Due', repeats: 'Repeats', note: 'Note', steps: 'Sub-tasks', thoughts: 'Connected thoughts', cards: 'Connected cards', links: 'Links' },
+  id: { from: 'Dari', due: 'Tenggat', repeats: 'Berulang', note: 'Catatan', steps: 'Sub-tugas', thoughts: 'Pikiran terkait', cards: 'Kartu terkait', links: 'Tautan' },
 };
 
 /** What a caption was kept as, on a card for a link. */
@@ -36,7 +36,7 @@ export function taskContext(state: WorkspaceState, todo: TodoItem, lang: 'en' | 
 
   const parts = [
     `# ${plainTitle(todo.title)}`,
-    [todo.dueDate && `${w.due}: ${[todo.dueDate, todo.dueTime].filter(Boolean).join(' ')}`, todo.repeat && `${w.repeats}: ${repeatLabel(todo.repeat, lang)}`].filter(Boolean).join('\n'),
+    [todo.source && `${w.from}: ${[todo.source.label, todo.source.url].filter(Boolean).join(' ')}`, todo.dueDate && `${w.due}: ${[todo.dueDate, todo.dueTime].filter(Boolean).join(' ')}`, todo.repeat && `${w.repeats}: ${repeatLabel(todo.repeat, lang)}`].filter(Boolean).join('\n'),
     todo.note && `## ${w.note}\n${todo.note}`,
     todo.subtasks?.length && `## ${w.steps}\n${todo.subtasks.map((s) => `- [${s.done ? 'x' : ' '}] ${s.title}`).join('\n')}`,
     links.size > 0 && `## ${w.links}\n${[...links].slice(0, 30).map(([url, about]) => `- ${url}${about ? ` (${cut(about.replace(/\s+/g, ' '), 400)})` : ''}`).join('\n')}`,

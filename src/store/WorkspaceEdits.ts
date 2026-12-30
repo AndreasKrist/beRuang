@@ -1,4 +1,5 @@
-import type { WorkspaceState } from '../types/workspace';
+import type { TodoItem, WorkspaceState } from '../types/workspace';
+import { changedFields, mergeTask, type TaskEdit } from '../utils/taskMerge.ts';
 
 type Collection = 'thoughts' | 'notes' | 'todos' | 'canvasItems';
 type Item<K extends Collection> = NonNullable<WorkspaceState[K]>[number];
@@ -8,12 +9,16 @@ type Edit = {
   value: Any;
   /** When the saved copy this change started from was written, to notice changes made elsewhere. */
   base?: number;
+  /** Only for tasks: what was changed here, so that everything else stays as the server has it. Without it the whole task counts. */
+  edit?: TaskEdit;
   timer?: ReturnType<typeof setTimeout>;
-  send: () => Promise<unknown>;
+  send: Send;
   failed?: boolean;
 };
+/** Gets what this change is about, when only that should be saved. */
+type Send = (edit?: TaskEdit) => Promise<unknown>;
 /** A change as it is kept on this device until the server has it. */
-export interface Draft { key: string; tab: string; userId?: string; at: number; collection: Collection; value: Any; base?: number; created?: boolean }
+export interface Draft { key: string; tab: string; userId?: string; at: number; collection: Collection; value: Any; base?: number; edit?: TaskEdit; created?: boolean }
 type Keep = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 const DRAFTS_KEY = 'beruang_unsaved_edits_v1';
@@ -43,6 +48,8 @@ export class WorkspaceEdits {
   /** New items whose first save hasn't been answered yet. */
   private created = new Map<string, { collection: Collection; value: Any }>();
   private inFlight = new Map<string, number>();
+  /** Notes as they were last saved here. The live copy can be behind for a moment, or for longer without a connection. */
+  private savedNotes = new Map<string, string>();
   private listeners = new Set<() => void>();
   private version = 0;
   private keepTimer?: ReturnType<typeof setTimeout>;
@@ -84,7 +91,7 @@ export class WorkspaceEdits {
     try {
       const others = readDrafts(this.storage).filter((d) => d.tab !== this.tab && d.tab !== LEFT + this.tab);
       const mine: Draft[] = [
-        ...[...this.pending].map(([key, e]) => ({ key, collection: e.collection, value: e.value, base: e.base, ...(this.created.has(key) ? { created: true } : {}) })),
+        ...[...this.pending].map(([key, e]) => ({ key, collection: e.collection, value: e.value, base: e.base, ...(e.edit ? { edit: e.edit } : {}), ...(this.created.has(key) ? { created: true } : {}) })),
         ...[...this.created].filter(([key]) => !this.pending.has(key)).map(([key, c]) => ({ key, ...c, created: true })),
       ].map((d) => ({ ...d, tab, userId: this.userId, at: Date.now() }));
       const all = [...others, ...mine];
@@ -129,16 +136,46 @@ export class WorkspaceEdits {
     const mine = (all: Iterable<{ collection: Collection; value: Any }>) => [...all].filter((e) => e.collection === collection).map((e) => e.value as Item<K>);
     const fresh = mine(this.created.values()).filter((item) => !items.some((row) => row.id === item.id));
     if (!fresh.length && !mine(this.pending.values()).length) return items;
-    const change = (item: Item<K>) => (this.pending.get(`${collection}:${item.id}`)?.value as Item<K> | undefined) ?? item;
+    const change = (item: Item<K>) => { const edit = this.pending.get(`${collection}:${item.id}`); return edit ? this.shown(edit, item) as Item<K> : item; };
     return (collection === 'canvasItems' ? [...items, ...fresh] : [...fresh, ...items]).map(change);
   }
 
-  queue<K extends Collection>(collection: K, value: Item<K>, send: () => Promise<unknown>) {
+  /** An item with a change that isn't saved yet: in a task, what changed elsewhere meanwhile shows too. */
+  private shown(edit: Edit, saved: Any): Any {
+    return edit.edit ? mergeTask(saved as TodoItem, edit.value as TodoItem, edit.edit) : edit.value;
+  }
+
+  /** What this change of a task is about. `value` was made from what is on screen, so that includes what came from elsewhere. */
+  private taskEdit(key: string, value: Any, saved: Any | undefined, last: Edit | undefined): TaskEdit | undefined {
+    // A task the server doesn't have yet is sent whole.
+    if (!saved || this.created.has(key)) return undefined;
+    const [task, there] = [value as TodoItem, saved as TodoItem];
+    if (!last || !this.inFlight.has(key)) {
+      const note = this.savedNotes.get(key);
+      return { changed: changedFields(there, task), notes: [there.note ?? '', ...(note === undefined ? [] : [note])], subtasks: there.subtasks ?? [] };
+    }
+    if (!last.edit) return undefined;
+    // While a save is on its way nobody knows whether the server has it, so both ways count as "what it was".
+    const sent = last.timer === undefined ? last.value as TodoItem : undefined;
+    const steps = [...(sent?.subtasks ?? []), ...last.edit.subtasks];
+    return {
+      changed: [...new Set([...last.edit.changed, ...changedFields(this.shown(last, saved) as TodoItem, task)])],
+      notes: [...new Set([...(sent ? [sent.note ?? ''] : []), ...last.edit.notes])].slice(0, 4),
+      subtasks: steps.filter((s, i) => steps.findIndex((x) => x.id === s.id) === i),
+    };
+  }
+
+  /** `kept` is what a change from an earlier visit was about. */
+  queue<K extends Collection>(collection: K, value: Item<K>, send: Send, kept?: TaskEdit) {
     const key = `${collection}:${value.id}`;
     const last = this.pending.get(key);
     clearTimeout(last?.timer);
-    const saved = this.known(collection, value.id) as { updatedAt?: number } | undefined;
-    const edit: Edit = { collection, value, send, failed: false, base: this.created.has(key) ? undefined : last?.base ?? saved?.updatedAt };
+    const saved = this.known(collection, value.id);
+    const edit: Edit = {
+      collection, value, send, failed: false,
+      base: this.created.has(key) ? undefined : last?.base ?? (saved as { updatedAt?: number } | undefined)?.updatedAt,
+      edit: collection === 'todos' ? kept ?? this.taskEdit(key, value, saved, last) : undefined,
+    };
     edit.timer = setTimeout(() => this.save(key, edit), PAUSE_MS);
     this.pending.set(key, edit);
     this.notify(true);
@@ -160,7 +197,8 @@ export class WorkspaceEdits {
     edit.timer = undefined;
     edit.failed = false;
     // Typed and taken back again: there is nothing to save. While an older save is on its way we can't tell.
-    if (!this.inFlight.has(key) && !this.created.has(key) && sameContent(this.known(edit.collection, edit.value.id), edit.value)) {
+    const saved = this.known(edit.collection, edit.value.id);
+    if (!this.inFlight.has(key) && !this.created.has(key) && saved && sameContent(saved, this.shown(edit, saved))) {
       this.pending.delete(key);
       this.notify();
       return Promise.resolve();
@@ -174,10 +212,18 @@ export class WorkspaceEdits {
     const succeed = () => {
       landed();
       this.created.delete(key);
+      if (edit.collection === 'todos') this.savedNotes.set(key, (edit.value as TodoItem).note ?? '');
       if (this.pending.get(key) !== edit) {
         // What was typed since then starts from this save.
         const newer = this.pending.get(key);
-        if (newer) newer.base = undefined;
+        if (newer) {
+          newer.base = undefined;
+          if (edit.collection === 'todos') {
+            const [was, now] = [edit.value as TodoItem, newer.value as TodoItem];
+            const since = changedFields(was, now);
+            newer.edit = { changed: newer.edit ? since.filter((f) => newer.edit!.changed.includes(f)) : since, notes: [...new Set([was.note ?? '', ...(newer.edit?.notes ?? [])])].slice(0, 4), subtasks: was.subtasks ?? [] };
+          }
+        }
         this.notify();
         return;
       }
@@ -191,7 +237,7 @@ export class WorkspaceEdits {
       edit.failed = true;
       this.notify();
     };
-    return edit.send().then(succeed, fail);
+    return edit.send(edit.edit).then(succeed, fail);
   }
 
   retryFailed = () => {
@@ -257,6 +303,8 @@ function tabId(): string {
 export function draftPlan(draft: Draft, server: Any | undefined): 'send' | 'drop' | 'copy' {
   if (!server) return draft.created ? 'send' : 'drop';
   if (sameContent(server, draft.value)) return 'drop';
+  // It says itself what was changed, and the rest of the task stays as it is now.
+  if (draft.edit) return 'send';
   const changed = (server as { updatedAt?: number }).updatedAt;
   // Nothing newer on the server, or no way to tell: the last one to type wins, as it does while the tab is open.
   if (changed === undefined || draft.base === undefined || changed <= draft.base) return 'send';

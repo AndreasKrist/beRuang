@@ -1,10 +1,11 @@
 import React, { useLayoutEffect, useRef } from 'react';
-import { Check, Plus, X } from 'lucide-react';
+import { Check, ExternalLink, Plus, X } from 'lucide-react';
 import { useLanguage, useT } from '../i18n/translations';
 import type { Subtask, TodoItem } from '../types/workspace';
 import { dayKey } from '../utils/dueDates';
 import { askToRemind } from '../utils/reminders';
 import { cleanRepeat, dayPlus, repeatDays, repeatFrom, repeatLabel, weekdayName, weekdayOf } from '../utils/repeat';
+import { safeHttpUrl } from '../utils/safeUrl';
 import { AutoField } from './AutoField';
 import { StudioSelect } from './StudioSelect';
 
@@ -66,6 +67,19 @@ export function TaskTiming({ todo, onChange }: { todo: TodoItem; onChange: Chang
   );
 }
 
+/** Where the request came from, when Claude made the task from an email or a message. */
+export function TaskSource({ source }: { source: TodoItem['source'] }) {
+  const tr = useT();
+  if (!source) return null;
+  const url = safeHttpUrl(source.url);
+  const label = tr('claude.sourceFrom', { label: source.label });
+  return (
+    <p className="task-source">
+      {url ? <a href={url} target="_blank" rel="noopener noreferrer" title={url}><span>{label}</span><ExternalLink size={13} aria-hidden="true" /></a> : label}
+    </p>
+  );
+}
+
 const MOST_SUBTASKS = 50;
 
 /** A short note and a checklist inside one task. */
@@ -96,6 +110,7 @@ export function TaskDetails({ todo, onChange }: { todo: TodoItem; onChange: Chan
   return (
     <>
       <AutoField
+        addedTo
         className="field-input todo-note"
         maxLength={4000}
         aria-label={tr('tasks.note')}

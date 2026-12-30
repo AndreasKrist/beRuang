@@ -5,11 +5,13 @@ import { useLanguage, useT, type TranslationKey } from '../i18n/translations';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { ShowToast, TodoItem } from '../types/workspace';
 import { taskPrompt } from '../utils/claudePrompt';
+import type { ClaudeAbility } from '../utils/claudeMay';
 import { copyText } from '../utils/clipboard';
 import { friendlyError } from '../utils/friendlyError';
 import { openClaude, savedClaudePlace } from '../utils/openClaude';
 import { plainTitle } from '../utils/plainTitle';
 import { taskContext } from '../utils/taskContext';
+import { MOST_NOTE } from '../utils/taskMerge';
 import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
 import { MarkdownText } from './MarkdownText';
 import { StudioDialog } from './StudioDialog';
@@ -20,21 +22,19 @@ export interface ClaudeStatus {
   available: boolean;
   url: string;
   connections: { id: string; name: string; host: string; scopes: string[]; createdAt: number; lastUsedAt: number | null }[];
+  may: Record<ClaudeAbility, boolean> | null;
 }
 const qStatus = makeFunctionReference<'query'>('mcpAuth:status');
 export const useClaudeStatus = (sessionToken: string) => useResilientQuery<ClaudeStatus | null>(qStatus, 'mcpAuth:status', { sessionToken });
 
 const qNotes = makeFunctionReference<'query'>('taskNotes:list');
 const mSetDeleted = makeFunctionReference<'mutation'>('taskNotes:setDeleted');
-export type NoteKind = 'plan' | 'draft' | 'summary' | 'checklist' | 'other';
+type NoteKind = 'plan' | 'draft' | 'summary' | 'checklist' | 'other';
 interface ClaudeNote { id: string; kind: NoteKind; title: string; body: string; clientName: string; createdAt: number }
-export const noteKindKey = (kind: NoteKind): TranslationKey => `claude.kind.${kind}`;
+const noteKindKey = (kind: NoteKind): TranslationKey => `claude.kind.${kind}`;
 
 export const shortTime = (at: number, lang: 'en' | 'id'): string =>
   new Date(at).toLocaleString(lang === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-
-/** A task's own note has room for this much. */
-const MOST_NOTE = 4000;
 
 interface TaskProps { todo: TodoItem; onChange: (change: Partial<TodoItem>) => void; onToast: ShowToast }
 
@@ -78,6 +78,15 @@ function StartButton({ sessionToken, todo, onToast, onOpenSettings }: Omit<TaskP
       )}
     </>
   );
+}
+
+/** On what Claude made: when, and through which connection. */
+export function ByClaude({ by }: { by: TodoItem['byClaude'] }) {
+  const tr = useT();
+  const [lang] = useLanguage();
+  if (!by) return null;
+  const about = tr('claude.byTitle', { name: by.name, when: shortTime(by.at, lang) });
+  return <span className="task-mark" title={about}><Sparkles size={12} aria-hidden="true" /><span aria-hidden="true">{tr('claude.by')}</span><span className="sr-only">{about}</span></span>;
 }
 
 function FromClaude({ sessionToken, todo, onChange, onToast }: TaskProps & { sessionToken: string }) {

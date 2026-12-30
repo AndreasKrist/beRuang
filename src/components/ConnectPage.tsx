@@ -55,6 +55,7 @@ function Ask({ sessionToken, request, onLeave }: { sessionToken: string; request
       </Shell>
     );
   }
+  const changes = asked.scopes.includes('beruang.write');
   return (
     <Shell title={tr('connect.title', { name: asked.name })}>
       <dl className="connect-facts">
@@ -65,7 +66,9 @@ function Ask({ sessionToken, request, onLeave }: { sessionToken: string; request
       <ul className="connect-may">
         {asked.scopes.includes('beruang.read') && <li><Check size={17} aria-hidden="true" /><span>{tr('connect.mayRead')}</span></li>}
         {asked.scopes.includes('beruang.notes.write') && <li><Check size={17} aria-hidden="true" /><span>{tr('connect.mayWrite')}</span></li>}
+        {changes && <li><Check size={17} aria-hidden="true" /><span>{tr('connect.mayChange')}</span></li>}
       </ul>
+      {changes && <p className="muted-hint">{tr('connect.mayChoose')}</p>}
       {asked.own && <p className="connect-own"><MonitorSmartphone size={18} aria-hidden="true" /><span>{tr('connect.own')}</span></p>}
       <p className="muted-hint">{tr('connect.privacy')}</p>
       {problem && <p className="connect-problem" role="alert">{problem}</p>}

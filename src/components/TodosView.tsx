@@ -16,8 +16,8 @@ import { useSpotlight } from '../utils/useSpotlight';
 import type { Spotlight } from '../utils/useSpotlight';
 
 import { BearPrompt } from './BearMascot';
-import { TaskClaude } from './ClaudeParts';
-import { TaskDetails, TaskTiming } from './TaskOptions';
+import { ByClaude, TaskClaude } from './ClaudeParts';
+import { TaskDetails, TaskSource, TaskTiming } from './TaskOptions';
 import { TaskGuessLine, useTaskText } from './TaskText';
 import { pluralKey, useLanguage, useT } from '../i18n/translations';
 
@@ -82,7 +82,13 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
     () => (everywhere ? state.todos : spaceTasks(state, spaceId)),
     [state.todos, spaceId, everywhere]
   );
-  const groups = groupTodos(todos);
+  /**
+   * Where the task someone is typing in stands. When its day changes elsewhere, by Claude or on their phone, it would
+   * jump to another list and take the field away under their fingers, so it only moves once they have left it.
+   */
+  const [held, setHeld] = useState<Pick<TodoItem, 'id' | 'dueDate' | 'dueTime' | 'done'> | null>(null);
+  const groups = groupTodos(held ? todos.map((t) => (t.id === held.id ? { ...t, ...held } : t)) : todos);
+  if (held) for (const list of Object.values(groups)) list.forEach((t, i) => { if (t.id === held.id) list[i] = todos.find((x) => x.id === t.id) ?? t; });
   const sections = [
     { id: 'late', label: tr('tasks.late'), items: groups.late },
     { id: 'today', label: tr('tasks.today'), items: groups.today },
@@ -103,7 +109,14 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
     setImportant(false);
   };
 
+  /** Their own change of the day moves it at once. */
+  const setTiming = (todo: TodoItem, change: Partial<TodoItem>) => {
+    setHeld(null);
+    updateTodo({ ...todo, ...change });
+  };
+
   const toggle = (todo: TodoItem) => {
+    setHeld(null);
     updateTodo({ ...todo, done: !todo.done });
     if (todo.done) return;
     onToast(todo.repeat
@@ -127,7 +140,9 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
     const linkedDesigns = designLinksForEntity(state.connections, todo.id, todo.spaceId);
     const editing = editingId === todo.id;
     return (
-      <li key={todo.id} id={'item-' + todo.id} className={`todo-row ${todo.done ? 'is-done' : ''}`}>
+      <li key={todo.id} id={'item-' + todo.id} className={`todo-row ${todo.done ? 'is-done' : ''}`}
+        onFocus={(e) => { if (held?.id !== todo.id && e.target.matches('textarea, input[type=text]')) setHeld({ id: todo.id, dueDate: todo.dueDate, dueTime: todo.dueTime, done: todo.done }); }}
+        onBlur={(e) => { if (held && !e.currentTarget.contains(e.relatedTarget)) setHeld(null); }}>
         <button
           type="button"
           role="checkbox"
@@ -175,6 +190,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
             )}
             {todo.note && <span className="task-mark" title={todo.note.slice(0, 200)}><StickyNote size={12} aria-hidden="true" /><span className="sr-only">{tr('tasks.hasNote')}</span></span>}
             {todo.claudeNotes ? <span className="task-mark" title={tr('claude.noteCount', { count: todo.claudeNotes })}><Sparkles size={12} aria-hidden="true" /><span className="sr-only">{tr('claude.noteCount', { count: todo.claudeNotes })}</span></span> : null}
+            <ByClaude by={todo.byClaude} />
             {todo.priority === 'high' && <span className="priority-pill priority-pill--high">{tr('tasks.important')}</span>}
             {todo.priority === 'low' && <span className="priority-pill priority-pill--low">{tr('tasks.canWait')}</span>}
             {linkedThought && (
@@ -213,11 +229,12 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
 
         {editing && (
           <div className="todo-edit">
+            <TaskSource source={todo.source} />
             <DuePicker
               value={todo.dueDate ?? ''}
-              onChange={(day) => updateTodo({ ...todo, dueDate: day || undefined, ...(day ? {} : { dueTime: undefined, repeat: undefined }) })}
+              onChange={(day) => setTiming(todo, { dueDate: day || undefined, ...(day ? {} : { dueTime: undefined, repeat: undefined }) })}
             />
-            <TaskTiming todo={todo} onChange={(change) => updateTodo({ ...todo, ...change })} />
+            <TaskTiming todo={todo} onChange={(change) => setTiming(todo, change)} />
             <div className="choice-row" role="group" aria-label={tr('tasks.important')}>
               {([['high', tr('tasks.important')], ['medium', tr('tasks.normal')], ['low', tr('tasks.canWait')]] as [TodoPriority, string][])
                 .map(([id, label]) => (
