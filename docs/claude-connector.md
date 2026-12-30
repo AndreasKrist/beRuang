@@ -1,6 +1,6 @@
 # beRuang di Claude (server MCP)
 
-Claude membaca tugas, pikiran, link, dan file dari beRuang, lalu menyimpan rencana atau draf ke sebuah tugas. Semua pemikiran terjadi di akun Claude milik orangnya. Server beRuang hanya menjawab pertanyaan data dan tidak pernah memanggil AI untuk fitur ini.
+Claude membaca tugas, pikiran, link, dan file dari beRuang, menambah dan mengubah tugas, dan menyimpan rencana atau draf ke sebuah tugas. Claude tidak pernah menghapus, dan semua perubahannya bisa diurungkan. Semua pemikiran terjadi di akun Claude milik orangnya. Server beRuang hanya menjawab pertanyaan data dan tidak pernah memanggil AI untuk fitur ini.
 
 ## Alamat
 
@@ -35,8 +35,13 @@ Settings mengambil URL connector dari server (`mcpAuth:status`), bukan dari env 
 | `convex/mcpTools.ts` | Nama, deskripsi, dan pemeriksaan argumen tool |
 | `convex/mcpData.ts` | Semua pertanyaan baca |
 | `convex/mcpText.ts` | Jawaban sebagai Markdown |
+| `convex/claudeChanges.ts` | Satu-satunya jalan untuk mengubah: scope, izin per kemampuan, panggilan ganda, catatan perubahan |
+| `convex/claudeTasks.ts` | Tool tugas |
+| `convex/claudeActions.ts` | Mengurungkan, mengembalikan, Aktivitas, kabar untuk toast |
 | `convex/taskNotes.ts` | Catatan dari Claude: tambah, hapus, pulihkan |
-| `src/components/ClaudeParts.tsx`, `ClaudeSettingsCard.tsx` | Panel tugas dan Settings |
+| `src/utils/claudeMay.ts` | Daftar kemampuan dan nilai awalnya |
+| `src/utils/taskMerge.ts` | Dua perubahan di tugas yang sama, dipakai app dan server |
+| `src/components/ClaudeParts.tsx`, `ClaudeChanges.tsx`, `ClaudeSettingsCard.tsx` | Panel tugas, toast dan Aktivitas, Settings |
 
 **Kenapa bukan SDK resmi:** `@modelcontextprotocol/sdk` 1.32.3 bisa dibundel, tetapi hasilnya 733 KB (173 KB gzip), dan pemeriksa skemanya (ajv) memakai `new Function`. Yang dibutuhkan hanya tujuh method tanpa sesi dan tanpa SSE. MCP Inspector resmi dipakai untuk memastikan handler ini cocok.
 
@@ -62,19 +67,53 @@ Satu baris `mcpConnections` adalah satu keluarga token, jadi `mcpTokens` tidak p
 ## Tool
 
 - Scope `beruang.read`: `list_spaces`, `get_today`, `list_tasks`, `get_task`, `list_thoughts`, `get_thought`, `list_board`, `search`, `get_file`.
-- Scope `beruang.notes.write`: `add_task_note`, satu-satunya yang menulis.
+- Scope `beruang.notes.write`: `add_task_note`.
+- Scope `beruang.write`: tool di tabel ini.
 - Prompt di menu Claude: `siapkan_tugas`, `apa_sekarang`.
+
+| Tool | Kemampuan di Settings | Anotasi |
+|---|---|---|
+| `create_tasks` (1 sampai 20) | Membuat tugas baru | menambah |
+| `add_subtasks` | Mengubah tugas | menambah |
+| `update_task`, `set_subtask_done` | Mengubah tugas | `destructiveHint` |
+| `complete_task` | Menandai tugas selesai (awalnya mati) | `destructiveHint` |
+| `undo_last_change` | selalu boleh | `destructiveHint` |
 
 Aturan dan batasnya:
 
 - Jawaban maksimal ±20.000 karakter (`get_thought` 45.000). Yang terlalu panjang dipotong mulai dari teks terpanjang.
 - Halaman bisa berisi lebih sedikit dari `limit` dan tetap punya `next_cursor`: pembacaan berhenti di sekitar 90.000 karakter.
-- Batas per koneksi: 120 permintaan per menit, 30 catatan per jam. Satu tugas menampung 30 catatan yang belum dihapus.
+- Batas per koneksi: 120 permintaan per menit, 30 catatan per jam, 120 perubahan per jam. Satu tugas menampung 30 catatan yang belum dihapus.
 - Hari dan jam mengikuti zona waktu email pagi kalau menyala, lalu browser yang memberi izin, lalu Asia/Jakarta.
 - `get_file` hanya mengirim gambar sampai 1 MB. URL penyimpanan tidak pernah dikirim.
 - Ruang yang dibagikan orang lain tidak terbaca. Foto yang ditaruh tamu di ruangmu juga tidak, karena itu milik mereka.
 
-Tool baru wajib: lewat `requireMcpUser` dengan scope, membaca hanya lewat index `ownerId`, tidak mengembalikan URL penyimpanan, ikut diukur di `tests/live/claude.test.mjs`, dan tidak memanggil AI di server. Token, kode, dan id permintaan hanya disimpan sebagai hash SHA-256.
+Tool baru wajib: lewat `requireMcpUser` dengan scope (yang mengubah: lewat `changes()` di `convex/claudeChanges.ts`), membaca hanya lewat index `ownerId`, tidak mengembalikan URL penyimpanan, ikut diukur di `tests/live/claude.test.mjs`, dan tidak memanggil AI di server. Token, kode, dan id permintaan hanya disimpan sebagai hash SHA-256.
+
+## Izin
+
+- **Scope.** Koneksi baru meminta ketiga scope. Koneksi dari sebelum `beruang.write` tetap jalan untuk semua yang lama. Tool perubahan menjawabnya dengan `isError` dan penjelasan, bukan 403, supaya koneksinya tidak terlihat rusak. `add_task_note` dengan koneksi yang hanya boleh membaca tetap 403.
+- **Memperbarui izin.** Claude hanya meminta izin saat menyambung. Settings > Claude > Perbarui izin memutus koneksi lama dan membuka daftar connector di Claude.
+- **Per kemampuan.** Sakelarnya di Settings, disimpan di `users.claudeMay`, diperiksa server di setiap perubahan, dan berlaku untuk semua koneksi.
+
+## Perubahan dan mengurungkan
+
+- Setiap perubahan menulis satu baris `claudeActions` per item, berisi hanya yang berubah. Kalimatnya dibuat app, karena bahasanya dua. Dibuang setelah 30 hari.
+- `todos.updatedAt` adalah nomor versi. Mengurungkan hanya jalan kalau versinya masih yang ditinggalkan Claude. Kalau sudah diubah orangnya, item itu dibiarkan. Setelah diurungkan, versinya kembali ke yang lama, jadi perubahan Claude sebelumnya juga bisa diurungkan, mulai dari yang terbaru.
+- Satu panggilan yang membuat banyak tugas (`batchId`) diurungkan sekaligus, kecuali tugas yang sudah diubah orangnya.
+- Mengurungkan pembuatan menghapus tugasnya lewat jalur hapus biasa (`removeTask`). Isinya disimpan di `claudeActions.removed`, jadi bisa dikembalikan.
+- Menyelesaikan tugas berulang membuat tugas berikutnya (`followRepeat`). Kalau diurungkan, tugas berikutnya ikut pergi selama belum disentuh.
+- Panggilan yang persis sama dalam 2 menit tidak dikerjakan dua kali. `dedupe_key` di `create_tasks` mencegah tugas dobel selama tugasnya masih ada. Yang disimpan hanya hash-nya.
+- Toast memakai `claudeActions:news`: paling banyak lima baris, dan hanya untuk akun yang pernah menyambungkan Claude (`users.claudeSince`).
+
+## Tab yang sedang terbuka
+
+Dulu tab mengirim tugas utuh, jadi salinannya yang lebih lama menimpa perubahan Claude. Sekarang `upsertTodo` juga menerima `edit`: apa saja yang diubah di tab itu, serta isi catatan dan sub-tugas sebelum diubah. `mergeTask` menyimpan hanya itu, sisanya tetap seperti di server.
+
+- Catatan: Claude hanya menambah di akhir. Tambahannya diletakkan di belakang yang sedang diketik.
+- Sub-tugas digabung satu per satu.
+- Isian yang sama diubah di dua tempat: yang diketik orangnya menang.
+- Tab lama yang belum dimuat ulang masih mengirim tugas utuh.
 
 ## Yang dibaca dari database
 
@@ -90,7 +129,13 @@ Diukur `tests/live/claude.test.mjs` di akun berisi 300 pikiran (±2 KB), 150 tug
 | `list_tasks` | ±10 |
 | `get_thought` | ±4 |
 | `list_spaces` | ±1 |
+| `undo_last_change` | ±31 (+2 ditulis) |
+| `create_tasks`, 3 tugas | ±2 sampai 7 (+8 ditulis) |
+| `set_subtask_done`, `add_subtasks` | ±3 (+2,5 ditulis) |
+| `update_task`, `complete_task` | ±2 (+2 ditulis) |
 | Pemeriksaan token dan batas, tiap permintaan | ±1,5 (+0,3 ditulis) |
+
+Kalau app terbuka, setiap perubahan juga membuatnya membaca ulang satu bagian daftar tugas (±50 sampai 77 KB di akun ini) dan kabar untuk toast (±4 KB).
 
 Tes gagal di atas 90 KB. `list_thoughts` paling mahal karena Convex membaca baris utuh walau yang dikirim hanya potongannya.
 
@@ -108,12 +153,22 @@ Pemilik utama, akun uji, dan akun dengan `users.claudeConnector: true`. `false` 
 
 ## Tes lokal
 
+Mencoba sendiri, dengan backend yang hanya ada di komputer ini dan hilang setelah Ctrl+C:
+
 ```powershell
-npx vitest run tests/convex/claude.test.ts
+node tests/play.mjs
+```
+
+Perintah itu menulis alamat beRuang dan alamat connector-nya. Semua akun di sana boleh menyambungkan Claude.
+
+Tes otomatis:
+
+```powershell
+npx vitest run tests/convex/claude
 ```
 
 ```powershell
-node --test tests/claude.test.mjs
+node --test tests/claude.test.mjs tests/task-merge.test.mjs
 ```
 
 ```powershell
@@ -122,13 +177,13 @@ node tests/run-browser.mjs live/claude
 
 Dengan MCP Inspector:
 
-1. Jalankan `npx convex dev` (backend lokal) dan `npm run dev`.
-2. `npx convex env set APP_URL http://localhost:5173`, supaya halaman izin terbuka di aplikasi lokal.
-3. Buka aplikasinya, buat akun, lalu izinkan akun itu dengan `mcpAuth:allow`.
-4. `npx @modelcontextprotocol/inspector --transport http --server-url http://127.0.0.1:3211/mcp`
-5. Nyalakan sambungannya. Halaman `/connect` terbuka dengan peringatan "aplikasi di komputermu sendiri". Tekan Izinkan.
-6. Di Tools, jalankan `get_today`, lalu `add_task_note` dengan id tugas dari sana.
-7. Buka tugas itu di beRuang: catatannya ada di "Dari Claude". Hapus, lalu Urungkan.
+1. Jalankan `node tests/play.mjs`. Jangan `npx convex dev`: dengan `.env.local` yang biasa, itu mengirim kode ke backend dev di cloud.
+2. Buka aplikasinya dan buat akun.
+3. `npx @modelcontextprotocol/inspector --transport http --server-url http://127.0.0.1:3211/mcp`
+4. Nyalakan sambungannya. Halaman `/connect` terbuka dengan peringatan "aplikasi di komputermu sendiri". Tekan Izinkan.
+5. Di Tools, jalankan `get_today`, lalu `add_task_note` dengan id tugas dari sana.
+6. Buka tugas itu di beRuang: catatannya ada di "Dari Claude". Hapus, lalu Urungkan.
+7. Jalankan `create_tasks`, `update_task`, lalu `undo_last_change` dengan beRuang tetap terbuka: label, toast, dan Settings > Claude > Aktivitas ikut berubah.
 
 Lewat domain sendiri, dengan runtime Cloudflare yang asli (`npm run build` dulu):
 
@@ -144,7 +199,10 @@ Settings > Claude > Putuskan. Berlaku di permintaan berikutnya.
 
 ## Langkah berikutnya
 
-1. Ruang yang dibagikan orang lain.
-2. Tahap 3: membuat dan mengubah tugas, dengan scope baru.
-3. Tombol di Admin Console untuk membuka fitur ini per orang.
-4. Catatan dari Claude di cadangan JSON.
+1. Tahap 2 sampai 4 ronde ini: konteks dan brief per ruang, lalu pikiran, kartu Papan dan prompt, lalu rencana hari dan review mingguan.
+2. Protokol MCP 2026-07-28, untuk [elicitation](https://claude.com/docs/connectors/building/elicitation) (formulir konfirmasi di chat) dan [Skills over MCP](https://claude.com/docs/connectors/building/skills). Butuh `server/discover` dan tetap melayani versi lama.
+3. [MCP App](https://claude.com/docs/connectors/building/mcp-apps/quickstart): daftar tugas dan papan yang bisa dipakai di dalam chat Claude.
+4. Unggah dan unduh file lewat Claude. Masih eksperimental, dan host penyimpanannya harus disetujui.
+5. Thumbnail link disalin ke penyimpanan sendiri, dan transkrip YouTube.
+6. Ruang yang dibagikan orang lain, serta tool hapus atau arsip. Pencarian berdasarkan makna tidak, karena butuh AI di server.
+7. Tombol di Admin Console untuk membuka fitur ini per orang, dan catatan dari Claude di cadangan JSON.
