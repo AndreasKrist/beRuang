@@ -204,16 +204,22 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     const card = page.locator('.settings-card', { hasText: 'Connector URL' });
     await card.waitFor();
     assert.equal(await card.getByLabel('Connector URL').inputValue(), `${site}/mcp`);
+    const add = card.getByRole('link', { name: 'Add to Claude' });
+    const form = new URL(await add.getAttribute('href'));
+    assert.deepEqual([form.origin + form.pathname, Object.fromEntries(form.searchParams)], ['https://claude.ai/customize/connectors', { modal: 'add-custom-connector', connectorName: 'beRuang', connectorUrl: `${site}/mcp` }]);
+    assert.deepEqual([await add.getAttribute('target'), await add.getAttribute('rel')], ['_blank', 'noopener noreferrer']);
     await card.getByText('Recent notes from Claude').click();
     await card.getByText('First steps').waitFor();
     await card.getByText('How to connect').click();
     assert.deepEqual(await violations(page, 'settings'), []);
+    if (process.env.SHOTS) await card.screenshot({ path: `${process.env.SHOTS}/claude-card.png` });
     await card.getByRole('button', { name: /^Task 1 / }).click();
     await page.locator('.claude-note').waitFor();
     await page.goto('about:blank');
     await page.goto(`${server.url}/#settings`);
     await card.getByRole('button', { name: 'Disconnect: Claude' }).click();
     await card.getByText('Not connected').waitFor();
+    if (process.env.SHOTS) { await page.setViewportSize({ width: 375, height: 812 }); await card.screenshot({ path: `${process.env.SHOTS}/claude-card-small.png` }); await page.setViewportSize({ width: 1280, height: 800 }); }
     const res = await post('/mcp', '{"jsonrpc":"2.0","id":1,"method":"ping"}', { Authorization: `Bearer ${access}` });
     assert.equal(res.status, 401);
 

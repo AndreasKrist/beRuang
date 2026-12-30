@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { onRequest } from '../functions/_middleware.js';
-import { claudeUrl } from '../src/utils/openClaude.ts';
+import { addToClaudeUrl, claudeUrl } from '../src/utils/openClaude.ts';
 import { nowPrompt, taskPrompt } from '../src/utils/claudePrompt.ts';
 import { readMarkdown } from '../src/utils/markdown.ts';
 import { resolvePathname, shouldSyncWorkspaceUrl } from '../src/utils/routes.ts';
@@ -57,6 +57,8 @@ test('the prompt for a task fits into an address, in both languages', () => {
   }
   assert.ok(claudeUrl('desktop', 'x').startsWith('claude://claude.ai/new?q='));
   assert.ok(claudeUrl('browser', 'x').startsWith('https://claude.ai/new?q='));
+  // The form of claude.com/docs/connectors/building/directory-vs-custom, "Custom connector install link".
+  assert.equal(addToClaudeUrl('https://mcp.getberuang.com/mcp'), 'https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=beRuang&connectorUrl=https%3A%2F%2Fmcp.getberuang.com%2Fmcp');
 });
 
 test('the context for another AI has everything around a task, and stays short', () => {

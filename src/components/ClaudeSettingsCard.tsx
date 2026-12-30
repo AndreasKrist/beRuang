@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Copy, Sparkles, Unplug } from 'lucide-react';
+import { Copy, ExternalLink, Sparkles, Unplug } from 'lucide-react';
 import { makeFunctionReference } from 'convex/server';
 import { useLanguage, useT } from '../i18n/translations';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { ShowToast } from '../types/workspace';
 import { copyText } from '../utils/clipboard';
 import { friendlyError } from '../utils/friendlyError';
-import { useClaudePlace, type ClaudePlace } from '../utils/openClaude';
+import { addToClaudeUrl, useClaudePlace, type ClaudePlace } from '../utils/openClaude';
 import { plainTitle } from '../utils/plainTitle';
 import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
 import { noteKindKey, shortTime, useClaudeStatus, type NoteKind } from './ClaudeParts';
@@ -85,6 +85,10 @@ export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenTask,
       </h2>
       <p className="muted-hint">{tr('claude.about')}</p>
 
+      <a className={`btn ${connected ? 'btn--secondary' : 'btn--primary'} claude-add`} href={addToClaudeUrl(data.url)} target="_blank" rel="noopener noreferrer">
+        <ExternalLink size={15} /><span>{tr('claude.add')}</span>
+      </a>
+
       <div className="claude-url">
         <label htmlFor="claude-url">{tr('claude.url')}</label>
         <input id="claude-url" className="field-input" readOnly value={data.url} onFocus={(e) => e.currentTarget.select()} />
@@ -96,8 +100,9 @@ export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenTask,
       <details className="claude-how" open={!connected}>
         <summary>{tr('claude.how')}</summary>
         <ol>
-          {(['claude.step1', 'claude.step2', 'claude.step3', 'claude.step4', 'claude.step5'] as const).map((key) => <li key={key}>{tr(key)}</li>)}
+          {(['claude.step1', 'claude.step2', 'claude.step3', 'claude.step4'] as const).map((key) => <li key={key}>{tr(key)}</li>)}
         </ol>
+        <p className="muted-hint">{tr('claude.byHand')}</p>
       </details>
 
       {connected && (

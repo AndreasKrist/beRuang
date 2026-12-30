@@ -21,7 +21,7 @@ Servernya sendiri HTTP action Convex (`convex/http.ts`). Domain sendiri di Conve
 | `/register`, `/authorize`, `/token`, `/revoke` | OAuth 2.1 |
 | `<app>/connect?request=…` | Halaman izin, di aplikasi (`src/components/ConnectPage.tsx`) |
 
-Settings mengambil URL connector dari server (`mcpAuth:status`), bukan dari env build.
+Settings mengambil URL connector dari server (`mcpAuth:status`), bukan dari env build. Tombol "Tambahkan ke Claude" (`addToClaudeUrl` di `src/utils/openClaude.ts`) memakai [link pemasangan resmi Anthropic](https://claude.com/docs/connectors/building/directory-vs-custom): formulirnya terbuka di claude.ai dengan nama dan URL sudah terisi, dan orangnya tetap menekan Add sendiri.
 
 ## Berkas
 

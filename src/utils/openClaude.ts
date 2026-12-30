@@ -22,6 +22,10 @@ export function useClaudePlace(): [ClaudePlace, (place: ClaudePlace) => void] {
 export const claudeUrl = (place: ClaudePlace, prompt: string): string =>
   `${place === 'desktop' ? 'claude://claude.ai/new' : 'https://claude.ai/new'}?q=${encodeURIComponent(prompt)}`;
 
+/** Claude's own page for adding a connector, with the name and the address filled in. The person still confirms there. */
+export const addToClaudeUrl = (connectorUrl: string): string =>
+  `https://claude.ai/customize/connectors?${new URLSearchParams({ modal: 'add-custom-connector', connectorName: 'beRuang', connectorUrl })}`;
+
 /** False when the browser didn't let a new tab open. */
 export function openClaude(place: ClaudePlace, prompt: string): boolean {
   if (place === 'desktop') {

@@ -7991,10 +7991,12 @@
 .claude-state { margin-left: auto; padding: 2px 9px; border-radius: var(--radius-pill); background: var(--color-panel); color: var(--color-ink); font-size: var(--text-xs); font-weight: 600; }
 .claude-state.is-on { background: var(--color-mint-soft); color: var(--color-mint-ink); }
 
+.claude-add { align-self: flex-start; justify-self: start; width: fit-content; }
 .claude-url { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; }
 .claude-url label { grid-column: 1 / -1; font-size: var(--text-sm); font-weight: 600; }
 
 .claude-how summary { cursor: pointer; padding-block: 6px; font-size: var(--text-sm); font-weight: 600; }
+.claude-how > p { margin: 10px 0 0; }
 .claude-how ol { margin: 4px 0 0; padding-left: 22px; display: grid; gap: 7px; font-size: var(--text-sm); line-height: 1.5; }
 
 .connect-card h1 { margin: 4px 0 0; font-size: var(--text-2xl); line-height: 1.2; overflow-wrap: anywhere; }
