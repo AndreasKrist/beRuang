@@ -39,6 +39,9 @@ export interface TodoItem {
   subtasks?: Subtask[];
   /** How many notes from Claude the server has for it. Never sent back. */
   claudeNotes?: number;
+  /** Where the request came from, and that Claude made it. Only the server writes these. */
+  source?: { label: string; url?: string };
+  byClaude?: { name: string; at: number };
   linkedNoteId?: string;
   createdAt: number;
 }

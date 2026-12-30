@@ -141,6 +141,8 @@ export interface SessionUser {
   mustConfirmEmail: boolean;
   hasPassword: boolean;
   language?: 'en' | 'id';
+  /** Has connected Claude at least once. */
+  hasClaude: boolean;
   planId?: Id<'plans'>;
   customRoleId?: Id<'adminRoles'>;
 }
@@ -194,6 +196,7 @@ export async function requireSessionUser(
     mustConfirmEmail,
     hasPassword: Boolean(user.passwordHash),
     language: user.language,
+    hasClaude: Boolean(user.claudeSince),
     planId: user.planId as Id<'plans'> | undefined,
     customRoleId: user.customRoleId as Id<'adminRoles'> | undefined,
   };
@@ -312,6 +315,7 @@ export const getAuthStatus = query({
           emailVerified: user.emailVerified,
           hasPassword: user.hasPassword,
           language: user.language,
+          hasClaude: user.hasClaude,
           plan: {
             id: plan.id ? String(plan.id) : null,
             slug: plan.slug,

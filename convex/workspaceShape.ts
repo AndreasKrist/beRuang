@@ -94,6 +94,8 @@ export const todoRows = (rows: Doc<'todos'>[], skipped: Skipped, userId: string)
   subtasks: t.subtasks,
   // Notes from Claude are only for the owner of the task.
   claudeNotes: t.ownerId === userId ? t.claudeNotes : undefined,
+  byClaude: t.ownerId === userId && t.byClaude ? { name: t.byClaude.name, at: t.byClaude.at } : undefined,
+  source: t.source,
   linkedNoteId: t.linkedNoteId,
   createdAt: t.createdAt || 0,
 }));

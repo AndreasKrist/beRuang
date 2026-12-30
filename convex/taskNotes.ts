@@ -1,8 +1,10 @@
 import { ConvexError, v } from 'convex/values';
+import { plainTitle } from '../src/utils/plainTitle';
 import { internal } from './_generated/api';
 import type { Doc } from './_generated/dataModel';
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { requireSessionUser } from './auth';
+import { record } from './claudeChanges';
 import { DELETED_ITEM_TTL_MS } from './deletedItems';
 import { requireMcpUser } from './mcpAuth';
 import { WRITE_NOTES } from './oauthRules';
@@ -36,14 +38,15 @@ async function count(ctx: MutationCtx, ownerId: string, taskId: string, change: 
 export const livingNotes = async (ctx: QueryCtx, ownerId: string, taskId: string): Promise<Doc<'taskNotes'>[]> =>
   (await notesOf(ctx, ownerId, taskId)).filter((n) => !n.deletedAt);
 
-/** The only thing Claude can write. Answers instead of throwing, so that Claude reads what is wrong. */
+/** Answers instead of throwing, so that Claude reads what is wrong. */
 export const add = internalMutation({
   args: {
     tokenHash: v.string(), taskId: v.string(), title: v.optional(v.string()), body: v.string(),
     kind: v.union(v.literal('plan'), v.literal('draft'), v.literal('summary'), v.literal('checklist'), v.literal('other')),
   },
   handler: async (ctx, { tokenHash, taskId, kind, title, body }): Promise<{ id: string; title: string } | { refused: string }> => {
-    const { ownerId, user, connection } = await requireMcpUser(ctx, tokenHash, WRITE_NOTES);
+    const who = await requireMcpUser(ctx, tokenHash, WRITE_NOTES);
+    const { ownerId, user, connection } = who;
     const task = await taskOf(ctx, ownerId, taskId);
     if (!task) return { refused: 'There is no task with this id.' };
     if ((task.claudeNotes ?? 0) >= MOST_PER_TASK) return { refused: `This task already has ${MOST_PER_TASK} notes. The person can delete some in beRuang.` };
@@ -60,6 +63,7 @@ export const add = internalMutation({
     });
     await count(ctx, ownerId, taskId, 1);
     await addNoteBytes(ctx, ownerId, size);
+    await record(ctx, who, '', { tool: 'add_task_note', targetKind: 'todo', targetId: taskId, spaceId: task.spaceId, title: plainTitle(task.title), after: { noteId: id } });
     return { id: String(id), title: task.title };
   },
 });
@@ -82,17 +86,6 @@ export const list = query({
   },
 });
 
-/** The last 50 things Claude wrote, for Settings. */
-export const recent = query({
-  args: { sessionToken: v.optional(v.string()) },
-  handler: async (ctx, { sessionToken }) => {
-    const user = await requireSessionUser(ctx, sessionToken).catch(() => null);
-    if (!user) return null;
-    const rows = await ctx.db.query('taskNotes').withIndex('by_owner_createdAt', (q) => q.eq('ownerId', user.userId)).order('desc').take(50);
-    return rows.map((n) => ({ id: String(n._id), taskId: n.taskId, spaceId: n.spaceId, kind: n.kind, title: n.title ?? '', createdAt: n.createdAt, deleted: Boolean(n.deletedAt) }));
-  },
-});
-
 /** Deleting, and taking that back within 30 days. */
 export const setDeleted = mutation({
   args: { sessionToken: v.string(), id: v.id('taskNotes'), deleted: v.boolean() },
@@ -101,11 +94,17 @@ export const setDeleted = mutation({
     await enforceRateLimit(ctx, `write:${user.userId}`, 150, 60_000);
     const note = await ctx.db.get(id);
     if (!note || note.ownerId !== user.userId) throw new ConvexError('This note is no longer there.');
-    if (Boolean(note.deletedAt) === deleted) return;
-    await ctx.db.patch(id, { deletedAt: deleted ? Date.now() : undefined, deletedWithTask: undefined });
-    await count(ctx, user.userId, note.taskId, deleted ? -1 : 1);
+    await markNote(ctx, note, deleted);
   },
 });
+
+/** False when it was already like that. */
+export async function markNote(ctx: MutationCtx, note: Doc<'taskNotes'>, deleted: boolean): Promise<boolean> {
+  if (Boolean(note.deletedAt) === deleted) return false;
+  await ctx.db.patch(note._id, { deletedAt: deleted ? Date.now() : undefined, deletedWithTask: undefined });
+  await count(ctx, note.ownerId, note.taskId, deleted ? -1 : 1);
+  return true;
+}
 
 /** The notes go with their task, and wait as long as any deleted note. */
 export async function deleteNotesOf(ctx: MutationCtx, task: Doc<'todos'>): Promise<void> {

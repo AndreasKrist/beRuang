@@ -5,9 +5,11 @@
 
 export const READ = 'beruang.read';
 export const WRITE_NOTES = 'beruang.notes.write';
+/** Adding and changing things, never deleting. Connections from before this existed don't have it, and keep working. */
+export const WRITE = 'beruang.write';
 const OFFLINE = 'offline_access';
-export type McpScope = typeof READ | typeof WRITE_NOTES;
-export const MCP_SCOPES: McpScope[] = [READ, WRITE_NOTES];
+export type McpScope = typeof READ | typeof WRITE_NOTES | typeof WRITE;
+export const MCP_SCOPES: McpScope[] = [READ, WRITE_NOTES, WRITE];
 
 export const REQUEST_TTL_MS = 10 * 60_000;
 export const CODE_TTL_MS = 5 * 60_000;
@@ -127,5 +129,5 @@ export const serverMetadata = (site: string) => ({
 const metadataAt = (site: string) => `resource_metadata="${site}/.well-known/oauth-protected-resource"`;
 /** What starts the sign-in: Claude only looks at it on a 401. */
 export const askToSignIn = (site: string): string => `Bearer ${metadataAt(site)}, scope="${MCP_SCOPES.join(' ')}"`;
-/** On a 403: signed in, but allowed less than this needs. */
-export const askForMore = (site: string): string => `Bearer error="insufficient_scope", scope="${MCP_SCOPES.join(' ')}", ${metadataAt(site)}`;
+/** On a 403, only for `add_task_note`: signed in, but allowed less than this needs. The tools for `WRITE` answer in words instead (`mcp.ts`). */
+export const askForMore = (site: string): string => `Bearer error="insufficient_scope", scope="${READ} ${WRITE_NOTES}", ${metadataAt(site)}`;

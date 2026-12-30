@@ -291,8 +291,10 @@ export const exchangeCode = internalMutation({
     if (row.expiresAt <= Date.now()) return no('invalid_grant', 'This code has expired.');
     if (row.redirectUri !== redirectUri) return no('invalid_grant', 'The redirect_uri is a different one.');
     if (!challenge || row.codeChallenge !== challenge) return no('invalid_grant', 'The code_verifier doesn’t fit.');
-    if (!(await livingUser(ctx, row.ownerId))) return no('invalid_grant', 'This account can’t be used.');
+    const user = await livingUser(ctx, row.ownerId);
+    if (!user) return no('invalid_grant', 'This account can’t be used.');
     const now = Date.now();
+    if (!user.claudeSince) await ctx.db.patch(user._id, { claudeSince: now });
     await makeRoom(ctx, row.ownerId);
     const connection = {
       ownerId: row.ownerId, clientId, clientName: row.clientName, host: new URL(row.redirectUri).hostname, scopes: row.scopes, timeZone: row.timeZone,

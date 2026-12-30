@@ -21,6 +21,8 @@ crons.cron('morning-emails', '0,15,30,45 * * * *', internal.morningMail.run, {})
 
 crons.daily('ended-connections', { hourUTC: 4, minuteUTC: 0 }, internal.oauth.clean, {});
 
+crons.daily('old-changes-of-claude', { hourUTC: 4, minuteUTC: 20 }, internal.claudeActions.clean, {});
+
 crons.daily('deleted-notes-from-claude', { hourUTC: 4, minuteUTC: 10 }, internal.taskNotes.clean, {});
 
 export default crons;

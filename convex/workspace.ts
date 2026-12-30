@@ -20,6 +20,7 @@ import { deleteNotesOf, restoreNotesOf } from './taskNotes';
 import { countForNew } from './ownedCounts';
 import { cardRows, connectionRows, drawingRows, noteRows, quoteRows, spaceRows, thoughtRows, todoRows } from './workspaceShape';
 import { cleanRepeat, dayPlus, isDay, isTime, nextDay, nextId } from '../src/utils/repeat';
+import { changedFields, mergeTask, type Task } from '../src/utils/taskMerge';
 import { deleteRecallForSource, deleteRecallForSpace, markRecallSourceEdited } from './recall';
 
 const ALLOWED_IMAGE_MIME = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
@@ -380,7 +381,7 @@ export const seedIfEmpty = mutation({
     for (const { id, ...note } of starter.notes) {
       await ctx.db.insert('notes', { ownerId: userId, clientId: id, ...note });
     }
-    for (const { id, ...todo } of starter.todos) {
+    for (const { id, byClaude: _none, ...todo } of starter.todos) {
       await ctx.db.insert('todos', { ownerId: userId, clientId: id, ...todo });
     }
     for (const { id, storageId: _none, ...card } of starter.canvasItems) {
@@ -606,8 +607,11 @@ export const deleteNote = mutation({
   },
 });
 
-/** Ticking a task that repeats makes the next one, and taking the tick back takes that one away again if nobody touched it. */
-async function followRepeat(ctx: MutationCtx, todo: Doc<'todos'>, repeat: string, today?: string): Promise<void> {
+/** Later than the last change, also when both happen in the same millisecond: `updatedAt` tells one version of a task from another. */
+export const nextStamp = (last: number | undefined): number => Math.max(Date.now(), (last ?? 0) + 1);
+
+/** Ticking a task that repeats makes the next one, and taking the tick back takes that one away again if nobody touched it. Answers with the one it made. */
+export async function followRepeat(ctx: MutationCtx, todo: Doc<'todos'>, repeat: string, today?: string): Promise<{ id: string; stamp: number } | null> {
   const { ownerId, clientId, dueDate, _id, _creationTime, ...same } = todo;
   const utc = new Date().toISOString().slice(0, 10);
   // Someone's own day is never more than one away from the one in Greenwich.
@@ -616,15 +620,17 @@ async function followRepeat(ctx: MutationCtx, todo: Doc<'todos'>, repeat: string
   if (todo.done) {
     const due = nextDay(repeat, dueDate, day);
     const id = nextId(clientId, due);
-    if (await find(id)) return;
+    if (await find(id)) return null;
+    const now = Date.now();
     await ctx.db.insert('todos', {
-      ...same, ownerId, clientId: id, dueDate: due, done: false, createdAt: Date.now(), claudeNotes: undefined,
+      ...same, ownerId, clientId: id, dueDate: due, done: false, createdAt: now, updatedAt: now, doneAt: undefined, claudeNotes: undefined, dedupe: undefined, byClaude: undefined,
       subtasks: same.subtasks?.map((s) => ({ ...s, done: false })), nextOf: clientId,
     });
-    return;
+    return { id, stamp: now };
   }
   const next = await ctx.db.query('todos').withIndex('by_owner_nextOf', (q) => q.eq('ownerId', ownerId).eq('nextOf', clientId)).first();
   if (next && !next.done && next.title === todo.title && !next.claudeNotes && !next.subtasks?.some((s) => s.done)) await ctx.db.delete(next._id);
+  return null;
 }
 
 export const upsertTodo = mutation({
@@ -645,6 +651,8 @@ export const upsertTodo = mutation({
     today: v.optional(v.string()),
     createdAt: v.number(),
     restore: v.optional(v.boolean()),
+    /** What this tab changed. Everything else stays as it is here (`src/utils/taskMerge.ts`). Tabs from before this send the whole task. */
+    edit: v.optional(v.object({ changed: v.array(v.string()), notes: v.array(v.string()), subtasks: v.array(v.object({ id: v.string(), title: v.string(), done: v.boolean() })) })),
   },
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
@@ -663,25 +671,31 @@ export const upsertTodo = mutation({
       .first();
     assertItemInSharedSpace(existing, access, args.spaceId);
 
+    const wanted: Task = existing && args.edit && !args.restore ? mergeTask<Task>(existing, args, args.edit) : args;
     const payload = {
-      spaceId: args.spaceId,
-      title: clampStr(args.title, 240),
-      done: args.done,
-      priority: args.priority,
-      dueDate: args.dueDate ? clampStr(args.dueDate, 32) : undefined,
+      spaceId: wanted.spaceId,
+      title: clampStr(wanted.title, 240),
+      done: wanted.done,
+      priority: wanted.priority,
+      dueDate: wanted.dueDate ? clampStr(wanted.dueDate, 32) : undefined,
       // A time or a repeat without a day would never come up.
-      dueTime: args.dueDate && isTime(args.dueTime) ? args.dueTime : undefined,
-      repeat: isDay(args.dueDate) ? cleanRepeat(args.repeat) ?? undefined : undefined,
-      note: args.note?.trim() ? clampStr(args.note, 4000) : undefined,
-      subtasks: args.subtasks?.length
-        ? args.subtasks.slice(0, 50).map((s) => ({ id: clampStr(s.id, 64), title: clampStr(s.title, 240), done: s.done }))
+      dueTime: wanted.dueDate && isTime(wanted.dueTime) ? wanted.dueTime : undefined,
+      repeat: isDay(wanted.dueDate) ? cleanRepeat(wanted.repeat) ?? undefined : undefined,
+      note: wanted.note?.trim() ? clampStr(wanted.note, 4000) : undefined,
+      subtasks: wanted.subtasks?.length
+        ? wanted.subtasks.slice(0, 50).map((s) => ({ id: clampStr(s.id, 64), title: clampStr(s.title, 240), done: s.done }))
         : undefined,
-      linkedNoteId: args.linkedNoteId ? clampStr(args.linkedNoteId, 64) : undefined,
+      linkedNoteId: wanted.linkedNoteId ? clampStr(wanted.linkedNoteId, 64) : undefined,
     };
 
     if (existing) {
-      await ctx.db.patch(existing._id, payload);
-      if (!args.restore && existing.done !== args.done && (payload.repeat ?? existing.repeat)) {
+      // Saying the same thing twice is no change: nothing to write, and nothing that stops a change of Claude from being taken back.
+      if (!changedFields(existing, payload).length) return;
+      await ctx.db.patch(existing._id, {
+        ...payload, updatedAt: nextStamp(existing.updatedAt),
+        ...(existing.done === payload.done ? {} : { doneAt: payload.done && !args.restore ? Date.now() : undefined }),
+      });
+      if (!args.restore && existing.done !== payload.done && (payload.repeat ?? existing.repeat)) {
         await followRepeat(ctx, { ...existing, ...payload }, payload.repeat ?? existing.repeat!, args.today);
       }
     } else {
@@ -698,10 +712,20 @@ export const upsertTodo = mutation({
         ...payload,
         claudeNotes: args.restore ? await restoreNotesOf(ctx, targetOwnerId, args.id, args.spaceId) : undefined,
         createdAt: Date.now(),
+        updatedAt: Date.now(),
+        doneAt: args.done && !args.restore ? Date.now() : undefined,
       });
     }
   },
 });
+
+/** A task goes with its connections and its notes from Claude, and a late save can't bring it back. */
+export async function removeTask(ctx: MutationCtx, ownerId: string, task: Doc<'todos'>): Promise<void> {
+  await markDeleted(ctx, ownerId, 'todo', task.clientId);
+  await deleteNotesOf(ctx, task);
+  await ctx.db.delete(task._id);
+  await deleteConnectionsOf(ctx, ownerId, task.clientId);
+}
 
 export const deleteTodo = mutation({
   args: { sessionToken: v.string(), id: v.string() },
@@ -713,12 +737,8 @@ export const deleteTodo = mutation({
     const found = await findWritableDoc(ctx, userId, (ownerId) =>
       ctx.db.query('todos').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first()
     );
-    await markDeleted(ctx, found?.targetOwnerId ?? userId, 'todo', id);
-    if (!found) return;
-    await deleteNotesOf(ctx, found.doc);
-    await ctx.db.delete(found.doc._id);
-
-    await deleteConnectionsOf(ctx, found.targetOwnerId, id);
+    if (found) await removeTask(ctx, found.targetOwnerId, found.doc);
+    else await markDeleted(ctx, userId, 'todo', id);
   },
 });
 

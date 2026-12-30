@@ -2,6 +2,9 @@ import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 import { step } from './bearTools';
 
+/** On what Claude made: which connection, and when. */
+const byClaude = v.optional(v.object({ connectionId: v.id('mcpConnections'), name: v.string(), at: v.number() }));
+
 export default defineSchema({
   // Kept only so existing deployments can cleanly purge legacy vaultConfig rows
   vaultConfig: defineTable({
@@ -54,6 +57,10 @@ export default defineSchema({
     adminNote: v.optional(v.string()),
     /** May connect Claude, when that isn't open to everyone yet (`mcpAuth.ts`). */
     claudeConnector: v.optional(v.boolean()),
+    /** What Claude may do, as far as it was chosen (`src/utils/claudeMay.ts`). */
+    claudeMay: v.optional(v.record(v.string(), v.boolean())),
+    /** The first time Claude was connected. Without it the app doesn't ask what Claude changed. */
+    claudeSince: v.optional(v.number()),
     lastSignInAt: v.optional(v.number()),
     createdAt: v.number(),
   })
@@ -230,8 +237,18 @@ export default defineSchema({
     claudeNotes: v.optional(v.number()),
     linkedNoteId: v.optional(v.string()),
     createdAt: v.number(),
+    /** The last time what it says changed. Missing on tasks nobody touched since this exists. */
+    updatedAt: v.optional(v.number()),
+    /** When it was ticked, only while it is. */
+    doneAt: v.optional(v.number()),
+    /** Where the request came from, by the word of Claude: an email, a message, a page. */
+    source: v.optional(v.object({ label: v.string(), url: v.optional(v.string()) })),
+    /** Hash of what Claude calls the request it came from, so that asking twice makes one task. */
+    dedupe: v.optional(v.string()),
+    byClaude,
   })
     .index('by_owner_nextOf', ['ownerId', 'nextOf'])
+    .index('by_owner_dedupe', ['ownerId', 'dedupe'])
     .index('by_owner_done_due', ['ownerId', 'done', 'dueDate'])
     .index('by_owner_space_done_due', ['ownerId', 'spaceId', 'done', 'dueDate'])
     .searchIndex('search_title', { searchField: 'title', filterFields: ['ownerId', 'spaceId'] })
@@ -266,6 +283,7 @@ export default defineSchema({
     /** Where it stands on the Board once someone moved it (`src/utils/boardOrder.ts`). */
     boardOrder: v.optional(v.number()),
     updatedAt: v.number(),
+    byClaude,
   })
     .index('by_clientId', ['clientId'])
     .index('by_spaceId', ['spaceId'])
@@ -357,6 +375,7 @@ export default defineSchema({
     updatedAt: v.number(),
     addedByName: v.optional(v.string()),
     addedByUserId: v.optional(v.string()),
+    byClaude,
   })
     .index('by_ownerId', ['ownerId'])
     .index('by_owner_clientId', ['ownerId', 'clientId'])
@@ -471,6 +490,38 @@ export default defineSchema({
     .index('by_owner_task', ['ownerId', 'taskId', 'createdAt'])
     .index('by_owner_createdAt', ['ownerId', 'createdAt'])
     .index('by_deletedAt', ['deletedAt']),
+
+  /** What Claude changed, one row for each item, to show it and to take it back (`claudeActions.ts`). Kept for 30 days. */
+  claudeActions: defineTable({
+    ownerId: v.string(),
+    connectionId: v.id('mcpConnections'),
+    clientName: v.string(),
+    tool: v.string(),
+    targetKind: v.string(),
+    targetId: v.string(),
+    spaceId: v.string(),
+    /** What the item was called then. The app makes the sentence, in the language of the person. */
+    title: v.string(),
+    /** How many: tasks made in the same call, or steps added. */
+    count: v.optional(v.number()),
+    /** Only what changed, as JSON. */
+    before: v.optional(v.string()),
+    after: v.optional(v.string()),
+    /** `updatedAt` of the item before and after. When it is another one by now, someone changed it since. */
+    stampBefore: v.optional(v.number()),
+    stamp: v.optional(v.number()),
+    /** The same in all rows of one call that touched several items. */
+    batchId: v.optional(v.string()),
+    /** Of the tool and its arguments, to notice a call that is sent twice. */
+    callHash: v.string(),
+    createdAt: v.number(),
+    undoneAt: v.optional(v.number()),
+    /** The task that went when making it was undone, as JSON, so that it can come back. */
+    removed: v.optional(v.string()),
+  })
+    .index('by_owner_createdAt', ['ownerId', 'createdAt'])
+    .index('by_owner_target', ['ownerId', 'targetId', 'createdAt'])
+    .index('by_createdAt', ['createdAt']),
 
   spaceMembers: defineTable({
     spaceOwnerId: v.string(),

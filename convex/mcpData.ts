@@ -197,6 +197,7 @@ const taskLine = (t: Todo, names: Map<string, string>) => ({
   subtasks: t.subtasks?.length ? `${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length} done` : undefined,
   note_excerpt: excerpt(t.note),
   notes_from_claude: t.claudeNotes,
+  made_by_claude: t.byClaude ? true : undefined,
 });
 const inOrderOfDay = (a: Todo, b: Todo) =>
   (a.dueDate ?? '').localeCompare(b.dueDate ?? '') || (a.dueTime ?? '99').localeCompare(b.dueTime ?? '99') || Number(b.priority === 'high') - Number(a.priority === 'high');
@@ -341,7 +342,8 @@ export const getTask = reads({ task_id: v.string() }, async (ctx, { ownerId }, a
     ...taskLine(t, new Map(space ? [[space.clientId, space.name]] : [])),
     note_excerpt: undefined,
     note: t.note,
-    subtasks: t.subtasks?.map((s) => ({ title: s.title, done: s.done })),
+    subtasks: t.subtasks?.map((s) => ({ id: s.id, title: s.title, done: s.done })),
+    source: t.source,
     created_at: iso(t.createdAt),
   };
   return {
@@ -351,7 +353,7 @@ export const getTask = reads({ task_id: v.string() }, async (ctx, { ownerId }, a
     more_connections: around.more || undefined,
     links: allLinks(
       [linked ? linkOfThought(linked) : undefined, ...around.items.map((i) => i.link)],
-      [...urlsIn(t.note).map((url) => ({ url, from: 'task note' })), ...urlsIn(linked?.body).map((url) => ({ url, from: 'linked thought' })), ...around.items.flatMap((i) => i.urls.map((url) => ({ url, from: `${i.type}: ${i.title}` })))],
+      [...(t.source?.url ? [{ url: t.source.url, from: 'where the task came from' }] : []), ...urlsIn(t.note).map((url) => ({ url, from: 'task note' })), ...urlsIn(linked?.body).map((url) => ({ url, from: 'linked thought' })), ...around.items.flatMap((i) => i.urls.map((url) => ({ url, from: `${i.type}: ${i.title}` })))],
     ),
     files: once([...linkedFiles, ...around.items.flatMap((i) => i.files)]),
     notes_from_claude: notes.slice(0, 10).map((n) => {

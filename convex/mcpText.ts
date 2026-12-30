@@ -15,7 +15,7 @@ const size = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024)
 const when = (t: Answer) => [t.due_date, t.due_time].filter(Boolean).join(' ');
 const task = (t: Answer) => lines(
   `- **${t.title}** (task id: ${t.id})`,
-  `  ${dots(t.status === 'done' && 'done', when(t) ? `due ${when(t)}` : 'no date', t.repeats && repeatLabel(t.repeats, 'en'), t.priority !== 'normal' && t.priority, t.subtasks && `sub-tasks ${t.subtasks}`, t.space && `space: ${t.space}`, t.notes_from_claude && `${t.notes_from_claude} notes from Claude`)}`,
+  `  ${dots(t.status === 'done' && 'done', when(t) ? `due ${when(t)}` : 'no date', t.repeats && repeatLabel(t.repeats, 'en'), t.priority !== 'normal' && t.priority, t.subtasks && `sub-tasks ${t.subtasks}`, t.space && `space: ${t.space}`, t.notes_from_claude && `${t.notes_from_claude} notes from Claude`, t.made_by_claude && 'made by Claude')}`,
   t.note_excerpt && `  Note: ${t.note_excerpt}`,
 );
 const thought = (t: Answer) => lines(
@@ -40,9 +40,10 @@ const TEXT: Record<string, (a: Answer) => string> = {
   list_tasks: (a) => (a.items.length ? a.items.map(task).join('\n') : a.next_cursor ? 'Nothing on this page.' : 'No tasks like this.') + more(a),
   get_task: (a) => lines(
     `# ${a.task.title}`,
-    dots(`id: ${a.task.id}`, a.task.status, when(a.task) ? `due ${when(a.task)}` : 'no date', a.task.repeats && repeatLabel(a.task.repeats, 'en'), a.task.priority !== 'normal' && a.task.priority, a.task.space && `space: ${a.task.space}`),
+    dots(`id: ${a.task.id}`, a.task.status, when(a.task) ? `due ${when(a.task)}` : 'no date', a.task.repeats && repeatLabel(a.task.repeats, 'en'), a.task.priority !== 'normal' && a.task.priority, a.task.space && `space: ${a.task.space}`, a.task.made_by_claude && 'made by Claude'),
+    a.task.source && `From: ${dots(a.task.source.label, a.task.source.url)}`,
     a.task.note && `\n## Note\n${quoted(a.task.note)}`,
-    section('Sub-tasks', (a.task.subtasks ?? []).map((s: Answer) => `- [${s.done ? 'x' : ' '}] ${s.title}`)),
+    section('Sub-tasks', (a.task.subtasks ?? []).map((s: Answer) => `- [${s.done ? 'x' : ' '}] ${s.title} (sub-task id: ${s.id})`)),
     a.linked_thought && lines(`\n## Linked thought: ${a.linked_thought.title} (id: ${a.linked_thought.id})`, a.linked_thought.body && quoted(a.linked_thought.body), a.linked_thought.quote && `Quote:\n${quoted(a.linked_thought.quote)}`),
     section('Connected', a.connections.map(connection)),
     section('Links', a.links.map(link)),
