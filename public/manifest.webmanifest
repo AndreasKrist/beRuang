@@ -26,6 +26,20 @@
       "type": "image/svg+xml"
     }
   ],
+  "shortcuts": [
+    {
+      "name": "New thought",
+      "short_name": "New thought",
+      "url": "/?new=thought",
+      "icons": [{ "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }]
+    },
+    {
+      "name": "New task",
+      "short_name": "New task",
+      "url": "/?new=task",
+      "icons": [{ "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }]
+    }
+  ],
   "share_target": {
     "action": "/share",
     "method": "GET",

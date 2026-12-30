@@ -28,8 +28,12 @@ import { extractInlineTags, extractWikiLinkTitles, stripWikiBrackets } from '../
 import { BearPrompt } from './BearMascot';
 import { AiRecapCard } from './AiRecapCard';
 import { RecallCard } from './RecallCard';
+import { taskWhen, TaskGuessLine, useTaskText } from './TaskText';
+import { askToRemind } from '../utils/reminders';
 
 interface HomeViewProps {
+  /** Where new tasks go: the space that was open last. */
+  spaceId: string;
   onOpenItem: (kind: EntityKind, id: string, spaceId?: string) => void;
   onQuickCapture: () => void;
   onToast: ShowToast;
@@ -57,10 +61,12 @@ function saveDailyPick(todayStr: string, id: string): void {
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
+  spaceId,
   onOpenItem,
   onQuickCapture,
   onToast,
 }) => {
+  const line = useTaskText();
   const {
     state,
     syncMode,
@@ -69,6 +75,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     updateThought,
     addThoughtFollowUp,
     addConnection,
+    addTodo,
     updateTodo,
   } = useWorkspace();
   const tr = useT();
@@ -217,6 +224,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
     setWaitingDraft('');
     onToast(tr('bear.saved'));
+  };
+
+  const handleAddTask = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!line.text.trim()) return;
+    const { title, dueDate, dueTime, repeat } = line.task;
+    if (dueTime) askToRemind();
+    // This list is about today, so that is when a task without a day is due.
+    const day = dueDate ?? dayKey();
+    addTodo(spaceId, title, 'medium', undefined, day, { dueTime, repeat });
+    line.clear();
+    if (day > dayKey()) onToast(tr('toast.taskAddedWhen', { when: taskWhen({ dueDate: day, dueTime, repeat }, lang) }));
   };
 
   return (
@@ -438,10 +457,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           />
         )}
 
-        {/* 2. Today's tasks (hidden completely when empty) */}
-        {todayTasks.length > 0 && (
-          <section className="home-section" aria-label={tr('home.todayTasks')}>
+        {/* 2. Today's tasks, with a line to add one */}
+        <section className="home-section" aria-label={tr('home.todayTasks')}>
             <h2 className="home-section__title">{tr('home.todayTasks')}</h2>
+            {todayTasks.length === 0 && <p className="muted-hint">{tr('home.noTasks')}</p>}
             <ul className="home-task-list">
               {todayTasks.map((todo) => (
                 <li key={todo.id} className="home-task-row">
@@ -474,8 +493,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </li>
               ))}
             </ul>
-          </section>
-        )}
+            <form className="home-inline-form home-add-task" onSubmit={handleAddTask}>
+              <input type="text" autoComplete="off" className="field-input" maxLength={240} enterKeyHint="done"
+                placeholder={tr('home.addTask')} aria-label={tr('home.addTask')} value={line.text} onChange={(e) => line.setText(e.target.value)} />
+              <button type="submit" className="btn btn--secondary btn--sm" disabled={!line.text.trim()}><Plus size={15} /><span>{tr('tasks.add')}</span></button>
+            </form>
+            <TaskGuessLine guess={line.guess} onKeepWords={line.keepWords} />
+        </section>
 
         {/* 3. Latest thoughts (last 3, user's words first, no wall of links) */}
         {latestThoughts.length > 0 && (

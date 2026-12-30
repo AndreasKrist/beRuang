@@ -27,6 +27,8 @@ import type { SaveKind } from './components/FindDialog';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { RestoreSummaryDialog } from './components/RestoreSummaryDialog';
 import { SpaceForm } from './components/SpaceForm';
+import { TaskCaptureDialog } from './components/TaskCaptureDialog';
+import { taskWhen } from './components/TaskText';
 import { ViewIcon } from './components/ViewIcon';
 import { BrandMark } from './components/BrandMark';
 import { SpaceMotifIcon } from './components/SpaceMotifIcon';
@@ -89,7 +91,9 @@ import {
   markChunkReloadAttempt,
 } from './utils/lazyRetry';
 import { countSpaceItems } from './utils/spaceItems';
+import { askToRemind } from './utils/reminders';
 import { smoothly } from './utils/smoothly';
+import type { TaskGuess } from './utils/taskText';
 import type { Spotlight } from './utils/useSpotlight';
 import { useStoredFlag } from './utils/useStoredFlag';
 
@@ -215,6 +219,9 @@ class DesignTabErrorBoundary extends React.Component<
 // Read once, before anything can change the address.
 const openedEmailLink = takeEmailLink();
 
+/** `/?new=thought` and `/?new=task`: the shortcuts of the app icon on a phone. */
+const newOnOpen = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('new');
+
 const VALID_VIEWS: ViewMode[] = views.map((t) => t.id);
 
 const PLACE_KEY = 'beruang:last-place';
@@ -320,8 +327,9 @@ export const App: React.FC = () => {
       if (extracted) savePendingShare(extracted);
       return true;
     }
-    return Boolean(readPendingShare());
+    return Boolean(readPendingShare()) || newOnOpen === 'thought';
   });
+  const [taskOpen, setTaskOpen] = useState(newOnOpen === 'task');
   const [sharedPayload, setSharedPayload] = useState<SharedPayload | null>(() => {
     if (resolvePathname(window.location.pathname) === 'share') {
       const p = new URLSearchParams(window.location.search);
@@ -716,6 +724,9 @@ export const App: React.FC = () => {
     clearError();
   }, [lastError, clearError]);
 
+  // N, T and / are for the notes. In the design editor and the console the letters mean something else.
+  const canUseKeysRef = useRef(false);
+  canUseKeysRef.current = auth.authenticated && !isLoading && Boolean(activeSpace) && surface !== 'design' && !adminOpen && (homeOpen || settingsOpen || viewMode !== 'design');
   // Escape closes the menu. Ctrl+K (or Cmd+K) opens Find from
   // anywhere, and Ctrl+\ folds the sidebar.
   useEffect(() => {
@@ -729,6 +740,14 @@ export const App: React.FC = () => {
       } else if ((e.ctrlKey || e.metaKey) && e.key === '\\' && window.matchMedia('(min-width: 961px)').matches) {
         e.preventDefault();
         if (!e.repeat && !document.querySelector('dialog[open]')) toggleSidebarRef.current();
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && !e.isComposing && canUseKeysRef.current) {
+        const key = e.key.toLowerCase();
+        if (!['n', 't', '/'].includes(key) || document.querySelector('dialog[open]')) return;
+        if ((e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]')) return;
+        e.preventDefault();
+        if (key === 'n') { setSharedPayload(null); setCaptureOpen(true); }
+        else if (key === 't') setTaskOpen(true);
+        else setFindOpen(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1156,7 +1175,13 @@ export const App: React.FC = () => {
   const handleShowCard = (cardId: string) => openItem('canvas_item', cardId, activeSpace?.id);
   const handleOpenNote = (noteId: string) => openItem('thought', noteId);
 
-  const handleQuickSave = (kind: SaveKind, text: string) => {
+  const addReadTask = (spaceId: string, { title, dueDate, dueTime, repeat }: TaskGuess) => {
+    if (dueTime) askToRemind();
+    const todo = addTodo(spaceId, title.slice(0, 240), 'medium', undefined, dueDate, { dueTime, repeat });
+    return { id: todo.id, said: dueDate ? tr('toast.taskAddedWhen', { when: taskWhen(todo, lang) }) : tr('toast.taskAdded') };
+  };
+
+  const handleQuickSave = (kind: SaveKind, text: string, task?: TaskGuess) => {
     if (!activeSpace) return;
     const spaceId = activeSpace.id;
     const place = (width: number, height: number) => ({
@@ -1167,7 +1192,8 @@ export const App: React.FC = () => {
       const th = addThought(spaceId, { body: text });
       saved = ['thought', th.id, tr('bear.saved')];
     } else if (kind === 'todo') {
-      saved = ['todo', addTodo(spaceId, text.slice(0, 240), 'medium').id, tr('toast.taskAdded')];
+      const added = addReadTask(spaceId, task ?? { title: text });
+      saved = ['todo', added.id, added.said];
     } else if (kind === 'link') {
       const url = readUrl(text) ?? text;
       const card = addCanvasItem({
@@ -1295,6 +1321,18 @@ export const App: React.FC = () => {
             setCaptureOpen(false);
             setSharedPayload(null);
             clearPendingShare();
+          }}
+        />
+      )}
+      {taskOpen && !captureOpen && activeSpace && (
+        <TaskCaptureDialog
+          spaces={state.spaces}
+          defaultSpaceId={activeSpace.id}
+          onClose={() => setTaskOpen(false)}
+          onAdd={(spaceId, task) => {
+            const added = addReadTask(spaceId, task);
+            setTaskOpen(false);
+            showToast(added.said, () => openItem('todo', added.id, spaceId), tr('settings.openImage'));
           }}
         />
       )}
@@ -1442,7 +1480,7 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        <button type="button" className="find-trigger" title={`${tr('nav.findOrAdd')} (Ctrl+K)`} onClick={() => {
+        <button type="button" className="find-trigger" title={`${tr('nav.findOrAdd')} (${macShortcuts ? '⌘K' : 'Ctrl+K'}, /)`} onClick={() => {
           setSidebarOpen(false);
           setFindOpen(true);
         }}>
@@ -1790,7 +1828,8 @@ export const App: React.FC = () => {
               type="button"
               className="btn btn--primary btn--sm topbar-capture-btn"
               aria-label={tr('capture.title')}
-              title={tr('capture.title')}
+              aria-keyshortcuts="N"
+              title={`${tr('capture.title')} (N)`}
               onClick={() => {
                 setSharedPayload(null);
                 setCaptureOpen(true);
@@ -1854,6 +1893,7 @@ export const App: React.FC = () => {
                 type="button"
                 aria-current={!homeOpen && viewMode === id ? 'page' : undefined}
                 className="view-tab"
+                title={id === 'todos' && !compact ? `${tr('tasks.new')} (T)` : undefined}
                 onClick={() => chooseView(id)}
               >
                 <ViewIcon view={id} />
@@ -1958,6 +1998,7 @@ export const App: React.FC = () => {
             </div>
           ) : homeOpen ? (
             <HomeView
+              spaceId={activeSpace.id}
               onOpenItem={openItem}
               onQuickCapture={() => {
                 setSharedPayload(null);

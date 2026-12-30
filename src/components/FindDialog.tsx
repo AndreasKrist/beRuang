@@ -9,6 +9,8 @@ import { searchWorkspace } from '../utils/workspaceText';
 import type { Found } from '../utils/workspaceText';
 import { useT, type TranslationKey } from '../i18n/translations';
 import { FindAiSection } from './FindAiSection';
+import { TaskGuessLine } from './TaskText';
+import { readTask, readTodoPrefix, type TaskGuess } from '../utils/taskText';
 
 export type SaveKind = 'thought' | 'todo' | 'card' | 'link';
 
@@ -58,7 +60,8 @@ interface FindDialogProps {
   sessionToken?: string | null;
   onOpen: (item: Found) => void;
   onOpenDesign?: (designId: string, spaceId: string) => void;
-  onSave: (kind: SaveKind, text: string) => void;
+  /** `task` holds what was read out of the words when it is saved as one. */
+  onSave: (kind: SaveKind, text: string, task?: TaskGuess) => void;
   onClose: () => void;
 }
 
@@ -69,6 +72,10 @@ export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, 
   const [active, setActive] = useState(0);
   const [designs, setDesigns] = useState<DesignSearchEntry[]>([]);
   const query = text.trim();
+  /** "todo: …" is saved as a task, so there is nothing to look for. */
+  const taskText = readTodoPrefix(query);
+  const [keepWords, setKeepWords] = useState(false);
+  const guess = useMemo(() => (taskText && !keepWords ? readTask(taskText) : null), [taskText, keepWords]);
 
   useEffect(() => {
     let live = true;
@@ -100,9 +107,9 @@ export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, 
     link: tr('find.kindLink'),
   };
 
-  const results = useMemo(() => searchWorkspace(state, query, query ? 30 : 6), [state, query]);
+  const results = useMemo(() => (taskText ? [] : searchWorkspace(state, query, query ? 30 : 6)), [state, query, taskText]);
   const designResults = useMemo(() => {
-    if (!onOpenDesign || !designs.length) return [];
+    if (!onOpenDesign || !designs.length || taskText) return [];
     const q = query.toLowerCase();
     const matched = q
       ? designs.filter((d) => {
@@ -111,8 +118,8 @@ export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, 
       })
       : designs;
     return matched.slice(0, query ? 8 : 3);
-  }, [designs, onOpenDesign, query, state.spaces]);
-  const saves = !query ? [] : SAVES.filter((s) => s.kind !== 'link' || readUrl(query));
+  }, [designs, onOpenDesign, query, state.spaces, taskText]);
+  const saves = !query ? [] : taskText ? SAVES.filter((s) => s.kind === 'todo') : SAVES.filter((s) => s.kind !== 'link' || readUrl(query));
   const total = results.length + designResults.length + saves.length;
   const current = Math.min(active, Math.max(0, total - 1));
 
@@ -126,7 +133,9 @@ export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, 
       const d = designResults[index - results.length];
       onOpenDesign?.(d.id, d.spaceId);
     } else if (saves[index - results.length - designResults.length]) {
-      onSave(saves[index - results.length - designResults.length].kind, query);
+      const { kind } = saves[index - results.length - designResults.length];
+      if (kind === 'todo') onSave(kind, query, guess ?? (taskText ? { title: taskText } : readTask(query) ?? undefined));
+      else onSave(kind, query);
     }
   };
 
@@ -160,6 +169,7 @@ export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, 
             onChange={(e) => {
               setText(e.target.value);
               setActive(0);
+              if (!e.target.value.trim()) setKeepWords(false);
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
@@ -177,7 +187,8 @@ export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, 
           </button>
         </div>
 
-        <div className="find-results" ref={list}>
+        {guess && <div className="find-guess"><TaskGuessLine guess={guess} onKeepWords={() => setKeepWords(true)} /></div>}
+        <div className="find-results" ref={list} hidden={Boolean(taskText)}>
           <p className="find-heading" role="status">
             {!query ? ((results.length || designResults.length) ? tr('find.recent') : tr('find.empty'))
               : (results.length || designResults.length) ? tr('find.found') : tr('find.nothingFound')}
@@ -211,7 +222,7 @@ export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, 
           ))}
         </div>
 
-        {sessionToken && query.length >= 2 && (
+        {sessionToken && query.length >= 2 && !taskText && (
           <FindAiSection
             sessionToken={sessionToken}
             query={query}

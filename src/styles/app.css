@@ -2224,6 +2224,27 @@
 .subtasks li.is-done .subtask__title { color: var(--color-ink-muted); text-decoration: line-through; }
 .subtask-add { justify-self: start; }
 
+.find-guess { padding: 2px 14px 6px; }
+.home-add-task { margin-top: 6px; }
+
+.guide-keys { display: grid; gap: 6px; }
+.guide-keys h3 { font-size: var(--text-sm); letter-spacing: 0; }
+.guide-keys dl { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; }
+.guide-keys dl > div { display: inline-flex; align-items: center; gap: 7px; }
+.guide-keys dd { margin: 0; font-size: var(--text-sm); }
+
+.guide-keys kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1.5px solid var(--color-line-strong);
+  border-radius: 7px;
+  background: var(--color-surface);
+  font: 600 var(--text-xs) var(--font-mono, monospace);
+}
+
 .due-pill {
   display: inline-flex;
   align-items: center;

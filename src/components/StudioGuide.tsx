@@ -110,6 +110,18 @@ export function StudioGuide({ view, onChoose, onClose }: GuideProps) {
             </button>
           ))}
         </div>
+        {!isTouch && (
+          <section className="guide-keys" aria-labelledby="guide-keys-title">
+            <h3 id="guide-keys-title">{tr('guide.keys')}</h3>
+            <dl>
+              {([['N', tr('capture.title')], ['T', tr('tasks.new')], ['/', tr('nav.findOrAdd')]]).map(([key, does]) => (
+                <div key={key}><dt><kbd>{key}</kbd></dt><dd>{does}</dd></div>
+              ))}
+            </dl>
+            <p className="muted-hint">{tr('guide.keysHint')}</p>
+          </section>
+        )}
+        <p className="guide-extra">{tr('guide.prefix')}</p>
         <p className="guide-extra">
           <strong>{tr('guide.goodToKnow')}</strong> {isTouch ? tr('guide.extraTouch') : tr('guide.extraDesktop')}
         </p>

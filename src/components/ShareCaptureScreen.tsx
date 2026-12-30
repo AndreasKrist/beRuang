@@ -18,6 +18,9 @@ import { normalizeUrlForMatch, thoughtHeadline } from '../utils/thoughtsMigratio
 import { BearPrompt } from './BearMascot';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { VoiceCaptureButton } from './VoiceCaptureButton';
+import { TaskGuessLine } from './TaskText';
+import { askToRemind } from '../utils/reminders';
+import { readTask, readTodoLines } from '../utils/taskText';
 
 interface ShareCaptureScreenProps {
   initialShare: SharedPayload | null;
@@ -36,7 +39,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
   onClose,
   onSaved,
 }) => {
-  const { state, addThought, updateThought, addThoughtFollowUp, fetchLinkPreview, addCanvasItem, uploadMoodboardImage } = useWorkspace();
+  const { state, addThought, addTodo, updateThought, addThoughtFollowUp, fetchLinkPreview, addCanvasItem, uploadMoodboardImage } = useWorkspace();
   const tr = useT();
 
   const savedDraft = useMemo(() => (initialShare ? null : readCaptureDraft()), [initialShare]);
@@ -58,6 +61,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
   const [fetchedDesc, setFetchedDesc] = useState<string>('');
   const [boardBusy, setBoardBusy] = useState(false);
   const [doneState, setDoneState] = useState<'idle' | 'saved' | 'offline'>('idle');
+  const [keepWords, setKeepWords] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const boardPhotoRef = useRef<HTMLInputElement>(null);
 
@@ -91,6 +95,9 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
       active = false;
     };
   }, [url, isOffline, fetchLinkPreview]);
+
+  /** Lines that start with "[]" or "todo:" are tasks, unless they go with a link. */
+  const tasks = useMemo(() => (url.trim() ? null : readTodoLines(body))?.map(({ line, note }) => ({ ...((!keepWords && readTask(line)) || { title: line }), note })) ?? null, [body, url, keepWords]);
 
   const sourceLabel = useMemo(() => {
     const clean = url.trim();
@@ -146,6 +153,13 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
     const cleanUrl = readUrl(url) ?? '';
     if (url.trim() && !cleanUrl) { setInvalidUrl(true); return; }
     if (!cleanBody && !cleanUrl) return;
+
+    if (tasks && targetSpace) {
+      if (tasks.some((task) => task.dueTime)) askToRemind();
+      for (const { title, dueDate, dueTime, repeat, note } of tasks) addTodo(targetSpace, title.slice(0, 240), 'medium', undefined, dueDate, { dueTime, repeat, note: note || undefined });
+      finishAndExit(isOffline ? 'offline' : 'saved');
+      return;
+    }
 
     // Duplicate link -> add a line to existing thought unless user chose separate
     if (duplicateThought && !forceSeparate && cleanBody && !isOffline) {
@@ -297,7 +311,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
               placeholder={tr('thoughts.bodyPlaceholder')}
               aria-label={tr('thoughts.bodyPlaceholder')}
               value={body}
-              onChange={(e) => setBody(e.target.value)}
+              onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) setKeepWords(false); }}
               onKeyDown={(e) => {
                 if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                   e.preventDefault();
@@ -305,6 +319,8 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
                 }
               }}
             />
+
+            {tasks?.length === 1 && <TaskGuessLine guess={tasks[0].dueDate ? tasks[0] : null} onKeepWords={() => setKeepWords(true)} />}
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
               <VoiceCaptureButton
@@ -420,7 +436,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
                     disabled={!body.trim() && !url.trim()}
                   >
                     <Send size={15} />
-                    <span>{body.trim() ? tr('capture.save') : tr('capture.saveWithout')}</span>
+                    <span>{tasks ? tr('tasks.save') : body.trim() ? tr('capture.save') : tr('capture.saveWithout')}</span>
                   </button>
                 )}
               </div>
