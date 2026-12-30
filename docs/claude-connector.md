@@ -38,10 +38,11 @@ Settings mengambil URL connector dari server (`mcpAuth:status`), bukan dari env 
 | `convex/claudeChanges.ts` | Satu-satunya jalan untuk mengubah: scope, izin per kemampuan, panggilan ganda, catatan perubahan |
 | `convex/claudeTasks.ts` | Tool tugas |
 | `convex/claudeActions.ts` | Mengurungkan, mengembalikan, Aktivitas, kabar untuk toast |
+| `convex/claudeContext.ts` | "Tentang aku", brief per ruang, dan usulan Claude untuk keduanya |
 | `convex/taskNotes.ts` | Catatan dari Claude: tambah, hapus, pulihkan |
 | `src/utils/claudeMay.ts` | Daftar kemampuan dan nilai awalnya |
 | `src/utils/taskMerge.ts` | Dua perubahan di tugas yang sama, dipakai app dan server |
-| `src/components/ClaudeParts.tsx`, `ClaudeChanges.tsx`, `ClaudeSettingsCard.tsx` | Panel tugas, toast dan Aktivitas, Settings |
+| `src/components/ClaudeParts.tsx`, `ClaudeChanges.tsx`, `ClaudeContext.tsx`, `ClaudeSettingsCard.tsx` | Panel tugas, toast dan Aktivitas, kotak konteks dan kartu usulan, Settings |
 
 **Kenapa bukan SDK resmi:** `@modelcontextprotocol/sdk` 1.32.3 bisa dibundel, tetapi hasilnya 733 KB (173 KB gzip), dan pemeriksa skemanya (ajv) memakai `new Function`. Yang dibutuhkan hanya tujuh method tanpa sesi dan tanpa SSE. MCP Inspector resmi dipakai untuk memastikan handler ini cocok.
 
@@ -66,10 +67,11 @@ Satu baris `mcpConnections` adalah satu keluarga token, jadi `mcpTokens` tidak p
 
 ## Tool
 
-- Scope `beruang.read`: `list_spaces`, `get_today`, `list_tasks`, `get_task`, `list_thoughts`, `get_thought`, `list_board`, `search`, `get_file`.
+- Scope `beruang.read`: `list_spaces`, `get_today`, `list_tasks`, `get_task`, `list_thoughts`, `get_thought`, `list_board`, `search`, `get_file`, `get_context`.
 - Scope `beruang.notes.write`: `add_task_note`.
 - Scope `beruang.write`: tool di tabel ini.
-- Prompt di menu Claude: `siapkan_tugas`, `apa_sekarang`.
+- Prompt di menu Claude: `siapkan_tugas`, `lanjutkan_tugas`, `apa_sekarang`.
+- Resources, isinya sama dengan `get_context`: `beruang://context/me` dan `beruang://context/space/{space_id}`. Butuh token dan scope `beruang.read`. Tanpa subscriptions, karena Claude belum mendukungnya.
 
 | Tool | Kemampuan di Settings | Anotasi |
 |---|---|---|
@@ -77,6 +79,7 @@ Satu baris `mcpConnections` adalah satu keluarga token, jadi `mcpTokens` tidak p
 | `add_subtasks` | Mengubah tugas | menambah |
 | `update_task`, `set_subtask_done` | Mengubah tugas | `destructiveHint` |
 | `complete_task` | Menandai tugas selesai (awalnya mati) | `destructiveHint` |
+| `suggest_context_update` | Mengusulkan perubahan konteks | menambah |
 | `undo_last_change` | selalu boleh | `destructiveHint` |
 
 Aturan dan batasnya:
@@ -106,6 +109,19 @@ Tool baru wajib: lewat `requireMcpUser` dengan scope (yang mengubah: lewat `chan
 - Panggilan yang persis sama dalam 2 menit tidak dikerjakan dua kali. `dedupe_key` di `create_tasks` mencegah tugas dobel selama tugasnya masih ada. Yang disimpan hanya hash-nya.
 - Toast memakai `claudeActions:news`: paling banyak lima baris, dan hanya untuk akun yang pernah menyambungkan Claude (`users.claudeSince`).
 
+## Konteks: tentang aku dan brief ruang
+
+- Orangnya menulis "Tentang aku" (maks 4.000 karakter) di Settings > Claude, dan brief tiap ruang (maks 6.000) di formulir ubah ruang. Tersimpan di `claudeContext`, terpisah dari query workspace. App hanya membacanya saat kotaknya terbuka.
+- `spaces.brief` menyimpan 300 karakter pertamanya. Dari situ `has_brief` dan daftar brief dijawab tanpa membaca brief utuh.
+- **Claude tidak bisa mengubah teks ini**, karena isinya membentuk cara Claude bekerja dan bisa jadi pintu masuk teks dari luar. `suggest_context_update` hanya membuat kartu usulan. Teksnya baru berubah lewat `claudeContext:decide`, saat orangnya menekan Terima. Paling banyak 10 usulan menunggu.
+- Usulan yang mengganti satu bagian menyebut bagian itu persis. Kalau bagiannya sudah berubah saat diterima, tidak ada yang ditimpa.
+- Dua tab: simpanan yang berangkat dari versi lama ditolak, dan kedua teksnya ditampilkan supaya orangnya memilih.
+- Ruang dihapus: brief dan usulannya ikut. Belum ikut cadangan JSON.
+
+## Sampai mana terakhir
+
+Catatan berjenis `progress` menyimpan sampai mana pekerjaan dan langkah berikutnya. `get_task` menaruh yang terbaru paling atas (`last_progress`), dan tugasnya punya tombol "Lanjutkan dengan Claude". Catatan berjenis `prompt` punya tombol "Salin prompt".
+
 ## Tab yang sedang terbuka
 
 Dulu tab mengirim tugas utuh, jadi salinannya yang lebih lama menimpa perubahan Claude. Sekarang `upsertTodo` juga menerima `edit`: apa saja yang diubah di tab itu, serta isi catatan dan sub-tugas sebelum diubah. `mergeTask` menyimpan hanya itu, sisanya tetap seperti di server.
@@ -126,6 +142,8 @@ Diukur `tests/live/claude.test.mjs` di akun berisi 300 pikiran (±2 KB), 150 tug
 | `get_today` | ±24 |
 | `list_board` | ±18 |
 | `get_task` | ±15 |
+| `suggest_context_update` | ±13 (+2 ditulis) |
+| `get_context` untuk satu ruang, `resources/read` | ±12 |
 | `list_tasks` | ±10 |
 | `get_thought` | ±4 |
 | `list_spaces` | ±1 |
@@ -199,10 +217,10 @@ Settings > Claude > Putuskan. Berlaku di permintaan berikutnya.
 
 ## Langkah berikutnya
 
-1. Tahap 2 sampai 4 ronde ini: konteks dan brief per ruang, lalu pikiran, kartu Papan dan prompt, lalu rencana hari dan review mingguan.
+1. Tahap 3 dan 4 ronde ini: pikiran, kartu Papan dan prompt, lalu rencana hari dan review mingguan.
 2. Protokol MCP 2026-07-28, untuk [elicitation](https://claude.com/docs/connectors/building/elicitation) (formulir konfirmasi di chat) dan [Skills over MCP](https://claude.com/docs/connectors/building/skills). Butuh `server/discover` dan tetap melayani versi lama.
 3. [MCP App](https://claude.com/docs/connectors/building/mcp-apps/quickstart): daftar tugas dan papan yang bisa dipakai di dalam chat Claude.
 4. Unggah dan unduh file lewat Claude. Masih eksperimental, dan host penyimpanannya harus disetujui.
 5. Thumbnail link disalin ke penyimpanan sendiri, dan transkrip YouTube.
 6. Ruang yang dibagikan orang lain, serta tool hapus atau arsip. Pencarian berdasarkan makna tidak, karena butuh AI di server.
-7. Tombol di Admin Console untuk membuka fitur ini per orang, dan catatan dari Claude di cadangan JSON.
+7. Tombol di Admin Console untuk membuka fitur ini per orang, serta catatan dari Claude dan brief ruang di cadangan JSON.
