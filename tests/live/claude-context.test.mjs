@@ -1,46 +1,23 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import { newPage, openBrowser, serve, violations } from '../a11y/browser.mjs';
 import { missingBackend, startBackend } from './backend.mjs';
+import { claudeAccount, shot, until } from './claudeAccount.mjs';
 
 /* What someone writes for Claude, what Claude suggests for it, and going on with a task, in a real browser on a real backend. */
 
-const SPACE = 'work'; const CALLBACK = 'http://localhost/callback'; const VERIFIER = 'made-up-verifier-that-is-long-enough-for-the-rules-000';
+const SPACE = 'work';
 
 describe('the background for Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
-  let browser; let server; let backend; let page; let token; let access; let site;
-  const shot = async (what, name) => { if (process.env.SHOTS) await what.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
-  const tool = async (name, args = {}) => {
-    const res = await fetch(`${site}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${access}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
-    const { result } = await res.json();
-    assert.ok(result && !result.isError, `${name}: ${JSON.stringify(result)}`);
-    return result.structuredContent;
-  };
+  let browser; let server; let backend; let page; let token; let tool;
   const text = async (spaceId) => (await backend.query('claudeContext:get', { sessionToken: token, ...(spaceId ? { spaceId } : {}) })).text;
-  const until = async (what, look) => { for (let i = 0; i < 40; i++) { if (await look()) return; await new Promise((r) => setTimeout(r, 200)); } assert.fail(`never happened: ${what}`); };
-  /** The answers of the person who lets Claude in, without the page: another test looks at that one. */
-  const letIn = async () => {
-    const form = { 'Content-Type': 'application/x-www-form-urlencoded' };
-    const { client_id: clientId } = await (await fetch(`${site}/register`, { method: 'POST', body: JSON.stringify({ client_name: 'Claude', redirect_uris: [CALLBACK] }) })).json();
-    const sent = await fetch(`${site}/authorize?${new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: CALLBACK, code_challenge: createHash('sha256').update(VERIFIER).digest('base64url'), code_challenge_method: 'S256' })}`, { redirect: 'manual' });
-    const { redirect } = await backend.mutation('oauth:answerRequest', { sessionToken: token, request: new URL(sent.headers.get('location')).searchParams.get('request'), allow: true });
-    access = (await (await fetch(`${site}/token`, { method: 'POST', headers: form, body: new URLSearchParams({ grant_type: 'authorization_code', client_id: clientId, code: new URL(redirect).searchParams.get('code'), redirect_uri: CALLBACK, code_verifier: VERIFIER }) })).json()).access_token;
-  };
 
   before(async () => {
     [browser, backend] = await Promise.all([openBrowser(), startBackend()]);
     if (!browser) return;
     server = await serve(backend.url);
-    site = backend.url.replace(/\d+$/, (port) => String(Number(port) + 1));
-    const run = spawnSync(process.execPath, ['node_modules/convex/bin/main.js', 'run', 'mcpAuth:allow', '{"on":true}'], { cwd: backend.home, env: backend.env, encoding: 'utf8', timeout: 60_000 });
-    if (run.status !== 0) throw new Error(run.stdout + run.stderr);
-    token = (await backend.mutation('auth:registerWithEmail', { name: 'Ana', email: 'ana@example.test', password: `made-up-${crypto.randomUUID()}` })).sessionToken;
-    await backend.mutation('workspace:upsertSpace', { sessionToken: token, id: SPACE, name: 'Marketing', accent: 'cobalt', motif: 'arch', createdAt: Date.now() });
-    await backend.mutation('auth:completeOnboarding', { sessionToken: token });
+    ({ token, tool } = await claudeAccount(backend, { [SPACE]: 'Marketing' }));
     await backend.mutation('workspace:upsertTodo', { sessionToken: token, id: 'todo-1', spaceId: SPACE, title: 'January page', createdAt: 1, done: false, priority: 'medium' });
-    await letIn();
   }, { timeout: 170_000 });
   after(async () => { await browser?.close(); await server?.close(); await backend?.stop(); });
   const inChrome = (name, fn) => test(name, { timeout: 60_000 }, async (t) => (browser ? fn(t) : t.skip('needs Chrome or Edge')));

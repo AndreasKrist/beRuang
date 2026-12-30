@@ -95,6 +95,12 @@ export async function hook(page) {
 
 /** What axe finds wrong by WCAG 2.2 A and AA, as readable lines. */
 export async function violations(page, name, skip = []) {
+  // axe finds out by its corners whether a window is open over the page, and takes the page for open when it still moves.
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const at = () => JSON.stringify([...document.querySelectorAll('dialog[open]')].map((d) => d.getBoundingClientRect()));
+    for (let last = '', same = 0, i = 0; same < 3 && i < 60; i++) { const now = at(); same = now === last ? same + 1 : 0; last = now; await new Promise((r) => requestAnimationFrame(r)); }
+  });
   if (!await page.evaluate(() => 'axe' in window)) await page.evaluate(axe);
   const found = await page.evaluate(async () => {
     const r = await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'], resultTypes: ['violations'] });

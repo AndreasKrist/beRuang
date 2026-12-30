@@ -78,6 +78,7 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     const old = Date.now() - 40 * 86_400_000;
     const day = (i) => new Date(Date.now() + (i - 20) * 86_400_000).toISOString().slice(0, 10);
     fill(backend, 'thoughts', Array.from({ length: 300 }, (_, i) => ({ ownerId, clientId: `th-${i}`, spaceId: SPACE, title: `Thought ${i}`, body: words(330, i).slice(0, 2000), tags: ['daily', WORDS[i % WORDS.length]], pinned: false, createdAt: old + i * 3_600_000, updatedAt: old + i * 3_600_000 })));
+    fill(backend, 'thoughts', Array.from({ length: 30 }, (_, i) => ({ ownerId, clientId: `pr-${i}`, spaceId: SPACE, title: `Prompt ${i}`, body: words(660, i).slice(0, 4000), tags: ['prompt'], isPrompt: true, promptFor: i % 2 ? 'claude' : 'claude-code', pinned: false, createdAt: old - i, updatedAt: old - i * 1000 })));
     fill(backend, 'todos', Array.from({ length: 150 }, (_, i) => ({ ownerId, clientId: `todo-${i}`, spaceId: SPACE, title: `Task ${i} ${words(5, i)}`, done: i % 3 === 0, priority: i % 5 ? 'medium' : 'high', ...(i % 4 ? { dueDate: day(i % 40) } : {}), ...(i === 1 ? { linkedNoteId: 'th-1', note: 'Call them first' } : {}), createdAt: old + i * 3_600_000 })));
     fill(backend, 'canvasItems', Array.from({ length: 60 }, (_, i) => ({ ownerId, clientId: `ci-${i}`, spaceId: SPACE, kind: i % 2 ? 'link' : 'image', x: i * 20, y: i * 10, width: 260, height: 180, zIndex: i, tone: 'paper', title: `Card ${i}`, content: words(30, i), tags: [], updatedAt: old })));
     fill(backend, 'connections', Array.from({ length: 6 }, (_, i) => ({ ownerId, clientId: `conn-${i}`, spaceId: SPACE, fromId: 'todo-1', fromType: 'todo', toId: i % 2 ? `th-${i + 50}` : `ci-${i}`, toType: i % 2 ? 'thought' : 'canvas_item', createdAt: old })));
@@ -241,7 +242,7 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     const questions = {
       get_today: ['getToday', () => ({})], list_tasks: ['listTasks', () => ({})], get_task: ['getTask', () => ({ task_id: 'todo-1' })],
       search: ['search', (i) => ({ query: `${WORDS[i]} ${WORDS[i + 3]}` })], list_thoughts: ['listThoughts', () => ({})],
-      get_thought: ['getThought', (i) => ({ thought_id: `th-${i}` })], list_board: ['listBoard', () => ({ space_id: SPACE })], list_spaces: ['listSpaces', () => ({})], get_context: ['getContext', () => ({ space_id: SPACE })],
+      get_thought: ['getThought', (i) => ({ thought_id: `th-${i}` })], list_board: ['listBoard', () => ({ space_id: SPACE })], list_spaces: ['listSpaces', () => ({})], get_context: ['getContext', () => ({ space_id: SPACE })], list_prompts: ['listPrompts', () => ({})],
     };
     for (const [name, [, args]] of Object.entries(questions)) for (let i = 0; i < 10; i++) {
       // Each one a little different, so that no answer comes from Convex's cache.
@@ -270,6 +271,10 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     assert.ok(resource.read / 10 <= MOST_KB);
 
     await backend.mutation('mcpAuth:setMay', { sessionToken: token, ability: 'finishTasks', on: true });
+    // The first new item of a day counts all there are (`convex/ownedCounts.ts`), whoever makes it. That isn't the price of one.
+    await backend.mutation('workspace:upsertThought', { sessionToken: token, id: 'first-today', spaceId: SPACE, title: 'x', body: 'x', tags: [], pinned: false });
+    await backend.mutation('workspace:upsertCanvasItem', { sessionToken: token, id: 'first-card', spaceId: SPACE, kind: 'ui_snippet', x: 0, y: 0, width: 200, height: 200, zIndex: 1, tone: 'paper', title: 'x', content: 'x', updatedAt: 1 });
+    spent.table('the first thought and card of the day', spent());
     const steps = [];
     const changes = {
       create_tasks: ['claudeTasks:createTasks', (i) => ({ tasks: [1, 2, 3].map((n) => ({ space_id: SPACE, title: `New ${i}-${n}`, due_date: '2027-01-05', note: words(20, i), subtasks: [`a${i}`, `b${i}`, `c${i}`], source: { label: 'Email from Carolyn' }, dedupe_key: `m-${i}-${n}` })) })],
@@ -278,6 +283,10 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
       set_subtask_done: ['claudeTasks:setSubtaskDone', (i) => ({ task_id: `todo-${i + 20}`, subtask_id: steps[i], done: true })],
       complete_task: ['claudeTasks:completeTask', (i) => ({ task_id: `todo-${i * 3 + 40}`, done: true })],
       suggest_context_update: ['claudeContext:suggest', (i) => ({ text: `Fact ${i} ${words(60, i)}`, reason: 'You said so' })],
+      append_to_thought: ['claudeThoughts:appendToThought', (i) => ({ thought_id: `th-${i + 100}`, text: words(60, i) })],
+      add_board_card: ['claudeBoard:addCard', (i) => ({ space_id: SPACE, kind: 'link', link_url: `https://example.test/${i}`, content: words(20, i) })],
+      save_prompt: ['claudeThoughts:savePrompt', (i) => ({ space_id: SPACE, title: `Prompt n${i}`, body: words(660, i).slice(0, 4000), for: 'claude-code', task_id: `todo-${i + 60}` })],
+      create_thought: ['claudeThoughts:createThought', (i) => ({ space_id: SPACE, title: `Idea ${i}`, body: words(330, i).slice(0, 2000), tags: ['x'], dedupe_key: `d-${i}` })],
       undo_last_change: ['claudeActions:undoLast', () => ({})],
     };
     for (const [name, [, args]] of Object.entries(changes)) for (let i = 0; i < 10; i++) {
