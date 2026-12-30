@@ -73,6 +73,8 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     ownerId = (await backend.query('auth:getAuthStatus', { sessionToken: token })).user.id;
     await backend.mutation('workspace:upsertSpace', { sessionToken: token, id: SPACE, name: 'Daily', accent: 'cobalt', motif: 'arch', createdAt: Date.now() });
     await backend.mutation('auth:completeOnboarding', { sessionToken: token });
+    await backend.mutation('claudeContext:set', { sessionToken: token, text: words(700, 1).slice(0, 3500), base: 0 });
+    await backend.mutation('claudeContext:set', { sessionToken: token, spaceId: SPACE, text: words(1000, 2).slice(0, 6000), base: 0 });
     const old = Date.now() - 40 * 86_400_000;
     const day = (i) => new Date(Date.now() + (i - 20) * 86_400_000).toISOString().slice(0, 10);
     fill(backend, 'thoughts', Array.from({ length: 300 }, (_, i) => ({ ownerId, clientId: `th-${i}`, spaceId: SPACE, title: `Thought ${i}`, body: words(330, i).slice(0, 2000), tags: ['daily', WORDS[i % WORDS.length]], pinned: false, createdAt: old + i * 3_600_000, updatedAt: old + i * 3_600_000 })));
@@ -239,7 +241,7 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     const questions = {
       get_today: ['getToday', () => ({})], list_tasks: ['listTasks', () => ({})], get_task: ['getTask', () => ({ task_id: 'todo-1' })],
       search: ['search', (i) => ({ query: `${WORDS[i]} ${WORDS[i + 3]}` })], list_thoughts: ['listThoughts', () => ({})],
-      get_thought: ['getThought', (i) => ({ thought_id: `th-${i}` })], list_board: ['listBoard', () => ({ space_id: SPACE })], list_spaces: ['listSpaces', () => ({})],
+      get_thought: ['getThought', (i) => ({ thought_id: `th-${i}` })], list_board: ['listBoard', () => ({ space_id: SPACE })], list_spaces: ['listSpaces', () => ({})], get_context: ['getContext', () => ({ space_id: SPACE })],
     };
     for (const [name, [, args]] of Object.entries(questions)) for (let i = 0; i < 10; i++) {
       // Each one a little different, so that no answer comes from Convex's cache.
@@ -259,6 +261,14 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     const admit = all.rows.find((r) => r.name === 'mcpAuth:admit');
     console.log(`# letting each one in: ${(admit.read / admit.calls).toFixed(1)} KB read, ${(admit.write / admit.calls).toFixed(1)} KB written`);
 
+    for (let i = 0; i < 10; i++) {
+      await backend.mutation('workspace:upsertSpace', { sessionToken: token, id: SPACE, name: `Daily again ${i}`, accent: 'cobalt', motif: 'arch', createdAt: 1 });
+      assert.match((await rpc('resources/read', { uri: `beruang://context/space/${SPACE}` })).contents[0].text, /^# Daily again/);
+    }
+    const resource = spent().rows.find((r) => r.name === 'mcpData:getContext');
+    console.log(`# resources/read: ${(resource.read / 10).toFixed(1)} KB read each`);
+    assert.ok(resource.read / 10 <= MOST_KB);
+
     await backend.mutation('mcpAuth:setMay', { sessionToken: token, ability: 'finishTasks', on: true });
     const steps = [];
     const changes = {
@@ -267,6 +277,7 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
       add_subtasks: ['claudeTasks:addSubtasks', (i) => ({ task_id: `todo-${i + 20}`, titles: ['one', 'two', 'three', 'four', 'five'] })],
       set_subtask_done: ['claudeTasks:setSubtaskDone', (i) => ({ task_id: `todo-${i + 20}`, subtask_id: steps[i], done: true })],
       complete_task: ['claudeTasks:completeTask', (i) => ({ task_id: `todo-${i * 3 + 40}`, done: true })],
+      suggest_context_update: ['claudeContext:suggest', (i) => ({ text: `Fact ${i} ${words(60, i)}`, reason: 'You said so' })],
       undo_last_change: ['claudeActions:undoLast', () => ({})],
     };
     for (const [name, [, args]] of Object.entries(changes)) for (let i = 0; i < 10; i++) {
