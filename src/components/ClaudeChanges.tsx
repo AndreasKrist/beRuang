@@ -7,7 +7,9 @@ import type { ShowToast } from '../types/workspace';
 import { dayKey } from '../utils/dueDates';
 import { friendlyError } from '../utils/friendlyError';
 import { plainTitle } from '../utils/plainTitle';
+import { thoughtHeadline } from '../utils/thoughtsMigration';
 import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
+import { cardLabel } from '../utils/workspaceText';
 import { shortTime } from './ClaudeParts';
 
 /* What Claude changed, said in one sentence, and the way back. The server writes it down: convex/claudeActions.ts */
@@ -22,8 +24,22 @@ interface Line {
   clientName: string; createdAt: number; undone: boolean; back: boolean; undoable?: boolean;
 }
 interface Undone { undone: { id: string }[]; kept: { id: string; spaceId: string; why: 'changed' | 'newer' | 'gone' }[] }
-export type OpenTask = (taskId: string, spaceId: string) => void;
-interface Props { sessionToken: string; onOpenTask: OpenTask; onToast: ShowToast }
+export type OpenItem = (kind: 'todo' | 'thought' | 'canvas_item', id: string, spaceId: string) => void;
+interface Props { sessionToken: string; onOpenItem: OpenItem; onToast: ShowToast }
+/** What goes when it is undone, and can be brought back. */
+const MADE = ['create_tasks', 'create_thought', 'save_prompt', 'add_board_card'];
+
+/** The item a change is about, as it is now. */
+function useItems() {
+  const tr = useT();
+  const { state } = useWorkspace();
+  return (line: Pick<Line, 'targetKind' | 'targetId'>): { id: string; spaceId: string; name: string } | null => {
+    const find = <T extends { id: string; spaceId: string }>(list: T[] | undefined, name: (item: T) => string) => { const item = list?.find((x) => x.id === line.targetId); return item ? { id: item.id, spaceId: item.spaceId, name: name(item) || tr('common.untitled') } : null; };
+    if (line.targetKind === 'thought') return find(state.thoughts, thoughtHeadline);
+    if (line.targetKind === 'canvas_item') return find(state.canvasItems, (c) => cardLabel(c, tr('board.photoTitle'), tr('board.untitledCard')));
+    return find(state.todos, (t) => plainTitle(t.title));
+  };
+}
 
 const SUGGESTION = 'suggest_context_update';
 const FIELDS = ['title', 'dueDate', 'dueTime', 'repeat', 'priority', 'spaceId', 'note'] as const;
@@ -31,15 +47,19 @@ const FIELDS = ['title', 'dueDate', 'dueTime', 'repeat', 'priority', 'spaceId', 
 /** Like “Claude added 3 sub-tasks to “Monthly report””, in the language of the app. */
 function useSentence(): (line: Line) => string {
   const tr = useT();
-  const { state } = useWorkspace();
+  const itemOf = useItems();
   return (line) => {
-    const title = line.title || plainTitle(state.todos.find((t) => t.id === line.targetId)?.title ?? '') || tr('common.untitled');
+    const title = line.title || itemOf(line)?.name || tr('common.untitled');
     const said = (key: TranslationKey, more: Record<string, string | number> = {}) => tr(key, { name: line.clientName, title, count: line.count, ...more });
     switch (line.tool) {
       case 'create_tasks': return said(line.count > 1 ? 'claude.did.createMany' : 'claude.did.create');
       case 'add_subtasks': return said('claude.did.subtasks');
       case 'set_subtask_done': return said(line.done ? 'claude.did.ticked' : 'claude.did.unticked');
       case 'complete_task': return said(line.done ? 'claude.did.done' : 'claude.did.open');
+      case 'create_thought': return said('claude.did.thought');
+      case 'append_to_thought': return said('claude.did.append');
+      case 'save_prompt': return said('claude.did.prompt');
+      case 'add_board_card': return said('claude.did.card');
       case 'add_task_note': return said('claude.did.note');
       case SUGGESTION: return line.title ? said('claude.did.suggestSpace') : said('claude.did.suggestMe');
       default: return said('claude.did.update', { what: FIELDS.filter((f) => line.fields.includes(f)).map((f) => tr(`claude.what.${f}`)).join(', ') });
@@ -47,7 +67,7 @@ function useSentence(): (line: Line) => string {
   };
 }
 
-function useUndo({ sessionToken, onOpenTask, onToast }: Props) {
+function useUndo({ sessionToken, onOpenItem, onToast }: Props) {
   const tr = useT();
   const undo = useResilientMutation<Undone>(mUndo, 'claudeActions:undo');
   const putBack = useResilientMutation<number>(mPutBack, 'claudeActions:putBack');
@@ -56,11 +76,11 @@ function useUndo({ sessionToken, onOpenTask, onToast }: Props) {
   const take = (line: Line) => trying(async () => {
     const { undone, kept } = await undo({ sessionToken, id: line.id, today: dayKey() });
     const changed = kept.filter((k) => k.why === 'changed');
-    const open = () => onOpenTask(changed[0].id, changed[0].spaceId);
+    const open = () => onOpenItem(line.targetKind as Parameters<OpenItem>[0], changed[0].id, changed[0].spaceId);
     if (changed.length && undone.length) onToast(tr('claude.someChanged', { count: changed.length }), open, tr('common.open'));
     else if (changed.length) onToast(tr('claude.changedSince'), open, tr('common.open'));
     else if (!undone.length) onToast(tr(kept[0]?.why === 'newer' ? 'claude.changedAgain' : 'claude.goneSince'));
-    else if (line.tool === 'create_tasks') onToast(tr('claude.undoneGone', { count: undone.length }), () => void back(line), tr('claude.putBack'));
+    else if (MADE.includes(line.tool)) onToast(line.tool === 'create_tasks' ? tr('claude.undoneGone', { count: undone.length }) : tr('claude.undoneOne'), () => void back(line), tr('claude.putBack'));
     else onToast(tr('claude.undone'));
   });
   return { take, back };
@@ -118,7 +138,7 @@ export function ClaudeNews({ busy, onOpenSettings, ...props }: Props & { busy: (
 export function ClaudeActivity(props: Props) {
   const tr = useT();
   const [lang] = useLanguage();
-  const { state } = useWorkspace();
+  const itemOf = useItems();
   const { data, refetch } = useResilientQuery<Line[] | null>(qRecent, 'claudeActions:recent', { sessionToken: props.sessionToken });
   const sentence = useSentence();
   const { take, back } = useUndo(props);
@@ -129,17 +149,17 @@ export function ClaudeActivity(props: Props) {
   return (
     <ul className="claude-list">
       {data.map((line) => {
-        const task = state.todos.find((t) => t.id === line.targetId);
+        const item = itemOf(line);
         const said = sentence(line);
         return (
           <li key={line.id}>
             <span>
               <strong>{said}</strong>
-              <span className="muted-hint">{shortTime(line.createdAt, lang)}{line.undone ? ` · ${tr('claude.wasUndone')}` : !task && line.targetKind === 'todo' ? ` · ${tr('claude.taskGone')}` : ''}</span>
+              <span className="muted-hint">{shortTime(line.createdAt, lang)}{line.undone ? ` · ${tr('claude.wasUndone')}` : !item && line.targetKind !== 'context' ? ` · ${tr('claude.taskGone')}` : ''}</span>
             </span>
             <span className="claude-list__actions">
-              {task && (
-                <button type="button" className="btn btn--ghost btn--sm" aria-label={`${tr('common.open')}: ${plainTitle(task.title) || tr('common.untitled')}`} onClick={() => props.onOpenTask(task.id, task.spaceId)}>
+              {item && (
+                <button type="button" className="btn btn--ghost btn--sm" aria-label={`${tr('common.open')}: ${item.name}`} onClick={() => props.onOpenItem(line.targetKind as Parameters<OpenItem>[0], item.id, item.spaceId)}>
                   <ArrowRight size={14} aria-hidden="true" /><span>{tr('common.open')}</span>
                 </button>
               )}

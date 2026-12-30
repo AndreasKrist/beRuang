@@ -3,13 +3,14 @@ import { ClipboardCopy, Copy, CornerDownRight, Play, RotateCcw, Settings, Sparkl
 import { makeFunctionReference } from 'convex/server';
 import { useLanguage, useT, type TranslationKey } from '../i18n/translations';
 import { useWorkspace } from '../store/WorkspaceContext';
-import type { ShowToast, TodoItem } from '../types/workspace';
+import type { ByClaude as MadeBy, ShowToast, Thought, TodoItem } from '../types/workspace';
 import { continuePrompt, taskPrompt } from '../utils/claudePrompt';
 import type { ClaudeAbility } from '../utils/claudeMay';
 import { copyText } from '../utils/clipboard';
 import { friendlyError } from '../utils/friendlyError';
-import { openClaude, savedClaudePlace } from '../utils/openClaude';
+import { fitsInAddress, openClaude, savedClaudePlace } from '../utils/openClaude';
 import { plainTitle } from '../utils/plainTitle';
+import { thoughtHeadline } from '../utils/thoughtsMigration';
 import { taskContext } from '../utils/taskContext';
 import { MOST_NOTE } from '../utils/taskMerge';
 import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
@@ -38,21 +39,79 @@ export const shortTime = (at: number, lang: 'en' | 'id'): string =>
 
 interface TaskProps { todo: TodoItem; onChange: (change: Partial<TodoItem>) => void; onToast: ShowToast }
 
+/** Copies a prompt and opens Claude with it. */
+export function useAskClaude(onToast: ShowToast): (prompt: string) => Promise<void> {
+  const tr = useT();
+  return async (prompt) => {
+    const copied = await navigator.clipboard.writeText(prompt).then(() => true, () => false);
+    const place = savedClaudePlace();
+    if (!openClaude(place, prompt)) onToast(tr('claude.popupBlocked'), () => { openClaude(place, prompt); }, tr('claude.openClaude'));
+    else onToast(tr(!copied ? 'claude.promptNotCopied' : fitsInAddress(prompt) ? 'claude.promptCopied' : 'claude.promptLong'));
+  };
+}
+
+/** On a kept prompt: copying it is what it is for. */
+export function PromptBar({ body, promptFor, onToast }: { body: string; promptFor: Thought['promptFor']; onToast: ShowToast }) {
+  const tr = useT();
+  const ask = useAskClaude(onToast);
+  if (!body.trim()) return null;
+  return (
+    <div className="prompt-bar">
+      <button type="button" className="btn btn--primary" onClick={() => void copyText(body, tr('claude.promptOnly'), onToast)}>
+        <ClipboardCopy size={17} aria-hidden="true" /><span>{tr('claude.copyPrompt')}</span>
+      </button>
+      {(!promptFor || promptFor === 'claude') && (
+        <button type="button" className="btn btn--secondary" onClick={() => void ask(body)}>
+          <Sparkles size={16} aria-hidden="true" /><span>{tr('claude.openIn1')}</span>
+        </button>
+      )}
+      {promptFor && <span className="muted-hint">{tr(`claude.for.${promptFor}`)}</span>}
+    </div>
+  );
+}
+
+/** Prompts that were kept for this task. */
+function TaskPrompts({ todo, onToast, onOpen }: { todo: TodoItem; onToast: ShowToast; onOpen?: (thoughtId: string) => void }) {
+  const tr = useT();
+  const { state } = useWorkspace();
+  const linked = new Set(state.connections.flatMap((c) => (c.fromId === todo.id ? [c.toId] : c.toId === todo.id ? [c.fromId] : [])));
+  const prompts = (state.thoughts ?? []).filter((t) => linked.has(t.id) && t.tags.includes('prompt'));
+  if (!prompts.length) return null;
+  return (
+    <section className="from-claude" aria-labelledby={`prompts-${todo.id}`}>
+      <h4 id={`prompts-${todo.id}`}>{tr('claude.taskPrompts')}</h4>
+      <ul className="claude-list">
+        {prompts.map((p) => {
+          const title = thoughtHeadline(p);
+          return (
+            <li key={p.id}>
+              <span><strong>{title}</strong>{p.promptFor && <span className="muted-hint">{tr(`claude.for.${p.promptFor}`)}</span>}</span>
+              <span className="claude-list__actions">
+                {onOpen && <button type="button" className="btn btn--ghost btn--sm" aria-label={`${tr('common.open')}: ${title}`} onClick={() => onOpen(p.id)}><span>{tr('common.open')}</span></button>}
+                <button type="button" className="btn btn--primary btn--sm" aria-label={`${tr('claude.copyPrompt')}: ${title}`} onClick={() => void copyText(p.body, tr('claude.promptOnly'), onToast)}>
+                  <ClipboardCopy size={15} aria-hidden="true" /><span>{tr('claude.copyPrompt')}</span>
+                </button>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 /** Opens Claude with a prompt about this task: preparing it, or with `goesOn` continuing where the last chat stopped. */
 function StartButton({ sessionToken, todo, goesOn, onToast, onOpenSettings }: Omit<TaskProps, 'onChange'> & { sessionToken: string; goesOn?: boolean; onOpenSettings: () => void }) {
   const tr = useT();
   const [lang] = useLanguage();
   const { data } = useClaudeStatus(sessionToken);
   const [asking, setAsking] = useState(false);
+  const ask = useAskClaude(onToast);
   if (!data?.available) return null;
 
   const start = async () => {
     if (!data.connections.length) { setAsking(true); return; }
-    const prompt = (goesOn ? continuePrompt : taskPrompt)({ id: todo.id, title: plainTitle(todo.title) }, lang);
-    const copied = await navigator.clipboard.writeText(prompt).then(() => true, () => false);
-    const place = savedClaudePlace();
-    if (!openClaude(place, prompt)) onToast(tr('claude.popupBlocked'), () => { openClaude(place, prompt); }, tr('claude.openClaude'));
-    else onToast(tr(copied ? 'claude.promptCopied' : 'claude.promptNotCopied'));
+    await ask((goesOn ? continuePrompt : taskPrompt)({ id: todo.id, title: plainTitle(todo.title) }, lang));
   };
   return (
     <>
@@ -82,7 +141,7 @@ function StartButton({ sessionToken, todo, goesOn, onToast, onOpenSettings }: Om
 }
 
 /** On what Claude made: when, and through which connection. */
-export function ByClaude({ by }: { by: TodoItem['byClaude'] }) {
+export function ByClaude({ by }: { by: MadeBy | undefined }) {
   const tr = useT();
   const [lang] = useLanguage();
   if (!by) return null;
@@ -174,7 +233,7 @@ function FromClaude({ sessionToken, todo, onChange, onToast, found: { data, refe
 }
 
 /** Below the options of a task. Claude only reaches someone's own tasks, so a task in a friend's space can just be copied. */
-export function TaskClaude({ todo, onChange, onToast, onOpenSettings }: TaskProps & { onOpenSettings?: () => void }) {
+export function TaskClaude({ todo, onChange, onToast, onOpenSettings, onOpenThought }: TaskProps & { onOpenSettings?: () => void; onOpenThought?: (id: string) => void }) {
   const tr = useT();
   const [lang] = useLanguage();
   const { state, syncMode, auth } = useWorkspace();
@@ -184,6 +243,7 @@ export function TaskClaude({ todo, onChange, onToast, onOpenSettings }: TaskProp
   return (
     <>
       {token && <FromClaude sessionToken={token} todo={todo} found={found} onChange={onChange} onToast={onToast} />}
+      <TaskPrompts todo={todo} onToast={onToast} onOpen={onOpenThought} />
       <div className="task-claude">
         {token && onOpenSettings && goesOn && <StartButton sessionToken={token} todo={todo} goesOn onToast={onToast} onOpenSettings={onOpenSettings} />}
         {token && onOpenSettings && <StartButton sessionToken={token} todo={todo} onToast={onToast} onOpenSettings={onOpenSettings} />}

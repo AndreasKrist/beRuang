@@ -1,5 +1,5 @@
-import type { TodoItem, WorkspaceState } from '../types/workspace';
-import { changedFields, mergeTask, type TaskEdit } from '../utils/taskMerge.ts';
+import type { Thought, TodoItem, WorkspaceState } from '../types/workspace';
+import { changedFields, mergeNote, mergeTask, MOST_BODY, type TaskEdit } from '../utils/taskMerge.ts';
 
 type Collection = 'thoughts' | 'notes' | 'todos' | 'canvasItems';
 type Item<K extends Collection> = NonNullable<WorkspaceState[K]>[number];
@@ -9,7 +9,10 @@ type Edit = {
   value: Any;
   /** When the saved copy this change started from was written, to notice changes made elsewhere. */
   base?: number;
-  /** Only for tasks: what was changed here, so that everything else stays as the server has it. Without it the whole task counts. */
+  /**
+   * For tasks: what was changed here, so that everything else stays as the server has it. For thoughts only `notes`, the
+   * text it started from, so that what Claude added to its end stays. Without it the whole item counts.
+   */
   edit?: TaskEdit;
   timer?: ReturnType<typeof setTimeout>;
   send: Send;
@@ -22,6 +25,10 @@ export interface Draft { key: string; tab: string; userId?: string; at: number; 
 type Keep = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 const DRAFTS_KEY = 'beruang_unsaved_edits_v1';
+/** The text Claude can add something to. */
+const textOf = (collection: Collection, value: Any): string => (collection === 'thoughts' ? (value as Thought).body : (value as TodoItem).note) ?? '';
+const merges = (collection: Collection) => collection === 'todos' || collection === 'thoughts';
+
 /** Long enough to finish a sentence: every save makes the server read and write. */
 export const PAUSE_MS = 1500;
 const KEEP_AFTER_MS = 400;
@@ -91,7 +98,7 @@ export class WorkspaceEdits {
     try {
       const others = readDrafts(this.storage).filter((d) => d.tab !== this.tab && d.tab !== LEFT + this.tab);
       const mine: Draft[] = [
-        ...[...this.pending].map(([key, e]) => ({ key, collection: e.collection, value: e.value, base: e.base, ...(e.edit ? { edit: e.edit } : {}), ...(this.created.has(key) ? { created: true } : {}) })),
+        ...[...this.pending].map(([key, e]) => ({ key, collection: e.collection, value: e.value, base: e.base, ...(e.edit && e.collection === 'todos' ? { edit: e.edit } : {}), ...(this.created.has(key) ? { created: true } : {}) })),
         ...[...this.created].filter(([key]) => !this.pending.has(key)).map(([key, c]) => ({ key, ...c, created: true })),
       ].map((d) => ({ ...d, tab, userId: this.userId, at: Date.now() }));
       const all = [...others, ...mine];
@@ -140,15 +147,21 @@ export class WorkspaceEdits {
     return (collection === 'canvasItems' ? [...items, ...fresh] : [...fresh, ...items]).map(change);
   }
 
-  /** An item with a change that isn't saved yet: in a task, what changed elsewhere meanwhile shows too. */
+  /** An item with a change that isn't saved yet: what Claude changed meanwhile shows too. */
   private shown(edit: Edit, saved: Any): Any {
+    if (edit.edit && edit.collection === 'thoughts') return { ...edit.value, body: mergeNote((edit.value as Thought).body, (saved as Thought).body, edit.edit.notes, MOST_BODY) };
     return edit.edit ? mergeTask(saved as TodoItem, edit.value as TodoItem, edit.edit) : edit.value;
   }
 
-  /** What this change of a task is about. `value` was made from what is on screen, so that includes what came from elsewhere. */
-  private taskEdit(key: string, value: Any, saved: Any | undefined, last: Edit | undefined): TaskEdit | undefined {
-    // A task the server doesn't have yet is sent whole.
-    if (!saved || this.created.has(key)) return undefined;
+  /** What this change is about. `value` was made from what is on screen, so that includes what came from elsewhere. */
+  private editOf(collection: Collection, key: string, value: Any, saved: Any | undefined, last: Edit | undefined): TaskEdit | undefined {
+    // What the server doesn't have yet is sent whole.
+    if (!merges(collection) || !saved || this.created.has(key)) return undefined;
+    if (collection === 'thoughts') {
+      const before = last && this.inFlight.has(key) ? [...(last.timer === undefined ? [textOf(collection, last.value)] : []), ...(last.edit?.notes ?? [])] : [textOf(collection, saved)];
+      const mine = this.savedNotes.get(key);
+      return { changed: [], notes: [...new Set([...before, ...(mine === undefined ? [] : [mine])])].slice(0, 3), subtasks: [] };
+    }
     const [task, there] = [value as TodoItem, saved as TodoItem];
     if (!last || !this.inFlight.has(key)) {
       const note = this.savedNotes.get(key);
@@ -174,7 +187,7 @@ export class WorkspaceEdits {
     const edit: Edit = {
       collection, value, send, failed: false,
       base: this.created.has(key) ? undefined : last?.base ?? (saved as { updatedAt?: number } | undefined)?.updatedAt,
-      edit: collection === 'todos' ? kept ?? this.taskEdit(key, value, saved, last) : undefined,
+      edit: kept ?? this.editOf(collection, key, value, saved, last),
     };
     edit.timer = setTimeout(() => this.save(key, edit), PAUSE_MS);
     this.pending.set(key, edit);
@@ -212,12 +225,13 @@ export class WorkspaceEdits {
     const succeed = () => {
       landed();
       this.created.delete(key);
-      if (edit.collection === 'todos') this.savedNotes.set(key, (edit.value as TodoItem).note ?? '');
+      if (merges(edit.collection)) this.savedNotes.set(key, textOf(edit.collection, edit.value));
       if (this.pending.get(key) !== edit) {
         // What was typed since then starts from this save.
         const newer = this.pending.get(key);
         if (newer) {
           newer.base = undefined;
+          if (edit.collection === 'thoughts') newer.edit = { changed: [], notes: [...new Set([textOf('thoughts', edit.value), ...(newer.edit?.notes ?? [])])].slice(0, 3), subtasks: [] };
           if (edit.collection === 'todos') {
             const [was, now] = [edit.value as TodoItem, newer.value as TodoItem];
             const since = changedFields(was, now);

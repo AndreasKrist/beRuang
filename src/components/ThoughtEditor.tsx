@@ -31,6 +31,7 @@ import {
 import type { ShowToast, Thought, ThoughtAttachment } from '../types/workspace';
 import { pluralKey, useLanguage, useT } from '../i18n/translations';
 import { AutoField } from './AutoField';
+import { ByClaude, PromptBar } from './ClaudeParts';
 import { BearPrompt } from './BearMascot';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { useWorkspace } from '../store/WorkspaceContext';
@@ -529,6 +530,7 @@ export function ThoughtEditor({
           </>
         )}
         <AutoField
+          addedTo
           aria-label={row.done ? tr('aria.checkedNamed', { name: label }) : label}
           className="note-row-field"
           placeholder={
@@ -707,6 +709,9 @@ export function ThoughtEditor({
             ))}
           </div>
         )}
+
+        {thought.tags.includes('prompt') && <PromptBar body={thought.body} promptFor={thought.promptFor} onToast={onToast} />}
+        {thought.byClaude && <p className="thought-by"><ByClaude by={thought.byClaude} /></p>}
 
         {/* My thought (always first & primary) */}
         <div className="note-rows">

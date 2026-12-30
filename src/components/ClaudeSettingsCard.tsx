@@ -8,7 +8,7 @@ import { friendlyError } from '../utils/friendlyError';
 import { ABILITIES, LATER, type ClaudeAbility } from '../utils/claudeMay';
 import { addToClaudeUrl, CONNECTORS_URL, useClaudePlace, type ClaudePlace } from '../utils/openClaude';
 import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
-import { ClaudeActivity, type OpenTask } from './ClaudeChanges';
+import { ClaudeActivity, type OpenItem } from './ClaudeChanges';
 import { ContextBox, Suggestions } from './ClaudeContext';
 import { shortTime, useClaudeStatus, type ClaudeStatus } from './ClaudeParts';
 import { StudioDialog } from './StudioDialog';
@@ -89,7 +89,7 @@ function Renew({ connection, busy, onEnd, onClose }: { connection: Connection; b
   );
 }
 
-export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenTask, onToast }: { sessionToken: string; focus?: boolean; onFocused?: () => void; onOpenTask: OpenTask; onToast: ShowToast }) {
+export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenItem, onToast }: { sessionToken: string; focus?: boolean; onFocused?: () => void; onOpenItem: OpenItem; onToast: ShowToast }) {
   const tr = useT();
   const [lang] = useLanguage();
   const { data, refetch } = useClaudeStatus(sessionToken);
@@ -198,7 +198,7 @@ export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenTask,
 
       <details className="claude-how" onToggle={(e) => setShowActivity(e.currentTarget.open)}>
         <summary>{tr('claude.activity')}</summary>
-        {showActivity && <ClaudeActivity sessionToken={sessionToken} onOpenTask={onOpenTask} onToast={onToast} />}
+        {showActivity && <ClaudeActivity sessionToken={sessionToken} onOpenItem={onOpenItem} onToast={onToast} />}
       </details>
       {renewing && <Renew connection={renewing} busy={busy} onClose={() => setRenewing(null)} onEnd={() => end(renewing.id, 'claude.renewed')} />}
     </div>

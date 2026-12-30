@@ -9,7 +9,7 @@ export function AutoField({ value, onChange, onSelect, addedTo, ...props }: Reac
   useLayoutEffect(() => {
     const field = ref.current!;
     const { text, from, to } = typed.current;
-    if (addedTo && text && document.activeElement === field && field.value !== text && field.value.startsWith(text)) field.setSelectionRange(from, to);
+    if (addedTo && text && document.activeElement === field && field.value.startsWith(`${text}\n`)) field.setSelectionRange(from, to);
   }, [value, addedTo]);
   useLayoutEffect(() => {
     const field = ref.current!;

@@ -1,3 +1,4 @@
+import type { OpenItem } from './ClaudeChanges';
 import { ClaudeSettingsCard } from './ClaudeSettingsCard';
 import { MorningMailCard } from './MorningMailCard';
 import { AccountSecurity } from './AccountSecurity';
@@ -444,7 +445,8 @@ interface SettingsViewProps {
   onRequestRestore: (file: File) => void;
   restoring: boolean;
   onToast: ShowToast;
-  onOpenTask: (taskId: string, spaceId: string) => void;
+  /** Something Claude changed. */
+  onOpenItem: OpenItem;
   /** Opened for the part about Claude. */
   toClaude?: boolean;
   onClaudeShown?: () => void;
@@ -679,7 +681,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onRequestRestore,
   restoring,
   onToast,
-  onOpenTask,
+  onOpenItem,
   toClaude,
   onClaudeShown,
 }) => {
@@ -826,7 +828,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {syncMode === 'convex' && auth.sessionToken && <MorningMailCard sessionToken={auth.sessionToken} onToast={onToast} />}
-        {syncMode === 'convex' && auth.sessionToken && <ClaudeSettingsCard sessionToken={auth.sessionToken} focus={toClaude} onFocused={onClaudeShown} onOpenTask={onOpenTask} onToast={onToast} />}
+        {syncMode === 'convex' && auth.sessionToken && <ClaudeSettingsCard sessionToken={auth.sessionToken} focus={toClaude} onFocused={onClaudeShown} onOpenItem={onOpenItem} onToast={onToast} />}
 
         {/* 3. Look (Light / Dark / System) */}
         <div className="settings-card">

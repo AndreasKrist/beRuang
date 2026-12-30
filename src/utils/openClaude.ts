@@ -19,8 +19,12 @@ export function useClaudePlace(): [ClaudePlace, (place: ClaudePlace) => void] {
   }];
 }
 
+/** Longer addresses are cut off or refused on the way. A prompt like that has to be pasted. */
+const MOST_IN_ADDRESS = 8000;
+export const fitsInAddress = (prompt: string): boolean => encodeURIComponent(prompt).length <= MOST_IN_ADDRESS;
+
 export const claudeUrl = (place: ClaudePlace, prompt: string): string =>
-  `${place === 'desktop' ? 'claude://claude.ai/new' : 'https://claude.ai/new'}?q=${encodeURIComponent(prompt)}`;
+  `${place === 'desktop' ? 'claude://claude.ai/new' : 'https://claude.ai/new'}${fitsInAddress(prompt) ? `?q=${encodeURIComponent(prompt)}` : ''}`;
 
 /** Where Claude lists its connectors, to connect one again. */
 export const CONNECTORS_URL = 'https://claude.ai/customize/connectors';

@@ -43,7 +43,7 @@ import { InviteJoinBanner, ShareSpaceDialog } from './components/ShareSpaceDialo
 import { UpgradeDialog } from './components/UpgradeDialog';
 import { BearChatLauncher } from './components/BearChatLauncher';
 import { MorningMailZone } from './components/MorningMailCard';
-import { ClaudeNews } from './components/ClaudeChanges';
+import { ClaudeNews, type OpenItem } from './components/ClaudeChanges';
 import { SpaceBrief } from './components/ClaudeContext';
 import { ReminderHost } from './components/ReminderHost';
 import { ShareCaptureScreen } from './components/ShareCaptureScreen';
@@ -1197,6 +1197,11 @@ export const App: React.FC = () => {
       setViewMode('todos');
     }
   };
+  /** Where Claude put it: a card on the Board, not on the canvas. */
+  const openFromClaude: OpenItem = (kind, id, spaceId) => {
+    openItem(kind, id, spaceId, true);
+    if (kind === 'canvas_item') setViewMode('moodboard');
+  };
   const handleShowCard = (cardId: string) => openItem('canvas_item', cardId, activeSpace?.id);
   const openClaudeSettings = () => {
     setSettingsToClaude(true);
@@ -1342,7 +1347,7 @@ export const App: React.FC = () => {
       {surface !== 'admin' && <ReminderHost todos={state.todos} onOpen={(t) => openItem('todo', t.id, t.spaceId)} onToast={showToast} />}
       {syncMode === 'convex' && auth.sessionToken && surface !== 'admin' && <MorningMailZone sessionToken={auth.sessionToken} />}
       {syncMode === 'convex' && auth.sessionToken && auth.user?.hasClaude && surface !== 'admin' && (
-        <ClaudeNews sessionToken={auth.sessionToken} busy={() => Boolean(toastRef.current?.action)} onOpenSettings={openClaudeSettings} onOpenTask={(id, spaceId) => openItem('todo', id, spaceId, true)} onToast={showToast} />
+        <ClaudeNews sessionToken={auth.sessionToken} busy={() => Boolean(toastRef.current?.action)} onOpenSettings={openClaudeSettings} onOpenItem={openFromClaude} onToast={showToast} />
       )}
       {captureOpen && !isShareRoute && activeSpace && (
         <ShareCaptureScreen
@@ -1804,7 +1809,7 @@ export const App: React.FC = () => {
             onClose={() => setSettingsOpen(false)}
             toClaude={settingsToClaude}
             onClaudeShown={() => setSettingsToClaude(false)}
-            onOpenTask={(taskId, spaceId) => openItem('todo', taskId, spaceId, true)}
+            onOpenItem={openFromClaude}
             onRequestRestore={handleRequestRestore}
             restoring={restoring}
             onToast={showToast}

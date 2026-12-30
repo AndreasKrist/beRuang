@@ -4,7 +4,7 @@ import type { CanvasItem, ShowToast } from '../types/workspace';
 import { useT } from '../i18n/translations';
 import { friendlyError } from './friendlyError';
 import { extractPaletteFromFile } from './colorPalette';
-import { parseSocialEmbed } from './linkPreview';
+import { parseSocialEmbed, type LinkPreviewMetadata } from './linkPreview';
 import { readUrl } from './safeUrl';
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -23,6 +23,43 @@ function isPicture(url: string): Promise<boolean> {
     img.onerror = () => answer(false);
     img.src = url;
   });
+}
+
+/** A link card with what was found out about its address. */
+const withPreview = (card: CanvasItem, meta: LinkPreviewMetadata, keepTitle: boolean): CanvasItem => ({
+  ...card,
+  title: keepTitle ? card.title : meta.title || card.title,
+  imageUrl: meta.thumbnailUrl || card.imageUrl,
+  sourceLabel: meta.author || card.sourceLabel,
+  metaJson: meta.description ? JSON.stringify({ description: meta.description }) : card.metaJson,
+  height: meta.thumbnailUrl && card.height < 260 ? 270 : card.height,
+});
+
+/**
+ * Claude only saves the address of a link: the server never opens it for a connected program. So the app looks it up,
+ * the first time someone sees the card, the same way as for a link they add themselves.
+ */
+export function useLinkPreviews(cards: CanvasItem[]) {
+  const { updateCanvasItem, fetchLinkPreview } = useWorkspace();
+  const tried = useRef(new Set<string>());
+  const latest = useRef(cards);
+  latest.current = cards;
+  const wanted = cards.filter((c) => c.kind === 'link' && c.byClaude && c.linkUrl && !c.metaJson && !c.imageUrl && !c.sourceLabel && !tried.current.has(c.id)).slice(0, 6);
+  const key = wanted.map((c) => c.id).join();
+  useEffect(() => {
+    if (!key || !navigator.onLine) return;
+    for (const { id, linkUrl } of wanted) {
+      tried.current.add(id);
+      void fetchLinkPreview(linkUrl!).then((meta) => {
+        const card = latest.current.find((c) => c.id === id);
+        if (!card) return;
+        const found = withPreview(card, meta, card.title !== new URL(linkUrl!).hostname.replace(/^www\./, ''));
+        // Something is always written down, so that an address that says nothing isn't asked again on every visit.
+        updateCanvasItem({ ...found, metaJson: found.metaJson ?? '{}' });
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
 }
 
 const looksLikePhoto = (file: File) => file.type.startsWith('image/') || /\.hei[cf]$/i.test(file.name);
@@ -98,14 +135,7 @@ export function useAddThings(spaceId: string, place: Place, onToast: ShowToast) 
     if (!picture) {
       void fetchLinkPreview(url).then((meta) => {
         if (!meta.title && !meta.thumbnailUrl && !meta.author && !meta.description) return;
-        updateCanvasItem({
-          ...card,
-          title: title.trim() || meta.title || card.title,
-          imageUrl: meta.thumbnailUrl || card.imageUrl,
-          sourceLabel: meta.author || card.sourceLabel,
-          metaJson: meta.description ? JSON.stringify({ description: meta.description }) : card.metaJson,
-          height: meta.thumbnailUrl && card.height < 260 ? 270 : card.height,
-        });
+        updateCanvasItem(withPreview(card, meta, Boolean(title.trim())));
       });
     }
     onToast(picture ? tr('board.pictureAdded') : tr('board.linkAdded'));

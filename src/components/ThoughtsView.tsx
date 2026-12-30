@@ -33,10 +33,13 @@ import { useStoredFlag } from '../utils/useStoredFlag';
 import { cardLabel } from '../utils/workspaceText';
 import { AutoField } from './AutoField';
 import { BearPrompt } from './BearMascot';
+import { ByClaude } from './ClaudeParts';
 import { ThoughtEditor } from './ThoughtEditor';
 import { VoiceCaptureButton } from './VoiceCaptureButton';
 
-type ThoughtFilter = 'all' | 'source' | 'notes';
+type ThoughtFilter = 'all' | 'source' | 'notes' | 'prompt';
+/** The tag that makes a thought a kept prompt. Claude uses the same. */
+const PROMPT = 'prompt';
 
 interface ThoughtsViewProps {
   spaceId: string;
@@ -76,7 +79,8 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
   const [linkTargetId, setLinkTargetId] = useState('');
   /** All spaces at once. Kept, so that a reload still finds the open thought. */
   const [everywhere, setEverywhere] = useStoredFlag('beruang:thoughts-everywhere');
-  const all = everywhere && state.spaces.length > 1;
+  // Prompts are looked for wherever they are kept.
+  const all = (everywhere || filter === 'prompt') && state.spaces.length > 1;
   const [listHidden, setListHidden] = useStoredFlag('beruang:notes-list-hidden');
   const [blankDraft, setBlankDraft] = useState<Thought | null>(null);
   const promotedDraftKeyRef = useRef<{ realId: string; stableKey: string } | null>(null);
@@ -98,6 +102,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
     return spaceThoughts.filter((t) => {
       if (filter === 'source' && !thoughtHasSource(t)) return false;
       if (filter === 'notes' && thoughtHasSource(t)) return false;
+      if (filter === 'prompt' && !t.tags.includes(PROMPT)) return false;
       if (activeTag && !t.tags.includes(activeTag)) return false;
       if (search.trim() && !thoughtMatchesQuery(t, search)) return false;
       return true;
@@ -361,7 +366,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
 
         {state.spaces.length > 1 && (
           <div className="filter-tabs" role="group" aria-label={tr('thoughts.whichSpaces')}>
-            <button type="button" className={`filter-tab ${all ? '' : 'is-active'}`} aria-pressed={!all} onClick={() => setEverywhere(false)}>{tr('tasks.thisSpace')}</button>
+            <button type="button" className={`filter-tab ${all ? '' : 'is-active'}`} aria-pressed={!all} onClick={() => { setEverywhere(false); if (filter === 'prompt') setFilter('all'); }}>{tr('tasks.thisSpace')}</button>
             <button type="button" className={`filter-tab ${all ? 'is-active' : ''}`} aria-pressed={all} onClick={() => setEverywhere(true)}>{tr('tasks.allSpaces')}</button>
           </div>
         )}
@@ -373,6 +378,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
               ['all', tr('thoughts.filterAll')],
               ['source', tr('thoughts.filterSource')],
               ['notes', tr('thoughts.filterNotes')],
+              ['prompt', tr('thoughts.filterPrompt')],
             ] as [ThoughtFilter, string][]
           ).map(([id, label]) => (
             <button
@@ -418,7 +424,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
         <div className="notes-list">
           {filtered.length === 0 ? (
             <div className="empty-panel">
-              <BearPrompt mood="calm" size={40} line={tr('bear.emptyThoughts')}>
+              <BearPrompt mood="calm" size={40} line={tr(filter === 'prompt' ? 'thoughts.noPrompts' : 'bear.emptyThoughts')}>
                 <button type="button" className="btn btn--primary btn--sm" onClick={handleNewBlank}>
                   <Plus size={14} />
                   <span>{tr('thoughts.newThought')}</span>
@@ -490,6 +496,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                     {th.addedByName && th.isFromSharedSpace && (
                       <span className="thought-card__author">{tr('thoughts.addedBy', { name: th.addedByName })}</span>
                     )}
+                    <ByClaude by={th.byClaude} />
                     {sourceLine && <span className="thought-card__source">{sourceLine}</span>}
                     {preview.total > 0 && (
                       <span className="note-progress">

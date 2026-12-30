@@ -2320,11 +2320,11 @@ export const ConvexWorkspaceProvider: React.FC<{
     (thought: Thought) => {
       const updated = { ...thought, updatedAt: Date.now() };
       if (sessionToken) {
-        edits.queue('thoughts', updated, () =>
+        edits.queue('thoughts', updated, (edit) =>
           callMutation(
             'workspace:upsertThought',
             (a) => upsertThoughtMut(a),
-            { ...sanitizeThoughtForServer(updated), sessionToken },
+            { ...sanitizeThoughtForServer(updated), sessionToken, bodyWas: edit?.notes },
             { onSuccess: () => upsertHttpCollection('thoughts', updated) }
           ).catch((err) => {
             reportError(err);
@@ -2372,7 +2372,7 @@ export const ConvexWorkspaceProvider: React.FC<{
       const args = { sessionToken, ...sanitizeForServer(draft.collection, draft.value) };
       if (draft.created) edits.remember(draft.collection, draft.value as never);
       edits.queue(draft.collection, draft.value as never, (edit) =>
-        callMutation(SAVE_PATHS[draft.collection], (a) => saveMutRef.current[draft.collection](a), edit ? { ...args, edit } : args, {
+        callMutation(SAVE_PATHS[draft.collection], (a) => saveMutRef.current[draft.collection](a), !edit ? args : draft.collection === 'thoughts' ? { ...args, bodyWas: edit.notes } : { ...args, edit }, {
           onSuccess: () => upsertHttpCollection(draft.collection, draft.value as never),
         }).catch((err) => { reportError(err); throw err; }), draft.edit);
     }
@@ -2418,7 +2418,7 @@ export const ConvexWorkspaceProvider: React.FC<{
         callMutation(
           'workspace:upsertThought',
           (a) => save(a),
-          { ...sanitizeThoughtForServer(updated), sessionToken },
+          { ...sanitizeThoughtForServer(updated), sessionToken, bodyWas: [existing.body] },
           { queueOnFailure: true, retryKey: `thought:${updated.id}` }
         )
       );

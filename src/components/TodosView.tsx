@@ -245,7 +245,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
                 ))}
             </div>
             <TaskDetails todo={todo} onChange={(change) => updateTodo({ ...todo, ...change })} />
-            <TaskClaude todo={todo} onChange={(change) => updateTodo({ ...todo, ...change })} onToast={onToast} onOpenSettings={onOpenClaudeSettings} />
+            <TaskClaude todo={todo} onChange={(change) => updateTodo({ ...todo, ...change })} onToast={onToast} onOpenSettings={onOpenClaudeSettings} onOpenThought={onOpenNote} />
             <div className="todo-edit__last">
               <StudioSelect
                 className="field-select"

@@ -39,12 +39,13 @@ import {
   type UiSnippetMeta,
 } from '../utils/boardMeta';
 import { freeSpot } from '../utils/canvasGeometry';
-import { useAddThings, usePaste } from '../utils/useAddThings';
+import { useAddThings, useLinkPreviews, usePaste } from '../utils/useAddThings';
 import type { Place } from '../utils/useAddThings';
 import { captionOf, cardLabel } from '../utils/workspaceText';
 import { extractPaletteFromUrl } from '../utils/colorPalette';
 import { useLanguage, useT } from '../i18n/translations';
 import { BearPrompt } from './BearMascot';
+import { ByClaude } from './ClaudeParts';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
 
@@ -172,6 +173,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
     [...state.canvasItems.filter((c) => c.spaceId === spaceId), ...placed], width, height
   );
   const { busy, addPhotos, addLink } = useAddThings(spaceId, place, onToast);
+  useLinkPreviews(visualItems);
 
   const handlePhotos = async (files: Iterable<File>) => {
     resetFilters();
@@ -580,8 +582,9 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           <p className="masonry-pin__caption">{captionOf(item)}</p>
         )}
 
-        {(item.collection || item.sourceLabel || (item.tags && item.tags.length > 0)) && (
+        {(item.collection || item.sourceLabel || item.byClaude || (item.tags && item.tags.length > 0)) && (
           <div className="masonry-pin__footer">
+            <ByClaude by={item.byClaude} />
             {item.collection && (
               <button
                 type="button"

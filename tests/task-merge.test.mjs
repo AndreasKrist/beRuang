@@ -142,3 +142,25 @@ test('a task that is still being made is sent whole, and one from an earlier vis
   void second.flush();
   assert.deepEqual(got.changed, ['note']);
 });
+
+test('a thought: what Claude adds to its end stays while someone types in it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const edits = new WorkspaceEdits({ storage: null });
+  let live = { id: 'th', spaceId: 's', title: 'T', body: 'mine', tags: [], pinned: false, createdAt: 1, updatedAt: 1 };
+  edits.known = () => live;
+  const sent = [];
+  const type = (change) => { const value = { ...edits.overlay('thoughts', [live])[0], ...change }; edits.queue('thoughts', value, (edit) => new Promise((ok) => sent.push({ body: value.body, was: edit?.notes, ok }))); };
+  type({ body: 'mine and' });
+  live = { ...live, body: `mine${CLAUDE}`, updatedAt: 2 };
+  assert.equal(edits.overlay('thoughts', [live])[0].body, `mine and${CLAUDE}`);
+  type({ title: 'New' });
+  t.mock.timers.tick(PAUSE_MS);
+  assert.equal(mergeNote(sent[0].body, live.body, sent[0].was, 50_000), `mine and${CLAUDE}`);
+  // Taking Claude's part out on purpose works too, also before the save is answered.
+  type({ body: 'mine and' });
+  void edits.flush();
+  assert.equal(mergeNote(sent[1].body, `mine and${CLAUDE}`, sent[1].was, 50_000), 'mine and');
+  sent.forEach((s) => s.ok());
+  await settle();
+  assert.equal(edits.isPending('th'), false);
+});
