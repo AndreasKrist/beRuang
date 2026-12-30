@@ -80,7 +80,7 @@ export const todos = query({
     if (!user) return null;
     const { docs } = await withShared(ctx, 'todos', user.userId, a);
     const skipped = { count: 0 };
-    return part(docs, todoRows(docs, skipped), skipped.count);
+    return part(docs, todoRows(docs, skipped, user.userId), skipped.count);
   },
 });
 

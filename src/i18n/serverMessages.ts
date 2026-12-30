@@ -57,6 +57,10 @@ const EXACT: Record<string, string> = {
   'Malformed stroke points.': 'Goresannya tidak bisa dibaca.',
   'Invalid stroke point count.': 'Goresannya tidak bisa disimpan.',
   'Invalid stroke coordinate.': 'Goresannya tidak bisa disimpan.',
+  // Claude
+  'Connecting Claude isn’t available for this account yet.': 'Menyambungkan Claude belum tersedia untuk akun ini.',
+  'This request has expired. Start again in Claude.': 'Permintaan ini sudah kedaluwarsa. Mulai lagi dari Claude.',
+  'This note is no longer there.': 'Catatan ini sudah tidak ada.',
   // Photos and files
   'The image could not be saved.': 'Gambar tidak bisa disimpan.',
   'That photo belongs to another account.': 'Foto itu milik akun lain.',

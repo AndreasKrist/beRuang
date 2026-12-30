@@ -5,6 +5,7 @@ import { ConvexError, v } from 'convex/values';
 import { permissionsOf, type AdminPermission } from './adminPermissions';
 import { sendVerification } from './authEmail';
 import { emailAvailable } from './mail';
+import { endConnections } from './mcpAuth';
 import { enforceRateLimit, limitByNetwork, waitText } from './rateLimit';
 import {
   DUMMY_TEST_EMAIL,
@@ -541,6 +542,7 @@ export const completeGoogleSession = internalMutation({
         for (const s of oldSessions) {
           await ctx.db.delete(s._id);
         }
+        await endConnections(ctx, String(userId));
         await ctx.db.patch(user._id, {
           name: safeName,
           avatarUrl: safeAvatar || user.avatarUrl,

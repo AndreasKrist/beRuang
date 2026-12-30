@@ -81,7 +81,7 @@ export const noteRows = (rows: Doc<'notes'>[], skipped: Skipped) => each(rows, s
   updatedAt: n.updatedAt || 0,
 }));
 
-export const todoRows = (rows: Doc<'todos'>[], skipped: Skipped) => each(rows, skipped, (t) => ({
+export const todoRows = (rows: Doc<'todos'>[], skipped: Skipped, userId: string) => each(rows, skipped, (t) => ({
   id: t.clientId,
   spaceId: t.spaceId,
   title: text(t.title),
@@ -92,6 +92,8 @@ export const todoRows = (rows: Doc<'todos'>[], skipped: Skipped) => each(rows, s
   repeat: t.repeat,
   note: t.note,
   subtasks: t.subtasks,
+  // Notes from Claude are only for the owner of the task.
+  claudeNotes: t.ownerId === userId ? t.claudeNotes : undefined,
   linkedNoteId: t.linkedNoteId,
   createdAt: t.createdAt || 0,
 }));

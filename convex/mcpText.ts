@@ -1,0 +1,72 @@
+import { repeatLabel } from '../src/utils/repeat';
+
+/* The answers as Markdown. The same things are in the structured answer; this is what most programs show. */
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Answer = any;
+
+const lines = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join('\n');
+const dots = (...parts: unknown[]) => parts.filter(Boolean).join(' · ');
+const section = (title: string, rows: string[]) => (rows.length ? `\n## ${title}\n${rows.join('\n')}` : '');
+const quoted = (text: string) => text.split('\n').map((l) => `> ${l}`).join('\n');
+const more = (a: Answer) => (a.next_cursor ? `\nThere is more: call again with cursor "${a.next_cursor}".` : '');
+const size = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+
+const when = (t: Answer) => [t.due_date, t.due_time].filter(Boolean).join(' ');
+const task = (t: Answer) => lines(
+  `- **${t.title}** (task id: ${t.id})`,
+  `  ${dots(t.status === 'done' && 'done', when(t) ? `due ${when(t)}` : 'no date', t.repeats && repeatLabel(t.repeats, 'en'), t.priority !== 'normal' && t.priority, t.subtasks && `sub-tasks ${t.subtasks}`, t.space && `space: ${t.space}`, t.notes_from_claude && `${t.notes_from_claude} notes from Claude`)}`,
+  t.note_excerpt && `  Note: ${t.note_excerpt}`,
+);
+const thought = (t: Answer) => lines(
+  `- **${t.title}** (thought id: ${t.id})`,
+  t.excerpt && `  ${t.excerpt}`,
+  `  ${dots(t.space && `space: ${t.space}`, t.tags && t.tags.map((x: string) => `#${x}`).join(' '), t.pinned && 'pinned', t.source && `source: ${dots(t.source.title, t.source.url)}`, `changed ${t.updated_at.slice(0, 10)}`)}`,
+);
+const link = (l: Answer) => lines(`- ${l.url}`, dots(l.title, l.author) && `  ${dots(l.title, l.author)}`, l.description && `  Saved text: ${l.description}`, l.from && `  In: ${l.from}`);
+const file = (f: Answer) => `- ${dots(f.name, f.type, size(f.bytes), f.caption)} (file id: ${f.id})`;
+const connection = (c: Answer) => lines(`- ${c.type}: **${c.title}** (id: ${c.id})${c.label ? `, "${c.label}"` : ''}`, dots(c.excerpt, c.url) && `  ${dots(c.excerpt, c.url)}`);
+
+const TEXT: Record<string, (a: Answer) => string> = {
+  list_spaces: (a) => (a.spaces.length ? a.spaces.map((s: Answer) => `- **${s.name}** (space id: ${s.id})`).join('\n') : 'There are no spaces yet.'),
+  get_today: (a) => lines(
+    `Today is ${a.today}, ${a.time_now} (${a.time_zone}).`,
+    section(a.more_overdue ? 'Overdue (the latest; more with list_tasks due=overdue)' : 'Overdue', a.overdue.map(task)),
+    section('Today', a.due_today.map(task)),
+    section('Tomorrow', a.due_tomorrow.map(task)),
+    !a.overdue.length && !a.due_today.length && !a.due_tomorrow.length && '\nNo task is due by tomorrow. Tasks without a date: list_tasks with due=none.',
+    section('Thoughts changed last', a.recent_thoughts.map(thought)),
+  ),
+  list_tasks: (a) => (a.items.length ? a.items.map(task).join('\n') : a.next_cursor ? 'Nothing on this page.' : 'No tasks like this.') + more(a),
+  get_task: (a) => lines(
+    `# ${a.task.title}`,
+    dots(`id: ${a.task.id}`, a.task.status, when(a.task) ? `due ${when(a.task)}` : 'no date', a.task.repeats && repeatLabel(a.task.repeats, 'en'), a.task.priority !== 'normal' && a.task.priority, a.task.space && `space: ${a.task.space}`),
+    a.task.note && `\n## Note\n${quoted(a.task.note)}`,
+    section('Sub-tasks', (a.task.subtasks ?? []).map((s: Answer) => `- [${s.done ? 'x' : ' '}] ${s.title}`)),
+    a.linked_thought && lines(`\n## Linked thought: ${a.linked_thought.title} (id: ${a.linked_thought.id})`, a.linked_thought.body && quoted(a.linked_thought.body), a.linked_thought.quote && `Quote:\n${quoted(a.linked_thought.quote)}`),
+    section('Connected', a.connections.map(connection)),
+    section('Links', a.links.map(link)),
+    section('Files', a.files.map(file)),
+    section('Earlier notes from Claude', a.notes_from_claude.map((n: Answer) => `### ${dots(n.title || n.kind, n.created_at.slice(0, 10))}\n${quoted(n.body)}`)),
+  ),
+  list_thoughts: (a) => (a.items.length ? a.items.map(thought).join('\n') : a.next_cursor ? 'Nothing on this page.' : 'No thoughts like this.') + more(a),
+  get_thought: (a) => lines(
+    `# ${a.title}`,
+    dots(`id: ${a.id}`, a.space && `space: ${a.space}`, a.tags.map((x: string) => `#${x}`).join(' '), a.pinned && 'pinned', `changed ${a.updated_at.slice(0, 10)}`),
+    a.body && `\n${quoted(a.body)}`,
+    a.body_was_cut && '(The text goes on in beRuang.)',
+    a.quote && `\n## Quote\n${quoted(a.quote)}`,
+    a.source && `\n## Source\n${lines(dots(a.source.title, a.source.author), a.source.url, a.source.description && `Saved text: ${a.source.description}`)}`,
+    section('Follow-ups', (a.follow_ups ?? []).map((f: Answer) => `- ${f.created_at.slice(0, 10)}: ${f.text}`)),
+    section('Files', a.files.map(file)),
+    section('Connected', a.connections.map(connection)),
+  ),
+  list_board: (a) => (a.items.length ? a.items.map((c: Answer) => lines(
+    `- ${c.kind}: **${c.title ?? 'untitled'}** (card id: ${c.id})`,
+    dots(c.text, c.details, c.link && dots(c.link.url, c.link.author, c.link.description)) && `  ${dots(c.text, c.details, c.link && dots(c.link.url, c.link.author, c.link.description))}`,
+    dots(c.colors?.join(' '), c.collection && `collection: ${c.collection}`, c.tags?.map((x: string) => `#${x}`).join(' '), c.file_id && `file id: ${c.file_id}`) && `  ${dots(c.colors?.join(' '), c.collection && `collection: ${c.collection}`, c.tags?.map((x: string) => `#${x}`).join(' '), c.file_id && `file id: ${c.file_id}`)}`,
+  )).join('\n') : a.next_cursor ? 'Nothing on this page.' : 'This board is empty.') + more(a),
+  search: (a) => (a.items.length ? a.items.map((f: Answer) => lines(`- ${f.type}: **${f.title}** (id: ${f.id}${f.space ? `, space: ${f.space}` : ''})`, f.excerpt && `  ${f.excerpt}`)).join('\n') : `Nothing found for "${a.query}". Try other words.`),
+};
+
+export const asText = (tool: string, answer: unknown): string => TEXT[tool](answer);

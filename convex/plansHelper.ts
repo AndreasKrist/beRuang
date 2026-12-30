@@ -1,4 +1,6 @@
 import type { Doc, Id } from './_generated/dataModel';
+import type { QueryCtx } from './_generated/server';
+import { noteBytes } from './storageUse.ts';
 
 /** Uploaded fonts share the storage quota with photos, but they are not photos. */
 export const isFontFile = (file: { contentType: string }): boolean => /^(font\/|application\/(x-)?font)/.test(file.contentType);
@@ -652,7 +654,7 @@ export async function resolveUserUsage(
   ctx: { db: any },
   userId: string
 ): Promise<UserUsage> {
-  const [spaces, userFiles, designs, designSystems] = await Promise.all([
+  const [spaces, userFiles, designs, designSystems, writtenBytes] = await Promise.all([
     ctx.db
       .query('spaces')
       .withIndex('by_ownerId', (q: { eq: (f: string, val: string) => unknown }) =>
@@ -677,11 +679,12 @@ export async function resolveUserUsage(
         q.eq('ownerId', userId)
       )
       .collect(),
+    noteBytes(ctx as QueryCtx, userId),
   ]);
   const storageBytes = (userFiles as { sizeBytes: number }[]).reduce(
     (sum, f) => sum + f.sizeBytes,
     0
-  ) + (designs as { branchBytes?: number }[]).reduce((sum, d) => sum + (d.branchBytes ?? 0), 0);
+  ) + (designs as { branchBytes?: number }[]).reduce((sum, d) => sum + (d.branchBytes ?? 0), 0) + writtenBytes;
   const fonts = fontStats(userFiles);
   return {
     spacesCount: spaces.length,

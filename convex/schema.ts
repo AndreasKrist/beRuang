@@ -52,6 +52,8 @@ export default defineSchema({
     suspendedReason: v.optional(v.string()),
     /** Only seen in the Admin Console. */
     adminNote: v.optional(v.string()),
+    /** May connect Claude, when that isn't open to everyone yet (`mcpAuth.ts`). */
+    claudeConnector: v.optional(v.boolean()),
     lastSignInAt: v.optional(v.number()),
     createdAt: v.number(),
   })
@@ -224,10 +226,15 @@ export default defineSchema({
     subtasks: v.optional(v.array(v.object({ id: v.string(), title: v.string(), done: v.boolean() }))),
     /** The ticked task this one came after, when it repeats. */
     nextOf: v.optional(v.string()),
+    /** How many notes from Claude it has (`taskNotes`), so that the list knows without reading them. */
+    claudeNotes: v.optional(v.number()),
     linkedNoteId: v.optional(v.string()),
     createdAt: v.number(),
   })
     .index('by_owner_nextOf', ['ownerId', 'nextOf'])
+    .index('by_owner_done_due', ['ownerId', 'done', 'dueDate'])
+    .index('by_owner_space_done_due', ['ownerId', 'spaceId', 'done', 'dueDate'])
+    .searchIndex('search_title', { searchField: 'title', filterFields: ['ownerId', 'spaceId'] })
     .index('by_clientId', ['clientId'])
     .index('by_spaceId', ['spaceId'])
     .index('by_ownerId', ['ownerId'])
@@ -265,7 +272,9 @@ export default defineSchema({
     .index('by_ownerId', ['ownerId'])
     .index('by_owner_clientId', ['ownerId', 'clientId'])
     .index('by_owner_spaceId', ['ownerId', 'spaceId'])
-    .index('by_storageId', ['storageId']),
+    .index('by_storageId', ['storageId'])
+    .searchIndex('search_title', { searchField: 'title', filterFields: ['ownerId', 'spaceId'] })
+    .searchIndex('search_content', { searchField: 'content', filterFields: ['ownerId', 'spaceId'] }),
 
   drawings: defineTable({
     ownerId: v.optional(v.string()),
@@ -351,7 +360,117 @@ export default defineSchema({
   })
     .index('by_ownerId', ['ownerId'])
     .index('by_owner_clientId', ['ownerId', 'clientId'])
-    .index('by_owner_spaceId', ['ownerId', 'spaceId']),
+    .index('by_owner_spaceId', ['ownerId', 'spaceId'])
+    .index('by_owner_updatedAt', ['ownerId', 'updatedAt'])
+    .index('by_owner_space_updatedAt', ['ownerId', 'spaceId', 'updatedAt'])
+    .searchIndex('search_title', { searchField: 'title', filterFields: ['ownerId', 'spaceId'] })
+    .searchIndex('search_body', { searchField: 'body', filterFields: ['ownerId', 'spaceId'] })
+    .searchIndex('search_passage', { searchField: 'passage', filterFields: ['ownerId', 'spaceId'] }),
+
+  /*
+   * Connecting Claude (docs/claude-connector.md). Codes, tokens and request ids are only kept as SHA-256 hashes.
+   */
+
+  /** Programs that may ask for access: registered at /register, or a cached copy of the document their id points to. */
+  oauthClients: defineTable({
+    clientId: v.string(),
+    kind: v.union(v.literal('registered'), v.literal('document')),
+    name: v.string(),
+    redirectUris: v.array(v.string()),
+    /** Registered, or for a document: read from its address. */
+    createdAt: v.number(),
+    /** The first time someone allowed it. Without one it is removed after a week. */
+    usedAt: v.optional(v.number()),
+  })
+    .index('by_clientId', ['clientId'])
+    .index('by_kind_usedAt', ['kind', 'usedAt', 'createdAt']),
+
+  /** Someone was sent to the page that asks for permission and hasn't answered yet. */
+  oauthRequests: defineTable({
+    requestHash: v.string(),
+    clientId: v.string(),
+    clientName: v.string(),
+    redirectUri: v.string(),
+    codeChallenge: v.string(),
+    scopes: v.array(v.string()),
+    state: v.optional(v.string()),
+    expiresAt: v.number(),
+    usedAt: v.optional(v.number()),
+  })
+    .index('by_requestHash', ['requestHash'])
+    .index('by_expiresAt', ['expiresAt']),
+
+  oauthCodes: defineTable({
+    ownerId: v.string(),
+    codeHash: v.string(),
+    clientId: v.string(),
+    clientName: v.string(),
+    redirectUri: v.string(),
+    codeChallenge: v.string(),
+    scopes: v.array(v.string()),
+    timeZone: v.optional(v.string()),
+    expiresAt: v.number(),
+    usedAt: v.optional(v.number()),
+    /** What it was exchanged for. A code that is tried twice ends that connection. */
+    connectionId: v.optional(v.id('mcpConnections')),
+  })
+    .index('by_codeHash', ['codeHash'])
+    .index('by_ownerId', ['ownerId'])
+    .index('by_expiresAt', ['expiresAt']),
+
+  /** One row for every time someone allowed a program in. All its tokens are one family: they end together. */
+  mcpConnections: defineTable({
+    ownerId: v.string(),
+    clientId: v.string(),
+    clientName: v.string(),
+    /** Where the program was sent back to: `claude.ai`, or `localhost` for one on the person's computer. */
+    host: v.string(),
+    scopes: v.array(v.string()),
+    /** Of the browser that allowed it, for what "today" means. */
+    timeZone: v.optional(v.string()),
+    createdAt: v.number(),
+    /** Written at most every ten minutes. */
+    lastUsedAt: v.optional(v.number()),
+    /** When its newest refresh token ends. */
+    expiresAt: v.number(),
+    revokedAt: v.optional(v.number()),
+  })
+    .index('by_ownerId', ['ownerId'])
+    .index('by_expiresAt', ['expiresAt']),
+
+  mcpTokens: defineTable({
+    ownerId: v.string(),
+    connectionId: v.id('mcpConnections'),
+    tokenHash: v.string(),
+    kind: v.union(v.literal('access'), v.literal('refresh')),
+    expiresAt: v.number(),
+    /** A refresh token works once. It stays until it would have ended, to notice when it is tried again. */
+    usedAt: v.optional(v.number()),
+  })
+    .index('by_tokenHash', ['tokenHash'])
+    .index('by_ownerId', ['ownerId'])
+    .index('by_expiresAt', ['expiresAt']),
+
+  /** What Claude wrote for a task. Only ever read for one task, or the newest ones in Settings. */
+  taskNotes: defineTable({
+    ownerId: v.string(),
+    taskId: v.string(),
+    spaceId: v.string(),
+    kind: v.union(v.literal('plan'), v.literal('draft'), v.literal('summary'), v.literal('checklist'), v.literal('other')),
+    title: v.optional(v.string()),
+    body: v.string(),
+    author: v.literal('claude'),
+    connectionId: v.id('mcpConnections'),
+    clientName: v.string(),
+    createdAt: v.number(),
+    /** Kept for 30 days after this, then removed. */
+    deletedAt: v.optional(v.number()),
+    /** Deleted together with its task, so it comes back together with it. */
+    deletedWithTask: v.optional(v.boolean()),
+  })
+    .index('by_owner_task', ['ownerId', 'taskId', 'createdAt'])
+    .index('by_owner_createdAt', ['ownerId', 'createdAt'])
+    .index('by_deletedAt', ['deletedAt']),
 
   spaceMembers: defineTable({
     spaceOwnerId: v.string(),

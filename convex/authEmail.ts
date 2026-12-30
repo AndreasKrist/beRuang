@@ -3,6 +3,7 @@ import type { Doc, Id } from './_generated/dataModel';
 import { internalAction, internalMutation, mutation, query, type MutationCtx } from './_generated/server';
 import { ConvexError, v } from 'convex/values';
 import { checkPassword, hashNewPassword, issueSession, randomHex, requireSessionUser, sha256Hex } from './auth';
+import { endConnections } from './mcpAuth';
 import { appUrl, emailAvailable, emailPage, sendMail } from './mail';
 import { isRestrictedTestAccount } from './plansHelper';
 import { enforceRateLimit, limitByNetwork } from './rateLimit';
@@ -198,6 +199,7 @@ export const verifyEmail = mutation({
 export async function endSessions(ctx: MutationCtx, userId: Id<'users'>, keepHash?: string): Promise<void> {
   const sessions = await ctx.db.query('sessions').withIndex('by_userId', (q) => q.eq('userId', userId)).collect();
   for (const s of sessions) if (s.tokenHash !== keepHash) await ctx.db.delete(s._id);
+  await endConnections(ctx, String(userId));
 }
 
 /** Sets a new password with the link from the email, signs out everywhere else, and signs in here. */

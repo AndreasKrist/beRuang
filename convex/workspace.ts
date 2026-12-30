@@ -1,4 +1,4 @@
-import { branchBytes } from './storageUse';
+import { textUse } from './storageUse';
 import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
@@ -16,6 +16,7 @@ import {
 import { canUsePhoto, hasConcurrentEditConflict } from './sharingRules';
 import { deleteDesignsForSpace } from './designs';
 import { isDeleted, markDeleted } from './deletedItems';
+import { deleteNotesOf, restoreNotesOf } from './taskNotes';
 import { countForNew } from './ownedCounts';
 import { cardRows, connectionRows, drawingRows, noteRows, quoteRows, spaceRows, thoughtRows, todoRows } from './workspaceShape';
 import { cleanRepeat, dayPlus, isDay, isTime, nextDay, nextId } from '../src/utils/repeat';
@@ -341,7 +342,7 @@ export const getWorkspace = query({
       spaces: spaceRows(spaces, sharedSpaceIds, skipped).sort((a, b) => a.createdAt - b.createdAt),
       thoughts: resolvedThoughts.sort((a, b) => b.updatedAt - a.updatedAt),
       notes: noteRows(notes, skipped).sort((a, b) => b.updatedAt - a.updatedAt),
-      todos: todoRows(todos, skipped).sort((a, b) => b.createdAt - a.createdAt),
+      todos: todoRows(todos, skipped, userId).sort((a, b) => b.createdAt - a.createdAt),
       canvasItems: resolvedCards,
       drawings: drawingRows(drawings, skipped).sort((a, b) => a.createdAt - b.createdAt),
       commonplace: quoteRows(commonplace, skipped).sort((a, b) => b.createdAt - a.createdAt),
@@ -502,7 +503,10 @@ export const deleteSpace = mutation({
     }
 
     for (const n of notes) await ctx.db.delete(n._id);
-    for (const t of todos) await ctx.db.delete(t._id);
+    for (const t of todos) {
+      await deleteNotesOf(ctx, t);
+      await ctx.db.delete(t._id);
+    }
     for (const i of items) {
       if (i.storageId) {
         const fileRec = await ctx.db
@@ -614,13 +618,13 @@ async function followRepeat(ctx: MutationCtx, todo: Doc<'todos'>, repeat: string
     const id = nextId(clientId, due);
     if (await find(id)) return;
     await ctx.db.insert('todos', {
-      ...same, ownerId, clientId: id, dueDate: due, done: false, createdAt: Date.now(),
+      ...same, ownerId, clientId: id, dueDate: due, done: false, createdAt: Date.now(), claudeNotes: undefined,
       subtasks: same.subtasks?.map((s) => ({ ...s, done: false })), nextOf: clientId,
     });
     return;
   }
   const next = await ctx.db.query('todos').withIndex('by_owner_nextOf', (q) => q.eq('ownerId', ownerId).eq('nextOf', clientId)).first();
-  if (next && !next.done && next.title === todo.title && !next.subtasks?.some((s) => s.done)) await ctx.db.delete(next._id);
+  if (next && !next.done && next.title === todo.title && !next.claudeNotes && !next.subtasks?.some((s) => s.done)) await ctx.db.delete(next._id);
 }
 
 export const upsertTodo = mutation({
@@ -692,6 +696,7 @@ export const upsertTodo = mutation({
         ownerId: targetOwnerId,
         clientId: args.id,
         ...payload,
+        claudeNotes: args.restore ? await restoreNotesOf(ctx, targetOwnerId, args.id, args.spaceId) : undefined,
         createdAt: Date.now(),
       });
     }
@@ -710,6 +715,7 @@ export const deleteTodo = mutation({
     );
     await markDeleted(ctx, found?.targetOwnerId ?? userId, 'todo', id);
     if (!found) return;
+    await deleteNotesOf(ctx, found.doc);
     await ctx.db.delete(found.doc._id);
 
     await deleteConnectionsOf(ctx, found.targetOwnerId, id);
@@ -817,7 +823,7 @@ export const upsertCanvasItem = mutation({
           .query('userFiles')
           .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
           .collect();
-        const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0) + await branchBytes(ctx, userId);
+        const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0) + await textUse(ctx, userId);
         const maxStorageBytes =
           plan.limits.maxStorageMb !== null ? plan.limits.maxStorageMb * 1024 * 1024 : null;
         const overFileCount =
@@ -1236,7 +1242,7 @@ export const generateUploadUrl = mutation({
         .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
         .collect(),
     ]);
-    const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0) + await branchBytes(ctx, userId);
+    const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0) + await textUse(ctx, userId);
     const maxStorageBytes =
       plan.limits.maxStorageMb !== null ? plan.limits.maxStorageMb * 1024 * 1024 : null;
     const overFileCount = plan.limits.maxFiles !== null && countPhotos(userFiles) >= plan.limits.maxFiles;
@@ -1449,7 +1455,7 @@ export const upsertThought = mutation({
               .query('userFiles')
               .withIndex('by_ownerId', (q) => q.eq('ownerId', userId))
               .collect();
-            const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0) + await branchBytes(ctx, userId);
+            const totalBytes = userFiles.reduce((sum, f) => sum + f.sizeBytes, 0) + await textUse(ctx, userId);
             const maxStorageBytes =
               plan.limits.maxStorageMb !== null ? plan.limits.maxStorageMb * 1024 * 1024 : null;
             if (
@@ -1512,7 +1518,7 @@ export const upsertThought = mutation({
       sourceAuthor: args.sourceAuthor ? clampStr(args.sourceAuthor, 120) : undefined,
       sourceUrl: sanitizeHttpUrl(args.sourceUrl),
       sourceThumbnailUrl: sanitizeImageUrl(args.sourceThumbnailUrl),
-      sourceMeta: args.sourceMeta ? clampStr(args.sourceMeta, 120) : undefined,
+      sourceMeta: args.sourceMeta ? clampStr(args.sourceMeta, CAPTION_CHARS) : undefined,
       attachments: cleanAttachments.length > 0 ? cleanAttachments : undefined,
       tags: sanitizeTags(args.tags),
       pinned: args.pinned,
@@ -1736,7 +1742,7 @@ export const ensureFirstEmptySpace = mutation({
   },
 });
 
-function isPrivateOrBlockedHost(hostname: string): boolean {
+export function isPrivateOrBlockedHost(hostname: string): boolean {
   const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
   if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) {
     return true;
@@ -1756,6 +1762,9 @@ function isPrivateOrBlockedHost(hostname: string): boolean {
   if (h.includes(':')) return true; // block raw IPv6 addresses
   return false;
 }
+
+/** The caption or description of a link, kept with it: Claude and Find read it, because most posts can't be opened by a program. */
+const CAPTION_CHARS = 1000;
 
 function decodeHtmlEntities(raw: string): string {
   return raw
@@ -1782,15 +1791,15 @@ function safeHttpsThumb(raw: string | null | undefined, base?: URL): string | nu
   }
 }
 
-function extractMetaContent(html: string, names: string[]): string | null {
+function extractMetaContent(html: string, names: string[], most = 600): string | null {
   for (const name of names) {
     const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const r1 = new RegExp(
-      `<meta[^>]+(?:property|name)=["']${esc}["'][^>]+content=["']([^"']{1,600})["']`,
+      `<meta[^>]+(?:property|name)=["']${esc}["'][^>]+content=["']([^"']{1,${most}})["']`,
       'i'
     );
     const r2 = new RegExp(
-      `<meta[^>]+content=["']([^"']{1,600})["'][^>]+(?:property|name)=["']${esc}["']`,
+      `<meta[^>]+content=["']([^"']{1,${most}})["'][^>]+(?:property|name)=["']${esc}["']`,
       'i'
     );
     const m = r1.exec(html) ?? r2.exec(html);
@@ -1892,7 +1901,8 @@ export const fetchLinkTitle = action({
             typeof data.thumbnail_url === 'string' ? data.thumbnail_url : null
           ),
           author: typeof data.author_name === 'string' ? data.author_name.trim().slice(0, 80) : null,
-          description: null,
+          // The title of a TikTok is its whole caption.
+          description: typeof data.title === 'string' ? data.title.trim().slice(0, CAPTION_CHARS) || null : null,
         };
       }
       return empty;
@@ -2004,7 +2014,7 @@ export const fetchLinkTitle = action({
 
       const rawImg = extractMetaContent(html, ['og:image', 'og:image:secure_url', 'twitter:image', 'twitter:image:src']);
       const thumbnailUrl = safeHttpsThumb(rawImg, parsed);
-      const description = extractMetaContent(html, ['og:description', 'description', 'twitter:description'])?.slice(0, 220) ?? null;
+      const description = extractMetaContent(html, ['og:description', 'description', 'twitter:description'], 4000)?.slice(0, CAPTION_CHARS) ?? null;
       const author = extractMetaContent(html, ['author', 'og:site_name'])?.slice(0, 80) ?? null;
 
       return { title, thumbnailUrl, author, description };
