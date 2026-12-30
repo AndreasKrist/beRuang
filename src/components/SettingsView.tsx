@@ -1,3 +1,4 @@
+import { MorningMailCard } from './MorningMailCard';
 import { AccountSecurity } from './AccountSecurity';
 import { ConfirmDialog } from './ConfirmDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -815,6 +816,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ))}
           </div>
         </div>
+
+        {syncMode === 'convex' && auth.sessionToken && <MorningMailCard sessionToken={auth.sessionToken} onToast={onToast} />}
 
         {/* 3. Look (Light / Dark / System) */}
         <div className="settings-card">

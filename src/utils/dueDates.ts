@@ -23,6 +23,21 @@ export function dueLabel(due: string, now = new Date(), lang: 'en' | 'id' = 'en'
   });
 }
 
+/** The day, and the time when there is one: "Tomorrow, 15:00". */
+export function whenLabel(task: Pick<TodoItem, 'dueDate' | 'dueTime'>, lang: 'en' | 'id' = 'en', now = new Date()): string {
+  if (!task.dueDate) return '';
+  return dueLabel(task.dueDate, now, lang) + (task.dueTime ? `, ${task.dueTime}` : '');
+}
+
+/** The moment a task with a time is due, on this device's clock. */
+export function dueMoment(task: Pick<TodoItem, 'dueDate' | 'dueTime'>): number | null {
+  if (!task.dueDate || !task.dueTime) return null;
+  const [y, m, d] = task.dueDate.split('-').map(Number);
+  const [h, min] = task.dueTime.split(':').map(Number);
+  const at = new Date(y, m - 1, d, h, min).getTime();
+  return Number.isFinite(at) ? at : null;
+}
+
 const RANK = { high: 0, medium: 1, low: 2 };
 
 export function groupTodos(todos: TodoItem[], now = new Date()) {
@@ -31,6 +46,8 @@ export function groupTodos(todos: TodoItem[], now = new Date()) {
     .filter((t) => !t.done)
     .sort((a, b) =>
       (a.dueDate || '9999').localeCompare(b.dueDate || '9999') ||
+      // Within a day, what has a time comes first, in the order of the day.
+      (a.dueTime || '99').localeCompare(b.dueTime || '99') ||
       RANK[a.priority] - RANK[b.priority] || b.createdAt - a.createdAt);
   return {
     late: open.filter((t) => t.dueDate && t.dueDate < today),

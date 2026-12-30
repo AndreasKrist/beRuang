@@ -88,6 +88,10 @@ export const todoRows = (rows: Doc<'todos'>[], skipped: Skipped) => each(rows, s
   done: Boolean(t.done),
   priority: t.priority || 'medium',
   dueDate: t.dueDate,
+  dueTime: t.dueTime,
+  repeat: t.repeat,
+  note: t.note,
+  subtasks: t.subtasks,
   linkedNoteId: t.linkedNoteId,
   createdAt: t.createdAt || 0,
 }));

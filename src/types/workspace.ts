@@ -31,9 +31,17 @@ export interface TodoItem {
   done: boolean;
   priority: TodoPriority;
   dueDate?: string;
+  /** `HH:MM`, only together with a day. */
+  dueTime?: string;
+  /** `src/utils/repeat.ts` says how it is written. */
+  repeat?: string;
+  note?: string;
+  subtasks?: Subtask[];
   linkedNoteId?: string;
   createdAt: number;
 }
+
+export interface Subtask { id: string; title: string; done: boolean }
 
 export type CanvasItemKind =
   | 'sticky'

@@ -32,6 +32,8 @@ import type * as designLive from "../designLive.js";
 import type * as designLog from "../designLog.js";
 import type * as designs from "../designs.js";
 import type * as fontCleanup from "../fontCleanup.js";
+import type * as mail from "../mail.js";
+import type * as morningMail from "../morningMail.js";
 import type * as ownedCounts from "../ownedCounts.js";
 import type * as plansHelper from "../plansHelper.js";
 import type * as rateLimit from "../rateLimit.js";
@@ -77,6 +79,8 @@ declare const fullApi: ApiFromModules<{
   designLog: typeof designLog;
   designs: typeof designs;
   fontCleanup: typeof fontCleanup;
+  mail: typeof mail;
+  morningMail: typeof morningMail;
   ownedCounts: typeof ownedCounts;
   plansHelper: typeof plansHelper;
   rateLimit: typeof rateLimit;

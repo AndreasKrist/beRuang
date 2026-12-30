@@ -34,6 +34,8 @@ import {
   syncGraceMs,
   syncMonitor,
 } from '../utils/syncMonitor';
+import { dayKey } from '../utils/dueDates';
+import { nextDay, nextId } from '../utils/repeat';
 import { friendlyError } from '../utils/friendlyError';
 import { mergeLegacyToThoughts, isThoughtNamed, thoughtHeadline } from '../utils/thoughtsMigration';
 import { extractInlineTags, extractWikiLinkTitles } from '../utils/wikiLinks';
@@ -187,6 +189,11 @@ function sanitizeTodoForServer(todo: TodoItem) {
     done: todo.done,
     priority: todo.priority,
     dueDate: todo.dueDate,
+    dueTime: todo.dueTime,
+    repeat: todo.repeat,
+    note: todo.note,
+    subtasks: todo.subtasks,
+    today: dayKey(),
     linkedNoteId: todo.linkedNoteId,
     createdAt: todo.createdAt,
   };
@@ -394,6 +401,9 @@ export interface AuthState {
   updateProfile: (name: string) => Promise<void>;
 }
 
+/** What a task can have besides a title and a day. */
+export type TodoDetails = Pick<TodoItem, 'dueTime' | 'repeat' | 'note' | 'subtasks'>;
+
 /** Puts the deleted item back. */
 export type Undo = () => void;
 
@@ -441,7 +451,8 @@ export interface WorkspaceActions {
     title: string,
     priority: TodoPriority,
     linkedNoteId?: string,
-    dueDate?: string
+    dueDate?: string,
+    more?: TodoDetails
   ) => TodoItem;
   updateTodo: (todo: TodoItem) => void;
   deleteTodo: (id: string) => Undo;
@@ -970,7 +981,8 @@ export const LocalWorkspaceProvider: React.FC<{
       title: string,
       priority: TodoPriority,
       linkedNoteId?: string,
-      dueDate?: string
+      dueDate?: string,
+      more?: TodoDetails
     ): TodoItem => {
       const todo: TodoItem = {
         id: makeId('todo'),
@@ -979,6 +991,7 @@ export const LocalWorkspaceProvider: React.FC<{
         done: false,
         priority,
         dueDate,
+        ...more,
         linkedNoteId,
         createdAt: Date.now(),
       };
@@ -989,10 +1002,20 @@ export const LocalWorkspaceProvider: React.FC<{
   );
 
   const updateTodo = useCallback((todo: TodoItem) => {
-    setState((prev) => ({
-      ...prev,
-      todos: prev.todos.map((t) => (t.id === todo.id ? todo : t)),
-    }));
+    setState((prev) => {
+      const was = prev.todos.find((t) => t.id === todo.id);
+      let todos = prev.todos.map((t) => (t.id === todo.id ? todo : t));
+      // The same as `followRepeat` on the server.
+      if (was && was.done !== todo.done && todo.repeat) {
+        const next = nextDay(todo.repeat, todo.dueDate, dayKey());
+        const id = nextId(todo.id, next);
+        if (!todo.done) todos = todos.filter((t) => t.id !== id || t.done || t.title !== todo.title);
+        else if (!todos.some((t) => t.id === id)) {
+          todos = [{ ...todo, id, dueDate: next, done: false, createdAt: Date.now(), subtasks: todo.subtasks?.map((s) => ({ ...s, done: false })) }, ...todos];
+        }
+      }
+      return { ...prev, todos };
+    });
   }, []);
 
   const deleteTodo = useCallback((id: string) => {
@@ -2495,7 +2518,8 @@ export const ConvexWorkspaceProvider: React.FC<{
       title: string,
       priority: TodoPriority,
       linkedNoteId?: string,
-      dueDate?: string
+      dueDate?: string,
+      more?: TodoDetails
     ): TodoItem => {
       const todo: TodoItem = {
         id: makeId('todo'),
@@ -2504,6 +2528,7 @@ export const ConvexWorkspaceProvider: React.FC<{
         done: false,
         priority,
         dueDate,
+        ...more,
         linkedNoteId,
         createdAt: Date.now(),
       };
@@ -2532,6 +2557,9 @@ export const ConvexWorkspaceProvider: React.FC<{
             throw err;
           })
         );
+        // A tick is finished at once, and the next one of a task that repeats comes from the server.
+        const was = savedStateRef.current?.todos.find((t) => t.id === todo.id);
+        if (was && was.done !== todo.done) void edits.flush();
       }
     },
     [edits, sessionToken, upsertHttpCollection, callMutation, upsertTodoMut, reportError]

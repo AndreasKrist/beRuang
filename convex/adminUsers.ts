@@ -5,7 +5,8 @@ import type { Id, TableNames } from './_generated/dataModel';
 import { internalMutation, mutation, query, type MutationCtx } from './_generated/server';
 import { isStaff, limitAdmin, loadManagedUser, logAdmin, mayManage, whyKept } from './adminAccess';
 import { requireAdminUser, requirePermission } from './auth';
-import { emailAvailable, endSessions, sendResetLink, sendVerification } from './authEmail';
+import { endSessions, sendResetLink, sendVerification } from './authEmail';
+import { emailAvailable } from './mail';
 import { deleteFont } from './fontCleanup';
 import { isBootstrapAdminEmail, isRestrictedTestAccount } from './plansHelper';
 
@@ -198,6 +199,8 @@ export const deleteUser = mutation({
     await dropEmailLinks(ctx, target._id);
     const overrides = await ctx.db.query('userAiOverrides').withIndex('by_userId', (q) => q.eq('userId', target._id)).collect();
     for (const row of overrides) await ctx.db.delete('userAiOverrides', row._id);
+    const mornings = await ctx.db.query('morningMails').withIndex('by_userId', (q) => q.eq('userId', target._id)).collect();
+    for (const row of mornings) await ctx.db.delete('morningMails', row._id);
     await ctx.db.delete('users', target._id);
     await logAdmin(ctx, actor, 'user.delete', `Deleted the account of ${target.name}`, target);
     await ctx.scheduler.runAfter(0, internal.adminUsers.purgeAccount, { ownerId: String(target._id), step: 0 });

@@ -14,7 +14,8 @@ import {
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { EntityKind, ShowToast, Thought } from '../types/workspace';
 import { useLanguage, useT } from '../i18n/translations';
-import { dueLabel } from '../utils/dueDates';
+import { dayKey, whenLabel } from '../utils/dueDates';
+import { nextDay } from '../utils/repeat';
 import {
   pickLatestThoughts,
   pickResurfacedThought,
@@ -452,7 +453,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     aria-label={plainTitle(todo.title)}
                     onClick={() => {
                       updateTodo({ ...todo, done: true });
-                      onToast(tr('toast.done'), () => updateTodo({ ...todo, done: false }));
+                      onToast(todo.repeat
+                        ? tr('toast.doneRepeats', { when: whenLabel({ dueDate: nextDay(todo.repeat, todo.dueDate, dayKey()), dueTime: todo.dueTime }, lang) })
+                        : tr('toast.done'), () => updateTodo({ ...todo, done: false }));
                     }}
                   >
                     {todo.done && <Check size={14} strokeWidth={3} />}
@@ -464,7 +467,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   >
                     <span>{plainTitle(todo.title)}</span>
                     <small>
-                      {todo.dueDate ? dueLabel(todo.dueDate, new Date(), lang) : ''}
+                      {whenLabel(todo, lang)}
                       {state.spaces.length > 1 ? ` · ${spaceName(todo.spaceId)}` : ''}
                     </small>
                   </button>

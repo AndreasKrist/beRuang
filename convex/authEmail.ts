@@ -3,12 +3,13 @@ import type { Doc, Id } from './_generated/dataModel';
 import { internalAction, internalMutation, mutation, query, type MutationCtx } from './_generated/server';
 import { ConvexError, v } from 'convex/values';
 import { checkPassword, hashNewPassword, issueSession, randomHex, requireSessionUser, sha256Hex } from './auth';
+import { appUrl, emailAvailable, emailPage, sendMail } from './mail';
 import { isRestrictedTestAccount } from './plansHelper';
 import { enforceRateLimit, limitByNetwork } from './rateLimit';
 
 /*
  * Emails that prove someone owns an address: confirming a new account and choosing a new password.
- * Sent with Resend. Without RESEND_API_KEY everything else keeps working and these say "unavailable".
+ * `mail.ts` sends them.
  *
  * Links carry a random token in the part after #, which browsers never send to a server.
  * Only its hash is stored. A token works once.
@@ -23,15 +24,6 @@ const vKind = v.union(v.literal('verify'), v.literal('reset'));
 const vLang = v.optional(v.union(v.literal('en'), v.literal('id')));
 type Kind = 'verify' | 'reset';
 type Lang = 'en' | 'id';
-
-export const emailAvailable = (): boolean => Boolean((process.env.RESEND_API_KEY || '').trim());
-
-/** Where links in emails lead. APP_URL lets the dev backend point to a local app. */
-const appUrl = (): string => (process.env.APP_URL || 'https://app.getberuang.com').trim().replace(/\/+$/, '');
-const sender = (): string => (process.env.RESEND_FROM || 'beRuang <hello@getberuang.com>').trim();
-
-const escapeHtml = (s: string): string =>
-  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 const COPY: Record<Kind, Record<Lang, { subject: string; title: string; body: string; button: string; note: string }>> = {
   verify: {
@@ -74,14 +66,7 @@ export function buildEmail(kind: Kind, lang: Lang, name: string, link: string): 
   return {
     subject: c.subject,
     text: `${title}\n\n${c.body}\n\n${c.button}: ${link}\n\n${c.note}`,
-    html: `<!doctype html><html lang="${lang}"><body style="margin:0;background:#FAF7F0;font-family:Arial,sans-serif;color:#16161A">
-<div style="max-width:480px;margin:0 auto;padding:40px 24px">
-<p style="margin:0 0 28px;font-size:20px;font-weight:bold">beRuang</p>
-<h1 style="margin:0 0 12px;font-size:24px;line-height:1.3">${escapeHtml(title)}</h1>
-<p style="margin:0 0 24px;font-size:16px;line-height:1.5">${c.body}</p>
-<a href="${escapeHtml(link)}" style="display:inline-block;padding:14px 22px;background:#16161A;color:#FAF7F0;border-radius:12px;font-size:16px;font-weight:bold;text-decoration:none">${c.button}</a>
-<p style="margin:28px 0 0;font-size:14px;line-height:1.5;color:#5A5A62">${c.note}</p>
-</div></body></html>`,
+    html: emailPage(lang, title, `<p style="margin:0 0 24px;font-size:16px;line-height:1.5">${c.body}</p>`, c.button, link, c.note),
   };
 }
 
@@ -165,29 +150,16 @@ export const storeToken = internalMutation({
 export const deliver = internalAction({
   args: { userId: v.id('users'), kind: vKind, lang: v.union(v.literal('en'), v.literal('id')), attempt: v.optional(v.number()) },
   handler: async (ctx, { userId, kind, lang, attempt = 1 }): Promise<void> => {
-    const key = (process.env.RESEND_API_KEY || '').trim();
-    if (!key) return;
+    if (!emailAvailable()) return;
     const token = randomHex(32);
     const to = await ctx.runMutation(internal.authEmail.storeToken, { userId, kind, tokenHash: await sha256Hex(token) });
     if (!to) return;
     const link = `${appUrl()}/#${kind === 'verify' ? 'verify-email' : 'reset-password'}=${token}`;
-    let problem: string;
-    let retry = true;
-    try {
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: sender(), to: [to.email], ...buildEmail(kind, lang, to.name, link) }),
-      });
-      if (res.ok) return;
-      problem = `HTTP ${res.status}`;
-      retry = res.status === 429 || res.status >= 500;
-    } catch {
-      problem = 'network error';
-    }
+    const failed = await sendMail(to.email, buildEmail(kind, lang, to.name, link));
+    if (!failed) return;
     // No address or token in the log.
-    console.error(`[beRuang] ${kind} email not sent (${problem}), attempt ${attempt}`);
-    if (retry && attempt < 3) {
+    console.error(`[beRuang] ${kind} email not sent (${failed.problem}), attempt ${attempt}`);
+    if (failed.retry && attempt < 3) {
       await ctx.scheduler.runAfter(attempt * 20_000, internal.authEmail.deliver, { userId, kind, lang, attempt: attempt + 1 });
     }
   },

@@ -117,7 +117,7 @@ function everything(state: WorkspaceState): (Found & { text: string })[] {
     ...thoughtEntries,
     ...state.todos.map((t) => ({
       id: t.id, kind: 'todo' as const, spaceId: t.spaceId, time: t.createdAt,
-      title: plainTitle(t.title), detail: '', done: t.done, text: '',
+      title: plainTitle(t.title), detail: '', done: t.done, text: [t.note, ...(t.subtasks ?? []).map((s) => s.title)].filter(Boolean).join(' '),
     })),
     // Note and task cards only mirror items that are already listed.
     ...state.canvasItems.filter((c) => c.kind !== 'note_ref' && c.kind !== 'todo_list').map((c) => ({

@@ -40,6 +40,8 @@ import { SettingsView } from './components/SettingsView';
 import { InviteJoinBanner, ShareSpaceDialog } from './components/ShareSpaceDialog';
 import { UpgradeDialog } from './components/UpgradeDialog';
 import { BearChatLauncher } from './components/BearChatLauncher';
+import { MorningMailZone } from './components/MorningMailCard';
+import { ReminderHost } from './components/ReminderHost';
 import { ShareCaptureScreen } from './components/ShareCaptureScreen';
 import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
@@ -377,7 +379,8 @@ export const App: React.FC = () => {
   const [backupFile, setBackupFile] = useState<File | null>(null);
   const [backupPreview, setBackupPreview] = useState<{ spaces: number; items: number; designs: number; skipped: number } | null>(null);
   const [restoreSummary, setRestoreSummary] = useState<BackupSummary | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // Emails link to the settings with #settings.
+  const [settingsOpen, setSettingsOpen] = useState(() => window.location.hash === '#settings');
   const [upgradeFor, setUpgradeFor] = useState<'spaces' | 'anything' | null>(null);
   const [sharingSpace, setSharingSpace] = useState<Space | null>(null);
   const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() =>
@@ -1281,6 +1284,8 @@ export const App: React.FC = () => {
 
   return (
     <div className={`app-shell ${rail ? 'is-rail' : ''}`}>
+      {surface !== 'admin' && <ReminderHost todos={state.todos} onOpen={(t) => openItem('todo', t.id, t.spaceId)} onToast={showToast} />}
+      {syncMode === 'convex' && auth.sessionToken && surface !== 'admin' && <MorningMailZone sessionToken={auth.sessionToken} />}
       {captureOpen && !isShareRoute && activeSpace && (
         <ShareCaptureScreen
           initialShare={sharedPayload}

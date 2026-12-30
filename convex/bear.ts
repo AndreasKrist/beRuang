@@ -16,6 +16,7 @@ import {
   RECALL_NOTES_PER_BATCH,
   thoughtRecallText,
 } from './recallHelpers';
+import { repeatFrom } from '../src/utils/repeat';
 import { enforceWorkspaceWriteLimit, patchWorkspaceNote, readWorkspaceRows, resolveWritableSpaceOwner } from './workspace';
 import {
   checkedText,
@@ -366,7 +367,7 @@ export const resolve = internalMutation({
             }
             checkSize(notes.length);
             for (const note of notes) steps.push({
-              ...base(name, dest, 'todo', label(note)), dueDate: call.dueDate,
+              ...base(name, dest, 'todo', label(note)), dueDate: call.dueDate, dueTime: call.dueTime, repeat: call.repeat,
               source: { owner: note.ownerId, spaceId: note.spaceId, id: note.clientId, hash: await fingerprint(note) },
             });
           } else {
@@ -383,11 +384,11 @@ export const resolve = internalMutation({
                 });
               }
               if (match.status === 'ok') {
-                steps.push({ ...await existing('update_task', match.items[0].row), dueDate: call.dueDate });
+                steps.push({ ...await existing('update_task', match.items[0].row), dueDate: call.dueDate, dueTime: call.dueTime, repeat: call.repeat });
                 break;
               }
             }
-            steps.push({ ...base(name, dest, 'todo', call.title!), dueDate: call.dueDate });
+            steps.push({ ...base(name, dest, 'todo', call.title!), dueDate: call.dueDate, dueTime: call.dueTime, repeat: call.repeat });
           }
           break;
         }
@@ -397,7 +398,7 @@ export const resolve = internalMutation({
             openFirst: call.done !== false,
           });
           if (!found.ok) return emptyReturn(found);
-          steps.push({ ...await existing(name, found.items[0]), title: call.title, done: call.done, dueDate: call.dueDate });
+          steps.push({ ...await existing(name, found.items[0]), title: call.title, done: call.done, dueDate: call.dueDate, dueTime: call.dueTime, repeat: call.repeat });
           break;
         }
         case 'create_thought': {
@@ -806,7 +807,7 @@ async function create(ctx: MutationCtx, s: Step, token: string) {
   const args = { sessionToken: token, id: s.id, spaceId: s.spaceId };
   if (s.kind === 'todo') {
     await ctx.runMutation(api.workspace.upsertTodo, {
-      ...args, title: s.label, dueDate: s.dueDate, done: false, priority: 'medium', createdAt: Date.now(),
+      ...args, title: s.label, dueDate: s.dueDate, dueTime: s.dueTime, repeat: s.repeat, done: false, priority: 'medium', createdAt: Date.now(),
     });
   } else if (s.kind === 'canvas_item') {
     const cards = await ctx.db.query('canvasItems').withIndex('by_owner_spaceId', q =>
@@ -863,17 +864,20 @@ function parsePreviousNoteState(raw: string | undefined): PreviousNoteState {
   return {};
 }
 
-async function edit(ctx: MutationCtx, s: Step, row: Row, token: string, undo: boolean) {
+async function edit(ctx: MutationCtx, s: Step, row: Row, token: string, undo: boolean, today: string) {
   const spaceId = undo ? s.from ?? row.spaceId : s.spaceId;
   if ('done' in row) {
-    const old: Pick<typeof row, 'title' | 'done' | 'dueDate'> = undo ? JSON.parse(s.previous!) : row;
-    if (!undo) s.previous = JSON.stringify({ title: row.title, done: row.done, dueDate: row.dueDate });
+    const old: Pick<typeof row, 'title' | 'done' | 'dueDate' | 'dueTime' | 'repeat'> = undo ? JSON.parse(s.previous!) : row;
+    if (!undo) s.previous = JSON.stringify({ title: row.title, done: row.done, dueDate: row.dueDate, dueTime: row.dueTime, repeat: row.repeat });
+    const repeat = undo ? old.repeat : s.repeat === 'none' ? undefined : s.repeat ?? row.repeat;
+    // A time or a repeat for a task without a day starts today.
+    const dueDate = undo ? old.dueDate : s.dueDate ?? row.dueDate ?? (repeat ? repeatFrom(repeat, today) : s.dueTime ? today : undefined);
     if (!['low', 'medium', 'high'].includes(row.priority)) fail('invalid');
     await ctx.runMutation(api.workspace.upsertTodo, {
       sessionToken: token, id: s.id, spaceId, priority: row.priority as 'low' | 'medium' | 'high',
       linkedNoteId: row.linkedNoteId, createdAt: row.createdAt,
       title: undo ? old.title : s.title ?? row.title, done: undo ? old.done : s.done ?? row.done,
-      dueDate: undo ? old.dueDate : s.dueDate ?? row.dueDate,
+      dueDate, dueTime: undo ? old.dueTime : s.dueTime ?? row.dueTime, repeat, note: row.note, subtasks: row.subtasks, today,
     });
     return;
   }
@@ -969,7 +973,7 @@ export const decide = mutation({
           await recallChange(ctx, s, today, undo);
         } else if (s.tool === 'connect_notes') {
           await connectionChange(ctx, s, sessionToken, undo, plan.limits.maxConnections);
-        } else await edit(ctx, s, row, sessionToken, undo);
+        } else await edit(ctx, s, row, sessionToken, undo, today);
       }
       if (!undo) s.after = await fingerprint(await loadRow(ctx, s));
     }

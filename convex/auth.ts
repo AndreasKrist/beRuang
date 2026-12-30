@@ -3,7 +3,8 @@ import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
 import { permissionsOf, type AdminPermission } from './adminPermissions';
-import { emailAvailable, sendVerification } from './authEmail';
+import { sendVerification } from './authEmail';
+import { emailAvailable } from './mail';
 import { enforceRateLimit, limitByNetwork, waitText } from './rateLimit';
 import {
   DUMMY_TEST_EMAIL,

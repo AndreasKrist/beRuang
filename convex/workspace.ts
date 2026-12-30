@@ -18,6 +18,7 @@ import { deleteDesignsForSpace } from './designs';
 import { isDeleted, markDeleted } from './deletedItems';
 import { countForNew } from './ownedCounts';
 import { cardRows, connectionRows, drawingRows, noteRows, quoteRows, spaceRows, thoughtRows, todoRows } from './workspaceShape';
+import { cleanRepeat, dayPlus, isDay, isTime, nextDay, nextId } from '../src/utils/repeat';
 import { deleteRecallForSource, deleteRecallForSpace, markRecallSourceEdited } from './recall';
 
 const ALLOWED_IMAGE_MIME = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
@@ -601,6 +602,27 @@ export const deleteNote = mutation({
   },
 });
 
+/** Ticking a task that repeats makes the next one, and taking the tick back takes that one away again if nobody touched it. */
+async function followRepeat(ctx: MutationCtx, todo: Doc<'todos'>, repeat: string, today?: string): Promise<void> {
+  const { ownerId, clientId, dueDate, _id, _creationTime, ...same } = todo;
+  const utc = new Date().toISOString().slice(0, 10);
+  // Someone's own day is never more than one away from the one in Greenwich.
+  const day = isDay(today) && today >= dayPlus(utc, -1) && today <= dayPlus(utc, 1) ? today : utc;
+  const find = (id: string) => ctx.db.query('todos').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first();
+  if (todo.done) {
+    const due = nextDay(repeat, dueDate, day);
+    const id = nextId(clientId, due);
+    if (await find(id)) return;
+    await ctx.db.insert('todos', {
+      ...same, ownerId, clientId: id, dueDate: due, done: false, createdAt: Date.now(),
+      subtasks: same.subtasks?.map((s) => ({ ...s, done: false })), nextOf: clientId,
+    });
+    return;
+  }
+  const next = await ctx.db.query('todos').withIndex('by_owner_nextOf', (q) => q.eq('ownerId', ownerId).eq('nextOf', clientId)).first();
+  if (next && !next.done && next.title === todo.title && !next.subtasks?.some((s) => s.done)) await ctx.db.delete(next._id);
+}
+
 export const upsertTodo = mutation({
   args: {
     sessionToken: v.string(),
@@ -610,7 +632,13 @@ export const upsertTodo = mutation({
     done: v.boolean(),
     priority: vPriority,
     dueDate: v.optional(v.string()),
+    dueTime: v.optional(v.string()),
+    repeat: v.optional(v.string()),
+    note: v.optional(v.string()),
+    subtasks: v.optional(v.array(v.object({ id: v.string(), title: v.string(), done: v.boolean() }))),
     linkedNoteId: v.optional(v.string()),
+    /** The person's own day, to find the next one of a task that repeats. */
+    today: v.optional(v.string()),
     createdAt: v.number(),
     restore: v.optional(v.boolean()),
   },
@@ -637,11 +665,21 @@ export const upsertTodo = mutation({
       done: args.done,
       priority: args.priority,
       dueDate: args.dueDate ? clampStr(args.dueDate, 32) : undefined,
+      // A time or a repeat without a day would never come up.
+      dueTime: args.dueDate && isTime(args.dueTime) ? args.dueTime : undefined,
+      repeat: isDay(args.dueDate) ? cleanRepeat(args.repeat) ?? undefined : undefined,
+      note: args.note?.trim() ? clampStr(args.note, 4000) : undefined,
+      subtasks: args.subtasks?.length
+        ? args.subtasks.slice(0, 50).map((s) => ({ id: clampStr(s.id, 64), title: clampStr(s.title, 240), done: s.done }))
+        : undefined,
       linkedNoteId: args.linkedNoteId ? clampStr(args.linkedNoteId, 64) : undefined,
     };
 
     if (existing) {
       await ctx.db.patch(existing._id, payload);
+      if (!args.restore && existing.done !== args.done && (payload.repeat ?? existing.repeat)) {
+        await followRepeat(ctx, { ...existing, ...payload }, payload.repeat ?? existing.repeat!, args.today);
+      }
     } else {
       if (await isDeleted(ctx, [targetOwnerId, userId], 'todo', args.id, args.restore)) return;
       const plan = await resolveEffectivePlanForUser(ctx, userPlanInput(user));

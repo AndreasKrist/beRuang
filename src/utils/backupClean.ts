@@ -14,6 +14,7 @@ import type {
   TodoItem,
   WorkspaceState,
 } from '../types/workspace';
+import { cleanRepeat, isTime } from './repeat.ts';
 
 /*
  * A backup is a file: it can be old, edited by hand or cut short. Every item is checked on its
@@ -134,6 +135,12 @@ function readTodo(r: Raw): TodoItem | null {
     done: r.done === true,
     priority: one(r.priority, ['low', 'medium', 'high'] as const, 'medium'),
     dueDate: maybeText(r.dueDate),
+    dueTime: isTime(r.dueTime) ? r.dueTime : undefined,
+    repeat: cleanRepeat(r.repeat) ?? undefined,
+    note: maybeText(r.note),
+    subtasks: Array.isArray(r.subtasks) && r.subtasks.length
+      ? (r.subtasks as Raw[]).filter((s) => s && goodId(s.id) && typeof s.title === 'string').map((s) => ({ id: s.id as string, title: s.title as string, done: s.done === true }))
+      : undefined,
     linkedNoteId: goodId(r.linkedNoteId) ? r.linkedNoteId : undefined,
     createdAt: num(r.createdAt, Date.now()),
   });

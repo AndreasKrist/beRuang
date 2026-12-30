@@ -17,4 +17,6 @@ crons.daily('old-photo-searches', { hourUTC: 3, minuteUTC: 40 }, internal.stockP
 
 crons.interval('design-live-cleanup', { minutes: 10 }, internal.designLive.clean, {});
 
+crons.cron('morning-emails', '0,15,30,45 * * * *', internal.morningMail.run, {});
+
 export default crons;

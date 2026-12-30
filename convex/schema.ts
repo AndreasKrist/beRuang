@@ -140,6 +140,16 @@ export default defineSchema({
     .index('by_user_kind', ['userId', 'kind'])
     .index('by_expiresAt', ['expiresAt']),
 
+  /** Who gets the email with today's tasks, and when. `nextAt` is empty while it is off (`morningMail.ts`). */
+  morningMails: defineTable({
+    userId: v.id('users'),
+    minutes: v.number(),
+    timeZone: v.string(),
+    nextAt: v.optional(v.number()),
+  })
+    .index('by_userId', ['userId'])
+    .index('by_nextAt', ['nextAt']),
+
   /** Items the owner deleted recently, so a late save can't bring them back. */
   deletedItems: defineTable({
     ownerId: v.string(),
@@ -206,9 +216,18 @@ export default defineSchema({
     done: v.boolean(),
     priority: v.string(),
     dueDate: v.optional(v.string()),
+    /** `HH:MM` in the person's own time. */
+    dueTime: v.optional(v.string()),
+    /** `src/utils/repeat.ts` says how it is written. */
+    repeat: v.optional(v.string()),
+    note: v.optional(v.string()),
+    subtasks: v.optional(v.array(v.object({ id: v.string(), title: v.string(), done: v.boolean() }))),
+    /** The ticked task this one came after, when it repeats. */
+    nextOf: v.optional(v.string()),
     linkedNoteId: v.optional(v.string()),
     createdAt: v.number(),
   })
+    .index('by_owner_nextOf', ['ownerId', 'nextOf'])
     .index('by_clientId', ['clientId'])
     .index('by_spaceId', ['spaceId'])
     .index('by_ownerId', ['ownerId'])

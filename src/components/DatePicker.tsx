@@ -25,7 +25,7 @@ export function DatePicker({ value, onChange, custom }: Props) {
     <>
       <button type="button" className={'choice' + (custom ? ' is-on' : '')}
         aria-haspopup="dialog" aria-expanded={!!month}
-        aria-label={value ? `${tr('tasks.dueDate')} ${dueLabel(value, new Date(), lang)}` : tr('tasks.date')}
+        aria-label={custom ? `${tr('tasks.dueDate')} ${dueLabel(value, new Date(), lang)}` : tr('tasks.date')}
         onClick={() => setMonth(value ? new Date(value + 'T12:00:00') : new Date())}>
         <Calendar size={15} aria-hidden />{custom ? dueLabel(value, new Date(), lang) : tr('tasks.date')}
       </button>

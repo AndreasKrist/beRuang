@@ -30,6 +30,9 @@ const EXACT: Record<string, string> = {
   'We already sent a few emails.': 'Kami sudah mengirim beberapa email.',
   'A lot of emails are going out right now.': 'Sedang banyak email yang dikirim.',
   'Too many attempts.': 'Terlalu banyak percobaan.',
+  'That time doesn’t look right.': 'Jam itu sepertinya salah.',
+  'Emails aren’t available right now.': 'Email belum tersedia saat ini.',
+  'Confirm your email first.': 'Konfirmasi emailmu dulu.',
   'User not found.': 'Pengguna tidak ditemukan.',
   // Saving and connection
   'That didn’t save. Please try again.': 'Belum tersimpan. Coba lagi.',

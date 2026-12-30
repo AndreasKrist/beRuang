@@ -4,16 +4,20 @@ import { spaceTasks } from '../utils/spaceItems';
 import { DatePicker } from './DatePicker';
 import { StudioSelect } from './StudioSelect';
 import React, { useMemo, useRef, useState } from 'react';
-import { Calendar, Check, ChevronDown, Ellipsis, FileText, Flag, PenTool, Plus, Trash2 } from 'lucide-react';
+import { Calendar, Check, ChevronDown, Ellipsis, FileText, Flag, ListChecks, PenTool, Plus, Repeat, StickyNote, Trash2 } from 'lucide-react';
 import { designLinksForEntity } from '../design/model/workspaceLinks';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { ShowToast, TodoItem, TodoPriority } from '../types/workspace';
-import { dayKey, dueLabel, groupTodos, nextMonday } from '../utils/dueDates';
+import { dayKey, dueMoment, groupTodos, nextMonday, whenLabel } from '../utils/dueDates';
+import { askToRemind } from '../utils/reminders';
+import { nextDay, repeatLabel } from '../utils/repeat';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
 import { useSpotlight } from '../utils/useSpotlight';
 import type { Spotlight } from '../utils/useSpotlight';
 
 import { BearPrompt } from './BearMascot';
+import { TaskDetails, TaskTiming } from './TaskOptions';
+import { TaskGuessLine, useTaskText } from './TaskText';
 import { pluralKey, useLanguage, useT } from '../i18n/translations';
 
 interface TodosViewProps {
@@ -54,7 +58,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
   const tr = useT();
   const [lang] = useLanguage();
   const { state, addTodo, updateTodo, deleteTodo } = useWorkspace();
-  const [title, setTitle] = useState('');
+  const line = useTaskText();
   const [important, setImportant] = useState(false);
   const [due, setDue] = useState('');
   const [everywhere, setEverywhere] = useState(false);
@@ -85,16 +89,22 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
-    addTodo(spaceId, title.trim(), important ? 'high' : 'medium', undefined, due || undefined);
-    setTitle('');
+    if (!line.text.trim()) return;
+    const { title, dueDate, dueTime, repeat } = line.task;
+    if (dueTime) askToRemind();
+    // A day chosen with the buttons counts more than one in the words.
+    addTodo(spaceId, title, important ? 'high' : 'medium', undefined, due || dueDate, { dueTime, repeat });
+    line.clear();
     setDue('');
     setImportant(false);
   };
 
   const toggle = (todo: TodoItem) => {
     updateTodo({ ...todo, done: !todo.done });
-    if (!todo.done) onToast(tr('toast.done'), () => updateTodo({ ...todo, done: false }));
+    if (todo.done) return;
+    onToast(todo.repeat
+      ? tr('toast.doneRepeats', { when: whenLabel({ dueDate: nextDay(todo.repeat, todo.dueDate, dayKey()), dueTime: todo.dueTime }, lang) })
+      : tr('toast.done'), () => updateTodo({ ...todo, done: false }));
   };
 
   const remove = (todo: TodoItem) => {
@@ -144,13 +154,22 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
           />
           <div className="todo-row__meta">
             {todo.dueDate && (
-              <button type="button" className={`due-pill ${late ? 'is-late' : ''}`}
-                aria-label={`${tr('tasks.dueDate')} ${dueLabel(todo.dueDate, new Date(), lang)}`}
+              <button type="button" className={`due-pill ${late || (!todo.done && (dueMoment(todo) ?? Infinity) < Date.now()) ? 'is-late' : ''}`}
+                aria-label={`${tr('tasks.dueDate')} ${whenLabel(todo, lang)}`}
                 onClick={() => setEditingId(editing ? null : todo.id)}>
                 <Calendar size={12} />
-                <span>{dueLabel(todo.dueDate, new Date(), lang)}</span>
+                <span>{whenLabel(todo, lang)}</span>
               </button>
             )}
+            {todo.repeat && <span className="task-mark"><Repeat size={12} aria-hidden="true" />{repeatLabel(todo.repeat, lang)}</span>}
+            {todo.subtasks && (
+              <span className="task-mark">
+                <ListChecks size={13} aria-hidden="true" />
+                <span aria-hidden="true">{todo.subtasks.filter((s) => s.done).length}/{todo.subtasks.length}</span>
+                <span className="sr-only">{tr('tasks.subtasksDone', { done: todo.subtasks.filter((s) => s.done).length, count: todo.subtasks.length })}</span>
+              </span>
+            )}
+            {todo.note && <span className="task-mark" title={todo.note.slice(0, 200)}><StickyNote size={12} aria-hidden="true" /><span className="sr-only">{tr('tasks.hasNote')}</span></span>}
             {todo.priority === 'high' && <span className="priority-pill priority-pill--high">{tr('tasks.important')}</span>}
             {todo.priority === 'low' && <span className="priority-pill priority-pill--low">{tr('tasks.canWait')}</span>}
             {linkedThought && (
@@ -191,8 +210,9 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
           <div className="todo-edit">
             <DuePicker
               value={todo.dueDate ?? ''}
-              onChange={(day) => updateTodo({ ...todo, dueDate: day || undefined })}
+              onChange={(day) => updateTodo({ ...todo, dueDate: day || undefined, ...(day ? {} : { dueTime: undefined, repeat: undefined }) })}
             />
+            <TaskTiming todo={todo} onChange={(change) => updateTodo({ ...todo, ...change })} />
             <div className="choice-row" role="group" aria-label={tr('tasks.important')}>
               {([['high', tr('tasks.important')], ['medium', tr('tasks.normal')], ['low', tr('tasks.canWait')]] as [TodoPriority, string][])
                 .map(([id, label]) => (
@@ -202,6 +222,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
                   </button>
                 ))}
             </div>
+            <TaskDetails todo={todo} onChange={(change) => updateTodo({ ...todo, ...change })} />
             <div className="todo-edit__last">
               <StudioSelect
                 className="field-select"
@@ -264,16 +285,17 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
               maxLength={240}
               aria-label={tr('tasks.placeholder')}
               enterKeyHint="done"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              value={line.text}
+              onChange={(e) => line.setText(e.target.value)}
             />
-            <button type="submit" className="btn btn--primary" disabled={!title.trim()}>
+            <button type="submit" className="btn btn--primary" disabled={!line.text.trim()}>
               <Plus size={16} />
               <span>{tr('tasks.add')}</span>
             </button>
           </div>
+          <TaskGuessLine guess={line.guess && due ? { ...line.guess, dueDate: due } : line.guess} onKeepWords={line.keepWords} />
           <div className="todo-composer__choices">
-            <DuePicker value={due} onChange={setDue} />
+            <DuePicker value={due || line.guess?.dueDate || ''} onChange={setDue} />
             <button type="button" className="choice" aria-pressed={important} onClick={() => setImportant(!important)}>
               <Flag size={15} aria-hidden="true" /> {tr('tasks.important')}
             </button>

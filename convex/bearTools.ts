@@ -1,13 +1,14 @@
 import { ConvexError, v, type Infer } from 'convex/values';
 import { looksLikeCode } from './aiGuard';
 import { addDaysToDayKey } from './recallHelpers';
+import { cleanRepeat, isTime, repeatFrom } from '../src/utils/repeat';
 
 const str = v.string();
 const opt = v.optional(str);
 const where = { space: opt };
 const selection = { ...where, query: str, limit: v.optional(v.number()), kind: opt, target: opt };
 const tags = v.array(str);
-const task = { title: opt, dueDate: opt };
+const task = { title: opt, dueDate: opt, dueTime: opt, repeat: opt };
 export const tool = v.union(
   v.object({ name: v.literal('search_notes'), ...selection }),
   v.object({ name: v.literal('create_task'), ...where, ...task, fromToday: v.optional(v.boolean()) }),
@@ -29,7 +30,7 @@ export const BATCH_LIMIT = 20;
 
 const descriptions: Record<Tool['name'], string> = {
   search_notes: 'Find or answer about saved notes, checklists or board cards. Use * for recent notes.',
-  create_task: 'Add one NEW task by title OR fromToday=true for one task per note created today. Never for a task the user already has.',
+  create_task: 'Add one NEW task by title OR fromToday=true for one task per note created today. Never for a task the user already has. Keep the day, time and repeat out of title.',
   update_task: 'Change, schedule, reschedule or postpone a task the user already has ("schedule my dentist task for Friday", "jadwalkan tugas laporan besok"). Identify it by its old title in task. Include only requested changes.',
   create_thought: 'Save a new text thought.',
   add_checklist_items: 'Append to checklist by title OR create using newTitle.',
@@ -87,6 +88,20 @@ export function validateTool(call: Tool, today: string) {
     const d = call.dueDate;
     if (!/^\d{4}-\d\d-\d\d$/.test(d) || d !== addDaysToDayKey(d, 0) || d < today) fail('date');
   }
+  if (call.name === 'create_task' || call.name === 'update_task') {
+    if (call.dueTime !== undefined && !isTime(call.dueTime)) fail('date');
+    if (call.repeat !== undefined && call.repeat !== 'none') {
+      const repeat = cleanRepeat(call.repeat);
+      if (!repeat) fail('invalid');
+      call.repeat = repeat;
+      // A repeat needs a first day. One that doesn't fit moves to the first that does.
+      if (call.name === 'create_task' || call.dueDate) call.dueDate = repeatFrom(repeat, call.dueDate ?? today);
+    }
+    if (call.name === 'create_task') {
+      if (call.repeat === 'none') call.repeat = undefined;
+      if (call.dueTime) call.dueDate ??= today;
+    }
+  }
   if ('limit' in call && call.limit !== undefined) {
     if (!Number.isInteger(call.limit)) fail('invalid');
     checkSize(call.limit);
@@ -107,7 +122,7 @@ export function validateTool(call: Tool, today: string) {
     for (const item of call.items) if (checkedText(item).includes('\n')) fail('invalid');
   }
   if (call.name === 'create_task' && !!call.title === !!call.fromToday) fail('invalid');
-  if (call.name === 'update_task' && !call.title && !call.dueDate && call.done === undefined) fail('invalid');
+  if (call.name === 'update_task' && !call.title && !call.dueDate && !call.dueTime && !call.repeat && call.done === undefined) fail('invalid');
   if (call.name === 'create_board_card' &&
       ([call.title, call.checklist, call.summarize].filter(Boolean).length !== 1 || (call.note && !call.title))) fail('invalid');
 }
@@ -116,7 +131,7 @@ export const step = v.object({
   tool: v.string(), kind: v.union(v.literal('thought'), v.literal('canvas_item'), v.literal('todo')),
   id: str, owner: str, spaceId: str, space: str, shared: v.boolean(), label: str,
   title: opt, text: opt, tags: v.optional(tags), items: v.optional(v.array(str)),
-  dueDate: opt, done: v.optional(v.boolean()), from: opt, fromName: opt,
+  dueDate: opt, dueTime: opt, repeat: opt, done: v.optional(v.boolean()), from: opt, fromName: opt,
   before: opt, after: opt, previous: opt,
   source: v.optional(v.object({ owner: str, spaceId: str, id: str, hash: str })),
   second: opt, secondLabel: opt, secondSpace: opt, recap: v.optional(v.id('aiRecaps')), suggestion: opt,
@@ -127,9 +142,9 @@ export const step = v.object({
 export type Step = Infer<typeof step>;
 
 export function preview(s: Step) {
-  const { tool, kind, id, spaceId, space, shared, label, title, text, tags, items, dueDate, done,
+  const { tool, kind, id, spaceId, space, shared, label, title, text, tags, items, dueDate, dueTime, repeat, done,
     fromName, second, secondLabel, secondSpace, topic, questions } = s;
-  return { tool, kind, id, spaceId, space, shared, label, title, text, tags, items, dueDate, done,
+  return { tool, kind, id, spaceId, space, shared, label, title, text, tags, items, dueDate, dueTime, repeat, done,
     fromName, second, secondLabel, secondSpace, topic, questions };
 }
 

@@ -69,6 +69,8 @@ export const askBearChat = action({
           'For combined answer + save on a board use create_board_card with summarize. For a checklist to board cards use ONE create_board_card with ONLY checklist (and optional board space name).',
           'For questions about notes use search_notes. For general conversation answer directly. Never guess note contents.',
           'Due dates are YYYY-MM-DD. Local today, tomorrow and following days: ' + days.join(', '),
+          'dueTime is HH:MM in 24 hours: "jam 3" or "at 3" without more is 15:00, "jam 7" is 07:00, "3 sore" is 15:00, "8 malam" is 20:00, "besok pagi" is 08:00. A time without a day is today.',
+          'repeat is ONE of daily, weekdays, weekly:N (0 Sunday to 6 Saturday; several as weekly:1,4) or monthly:DAY. "tiap senin" is weekly:1. Use none in update_task to stop repeating. Send repeat only when the user asks for something that comes back.',
         ].join('\n'),
         contents: [{ role: 'user', parts: [{ text: JSON.stringify({
           previous: history.filter(h => h.role === 'user').map(h => h.text.slice(0, 500)), request: message,
