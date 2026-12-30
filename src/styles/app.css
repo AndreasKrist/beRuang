@@ -7930,6 +7930,44 @@
 
 .from-claude h4 { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; font-size: var(--text-sm); letter-spacing: 0; }
 
+.ask-menu {
+  position: fixed;
+  inset: auto;
+  z-index: 60;
+  min-width: 220px;
+  max-width: calc(100% - 16px);
+  margin: 0;
+  padding: 5px;
+  border: 1.5px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-float);
+  /* Less motion gives everything a very short transition, and then it would show up in the corner first. */
+  transition-property: none;
+}
+
+.ask-menu button { display: block; color: var(--color-ink); width: 100%; min-height: 40px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: var(--text-sm); text-align: left; }
+.ask-menu button:is(:hover, :focus-visible) { background: var(--color-marigold-soft); }
+@media (pointer: coarse) { .ask-menu button { min-height: 44px; } }
+
+.todos-header__side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+
+.home-section__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+
+.day-plan { padding: 14px 16px 10px; border: 1.5px solid var(--color-line-strong); border-radius: var(--radius-lg); background: var(--color-mint-soft); }
+.day-plan .home-section__title { color: var(--color-ink); }
+.day-plan__summary { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.day-plan .home-task-row { align-items: flex-start; }
+.day-plan .home-task-row__text { min-width: 0; padding: 1px 0; cursor: inherit; overflow-wrap: anywhere; }
+.day-plan button.home-task-row__text { cursor: pointer; }
+.day-plan .is-done .home-task-row__text > span { text-decoration: line-through; }
+.day-plan__time { margin-right: 8px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.day-plan__dot { flex: none; width: 24px; height: 24px; display: grid; place-items: center; }
+.day-plan__dot::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--color-ink-muted); }
+.day-plan__actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.day-plan__actions .btn { color: var(--color-ink); }
+
 .claude-note {
   width: 100%;
   min-width: 0;
@@ -8034,6 +8072,9 @@
 
 .claude-how summary { cursor: pointer; padding-block: 6px; font-size: var(--text-sm); font-weight: 600; }
 .claude-how > p { margin: 10px 0 0; }
+.claude-code .claude-url { margin-top: 6px; }
+.claude-examples { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
+.claude-examples li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 10px; }
 .claude-how ol { margin: 4px 0 0; padding-left: 22px; display: grid; gap: 7px; font-size: var(--text-sm); line-height: 1.5; }
 
 .connect-card h1 { margin: 4px 0 0; font-size: var(--text-2xl); line-height: 1.2; overflow-wrap: anywhere; }

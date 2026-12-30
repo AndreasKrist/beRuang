@@ -16,7 +16,9 @@ import { useSpotlight } from '../utils/useSpotlight';
 import type { Spotlight } from '../utils/useSpotlight';
 
 import { BearPrompt } from './BearMascot';
+import { AskClaude } from './AskClaude';
 import { ByClaude, TaskClaude } from './ClaudeParts';
+import { spacePrompt } from '../utils/claudePrompt';
 import { TaskDetails, TaskSource, TaskTiming } from './TaskOptions';
 import { TaskGuessLine, useTaskText } from './TaskText';
 import { pluralKey, useLanguage, useT } from '../i18n/translations';
@@ -270,6 +272,8 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
     );
   };
 
+  /** Claude only reaches spaces of one's own. */
+  const ownSpace = state.spaces.find((s) => s.id === spaceId && !s.isShared);
   return (
     <section className="todos-layout" aria-label={tr('tasks.title')}>
       <div className="todos-container">
@@ -284,18 +288,23 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
                 : tr('tasks.nothingLeft')}
             </p>
           </div>
-          {state.spaces.length > 1 && (
-            <div className="filter-tabs" role="group" aria-label={tr('aria.whichTasks')}>
-              <button type="button" aria-pressed={!everywhere}
-                className={`filter-tab ${everywhere ? '' : 'is-active'}`} onClick={() => setEverywhere(false)}>
-                {tr('tasks.thisSpace')}
-              </button>
-              <button type="button" aria-pressed={everywhere}
-                className={`filter-tab ${everywhere ? 'is-active' : ''}`} onClick={() => setEverywhere(true)}>
-                {tr('tasks.allSpaces')}
-              </button>
-            </div>
-          )}
+          <div className="todos-header__side">
+            {ownSpace && onOpenClaudeSettings && (
+              <AskClaude choices={[{ label: 'claude.ask.space', prompt: (l) => spacePrompt(ownSpace, l) }]} onToast={onToast} onOpenSettings={onOpenClaudeSettings} />
+            )}
+            {state.spaces.length > 1 && (
+              <div className="filter-tabs" role="group" aria-label={tr('aria.whichTasks')}>
+                <button type="button" aria-pressed={!everywhere}
+                  className={`filter-tab ${everywhere ? '' : 'is-active'}`} onClick={() => setEverywhere(false)}>
+                  {tr('tasks.thisSpace')}
+                </button>
+                <button type="button" aria-pressed={everywhere}
+                  className={`filter-tab ${everywhere ? 'is-active' : ''}`} onClick={() => setEverywhere(true)}>
+                  {tr('tasks.allSpaces')}
+                </button>
+              </div>
+            )}
+          </div>
         </header>
 
         <form className="todo-composer" onSubmit={handleSubmit}>

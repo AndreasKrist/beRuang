@@ -33,7 +33,9 @@ import { useStoredFlag } from '../utils/useStoredFlag';
 import { cardLabel } from '../utils/workspaceText';
 import { AutoField } from './AutoField';
 import { BearPrompt } from './BearMascot';
+import { AskClaude } from './AskClaude';
 import { ByClaude } from './ClaudeParts';
+import { ideaPrompt, ideaTasksPrompt } from '../utils/claudePrompt';
 import { ThoughtEditor } from './ThoughtEditor';
 import { VoiceCaptureButton } from './VoiceCaptureButton';
 
@@ -47,6 +49,8 @@ interface ThoughtsViewProps {
   bearPromptThoughtId?: string | null;
   onSelectThought: (id: string | null) => void;
   onOpenItem: (kind: EntityKind, id: string, spaceId?: string) => void;
+  /** Missing in the demo on the landing page. */
+  onOpenClaudeSettings?: () => void;
   onToast: ShowToast;
 }
 
@@ -56,6 +60,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
   bearPromptThoughtId,
   onSelectThought,
   onOpenItem,
+  onOpenClaudeSettings,
   onToast,
 }) => {
   const {
@@ -587,6 +592,12 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
             pinnedOnCanvas={pinnedOnCanvas}
             linkCount={linkedItems.length}
             showBearPrompt={bearPromptThoughtId === activeThought.id}
+            claude={onOpenClaudeSettings && !isBlankDraftActive && !activeThought.isFromSharedSpace && !activeThought.tags.includes('prompt') && Boolean(activeThought.body.trim() || activeThought.passage) && (
+              <AskClaude icon className="note-editor__claude" onToast={onToast} onOpenSettings={onOpenClaudeSettings} choices={[
+                { label: 'claude.ask.idea', prompt: (l) => ideaPrompt({ id: activeThought.id, title: thoughtHeadline(activeThought) }, l) },
+                { label: 'claude.ask.ideaTasks', prompt: (l) => ideaTasksPrompt({ id: activeThought.id, title: thoughtHeadline(activeThought) }, l) },
+              ]} />
+            )}
             leading={
               <button
                 type="button"

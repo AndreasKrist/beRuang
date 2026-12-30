@@ -1,32 +1,21 @@
 import React, { useState } from 'react';
-import { ClipboardCopy, Copy, CornerDownRight, Play, RotateCcw, Settings, Sparkles, Trash2, X } from 'lucide-react';
+import { ClipboardCopy, Copy, CornerDownRight, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import { makeFunctionReference } from 'convex/server';
 import { useLanguage, useT, type TranslationKey } from '../i18n/translations';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { ByClaude as MadeBy, ShowToast, Thought, TodoItem } from '../types/workspace';
-import { continuePrompt, taskPrompt } from '../utils/claudePrompt';
-import type { ClaudeAbility } from '../utils/claudeMay';
+import { codePrompt, continuePrompt, splitPrompt, taskPrompt } from '../utils/claudePrompt';
 import { copyText } from '../utils/clipboard';
 import { friendlyError } from '../utils/friendlyError';
-import { fitsInAddress, openClaude, savedClaudePlace } from '../utils/openClaude';
 import { plainTitle } from '../utils/plainTitle';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
 import { taskContext } from '../utils/taskContext';
 import { MOST_NOTE } from '../utils/taskMerge';
 import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
+import { AskClaude, useAskClaude, type ClaudeChoice } from './AskClaude';
 import { MarkdownText } from './MarkdownText';
-import { StudioDialog } from './StudioDialog';
 
 /* Claude next to a task: sending the task there, and what came back. How Claude reaches it: docs/claude-connector.md */
-
-export interface ClaudeStatus {
-  available: boolean;
-  url: string;
-  connections: { id: string; name: string; host: string; scopes: string[]; createdAt: number; lastUsedAt: number | null }[];
-  may: Record<ClaudeAbility, boolean> | null;
-}
-const qStatus = makeFunctionReference<'query'>('mcpAuth:status');
-export const useClaudeStatus = (sessionToken: string) => useResilientQuery<ClaudeStatus | null>(qStatus, 'mcpAuth:status', { sessionToken });
 
 const qNotes = makeFunctionReference<'query'>('taskNotes:list');
 const mSetDeleted = makeFunctionReference<'mutation'>('taskNotes:setDeleted');
@@ -38,17 +27,6 @@ export const shortTime = (at: number, lang: 'en' | 'id'): string =>
   new Date(at).toLocaleString(lang === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 interface TaskProps { todo: TodoItem; onChange: (change: Partial<TodoItem>) => void; onToast: ShowToast }
-
-/** Copies a prompt and opens Claude with it. */
-export function useAskClaude(onToast: ShowToast): (prompt: string) => Promise<void> {
-  const tr = useT();
-  return async (prompt) => {
-    const copied = await navigator.clipboard.writeText(prompt).then(() => true, () => false);
-    const place = savedClaudePlace();
-    if (!openClaude(place, prompt)) onToast(tr('claude.popupBlocked'), () => { openClaude(place, prompt); }, tr('claude.openClaude'));
-    else onToast(tr(!copied ? 'claude.promptNotCopied' : fitsInAddress(prompt) ? 'claude.promptCopied' : 'claude.promptLong'));
-  };
-}
 
 /** On a kept prompt: copying it is what it is for. */
 export function PromptBar({ body, promptFor, onToast }: { body: string; promptFor: Thought['promptFor']; onToast: ShowToast }) {
@@ -97,46 +75,6 @@ function TaskPrompts({ todo, onToast, onOpen }: { todo: TodoItem; onToast: ShowT
         })}
       </ul>
     </section>
-  );
-}
-
-/** Opens Claude with a prompt about this task: preparing it, or with `goesOn` continuing where the last chat stopped. */
-function StartButton({ sessionToken, todo, goesOn, onToast, onOpenSettings }: Omit<TaskProps, 'onChange'> & { sessionToken: string; goesOn?: boolean; onOpenSettings: () => void }) {
-  const tr = useT();
-  const [lang] = useLanguage();
-  const { data } = useClaudeStatus(sessionToken);
-  const [asking, setAsking] = useState(false);
-  const ask = useAskClaude(onToast);
-  if (!data?.available) return null;
-
-  const start = async () => {
-    if (!data.connections.length) { setAsking(true); return; }
-    await ask((goesOn ? continuePrompt : taskPrompt)({ id: todo.id, title: plainTitle(todo.title) }, lang));
-  };
-  return (
-    <>
-      <button type="button" className={`btn ${goesOn ? 'btn--primary' : 'btn--secondary'} btn--sm`} onClick={() => void start()}>
-        {goesOn ? <Play size={15} aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}<span>{tr(goesOn ? 'claude.goOn' : 'claude.start')}</span>
-      </button>
-      {asking && (
-        <StudioDialog className="note-sheet" aria-labelledby="claude-first" onCancel={() => setAsking(false)}
-          onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) setAsking(false); }}>
-          <div className="note-sheet-content">
-            <header>
-              <h3 id="claude-first">{tr('claude.firstTitle')}</h3>
-              <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={() => setAsking(false)}><X size={20} /></button>
-            </header>
-            <p>{tr('claude.firstBody')}</p>
-            <div className="confirm-actions">
-              <button type="button" className="btn btn--secondary" onClick={() => setAsking(false)}>{tr('common.cancel')}</button>
-              <button type="button" className="btn btn--primary" onClick={() => { setAsking(false); onOpenSettings(); }}>
-                <Settings size={16} aria-hidden="true" /><span>{tr('claude.toSettings')}</span>
-              </button>
-            </div>
-          </div>
-        </StudioDialog>
-      )}
-    </>
   );
 }
 
@@ -240,13 +178,21 @@ export function TaskClaude({ todo, onChange, onToast, onOpenSettings, onOpenThou
   const token = syncMode === 'convex' && !state.spaces.find((s) => s.id === todo.spaceId)?.isShared ? auth.sessionToken : null;
   const found = useNotes(token || null, todo.id);
   const goesOn = Boolean(found.data?.notes.some((n) => n.kind === 'progress'));
+  const about = { id: todo.id, title: plainTitle(todo.title) };
+  const goOn = (label: ClaudeChoice['label']): ClaudeChoice => ({ label, prompt: (l) => continuePrompt(about, l) });
+  const choices: ClaudeChoice[] = [
+    ...(goesOn ? [goOn('claude.ask.goOn')] : []),
+    { label: 'claude.ask.prepare', prompt: (l) => taskPrompt(about, l) },
+    { label: 'claude.ask.split', prompt: (l) => splitPrompt(about, l) },
+    { label: 'claude.ask.code', prompt: (l) => codePrompt(about, l) },
+  ];
   return (
     <>
       {token && <FromClaude sessionToken={token} todo={todo} found={found} onChange={onChange} onToast={onToast} />}
       <TaskPrompts todo={todo} onToast={onToast} onOpen={onOpenThought} />
       <div className="task-claude">
-        {token && onOpenSettings && goesOn && <StartButton sessionToken={token} todo={todo} goesOn onToast={onToast} onOpenSettings={onOpenSettings} />}
-        {token && onOpenSettings && <StartButton sessionToken={token} todo={todo} onToast={onToast} onOpenSettings={onOpenSettings} />}
+        {token && onOpenSettings && goesOn && <AskClaude choices={[goOn('claude.goOn')]} className="btn btn--primary btn--sm" onToast={onToast} onOpenSettings={onOpenSettings} />}
+        {token && onOpenSettings && <AskClaude choices={choices} onToast={onToast} onOpenSettings={onOpenSettings} />}
         <button type="button" className="btn btn--ghost btn--sm" onClick={() => void copyText(taskContext(state, todo, lang), tr('claude.contextCopied'), onToast)}>
           <ClipboardCopy size={15} aria-hidden="true" /><span>{tr('claude.copyContext')}</span>
         </button>

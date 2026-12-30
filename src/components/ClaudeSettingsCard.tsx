@@ -5,12 +5,13 @@ import { useLanguage, useT, type TranslationKey } from '../i18n/translations';
 import type { ShowToast } from '../types/workspace';
 import { copyText } from '../utils/clipboard';
 import { friendlyError } from '../utils/friendlyError';
-import { ABILITIES, LATER, type ClaudeAbility } from '../utils/claudeMay';
+import { ABILITIES, type ClaudeAbility } from '../utils/claudeMay';
 import { addToClaudeUrl, CONNECTORS_URL, useClaudePlace, type ClaudePlace } from '../utils/openClaude';
 import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
 import { ClaudeActivity, type OpenItem } from './ClaudeChanges';
 import { ContextBox, Suggestions } from './ClaudeContext';
-import { shortTime, useClaudeStatus, type ClaudeStatus } from './ClaudeParts';
+import { useClaudeStatus, type ClaudeStatus } from './AskClaude';
+import { shortTime } from './ClaudeParts';
 import { StudioDialog } from './StudioDialog';
 
 const mDisconnect = makeFunctionReference<'mutation'>('mcpAuth:disconnect');
@@ -40,7 +41,7 @@ function May({ sessionToken, may, writes, onToast }: { sessionToken: string; may
       <ul className="claude-may">
         {ABILITIES.map((ability) => {
           const on = wish[ability] ?? may[ability];
-          const hint = ability === 'changeTasks' ? tr('claude.may.changeTasksHint') : ability === 'suggestContext' ? tr('claude.may.suggestContextHint') : LATER.includes(ability) ? tr('claude.later') : '';
+          const hint = ability === 'changeTasks' ? tr('claude.may.changeTasksHint') : ability === 'suggestContext' ? tr('claude.may.suggestContextHint') : ability === 'planDay' ? tr('claude.may.planDayHint') : '';
           return (
             <li key={ability} className="settings-toggle-row">
               <div className="settings-toggle-copy">
@@ -86,6 +87,37 @@ function Renew({ connection, busy, onEnd, onClose }: { connection: Connection; b
         </div>
       </div>
     </StudioDialog>
+  );
+}
+
+/** The same connector in Claude Code: one line for the terminal, and what to say then. */
+function InClaudeCode({ url, onToast }: { url: string; onToast: ShowToast }) {
+  const tr = useT();
+  const command = `claude mcp add --transport http beruang ${url}`;
+  const copy = (text: string) => void copyText(text, tr('claude.copied'), onToast);
+  return (
+    <details className="claude-how claude-code">
+      <summary>{tr('claude.code')}</summary>
+      <ol>
+        <li>
+          <label htmlFor="claude-code">{tr('claude.code1')}</label>
+          <div className="claude-url">
+            <input id="claude-code" className="field-input" readOnly value={command} onFocus={(e) => e.currentTarget.select()} />
+            <button type="button" className="btn btn--secondary" aria-label={`${tr('common.copy')}: ${command}`} onClick={() => copy(command)}><Copy size={15} aria-hidden="true" /><span>{tr('common.copy')}</span></button>
+          </div>
+        </li>
+        <li>{tr('claude.code2')}</li>
+        <li>
+          {tr('claude.code3')}
+          <ul className="claude-examples">
+            {(['claude.codeExample1', 'claude.codeExample2'] as const).map((key) => (
+              <li key={key}><q>{tr(key)}</q><button type="button" className="btn btn--ghost btn--sm" aria-label={`${tr('common.copy')}: ${tr(key)}`} onClick={() => copy(tr(key))}><Copy size={14} aria-hidden="true" /><span>{tr('common.copy')}</span></button></li>
+            ))}
+          </ul>
+        </li>
+      </ol>
+      <p className="muted-hint">{tr('claude.codeHint')}</p>
+    </details>
   );
 }
 
@@ -195,6 +227,8 @@ export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenItem,
           <button key={p} type="button" className="choice" aria-pressed={place === p} onClick={() => setPlace(p)}>{tr(p === 'browser' ? 'claude.inBrowser' : 'claude.inDesktop')}</button>
         ))}
       </div>
+
+      <InClaudeCode url={data.url} onToast={onToast} />
 
       <details className="claude-how" onToggle={(e) => setShowActivity(e.currentTarget.open)}>
         <summary>{tr('claude.activity')}</summary>

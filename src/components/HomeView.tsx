@@ -12,8 +12,9 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
-import type { EntityKind, ShowToast, Thought } from '../types/workspace';
+import type { EntityKind, ShowToast, Thought, TodoItem } from '../types/workspace';
 import { useLanguage, useT } from '../i18n/translations';
+import { dayPrompt, nowPrompt, weekPrompt } from '../utils/claudePrompt';
 import { dayKey, whenLabel } from '../utils/dueDates';
 import { nextDay } from '../utils/repeat';
 import {
@@ -28,6 +29,8 @@ import { extractInlineTags, extractWikiLinkTitles, stripWikiBrackets } from '../
 import { BearPrompt } from './BearMascot';
 import { AiRecapCard } from './AiRecapCard';
 import { RecallCard } from './RecallCard';
+import { AskClaude, type ClaudeChoice } from './AskClaude';
+import { DayPlanCard } from './DayPlanCard';
 import { taskWhen, TaskGuessLine, useTaskText } from './TaskText';
 import { askToRemind } from '../utils/reminders';
 
@@ -36,8 +39,11 @@ interface HomeViewProps {
   spaceId: string;
   onOpenItem: (kind: EntityKind, id: string, spaceId?: string) => void;
   onQuickCapture: () => void;
+  onOpenClaudeSettings: () => void;
   onToast: ShowToast;
 }
+
+const CLAUDE: ClaudeChoice[] = [{ label: 'claude.ask.day', prompt: dayPrompt }, { label: 'claude.ask.now', prompt: nowPrompt }, { label: 'claude.ask.week', prompt: weekPrompt }];
 
 const HOME_PICK_KEY = 'beruang:home-pick-v1';
 
@@ -64,6 +70,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   spaceId,
   onOpenItem,
   onQuickCapture,
+  onOpenClaudeSettings,
   onToast,
 }) => {
   const line = useTaskText();
@@ -226,6 +233,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
     onToast(tr('bear.saved'));
   };
 
+  /** Ticks a task, or opens it again. */
+  const tick = (todo: TodoItem) => {
+    updateTodo({ ...todo, done: !todo.done });
+    if (todo.done) return;
+    onToast(todo.repeat
+      ? tr('toast.doneRepeats', { when: whenLabel({ dueDate: nextDay(todo.repeat, todo.dueDate, dayKey()), dueTime: todo.dueTime }, lang) })
+      : tr('toast.done'), () => updateTodo({ ...todo, done: false }));
+  };
+
   const handleAddTask = (e: React.FormEvent) => {
     e.preventDefault();
     if (!line.text.trim()) return;
@@ -241,6 +257,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
   return (
     <section className="home-layout" aria-label={tr('home.greeting')}>
       <div className="home-container">
+        {/* The plan made with Claude, on the day it is for */}
+        {syncMode === 'convex' && auth.sessionToken && auth.user?.hasClaude && (
+          <DayPlanCard sessionToken={auth.sessionToken} onOpenItem={onOpenItem} onTick={tick} onToast={onToast} />
+        )}
+
         {/* 1. The Bear brings ONE old thought */}
         <article className="home-hero-card">
           {heroThought ? (
@@ -459,7 +480,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         {/* 2. Today's tasks, with a line to add one */}
         <section className="home-section" aria-label={tr('home.todayTasks')}>
-            <h2 className="home-section__title">{tr('home.todayTasks')}</h2>
+            <header className="home-section__head">
+              <h2 className="home-section__title">{tr('home.todayTasks')}</h2>
+              <AskClaude choices={CLAUDE} onToast={onToast} onOpenSettings={onOpenClaudeSettings} />
+            </header>
             {todayTasks.length === 0 && <p className="muted-hint">{tr('home.noTasks')}</p>}
             <ul className="home-task-list">
               {todayTasks.map((todo) => (
@@ -470,12 +494,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     aria-checked={todo.done}
                     className="todo-check"
                     aria-label={plainTitle(todo.title)}
-                    onClick={() => {
-                      updateTodo({ ...todo, done: true });
-                      onToast(todo.repeat
-                        ? tr('toast.doneRepeats', { when: whenLabel({ dueDate: nextDay(todo.repeat, todo.dueDate, dayKey()), dueTime: todo.dueTime }, lang) })
-                        : tr('toast.done'), () => updateTodo({ ...todo, done: false }));
-                    }}
+                    onClick={() => tick(todo)}
                   >
                     {todo.done && <Check size={14} strokeWidth={3} />}
                   </button>

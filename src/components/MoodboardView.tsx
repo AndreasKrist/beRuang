@@ -45,7 +45,9 @@ import { captionOf, cardLabel } from '../utils/workspaceText';
 import { extractPaletteFromUrl } from '../utils/colorPalette';
 import { useLanguage, useT } from '../i18n/translations';
 import { BearPrompt } from './BearMascot';
+import { AskClaude } from './AskClaude';
 import { ByClaude } from './ClaudeParts';
+import { boardPrompt } from '../utils/claudePrompt';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
 
@@ -53,6 +55,8 @@ interface MoodboardViewProps {
   initialCardId?: string | null;
   spaceId: string;
   onJumpToCanvas: (cardId: string) => void;
+  /** Missing in the demo on the landing page. */
+  onOpenClaudeSettings?: () => void;
   onToast: ShowToast;
 }
 
@@ -73,6 +77,7 @@ const BOARD_KINDS = new Set([
 export const MoodboardView: React.FC<MoodboardViewProps> = ({
   spaceId, initialCardId,
   onJumpToCanvas,
+  onOpenClaudeSettings,
   onToast,
 }) => {
   const [lang] = useLanguage();
@@ -113,6 +118,8 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
     }
   }, [lightboxId]);
 
+  /** Claude only reaches spaces of one's own. */
+  const ownSpace = state.spaces.find((s) => s.id === spaceId && !s.isShared);
   const visualItems = useMemo(
     () => sortBoard(state.canvasItems.filter((c) => c.spaceId === spaceId && BOARD_KINDS.has(c.kind))),
     [state.canvasItems, spaceId]
@@ -664,6 +671,9 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               <span>{tr('board.link')}</span>
             </button>
             {photoButton(tr('board.photos'))}
+            {visualItems.length > 0 && ownSpace && onOpenClaudeSettings && (
+              <AskClaude className="btn btn--secondary" choices={[{ label: 'claude.ask.board', prompt: (l) => boardPrompt(ownSpace, l) }]} onToast={onToast} onOpenSettings={onOpenClaudeSettings} />
+            )}
           </div>
         </header>
 

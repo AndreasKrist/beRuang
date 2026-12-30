@@ -7,7 +7,8 @@ import { CONTEXT_CHARS } from '../utils/claudeContext';
 import { friendlyError } from '../utils/friendlyError';
 import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
 import { AutoField } from './AutoField';
-import { shortTime, useClaudeStatus } from './ClaudeParts';
+import { useClaudeStatus } from './AskClaude';
+import { shortTime } from './ClaudeParts';
 import { StudioDialog } from './StudioDialog';
 
 /* What someone writes for Claude about themself and about a space, and what Claude suggests for it: convex/claudeContext.ts */

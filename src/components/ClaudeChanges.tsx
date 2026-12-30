@@ -23,6 +23,7 @@ interface Line {
   id: string; batchId: string | null; tool: string; title: string; count: number; targetKind: string; targetId: string; spaceId: string; fields: string[]; done: boolean | null;
   clientName: string; createdAt: number; undone: boolean; back: boolean; undoable?: boolean;
 }
+type Undoable = Pick<Line, 'id' | 'tool' | 'targetKind'>;
 interface Undone { undone: { id: string }[]; kept: { id: string; spaceId: string; why: 'changed' | 'newer' | 'gone' }[] }
 export type OpenItem = (kind: 'todo' | 'thought' | 'canvas_item', id: string, spaceId: string) => void;
 interface Props { sessionToken: string; onOpenItem: OpenItem; onToast: ShowToast }
@@ -42,11 +43,14 @@ function useItems() {
 }
 
 const SUGGESTION = 'suggest_context_update';
+/** Not in the lists of the app, so their being gone means nothing. */
+const ELSEWHERE = ['context', 'day_plan'];
 const FIELDS = ['title', 'dueDate', 'dueTime', 'repeat', 'priority', 'spaceId', 'note'] as const;
 
 /** Like “Claude added 3 sub-tasks to “Monthly report””, in the language of the app. */
 function useSentence(): (line: Line) => string {
   const tr = useT();
+  const [lang] = useLanguage();
   const itemOf = useItems();
   return (line) => {
     const title = line.title || itemOf(line)?.name || tr('common.untitled');
@@ -60,6 +64,7 @@ function useSentence(): (line: Line) => string {
       case 'append_to_thought': return said('claude.did.append');
       case 'save_prompt': return said('claude.did.prompt');
       case 'add_board_card': return said('claude.did.card');
+      case 'set_day_plan': return said('claude.did.plan', { title: new Date(`${line.targetId}T12:00`).toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'long' }) });
       case 'add_task_note': return said('claude.did.note');
       case SUGGESTION: return line.title ? said('claude.did.suggestSpace') : said('claude.did.suggestMe');
       default: return said('claude.did.update', { what: FIELDS.filter((f) => line.fields.includes(f)).map((f) => tr(`claude.what.${f}`)).join(', ') });
@@ -67,13 +72,13 @@ function useSentence(): (line: Line) => string {
   };
 }
 
-function useUndo({ sessionToken, onOpenItem, onToast }: Props) {
+export function useUndo({ sessionToken, onOpenItem, onToast }: Props) {
   const tr = useT();
   const undo = useResilientMutation<Undone>(mUndo, 'claudeActions:undo');
   const putBack = useResilientMutation<number>(mPutBack, 'claudeActions:putBack');
   const trying = async (work: () => Promise<void>) => { try { await work(); } catch (err) { onToast(friendlyError(err)); } };
-  const back = (line: Line) => trying(async () => { await putBack({ sessionToken, id: line.id }); onToast(tr('claude.isBack')); });
-  const take = (line: Line) => trying(async () => {
+  const back = (line: Undoable) => trying(async () => { await putBack({ sessionToken, id: line.id }); onToast(tr('claude.isBack')); });
+  const take = (line: Undoable) => trying(async () => {
     const { undone, kept } = await undo({ sessionToken, id: line.id, today: dayKey() });
     const changed = kept.filter((k) => k.why === 'changed');
     const open = () => onOpenItem(line.targetKind as Parameters<OpenItem>[0], changed[0].id, changed[0].spaceId);
@@ -81,6 +86,7 @@ function useUndo({ sessionToken, onOpenItem, onToast }: Props) {
     else if (changed.length) onToast(tr('claude.changedSince'), open, tr('common.open'));
     else if (!undone.length) onToast(tr(kept[0]?.why === 'newer' ? 'claude.changedAgain' : 'claude.goneSince'));
     else if (MADE.includes(line.tool)) onToast(line.tool === 'create_tasks' ? tr('claude.undoneGone', { count: undone.length }) : tr('claude.undoneOne'), () => void back(line), tr('claude.putBack'));
+    else if (line.tool === 'set_day_plan') onToast(tr('claude.undone'), () => void back(line), tr('claude.putBack'));
     else onToast(tr('claude.undone'));
   });
   return { take, back };
@@ -155,7 +161,7 @@ export function ClaudeActivity(props: Props) {
           <li key={line.id}>
             <span>
               <strong>{said}</strong>
-              <span className="muted-hint">{shortTime(line.createdAt, lang)}{line.undone ? ` · ${tr('claude.wasUndone')}` : !item && line.targetKind !== 'context' ? ` · ${tr('claude.taskGone')}` : ''}</span>
+              <span className="muted-hint">{shortTime(line.createdAt, lang)}{line.undone ? ` · ${tr('claude.wasUndone')}` : !item && !ELSEWHERE.includes(line.targetKind) ? ` · ${tr('claude.taskGone')}` : ''}</span>
             </span>
             <span className="claude-list__actions">
               {item && (

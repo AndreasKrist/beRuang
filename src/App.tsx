@@ -43,6 +43,7 @@ import { InviteJoinBanner, ShareSpaceDialog } from './components/ShareSpaceDialo
 import { UpgradeDialog } from './components/UpgradeDialog';
 import { BearChatLauncher } from './components/BearChatLauncher';
 import { MorningMailZone } from './components/MorningMailCard';
+import { AskClaude } from './components/AskClaude';
 import { ClaudeNews, type OpenItem } from './components/ClaudeChanges';
 import { SpaceBrief } from './components/ClaudeContext';
 import { ReminderHost } from './components/ReminderHost';
@@ -63,6 +64,7 @@ import {
 import { downloadWorkspaceJson, readCachedSnapshot, useWorkspace } from './store/WorkspaceContext';
 import type { BackupSummary, EntityKind, Space, ShowToast, ViewMode } from './types/workspace';
 import { freeSpot } from './utils/canvasGeometry';
+import { spacePrompt } from './utils/claudePrompt';
 import { friendlyError } from './utils/friendlyError';
 import { encodeDesignTarget, parseDesignTarget } from './design/model/workspaceLinks';
 import {
@@ -1582,7 +1584,12 @@ export const App: React.FC = () => {
                     onCancel={() => setEditingSpaceId(null)}
                     onDelete={ownSpacesCount > 1 ? () => handleDeleteSpace(space) : undefined}
                   >
-                    {syncMode === 'convex' && auth.sessionToken && !space.isShared && <SpaceBrief sessionToken={auth.sessionToken} space={space} onToast={showToast} />}
+                    {syncMode === 'convex' && auth.sessionToken && !space.isShared && (
+                      <>
+                        <SpaceBrief sessionToken={auth.sessionToken} space={space} onToast={showToast} />
+                        <AskClaude className="btn btn--secondary btn--sm space-form-brief" choices={[{ label: 'claude.ask.space', prompt: (l) => spacePrompt(space, l) }]} onToast={showToast} onOpenSettings={openClaudeSettings} />
+                      </>
+                    )}
                   </SpaceForm>
                 );
               }
@@ -2046,6 +2053,7 @@ export const App: React.FC = () => {
                 setSharedPayload(null);
                 setCaptureOpen(true);
               }}
+              onOpenClaudeSettings={openClaudeSettings}
               onToast={showToast}
             />
           ) : (
@@ -2069,6 +2077,7 @@ export const App: React.FC = () => {
                   initialCardId={canvasTarget}
                   spaceId={activeSpace.id}
                   onJumpToCanvas={handleShowCard}
+                  onOpenClaudeSettings={openClaudeSettings}
                   onToast={showToast}
                 />
               )}
@@ -2082,6 +2091,7 @@ export const App: React.FC = () => {
                     if (!id) setBearPromptThoughtId(null);
                   }}
                   onOpenItem={openItem}
+                  onOpenClaudeSettings={openClaudeSettings}
                   onToast={showToast}
                 />
               )}

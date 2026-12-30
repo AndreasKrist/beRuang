@@ -103,6 +103,8 @@ interface ThoughtEditorProps {
   linkCount: number;
   showBearPrompt?: boolean;
   leading?: React.ReactNode;
+  /** The button that asks Claude about it. */
+  claude?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -125,6 +127,7 @@ export function ThoughtEditor({
   linkCount,
   showBearPrompt = false,
   leading,
+  claude,
   children,
 }: ThoughtEditorProps) {
   const tr = useT();
@@ -668,6 +671,7 @@ export function ThoughtEditor({
           <button type="button" aria-label={canvasLabel} title={canvasLabel} onClick={onCanvas}>
             <LayoutGrid size={19} />
           </button>
+          {claude}
           <button type="button" aria-label={tr('aria.options')} title={tr('aria.options')} onClick={() => setPanel('options')}>
             <Ellipsis size={21} />
           </button>
