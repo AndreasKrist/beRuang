@@ -18,6 +18,7 @@ const task = (t: Answer) => lines(
   `  ${dots(t.status === 'done' && 'done', when(t) ? `due ${when(t)}` : 'no date', t.repeats && repeatLabel(t.repeats, 'en'), t.priority !== 'normal' && t.priority, t.subtasks && `sub-tasks ${t.subtasks}`, t.space && `space: ${t.space}`, t.notes_from_claude && `${t.notes_from_claude} notes from Claude`, t.made_by_claude && 'made by Claude')}`,
   t.note_excerpt && `  Note: ${t.note_excerpt}`,
 );
+const week = (t: Answer) => `- **${t.title}** (task id: ${t.id}): ${dots(t.done_on && `done ${t.done_on}`, when(t) ? `due ${when(t)}` : !t.done_on && 'no date', t.repeats && repeatLabel(t.repeats, 'en'), t.important && 'important', t.subtasks && `sub-tasks ${t.subtasks}`, t.space && `space: ${t.space}`, t.last_change && `last change ${t.last_change}`)}`;
 const thought = (t: Answer) => lines(
   `- **${t.title}** (thought id: ${t.id})`,
   t.excerpt && `  ${t.excerpt}`,
@@ -52,6 +53,20 @@ const TEXT: Record<string, (a: Answer) => string> = {
     section('Links', a.links.map(link)),
     section('Files', a.files.map(file)),
     section('Earlier notes from Claude', a.notes_from_claude.map((n: Answer) => `### ${dots(n.title || n.kind, n.created_at.slice(0, 10))}\n${quoted(n.body)}`)),
+  ),
+  get_day_plan: (a) => (a.has_plan ? lines(
+    `# Plan for ${a.day}${a.day === a.today ? ' (today)' : ''}`,
+    a.summary && quoted(a.summary),
+    ...a.items.map((s: Answer, i: number) => lines(`${i + 1}. ${s.start ? `${s.start}${s.end ? `–${s.end}` : ''} ` : ''}**${s.text}**`, s.task_id && `   Task: ${dots(s.task, s.status)} (task id: ${s.task_id})`, s.note && `   ${s.note.replace(/\s+/g, ' ')}`)),
+  ) : `There is no plan for ${a.day}${a.day === a.today ? ' (today)' : ''} yet.`),
+  get_week: (a) => lines(
+    `The week around ${a.today}${a.space ? ` in ${a.space}` : ''}: ${a.from} to ${a.to}.`,
+    section(`Done in the last 7 days${a.more_done ? ' (the latest)' : ''}`, a.done.map(week)),
+    !a.done.length && '\nNothing was ticked in the last 7 days.',
+    section(`Overdue${a.more_overdue ? ' (the latest; more with list_tasks due=overdue)' : ''}`, a.overdue.map(week)),
+    section(`Due from today until ${a.to}${a.more_next ? ' (the first; more with list_tasks due=upcoming)' : ''}`, a.next_7_days.map(week)),
+    section(`Open and not changed for more than 14 days${a.more_unchanged ? ' (the oldest)' : ''}`, a.unchanged_14_days.map(week)),
+    section('Thoughts changed last', a.recent_thoughts.map(thought)),
   ),
   get_context: (a) => lines(
     `# About the user\n${a.about_me ? quoted(a.about_me) : 'Nothing written yet.'}`,

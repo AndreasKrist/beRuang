@@ -253,6 +253,9 @@ export default defineSchema({
     .index('by_owner_nextOf', ['ownerId', 'nextOf'])
     .index('by_owner_dedupe', ['ownerId', 'dedupe'])
     .index('by_owner_done_due', ['ownerId', 'done', 'dueDate'])
+    .index('by_owner_doneAt', ['ownerId', 'doneAt'])
+    /** What nobody touched for long comes first. */
+    .index('by_owner_done_updatedAt', ['ownerId', 'done', 'updatedAt'])
     .index('by_owner_space_done_due', ['ownerId', 'spaceId', 'done', 'dueDate'])
     .searchIndex('search_title', { searchField: 'title', filterFields: ['ownerId', 'spaceId'] })
     .index('by_clientId', ['clientId'])
@@ -509,6 +512,25 @@ export default defineSchema({
     text: v.string(),
     updatedAt: v.number(),
   }).index('by_owner_space', ['ownerId', 'spaceId']),
+
+  /** What someone agreed on with Claude for one day (`dayPlans.ts`). One row for each day, gone 30 days after it. */
+  dayPlans: defineTable({
+    ownerId: v.string(),
+    /** `YYYY-MM-DD` in the person's own time. */
+    day: v.string(),
+    /** In order. A step can be one of the tasks. */
+    items: v.array(v.object({ text: v.string(), taskId: v.optional(v.string()), start: v.optional(v.string()), end: v.optional(v.string()), note: v.optional(v.string()) })),
+    summary: v.optional(v.string()),
+    connectionId: v.id('mcpConnections'),
+    clientName: v.string(),
+    /** The change that wrote it, to take it back from Home. */
+    actionId: v.id('claudeActions'),
+    /** Taken away by the person. */
+    removedAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    .index('by_owner_day', ['ownerId', 'day'])
+    .index('by_day', ['day']),
 
   /** What Claude would like to change in those texts. Gone once the person has answered. */
   contextSuggestions: defineTable({

@@ -1,11 +1,12 @@
 import { ConvexError, v, type ObjectType, type PropertyValidators } from 'convex/values';
 import { parseDesignTarget } from '../src/design/model/workspaceLinks';
 import { plainTitle } from '../src/utils/plainTitle';
-import { dayPlus } from '../src/utils/repeat';
+import { dayPlus, isDay } from '../src/utils/repeat';
 import { clockIn } from '../src/utils/zones';
 import type { Doc, Id } from './_generated/dataModel';
 import { internalQuery, type QueryCtx } from './_generated/server';
 import { contextOf } from './claudeContext';
+import { planForClaude } from './dayPlans';
 import { requireMcpUser, zoneOf, type McpUser } from './mcpAuth';
 import { READ } from './oauthRules';
 import { livingNotes } from './taskNotes';
@@ -528,6 +529,69 @@ export const getContext = reads({ space_id: v.optional(v.string()) }, async (ctx
   if (!space) return gone('space');
   const brief = space.brief ? await contextOf(ctx, ownerId, space.clientId) : null;
   return { about_me: me, space: space.name, space_id: space.clientId, brief: brief?.text, brief_updated_at: brief ? iso(brief.updatedAt) : undefined };
+});
+
+export const getDayPlan = reads({ day: v.optional(v.string()) }, async (ctx, who, a) => {
+  const today = clockIn(await zoneOf(ctx, who), Date.now()).day;
+  if (a.day !== undefined && !isDay(a.day)) return { missing: `"${a.day}" is not a date. Write it as YYYY-MM-DD.` };
+  const day = a.day ?? today;
+  const plan = await planForClaude(ctx, who.ownerId, day);
+  return { day, today, has_plan: Boolean(plan), ...plan };
+});
+
+const DAY_MS = 86_400_000;
+/** Open tasks nobody touched for this long. */
+const STUCK_DAYS = 14;
+/** Everything a look back at the week needs in one answer. Each list is read up to a limit, and says when there was more. */
+export const getWeek = reads({ space_id: v.optional(v.string()) }, async (ctx, who, a) => {
+  const { ownerId } = who;
+  const zone = await zoneOf(ctx, who);
+  const now = Date.now();
+  const { day } = clockIn(zone, now);
+  const spaces = await spacesOf(ctx, ownerId);
+  const names = namesOf(spaces);
+  const spaceId = a.space_id;
+  if (spaceId !== undefined && !names.has(spaceId)) return gone('space');
+  const [weekAgo, longAgo] = [now - 7 * DAY_MS, now - STUCK_DAYS * DAY_MS];
+  const open = (from: string, to: string) => (spaceId === undefined
+    ? ctx.db.query('todos').withIndex('by_owner_done_due', (q) => q.eq('ownerId', ownerId).eq('done', false).gte('dueDate', from).lte('dueDate', to))
+    : ctx.db.query('todos').withIndex('by_owner_space_done_due', (q) => q.eq('ownerId', ownerId).eq('spaceId', spaceId).eq('done', false).gte('dueDate', from).lte('dueDate', to)));
+  // These two only know the owner, so a space is chosen from what was read.
+  const [DONE, STUCK] = [25, 15];
+  const [readDone, readStuck] = spaceId === undefined ? [DONE + 1, STUCK + 1] : [40, 40];
+  const quiet = async (): Promise<Todo[]> => {
+    // Tasks from before changes had a time of their own come first: for them it is when they were made.
+    const never = await ctx.db.query('todos').withIndex('by_owner_done_updatedAt', (q) => q.eq('ownerId', ownerId).eq('done', false).eq('updatedAt', undefined).lt('_creationTime', longAgo)).take(readStuck);
+    if (never.length === readStuck) return never;
+    return [...never, ...(await ctx.db.query('todos').withIndex('by_owner_done_updatedAt', (q) => q.eq('ownerId', ownerId).eq('done', false).gt('updatedAt', 0).lt('updatedAt', longAgo)).take(readStuck - never.length))];
+  };
+  const [done, late, next, still, thoughts] = await Promise.all([
+    ctx.db.query('todos').withIndex('by_owner_doneAt', (q) => q.eq('ownerId', ownerId).gt('doneAt', weekAgo)).order('desc').take(readDone),
+    open('0', dayPlus(day, -1)).order('desc').take(16),
+    open(day, dayPlus(day, 7)).take(21),
+    quiet(),
+    spaceId === undefined
+      ? ctx.db.query('thoughts').withIndex('by_owner_updatedAt', (q) => q.eq('ownerId', ownerId)).order('desc').take(10)
+      : ctx.db.query('thoughts').withIndex('by_owner_space_updatedAt', (q) => q.eq('ownerId', ownerId).eq('spaceId', spaceId)).order('desc').take(10),
+  ]);
+  const dayOf = (at: number) => clockIn(zone, at).day;
+  const line = (t: Todo) => ({
+    id: t.clientId, title: cut(plainTitle(t.title), 160) ?? 'Untitled task', space: names.get(t.spaceId), due_date: t.dueDate, due_time: t.dueTime, repeats: t.repeat,
+    important: t.priority === 'high' || undefined, subtasks: t.subtasks?.length ? `${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length} done` : undefined,
+    done_on: t.doneAt ? dayOf(t.doneAt) : undefined, last_change: t.done ? undefined : dayOf(t.updatedAt ?? t.createdAt),
+  });
+  const here = (rows: Todo[]) => rows.filter((t) => spaceId === undefined || t.spaceId === spaceId);
+  /** Up to this many, and whether there may be more. */
+  const some = (rows: Todo[], most: number, read = Infinity) => [here(rows).slice(0, most).map(line), here(rows).length > most || rows.length >= read || undefined] as const;
+  const [finished, moreDone] = some(done, DONE, readDone);
+  const [overdue, moreOverdue] = some(late, 15);
+  const [coming, moreComing] = some(next, 20);
+  const [stuck, moreStuck] = some(still, STUCK, readStuck);
+  return {
+    today: day, from: dayPlus(day, -7), to: dayPlus(day, 7), space: spaceId === undefined ? undefined : names.get(spaceId),
+    done: finished, more_done: moreDone, overdue, more_overdue: moreOverdue, next_7_days: coming, more_next: moreComing, unchanged_14_days: stuck, more_unchanged: moreStuck,
+    recent_thoughts: thoughts.map((t) => ({ id: t.clientId, title: nameOfThought(t), space: names.get(t.spaceId), excerpt: excerpt(t.body, t.passage), updated_at: iso(t.updatedAt) })),
+  };
 });
 
 export const taskName = reads({ task_id: v.string() }, async (ctx, { ownerId }, a) => {

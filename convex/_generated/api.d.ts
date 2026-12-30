@@ -29,6 +29,7 @@ import type * as claudeContext from "../claudeContext.js";
 import type * as claudeTasks from "../claudeTasks.js";
 import type * as claudeThoughts from "../claudeThoughts.js";
 import type * as crons from "../crons.js";
+import type * as dayPlans from "../dayPlans.js";
 import type * as deletedItems from "../deletedItems.js";
 import type * as designAccess from "../designAccess.js";
 import type * as designBranches from "../designBranches.js";
@@ -92,6 +93,7 @@ declare const fullApi: ApiFromModules<{
   claudeTasks: typeof claudeTasks;
   claudeThoughts: typeof claudeThoughts;
   crons: typeof crons;
+  dayPlans: typeof dayPlans;
   deletedItems: typeof deletedItems;
   designAccess: typeof designAccess;
   designBranches: typeof designBranches;

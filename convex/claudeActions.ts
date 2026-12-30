@@ -8,6 +8,7 @@ import { requireSessionUser } from './auth';
 import { batchOf, changes, printOf, refuse } from './claudeChanges';
 import { waitingCount, withdraw } from './claudeContext';
 import { connect } from './claudeThoughts';
+import { cleanPlans, putPlanBack, undoPlan } from './dayPlans';
 import { DELETED_ITEM_TTL_MS, isDeleted } from './deletedItems';
 import { living, zoneOf } from './mcpAuth';
 import { enforceRateLimit } from './rateLimit';
@@ -61,6 +62,7 @@ async function undoTask(ctx: MutationCtx, action: Action, today: string | undefi
     return note && (await markNote(ctx, note, true)) ? {} : { why: 'gone' };
   }
   if (action.targetKind === 'thought' || action.targetKind === 'canvas_item') return undoItem(ctx, action);
+  if (action.targetKind === 'day_plan') return undoPlan(ctx, action);
   if (action.tool === SUGGESTION) return (await withdraw(ctx, ownerId, targetId)) ? {} : { why: 'gone' };
   const task = await ctx.db.query('todos').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', targetId)).first();
   if (!task) return { why: 'gone' };
@@ -145,6 +147,13 @@ export const putBack = mutation({
     for (const row of action.batchId ? await batchOf(ctx, action) : [action]) {
       const kept = row.removed ? await ctx.db.query('claudeRemoved').withIndex('by_actionId', (q) => q.eq('actionId', row._id)).unique() : null;
       if (!kept) continue;
+      if (row.targetKind === 'day_plan') {
+        if (!(await putPlanBack(ctx, row, JSON.parse(kept.item) as Parameters<typeof putPlanBack>[2]))) continue;
+        await ctx.db.delete(kept._id);
+        await ctx.db.patch(row._id, { undoneAt: undefined, removed: undefined });
+        back++;
+        continue;
+      }
       const { _id, _creationTime, ...item } = JSON.parse(kept.item) as { _id: string; _creationTime: number; clientId: string; spaceId: string };
       const table = row.targetKind === 'thought' ? 'thoughts' : row.targetKind === 'canvas_item' ? 'canvasItems' : 'todos';
       const [space, there] = await Promise.all([
@@ -252,6 +261,6 @@ export const clean = internalMutation({
       if (kept) await ctx.db.delete(kept._id);
       await ctx.db.delete(row._id);
     }
-    if (old.length === MOST) await ctx.scheduler.runAfter(1000, internal.claudeActions.clean, {});
+    if ((await cleanPlans(ctx, MOST)) || old.length === MOST) await ctx.scheduler.runAfter(1000, internal.claudeActions.clean, {});
   },
 });
