@@ -21,6 +21,9 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
 const list = (value: string[] | undefined): string[] => (Array.isArray(value) ? value : []);
 const known = (row: { clientId: string; spaceId: string }): boolean => typeof row.clientId === 'string' && typeof row.spaceId === 'string';
 
+/** Only for the owner: guests of a space don't have to know which program someone uses. */
+const madeByClaude = (row: Pick<Doc<'todos'>, 'ownerId' | 'byClaude'>, userId: string) => (row.ownerId === userId && row.byClaude ? { name: row.byClaude.name, at: row.byClaude.at } : undefined);
+
 /** The address of a stored picture. An item stays readable when one can't be found. */
 async function pictureUrl(ctx: QueryCtx, storageId: Doc<'canvasItems'>['storageId'], fallback?: string): Promise<string | undefined> {
   if (!storageId) return fallback;
@@ -36,7 +39,7 @@ export const spaceRows = (rows: Doc<'spaces'>[], shared: Set<string>, skipped: S
   createdAt: s.createdAt || 0,
 }));
 
-export async function thoughtRows(ctx: QueryCtx, rows: Doc<'thoughts'>[], shared: Set<string>, skipped: Skipped) {
+export async function thoughtRows(ctx: QueryCtx, rows: Doc<'thoughts'>[], shared: Set<string>, skipped: Skipped, userId: string) {
   const readable = rows.filter(known);
   skipped.count += rows.length - readable.length;
   return Promise.all(readable.map(async (th) => ({
@@ -66,6 +69,8 @@ export async function thoughtRows(ctx: QueryCtx, rows: Doc<'thoughts'>[], shared
     legacyKind: th.legacyKind,
     addedByName: th.addedByName,
     isFromSharedSpace: shared.has(th.spaceId),
+    byClaude: madeByClaude(th, userId),
+    promptFor: th.promptFor,
     createdAt: th.createdAt || 0,
     updatedAt: th.updatedAt || 0,
   })));
@@ -94,13 +99,13 @@ export const todoRows = (rows: Doc<'todos'>[], skipped: Skipped, userId: string)
   subtasks: t.subtasks,
   // Notes from Claude are only for the owner of the task.
   claudeNotes: t.ownerId === userId ? t.claudeNotes : undefined,
-  byClaude: t.ownerId === userId && t.byClaude ? { name: t.byClaude.name, at: t.byClaude.at } : undefined,
+  byClaude: madeByClaude(t, userId),
   source: t.source,
   linkedNoteId: t.linkedNoteId,
   createdAt: t.createdAt || 0,
 }));
 
-export async function cardRows(ctx: QueryCtx, rows: Doc<'canvasItems'>[], skipped: Skipped) {
+export async function cardRows(ctx: QueryCtx, rows: Doc<'canvasItems'>[], skipped: Skipped, userId: string) {
   const readable = rows.filter(known);
   skipped.count += rows.length - readable.length;
   const number = (value: number, fallback: number) => (Number.isFinite(value) ? value : fallback);
@@ -126,6 +131,7 @@ export async function cardRows(ctx: QueryCtx, rows: Doc<'canvasItems'>[], skippe
     collection: item.collection,
     metaJson: item.metaJson,
     boardOrder: item.boardOrder,
+    byClaude: madeByClaude(item, userId),
     updatedAt: number(item.updatedAt, 0),
   })));
 }

@@ -70,7 +70,7 @@ export const admit = internalMutation({
     const { connection, user } = who;
     const mayWrite = connection.scopes.includes(WRITE);
     try {
-      if (as === 'change' && mayWrite) await enforceRateLimit(ctx, `mcp:change:${connection._id}`, 120, 60 * 60_000);
+      if (as === 'change' && mayWrite) await enforceRateLimit(ctx, `mcp:change:${connection._id}`, 240, 60 * 60_000);
       else if (as === 'note') await enforceRateLimit(ctx, `mcp:write:${connection._id}`, 30, 60 * 60_000);
       else await enforceRateLimit(ctx, `mcp:read:${connection._id}`, 120, 60_000);
     } catch (err) {

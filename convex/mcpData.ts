@@ -64,7 +64,18 @@ const nameOfThought = (t: Doc<'thoughts'>): string =>
 
 /* Links */
 
-interface Link { url: string; title?: string; author?: string; description?: string; from?: string }
+interface Link { url: string; title?: string; author?: string; description?: string; from?: string; video_note?: string }
+/** Said with every link to a place full of videos, so that Claude doesn't act as if it had seen one. */
+const VIDEO_NOTE = 'The video itself can’t be watched. What there is: the title, author and caption saved here, as far as they were found.';
+const VIDEO_HOSTS = ['instagram.com', 'tiktok.com', 'youtube.com', 'youtu.be'];
+function videoNote(url: string | undefined): string | undefined {
+  try {
+    const host = new URL(url ?? '').hostname;
+    return VIDEO_HOSTS.some((h) => host === h || host.endsWith(`.${h}`)) ? VIDEO_NOTE : undefined;
+  } catch {
+    return undefined;
+  }
+}
 const URLS = /https?:\/\/[^\s<>"'`)\]]+/g;
 const urlsIn = (text: string | undefined): string[] => [...new Set((text ?? '').match(URLS) ?? [])].map((u) => u.replace(/[.,;:!?]+$/, ''));
 
@@ -81,9 +92,9 @@ function metaOf(card: Doc<'canvasItems'>): string | undefined {
 
 /** What was saved about a link when it was added: Claude usually can't open a post or a video itself. */
 const linkOfThought = (t: Doc<'thoughts'>): Link | undefined =>
-  t.sourceUrl ? { url: t.sourceUrl, title: t.sourceTitle, author: t.sourceAuthor, description: cut(t.sourceMeta, 1000) } : undefined;
+  t.sourceUrl ? { url: t.sourceUrl, title: t.sourceTitle, author: t.sourceAuthor, description: cut(t.sourceMeta, 1000), video_note: videoNote(t.sourceUrl) } : undefined;
 const linkOfCard = (c: Doc<'canvasItems'>): Link | undefined =>
-  c.linkUrl ? { url: c.linkUrl, title: c.title || undefined, author: c.sourceLabel, description: metaOf(c) } : undefined;
+  c.linkUrl ? { url: c.linkUrl, title: c.title || undefined, author: c.sourceLabel, description: metaOf(c), video_note: videoNote(c.linkUrl) } : undefined;
 
 /* Files */
 
@@ -119,7 +130,7 @@ function unpack(cursor: string | undefined, parts: number): { part: number; plac
  * Reads one stretch after the other until there are enough rows that fit, or enough was read. What the indexes can't
  * choose (`keep`) is chosen here, so a page can be short and still have a next one.
  */
-async function pageOf<D>(stretches: Stretch<D>[], cursor: string | undefined, limit: number, keep?: (doc: D) => boolean): Promise<{ docs: D[]; next?: string }> {
+async function pageOf<D>(stretches: Stretch<D>[], cursor: string | undefined, limit: number, keep?: (doc: D) => boolean, step = STEP): Promise<{ docs: D[]; next?: string }> {
   let { part, place } = unpack(cursor, stretches.length);
   const docs: D[] = [];
   let rows = 0;
@@ -127,7 +138,7 @@ async function pageOf<D>(stretches: Stretch<D>[], cursor: string | undefined, li
   for (; part < stretches.length; part++, place = null) {
     for (;;) {
       // Without anything to choose here, not one row more than needed.
-      const n = keep ? STEP : Math.min(STEP, limit + 1 - docs.length);
+      const n = keep ? step : Math.min(step, limit + 1 - docs.length);
       const batch = await stretches[part].read(place, n);
       for (const doc of batch) {
         if (!keep || keep(doc)) {
@@ -214,6 +225,7 @@ const thoughtLine = (t: Doc<'thoughts'>, names: Map<string, string>) => ({
   tags: t.tags.length ? t.tags : undefined,
   pinned: t.pinned || undefined,
   source: t.sourceUrl || t.sourceTitle ? { title: t.sourceTitle, url: t.sourceUrl } : undefined,
+  made_by_claude: t.byClaude ? true : undefined,
   updated_at: iso(t.updatedAt),
 });
 
@@ -272,7 +284,7 @@ const connectionLine = ({ type, id, title, label, excerpt: words, link }: Item &
 function allLinks(known: (Link | undefined)[], bare: { url: string; from: string }[]): Link[] {
   const out = new Map<string, Link>();
   for (const link of known) if (link && !out.has(link.url)) out.set(link.url, link);
-  for (const link of bare) if (!out.has(link.url)) out.set(link.url, link);
+  for (const link of bare) if (!out.has(link.url)) out.set(link.url, { ...link, video_note: videoNote(link.url) });
   return [...out.values()].slice(0, 30);
 }
 const once = (files: FileInfo[]) => [...new Map(files.map((f) => [f.id, f])).values()].slice(0, 30);
@@ -385,6 +397,24 @@ export const listThoughts = reads({
   return paged(docs.map((t) => thoughtLine(t, names)), next);
 });
 
+/** Prompts are thoughts with the tag `prompt`, changed last first. They can be long, so they are read a few at a time. */
+export const listPrompts = reads({ ...list, space_id: v.optional(v.string()), for: v.optional(v.string()) }, async (ctx, { ownerId }, a) => {
+  const { docs, next } = await pageOf<Doc<'thoughts'>>([{
+    placeOf: (t) => [t.updatedAt, t._creationTime],
+    read: async (after, n) => {
+      const upTo = (updated: number | null, at: number, most: number) => ctx.db.query('thoughts').withIndex('by_owner_prompt', (q) => {
+        const i = q.eq('ownerId', ownerId).eq('isPrompt', true);
+        return updated === null ? i.lt('updatedAt', at) : i.eq('updatedAt', updated).lt('_creationTime', at);
+      }).order('desc').take(most);
+      if (!after) return upTo(null, Infinity, n);
+      const same = await upTo(Number(after[0]), after[1], n);
+      return same.length === n ? same : [...same, ...(await upTo(null, Number(after[0]), n - same.length))];
+    },
+  }], a.cursor, a.limit ?? 15, a.space_id || a.for ? (t) => (!a.space_id || t.spaceId === a.space_id) && (!a.for || (t.promptFor ?? 'other') === a.for) : undefined, 3);
+  const names = await spaceNames(ctx, ownerId);
+  return paged(docs.map((t) => ({ id: t.clientId, title: nameOfThought(t), for: t.promptFor ?? 'other', space: names.get(t.spaceId), space_id: t.spaceId, excerpt: excerpt(t.body), characters: t.body.length, updated_at: iso(t.updatedAt) })), next);
+});
+
 const MOST_THOUGHT = 30_000;
 export const getThought = reads({ thought_id: v.string() }, async (ctx, { ownerId }, a) => {
   const t = await ctx.db.query('thoughts').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', a.thought_id)).first();
@@ -402,13 +432,15 @@ export const getThought = reads({ thought_id: v.string() }, async (ctx, { ownerI
     body: t.body.slice(0, MOST_THOUGHT),
     body_was_cut: t.body.length > MOST_THOUGHT || undefined,
     quote: t.passage,
-    source: t.sourceUrl || t.sourceTitle || t.sourceAuthor ? { title: t.sourceTitle, author: t.sourceAuthor, url: t.sourceUrl, description: cut(t.sourceMeta, 1000) } : undefined,
+    source: t.sourceUrl || t.sourceTitle || t.sourceAuthor ? { title: t.sourceTitle, author: t.sourceAuthor, url: t.sourceUrl, description: cut(t.sourceMeta, 1000), video_note: videoNote(t.sourceUrl) } : undefined,
     follow_ups: t.followUps?.map((f) => ({ text: f.text, created_at: iso(f.createdAt) })),
     files,
     connections: around.items.map(connectionLine),
     more_connections: around.more || undefined,
     tags: t.tags,
     pinned: t.pinned,
+    prompt_for: t.isPrompt ? t.promptFor ?? 'other' : undefined,
+    made_by_claude: t.byClaude ? true : undefined,
     created_at: iso(t.createdAt),
     updated_at: iso(t.updatedAt),
   };
@@ -421,12 +453,13 @@ const cardLine = (c: Doc<'canvasItems'>) => ({
   kind: c.kind,
   title: plainTitle(c.title) || undefined,
   text: c.content === c.linkUrl ? undefined : excerpt(c.content),
-  link: c.linkUrl ? { url: c.linkUrl, author: c.sourceLabel, description: cut(metaOf(c), 300) } : undefined,
+  link: c.linkUrl ? { url: c.linkUrl, author: c.sourceLabel, description: cut(metaOf(c), 300), video_note: videoNote(c.linkUrl) } : undefined,
   details: c.linkUrl ? undefined : cut(metaOf(c), 300),
   colors: c.swatches?.length ? c.swatches : undefined,
   collection: c.collection,
   tags: c.tags?.length ? c.tags : undefined,
   file_id: c.storageId ? String(c.storageId) : undefined,
+  made_by_claude: c.byClaude ? true : undefined,
 });
 
 export const listBoard = reads({ ...list, space_id: v.string() }, async (ctx, { ownerId }, a) => {

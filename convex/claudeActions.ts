@@ -1,16 +1,19 @@
+import type { WithoutSystemFields } from 'convex/server';
 import { v } from 'convex/values';
 import { clockIn } from '../src/utils/zones';
 import { internal } from './_generated/api';
 import type { Doc } from './_generated/dataModel';
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { requireSessionUser } from './auth';
-import { batchOf, changes, refuse } from './claudeChanges';
+import { batchOf, changes, printOf, refuse } from './claudeChanges';
 import { waitingCount, withdraw } from './claudeContext';
+import { connect } from './claudeThoughts';
 import { DELETED_ITEM_TTL_MS, isDeleted } from './deletedItems';
 import { living, zoneOf } from './mcpAuth';
 import { enforceRateLimit } from './rateLimit';
+import { markRecallSourceEdited } from './recall';
 import { markNote, restoreNotesOf } from './taskNotes';
-import { followRepeat, removeTask } from './workspace';
+import { followRepeat, removeCard, removeTask, removeThought } from './workspace';
 
 /* What Claude changed: shown in the app, and taken back from there or by Claude itself. */
 
@@ -23,8 +26,33 @@ const read = (json: string | undefined): Record<string, unknown> => (json ? JSON
 /** Back from JSON, where empty is null. */
 const orEmpty = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).map(([k, x]) => [k, x ?? undefined]));
 
+type Took = { why: Kept } | { removed?: object };
+
+/** The same for a thought or a card. Whether it was changed since is told by what is in it: the app itself adds what it finds out about a link. */
+async function undoItem(ctx: MutationCtx, action: Action): Promise<Took> {
+  const { ownerId, targetId } = action;
+  const [before, after] = [read(action.before), read(action.after)];
+  const thought = action.targetKind === 'thought' ? await ctx.db.query('thoughts').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', targetId)).first() : null;
+  const card = action.targetKind === 'canvas_item' ? await ctx.db.query('canvasItems').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', targetId)).first() : null;
+  const item = thought ?? card;
+  if (!item) return { why: 'gone' };
+  const print = await printOf(item, after.untitled === true);
+  if (print !== after.print) {
+    const later = await ctx.db.query('claudeActions').withIndex('by_owner_target', (q) => q.eq('ownerId', ownerId).eq('targetId', targetId).gt('createdAt', action.createdAt)).collect();
+    return { why: later.some((a) => !a.undoneAt && read(a.after).print === print) ? 'newer' : 'changed' };
+  }
+  if (thought && action.tool === 'append_to_thought') {
+    await ctx.db.patch(thought._id, { body: thought.body.slice(0, before.bodyLength as number), updatedAt: action.stampBefore ?? thought.updatedAt });
+    await markRecallSourceEdited(ctx, ownerId, 'thought', targetId);
+    return {};
+  }
+  if (thought) await removeThought(ctx, ownerId, ownerId, targetId, thought);
+  if (card) await removeCard(ctx, ownerId, ownerId, card);
+  return { removed: item };
+}
+
 /** Takes one change back, unless something came after it: what someone wrote since is never lost. */
-async function undoTask(ctx: MutationCtx, action: Action, today: string | undefined): Promise<{ why: Kept } | { removed?: string }> {
+async function undoTask(ctx: MutationCtx, action: Action, today: string | undefined): Promise<Took> {
   const { ownerId, targetId } = action;
   const [before, after] = [read(action.before), read(action.after)];
   if (action.tool === 'add_task_note') {
@@ -32,6 +60,7 @@ async function undoTask(ctx: MutationCtx, action: Action, today: string | undefi
     const note = id && (await ctx.db.get(id));
     return note && (await markNote(ctx, note, true)) ? {} : { why: 'gone' };
   }
+  if (action.targetKind === 'thought' || action.targetKind === 'canvas_item') return undoItem(ctx, action);
   if (action.tool === SUGGESTION) return (await withdraw(ctx, ownerId, targetId)) ? {} : { why: 'gone' };
   const task = await ctx.db.query('todos').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', targetId)).first();
   if (!task) return { why: 'gone' };
@@ -44,7 +73,7 @@ async function undoTask(ctx: MutationCtx, action: Action, today: string | undefi
   switch (action.tool) {
     case 'create_tasks':
       await removeTask(ctx, ownerId, task);
-      return { removed: JSON.stringify(task) };
+      return { removed: task };
     case 'add_subtasks': {
       const added = after.subtasks as string[];
       const left = (task.subtasks ?? []).filter((s) => !added.includes(s.id));
@@ -87,7 +116,8 @@ async function undoAction(ctx: MutationCtx, action: Action, today: string | unde
     if ('why' in got) out.kept.push({ ...about, spaceId: row.spaceId, why: got.why });
     else {
       out.undone.push(about);
-      await ctx.db.patch(row._id, { undoneAt: Date.now(), removed: got.removed });
+      await ctx.db.patch(row._id, { undoneAt: Date.now(), removed: got.removed ? true : undefined });
+      if (got.removed) await ctx.db.insert('claudeRemoved', { ownerId: row.ownerId, actionId: row._id, item: JSON.stringify(got.removed) });
     }
   }
   return out;
@@ -103,7 +133,7 @@ export const undo = mutation({
   },
 });
 
-/** After all: tasks that went when making them was undone come back, with their notes from Claude. */
+/** After all: what went when making it was undone comes back, a task with its notes from Claude and a prompt with its task. */
 export const putBack = mutation({
   args: { sessionToken: v.string(), id: v.id('claudeActions') },
   handler: async (ctx, { sessionToken, id }): Promise<number> => {
@@ -113,15 +143,22 @@ export const putBack = mutation({
     if (action?.ownerId !== userId) return 0;
     let back = 0;
     for (const row of action.batchId ? await batchOf(ctx, action) : [action]) {
-      if (!row.removed) continue;
-      const { _id, _creationTime, ...task } = JSON.parse(row.removed) as Doc<'todos'>;
+      const kept = row.removed ? await ctx.db.query('claudeRemoved').withIndex('by_actionId', (q) => q.eq('actionId', row._id)).unique() : null;
+      if (!kept) continue;
+      const { _id, _creationTime, ...item } = JSON.parse(kept.item) as { _id: string; _creationTime: number; clientId: string; spaceId: string };
+      const table = row.targetKind === 'thought' ? 'thoughts' : row.targetKind === 'canvas_item' ? 'canvasItems' : 'todos';
       const [space, there] = await Promise.all([
-        ctx.db.query('spaces').withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', task.spaceId)).first(),
-        ctx.db.query('todos').withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', task.clientId)).first(),
+        ctx.db.query('spaces').withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', item.spaceId)).first(),
+        ctx.db.query(table).withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', item.clientId)).first(),
       ]);
       if (!space || there) continue;
-      await isDeleted(ctx, [userId], 'todo', task.clientId, true);
-      await ctx.db.insert('todos', { ...task, claudeNotes: await restoreNotesOf(ctx, userId, task.clientId, task.spaceId) });
+      await isDeleted(ctx, [userId], row.targetKind as 'todo' | 'thought' | 'canvas_item', item.clientId, true);
+      if (table === 'todos') await ctx.db.insert('todos', { ...(item as unknown as WithoutSystemFields<Doc<'todos'>>), claudeNotes: await restoreNotesOf(ctx, userId, item.clientId, item.spaceId) });
+      else if (table === 'thoughts') await ctx.db.insert('thoughts', item as unknown as WithoutSystemFields<Doc<'thoughts'>>);
+      else await ctx.db.insert('canvasItems', item as unknown as WithoutSystemFields<Doc<'canvasItems'>>);
+      const { taskId } = read(row.after);
+      if (typeof taskId === 'string' && (await ctx.db.query('todos').withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', taskId)).first())) await connect(ctx, userId, taskId, item.clientId, item.spaceId);
+      await ctx.db.delete(kept._id);
       await ctx.db.patch(row._id, { undoneAt: undefined, removed: undefined });
       back++;
     }
@@ -138,10 +175,10 @@ const WHY: Record<Kept, string> = {
 export const undoLast = changes(null, { action_id: v.optional(v.string()) }, async (ctx, who, a) => {
   const { ownerId, connection } = who;
   const id = a.action_id === undefined ? null : ctx.db.normalizeId('claudeActions', a.action_id);
-  const last = async (most: number) => (await ctx.db.query('claudeActions').withIndex('by_owner_createdAt', (q) => q.eq('ownerId', ownerId)).order('desc').take(most)).find((r) => r.connectionId === connection._id && !r.undoneAt);
+  const last = async (most: number) => (await ctx.db.query('claudeActions').withIndex('by_owner_undoneAt', (q) => q.eq('ownerId', ownerId).eq('undoneAt', undefined)).order('desc').take(most)).find((r) => r.connectionId === connection._id);
   const action = a.action_id === undefined
-    // Nearly always one of the first. Only after a lot was undone it is further back.
-    ? await last(4) ?? await last(100)
+    // Nearly always the first. Only next to another busy connection it is further back.
+    ? await last(3) ?? await last(100)
     : id && (await ctx.db.get(id));
   // Whether it is someone else's or doesn't exist is the same to whoever asks.
   if (!action || action.ownerId !== ownerId || action.connectionId !== connection._id) return refuse(a.action_id === undefined ? 'There is nothing to undo: this connection changed nothing in the last 30 days.' : 'This connection made no change with this action_id.');
@@ -210,7 +247,11 @@ export const clean = internalMutation({
   handler: async (ctx) => {
     const MOST = 400;
     const old = await ctx.db.query('claudeActions').withIndex('by_createdAt', (q) => q.lt('createdAt', Date.now() - DELETED_ITEM_TTL_MS)).take(MOST);
-    for (const row of old) await ctx.db.delete(row._id);
+    for (const row of old) {
+      const kept = row.removed ? await ctx.db.query('claudeRemoved').withIndex('by_actionId', (q) => q.eq('actionId', row._id)).unique() : null;
+      if (kept) await ctx.db.delete(kept._id);
+      await ctx.db.delete(row._id);
+    }
     if (old.length === MOST) await ctx.scheduler.runAfter(1000, internal.claudeActions.clean, {});
   },
 });

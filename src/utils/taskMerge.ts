@@ -15,17 +15,19 @@ export interface Task { spaceId: string; title: string; done: boolean; priority:
 export interface TaskEdit { changed: string[]; notes: string[]; subtasks: Step[] }
 
 export const MOST_NOTE = 4000;
+/** Of a thought. */
+export const MOST_BODY = 50_000;
 
 const plain = (value: unknown): string => (value === undefined || value === '' || (Array.isArray(value) && !value.length) ? '' : JSON.stringify(Array.isArray(value) ? (value as Step[]).map((s) => [s.id, s.title, s.done]) : value));
 export const changedFields = (before: Partial<Task>, after: Partial<Task>): TaskField[] => TASK_FIELDS.filter((f) => plain(before[f]) !== plain(after[f]));
 
-/** Claude only ever adds to the end of a note. What it added is put behind what was typed meanwhile. */
-export function mergeNote(mine = '', theirs = '', were: string[]): string {
+/** Claude only ever adds to the end of a note, or of a thought. What it added is put behind what was typed meanwhile. */
+export function mergeNote(mine = '', theirs = '', were: string[], most = MOST_NOTE): string {
   const start = were.filter((w) => theirs.startsWith(w)).sort((a, b) => b.length - a.length)[0];
   const added = start === undefined ? '' : theirs.slice(start.length);
   if (!added.trim() || mine.includes(added.trim())) return mine;
   const whole = !mine.trim() ? added.trimStart() : added.startsWith('\n') ? mine + added : `${mine}\n\n${added}`;
-  return whole.length <= MOST_NOTE ? whole : mine;
+  return whole.length <= most ? whole : mine;
 }
 
 /** Step by step: what this side typed, ticked, added or removed counts, and steps added on the other side stay. */

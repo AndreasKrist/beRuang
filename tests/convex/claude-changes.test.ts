@@ -353,11 +353,11 @@ describe('what the person allows', () => {
     for (const [ability, name] of Object.entries(NAMES)) expect(name).toBe(`${translations.en[`claude.may.${ability}` as 'claude.may.planDay']} / ${translations.id[`claude.may.${ability}` as 'claude.may.planDay']}`);
   });
 
-  test('120 changes an hour', async () => {
+  test('240 changes an hour', async () => {
     const { t, token } = await ready();
-    for (let i = 0; i < 120; i++) { if (i % 60 === 0) later(61_000); await call(t, token, 'update_task', { task_id: 't-any', title: `n${i}` }); }
+    for (let i = 0; i < 240; i++) { if (i % 60 === 0) later(61_000); await call(t, token, 'update_task', { task_id: 't-any', title: `n${i}` }); }
     expect(await refused(t, token, 'update_task', { task_id: 't-any', title: 'more' })).toMatch(/Try again in/);
-    expect((await read(t, token, 'get_task', { task_id: 't-any' })).task.title).toBe('n119');
+    expect((await read(t, token, 'get_task', { task_id: 't-any' })).task.title).toBe('n239');
   });
 
   test('the tools say what they do to what is there, so that Claude can ask first', async () => {

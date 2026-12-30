@@ -69,7 +69,7 @@ export const thoughts = query({
     if (!user) return null;
     const { docs, shared } = await withShared(ctx, 'thoughts', user.userId, a);
     const skipped = { count: 0 };
-    return part(docs, await thoughtRows(ctx, docs, shared, skipped), skipped.count);
+    return part(docs, await thoughtRows(ctx, docs, shared, skipped, user.userId), skipped.count);
   },
 });
 
@@ -91,7 +91,7 @@ export const canvasItems = query({
     if (!user) return null;
     const { docs } = await withShared(ctx, 'canvasItems', user.userId, a);
     const skipped = { count: 0 };
-    return part(docs, await cardRows(ctx, docs, skipped), skipped.count);
+    return part(docs, await cardRows(ctx, docs, skipped, user.userId), skipped.count);
   },
 });
 

@@ -110,7 +110,7 @@ describe('letting Claude in', () => {
     const news = await send(t, tokens.access_token, { jsonrpc: '2.0', method: 'notifications/initialized' });
     expect([news.status, await news.text()]).toEqual([202, '']);
     const { result } = await (await ask(t, tokens.access_token, 'tools/list')).json();
-    expect(result.tools.map((x: { name: string }) => x.name)).toEqual(['list_spaces', 'get_today', 'list_tasks', 'get_task', 'list_thoughts', 'get_thought', 'list_board', 'search', 'get_file', 'get_context', 'add_task_note', 'create_tasks', 'update_task', 'add_subtasks', 'set_subtask_done', 'complete_task', 'suggest_context_update', 'undo_last_change']);
+    expect(result.tools.map((x: { name: string }) => x.name)).toEqual(['list_spaces', 'get_today', 'list_tasks', 'get_task', 'list_thoughts', 'get_thought', 'list_board', 'search', 'get_file', 'list_prompts', 'get_context', 'add_task_note', 'create_tasks', 'update_task', 'add_subtasks', 'set_subtask_done', 'complete_task', 'create_thought', 'append_to_thought', 'add_board_card', 'save_prompt', 'suggest_context_update', 'undo_last_change']);
     for (const tool of result.tools) expect(tool.annotations).toMatchObject(/^(list|get|search)/.test(tool.name) ? { readOnlyHint: true } : tool.name === 'add_task_note' ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false } : { readOnlyHint: false });
     expect(await read(t, tokens.access_token, 'list_spaces')).toEqual({ spaces: [{ id: ana.spaceId, name: 'ana' }] });
 
@@ -333,7 +333,7 @@ describe('what Claude reads', () => {
     expect(task.linked_thought).toMatchObject({ id: 'th-1', title: 'Coffee th-1' });
     expect(task.connections).toMatchObject([{ type: 'card', id: 'ci-1', title: 'Coffee place', label: 'place' }, { type: 'thought', id: 'th-2' }]);
     expect(task.links).toEqual(expect.arrayContaining([
-      { url: 'https://www.tiktok.com/@a/video/1', title: 'A clip', author: 'Maker', description: 'The caption of the clip' },
+      { url: 'https://www.tiktok.com/@a/video/1', title: 'A clip', author: 'Maker', description: 'The caption of the clip', video_note: expect.any(String) },
       { url: 'https://example.test/shop', title: 'Coffee place', description: 'Opens at eight' },
       { url: 'https://example.test/note', from: 'task note' }, { url: 'https://example.test/page', from: 'linked thought' },
     ]));
@@ -407,6 +407,8 @@ describe('what Claude reads', () => {
       get_file: [{ file_id: String(file) }, { file_id: 'th-1' }], add_task_note: [{ task_id: 't-now', kind: 'plan', body: 'x' }],
       create_tasks: [{ tasks: [{ space_id: ana.spaceId, title: 'x' }] }], update_task: [{ task_id: 't-now', title: 'x' }], add_subtasks: [{ task_id: 't-now', titles: ['x'] }],
       set_subtask_done: [{ task_id: 't-now', subtask_id: 's', done: false }], complete_task: [{ task_id: 't-now', done: true }], undo_last_change: [{}], get_context: [{}, { space_id: ana.spaceId }], suggest_context_update: [{ space_id: ana.spaceId, text: 'x', reason: 'y' }],
+      list_prompts: [{}, { space_id: ana.spaceId }], create_thought: [{ space_id: ana.spaceId, title: 'x', body: 'y' }], append_to_thought: [{ thought_id: 'th-1', text: 'x' }],
+      add_board_card: [{ space_id: ana.spaceId, kind: 'note', title: 'x' }], save_prompt: [{ space_id: ana.spaceId, title: 'x', body: 'y', for: 'claude' }],
     };
     expect(Object.keys(guesses).sort()).toEqual(TOOLS.map((x) => x.name).sort());
     for (const [name, all] of Object.entries(guesses)) for (const args of all) {
@@ -444,7 +446,7 @@ describe('what Claude reads', () => {
     const options = await t.fetch('/mcp', { method: 'OPTIONS' });
     for (const header of ['Authorization', 'Content-Type', 'Mcp-Protocol-Version', 'Mcp-Session-Id']) expect(options.headers.get('Access-Control-Allow-Headers')).toContain(header);
     const { result } = await (await ask(t, token, 'prompts/list')).json();
-    expect(result.prompts.map((p: { name: string }) => p.name)).toEqual(['siapkan_tugas', 'lanjutkan_tugas', 'apa_sekarang']);
+    expect(result.prompts.map((p: { name: string }) => p.name)).toEqual(['siapkan_tugas', 'lanjutkan_tugas', 'request_jadi_tugas', 'apa_sekarang']);
   });
 
   test('120 questions a minute and 30 notes an hour', async () => {

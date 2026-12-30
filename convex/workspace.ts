@@ -21,7 +21,7 @@ import { deleteNotesOf, restoreNotesOf } from './taskNotes';
 import { countForNew } from './ownedCounts';
 import { cardRows, connectionRows, drawingRows, noteRows, quoteRows, spaceRows, thoughtRows, todoRows } from './workspaceShape';
 import { cleanRepeat, dayPlus, isDay, isTime, nextDay, nextId } from '../src/utils/repeat';
-import { changedFields, mergeTask, type Task } from '../src/utils/taskMerge';
+import { changedFields, mergeNote, mergeTask, MOST_BODY, type Task } from '../src/utils/taskMerge';
 import { deleteRecallForSource, deleteRecallForSpace, markRecallSourceEdited } from './recall';
 
 const ALLOWED_IMAGE_MIME = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
@@ -136,7 +136,7 @@ function clampStr(val: string, maxLen: number): string {
   return val.length > maxLen ? val.slice(0, maxLen) : val;
 }
 
-function sanitizeTags(tags: string[]): string[] {
+export function sanitizeTags(tags: string[]): string[] {
   return tags
     .slice(0, 20)
     .map((t) => t.trim().toLowerCase().replace(/^#/, '').slice(0, 40))
@@ -337,8 +337,8 @@ export const getWorkspace = query({
 
     const skipped = { count: 0 };
     const [resolvedCards, resolvedThoughts] = await Promise.all([
-      cardRows(ctx, canvasItems, skipped),
-      thoughtRows(ctx, thoughts, sharedSpaceIds, skipped),
+      cardRows(ctx, canvasItems, skipped, userId),
+      thoughtRows(ctx, thoughts, sharedSpaceIds, skipped, userId),
     ]);
     return {
       spaces: spaceRows(spaces, sharedSpaceIds, skipped).sort((a, b) => a.createdAt - b.createdAt),
@@ -385,7 +385,7 @@ export const seedIfEmpty = mutation({
     for (const { id, byClaude: _none, ...todo } of starter.todos) {
       await ctx.db.insert('todos', { ownerId: userId, clientId: id, ...todo });
     }
-    for (const { id, storageId: _none, ...card } of starter.canvasItems) {
+    for (const { id, storageId: _none, byClaude: _nobody, ...card } of starter.canvasItems) {
       await ctx.db.insert('canvasItems', { ownerId: userId, clientId: id, ...card });
     }
     for (const { id, ...entry } of starter.commonplace) {
@@ -932,26 +932,28 @@ export const deleteCanvasItem = mutation({
     const found = await findWritableDoc(ctx, userId, (ownerId) =>
       ctx.db.query('canvasItems').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first()
     );
-    await markDeleted(ctx, found?.targetOwnerId ?? userId, 'canvas_item', id);
-    if (!found) return;
-    const existing = found.doc;
-
-    if (existing.storageId) {
-      const fileRec = await ctx.db
-        .query('userFiles')
-        .withIndex('by_storageId', (q) => q.eq('storageId', existing.storageId!))
-        .first();
-      if (fileRec && (fileRec.ownerId === userId || fileRec.ownerId === found.targetOwnerId)) {
-        await ctx.storage.delete(existing.storageId);
-        await ctx.db.delete(fileRec._id);
-      }
-    }
-    await ctx.db.delete(existing._id);
-    await deleteRecallForSource(ctx, found.targetOwnerId, 'canvas_item', id);
-
-    await deleteConnectionsOf(ctx, found.targetOwnerId, id);
+    if (found) await removeCard(ctx, userId, found.targetOwnerId, found.doc);
+    else await markDeleted(ctx, userId, 'canvas_item', id);
   },
 });
+
+/** A card goes with its photo, its questions and its connections. */
+export async function removeCard(ctx: MutationCtx, userId: string, ownerId: string, card: Doc<'canvasItems'>): Promise<void> {
+  await markDeleted(ctx, ownerId, 'canvas_item', card.clientId);
+  if (card.storageId) {
+    const fileRec = await ctx.db
+      .query('userFiles')
+      .withIndex('by_storageId', (q) => q.eq('storageId', card.storageId!))
+      .first();
+    if (fileRec && (fileRec.ownerId === userId || fileRec.ownerId === ownerId)) {
+      await ctx.storage.delete(card.storageId);
+      await ctx.db.delete(fileRec._id);
+    }
+  }
+  await ctx.db.delete(card._id);
+  await deleteRecallForSource(ctx, ownerId, 'canvas_item', card.clientId);
+  await deleteConnectionsOf(ctx, ownerId, card.clientId);
+}
 
 export const addDrawing = mutation({
   args: {
@@ -1383,7 +1385,7 @@ export async function patchWorkspaceNote(
       q.eq('ownerId', ownerId).eq('sourceType', sourceType).eq('sourceId', clientId)).collect();
     for (const card of cards) await ctx.db.patch('recallCards', card._id, { spaceId: patch.spaceId });
   }
-  await ctx.db.patch(existing._id, patch);
+  await ctx.db.patch(existing._id, 'body' in existing && patch.tags ? { ...patch, isPrompt: patch.tags.includes('prompt') || undefined } : patch);
 }
 
 /** Create or update a Thought (unified Note + Quote + Source + Attachments + Follow-ups). */
@@ -1411,6 +1413,8 @@ export const upsertThought = mutation({
     updatedAt: v.optional(v.number()),
     expectedUpdatedAt: v.optional(v.number()),
     restore: v.optional(v.boolean()),
+    /** The text this tab started from: what Claude added to its end since then stays (`src/utils/taskMerge.ts`). */
+    bodyWas: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.sessionToken);
@@ -1534,7 +1538,7 @@ export const upsertThought = mutation({
     const payload = {
       spaceId: args.spaceId,
       title: args.title ? clampStr(args.title, 200) : '',
-      body: clampStr(args.body, 50_000),
+      body: clampStr(existing && args.bodyWas && !args.restore ? mergeNote(args.body, existing.body, args.bodyWas, MOST_BODY) : args.body, MOST_BODY),
       passage: args.passage ? clampStr(args.passage, 10_000) : undefined,
       sourceTitle: args.sourceTitle ? clampStr(args.sourceTitle, 200) : undefined,
       sourceAuthor: args.sourceAuthor ? clampStr(args.sourceAuthor, 120) : undefined,
@@ -1570,6 +1574,7 @@ export const upsertThought = mutation({
         ownerId: targetOwnerId,
         clientId: args.id,
         ...payload,
+        isPrompt: payload.tags.includes('prompt') || undefined,
         createdAt: args.createdAt && Number.isFinite(args.createdAt) ? args.createdAt : now,
       });
     }
@@ -1586,53 +1591,55 @@ export const deleteThought = mutation({
     const found = await findWritableDoc(ctx, userId, (ownerId) =>
       ctx.db.query('thoughts').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first()
     );
-    const existing = found?.doc ?? null;
-    const ownerForDelete = found?.targetOwnerId ?? userId;
-
-    if (existing) {
-      for (const att of existing.attachments ?? []) {
-        if (att.storageId) {
-          const fileRec = await ctx.db
-            .query('userFiles')
-            .withIndex('by_storageId', (q) => q.eq('storageId', att.storageId!))
-            .first();
-          if (fileRec && (fileRec.ownerId === userId || fileRec.ownerId === ownerForDelete)) {
-            try { await ctx.storage.delete(att.storageId); } catch { /* ignore */ }
-            await ctx.db.delete(fileRec._id);
-          }
-        }
-      }
-      await ctx.db.delete(existing._id);
-      await deleteRecallForSource(ctx, ownerForDelete, 'thought', id);
-
-      // Its cards on the canvas would stay behind empty. A guest only reaches the shared space.
-      const cards = ownerForDelete === userId
-        ? await ctx.db.query('canvasItems').withIndex('by_ownerId', (q) => q.eq('ownerId', ownerForDelete)).collect()
-        : await ctx.db.query('canvasItems').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerForDelete).eq('spaceId', existing.spaceId)).collect();
-      for (const card of cards) {
-        if (card.kind !== 'note_ref' || card.refNoteId !== id) continue;
-        await ctx.db.delete(card._id);
-        await markDeleted(ctx, ownerForDelete, 'canvas_item', card.clientId);
-        await deleteRecallForSource(ctx, ownerForDelete, 'canvas_item', card.clientId);
-        await deleteConnectionsOf(ctx, ownerForDelete, card.clientId);
-      }
-    }
-    await markDeleted(ctx, ownerForDelete, 'thought', id);
-
-    // The old note or quote this thought came from has the same id. Left in place, the
-    // migration into Thoughts would bring the thought back on the next visit.
-    if (ownerForDelete === userId) {
-      const [note, quote] = await Promise.all([
-        ctx.db.query('notes').withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id)).first(),
-        ctx.db.query('commonplace').withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id)).first(),
-      ]);
-      if (note) await ctx.db.delete(note._id);
-      if (quote) await ctx.db.delete(quote._id);
-    }
-
-    await deleteConnectionsOf(ctx, ownerForDelete, id);
+    await removeThought(ctx, userId, found?.targetOwnerId ?? userId, id, found?.doc ?? null);
   },
 });
+
+/** A thought goes with its photos, its questions, its cards on the canvas and its connections. */
+export async function removeThought(ctx: MutationCtx, userId: string, ownerForDelete: string, id: string, existing: Doc<'thoughts'> | null): Promise<void> {
+  if (existing) {
+    for (const att of existing.attachments ?? []) {
+      if (att.storageId) {
+        const fileRec = await ctx.db
+          .query('userFiles')
+          .withIndex('by_storageId', (q) => q.eq('storageId', att.storageId!))
+          .first();
+        if (fileRec && (fileRec.ownerId === userId || fileRec.ownerId === ownerForDelete)) {
+          try { await ctx.storage.delete(att.storageId); } catch { /* ignore */ }
+          await ctx.db.delete(fileRec._id);
+        }
+      }
+    }
+    await ctx.db.delete(existing._id);
+    await deleteRecallForSource(ctx, ownerForDelete, 'thought', id);
+
+    // Its cards on the canvas would stay behind empty. A guest only reaches the shared space.
+    const cards = ownerForDelete === userId
+      ? await ctx.db.query('canvasItems').withIndex('by_ownerId', (q) => q.eq('ownerId', ownerForDelete)).collect()
+      : await ctx.db.query('canvasItems').withIndex('by_owner_spaceId', (q) => q.eq('ownerId', ownerForDelete).eq('spaceId', existing.spaceId)).collect();
+    for (const card of cards) {
+      if (card.kind !== 'note_ref' || card.refNoteId !== id) continue;
+      await ctx.db.delete(card._id);
+      await markDeleted(ctx, ownerForDelete, 'canvas_item', card.clientId);
+      await deleteRecallForSource(ctx, ownerForDelete, 'canvas_item', card.clientId);
+      await deleteConnectionsOf(ctx, ownerForDelete, card.clientId);
+    }
+  }
+  await markDeleted(ctx, ownerForDelete, 'thought', id);
+
+  // The old note or quote this thought came from has the same id. Left in place, the
+  // migration into Thoughts would bring the thought back on the next visit.
+  if (ownerForDelete === userId) {
+    const [note, quote] = await Promise.all([
+      ctx.db.query('notes').withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id)).first(),
+      ctx.db.query('commonplace').withIndex('by_owner_clientId', (q) => q.eq('ownerId', userId).eq('clientId', id)).first(),
+    ]);
+    if (note) await ctx.db.delete(note._id);
+    if (quote) await ctx.db.delete(quote._id);
+  }
+
+  await deleteConnectionsOf(ctx, ownerForDelete, id);
+}
 
 /**
  * Idempotent, additive migration from legacy `notes` and `commonplace` tables into `thoughts`.

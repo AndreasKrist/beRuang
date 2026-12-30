@@ -6,10 +6,8 @@ import { clockIn } from '../src/utils/zones';
 import type { Doc } from './_generated/dataModel';
 import type { MutationCtx } from './_generated/server';
 import { randomHex, sha256Hex } from './auth';
-import { changes, record, refuse, taskUrl, type Caller, type Done } from './claudeChanges';
+import { byLine, changes, oneLine, ownSpace, record, refuse, roomFor, tail, taskUrl, webAddress, type Caller, type Done } from './claudeChanges';
 import { zoneOf } from './mcpAuth';
-import { countForNew } from './ownedCounts';
-import { resolveEffectivePlanForUser } from './plansHelper';
 import { followRepeat, nextStamp } from './workspace';
 
 /*
@@ -20,8 +18,6 @@ import { followRepeat, nextStamp } from './workspace';
 type Todo = Doc<'todos'>;
 const MOST_SUBTASKS = 50;
 
-/** One line, without marks that turn text around or can't be seen. */
-const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim();
 const nameOf = (task: Todo) => plainTitle(task.title) || 'Untitled task';
 const stepsOf = (titles: string[]) => titles.map((title) => ({ id: `sub-${randomHex(8)}`, title: oneLine(title), done: false }));
 const same = (title: string) => oneLine(title).toLowerCase();
@@ -31,10 +27,6 @@ const today = async (ctx: MutationCtx, who: Caller) => clockIn(await zoneOf(ctx,
 async function ownTask(ctx: MutationCtx, { ownerId }: Caller, id: string): Promise<Todo> {
   const task = await ctx.db.query('todos').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first();
   return task ?? refuse('There is no task with this id in the user’s own spaces.');
-}
-async function ownSpace(ctx: MutationCtx, { ownerId }: Caller, id: string): Promise<Doc<'spaces'>> {
-  const space = await ctx.db.query('spaces').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first();
-  return space ?? refuse(`There is no space with the id "${id}" among the user’s own spaces. Ids come from list_spaces.`);
 }
 
 interface Timing { due_date?: string | null; due_time?: string | null; repeat?: string | null }
@@ -60,16 +52,11 @@ function sourceOf(source: { label: string; url?: string } | undefined): Todo['so
   if (!source) return undefined;
   const label = oneLine(source.label);
   if (!label) refuse('source needs a label, like who asked and when.');
-  if (!source.url?.trim()) return { label };
-  let url: URL | null = null;
-  try { url = new URL(source.url.trim()); } catch { /* answered below */ }
-  if (!url || !['http:', 'https:'].includes(url.protocol) || url.href.length > 500) return refuse('The url of source must be a http or https address of at most 500 characters. Leave it out if there is none.');
-  return { label, url: url.href };
+  return source.url?.trim() ? { label, url: webAddress(source.url, 500) } : { label };
 }
 
 const when = (t: Pick<Todo, 'dueDate' | 'dueTime' | 'repeat'>) => [t.dueDate ? `due ${[t.dueDate, t.dueTime].filter(Boolean).join(' ')}` : 'no date', t.repeat && repeatLabel(t.repeat, 'en')].filter(Boolean).join(', ');
 const shown = (t: Todo | Omit<Todo, '_id' | '_creationTime'>) => ({ id: t.clientId, title: plainTitle(t.title), url: taskUrl(t.clientId), space_id: t.spaceId, status: t.done ? 'done' : 'open', due_date: t.dueDate, due_time: t.dueTime, repeats: t.repeat });
-const tail = (action: string) => `Action id: ${action} (undo_last_change takes it back).`;
 
 /* New tasks */
 
@@ -79,7 +66,7 @@ const newTask = v.object({
 });
 
 export const createTasks = changes('createTasks', { tasks: v.array(newTask) }, async (ctx, who, { tasks }) => {
-  const { ownerId, user, connection } = who;
+  const { ownerId, connection } = who;
   const now = Date.now();
   const day = await today(ctx, who);
   const spaces = new Map<string, Doc<'spaces'>>();
@@ -106,12 +93,7 @@ export const createTasks = changes('createTasks', { tasks: v.array(newTask) }, a
     answers.push({ task, old: false });
   }
   if (fresh.length) {
-    const plan = await resolveEffectivePlanForUser(ctx, user);
-    const most = plan.limits.maxTodos;
-    if (most !== null) {
-      const room = most - (await countForNew(ctx, ownerId, 'todos', most, fresh.length));
-      if (room < fresh.length) refuse(`No task was created. The user’s ${plan.name} plan has room for ${most} tasks, and ${room > 0 ? `only ${room} more fit` : 'it is full'}. They can delete some in beRuang.`);
-    }
+    await roomFor(ctx, who, 'todos', (l) => l.maxTodos, fresh.length);
   }
   const batchId = fresh.length > 1 ? randomHex(8) : undefined;
   let action = '';
@@ -156,11 +138,9 @@ export const updateTask = changes('changeTasks', {
   const [before, after]: Record<string, unknown>[] = [pick(task), pick(now)];
   const patch: Partial<Todo> = pick(now);
   if (a.append_note?.trim()) {
-    const lang = who.user.language === 'id' ? 'id-ID' : 'en-GB';
-    const date = new Date(Date.now()).toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric', timeZone: await zoneOf(ctx, who) });
     // What is there stays exactly as it is, down to the last space: an open tab finds the added part by that.
     const old = task.note ?? '';
-    patch.note = `${old.trim() ? `${old}\n\n` : ''}[Claude, ${date}]\n${a.append_note.trim()}`;
+    patch.note = `${old.trim() ? `${old}\n\n` : ''}${await byLine(ctx, who)}\n${a.append_note.trim()}`;
     if (patch.note.length > MOST_NOTE) refuse(`The note of this task is too full for this: it holds ${MOST_NOTE} characters and has ${old.length}. Nothing was changed. add_task_note saves longer texts next to the task.`);
     before.noteLength = old.trim() ? old.length : 0;
     after.note = true;

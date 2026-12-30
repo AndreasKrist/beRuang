@@ -354,7 +354,7 @@ test('recall: review saves through the resilient (HTTPS fallback) hooks, and wor
   assert.doesNotMatch(review, /from 'convex\/react'/);
   const ws = fs.readFileSync(path.join(root, 'convex/workspace.ts'), 'utf8');
   assert.match(ws, /deleteRecallForSource\(ctx, ownerForDelete, 'thought', id\)/);
-  assert.match(ws, /deleteRecallForSource\(ctx, found\.targetOwnerId, 'canvas_item', id\)/);
+  assert.match(ws, /deleteRecallForSource\(ctx, ownerId, 'canvas_item', card\.clientId\)/);
   assert.match(ws, /deleteRecallForSpace\(ctx, userId, id\)/);
   assert.match(ws, /markRecallSourceEdited\(ctx, targetOwnerId, 'thought', args\.id\)/);
   assert.match(ws, /markRecallSourceEdited\(ctx, targetOwnerId, 'canvas_item', args\.id\)/);

@@ -21,9 +21,9 @@ const task = (t: Answer) => lines(
 const thought = (t: Answer) => lines(
   `- **${t.title}** (thought id: ${t.id})`,
   t.excerpt && `  ${t.excerpt}`,
-  `  ${dots(t.space && `space: ${t.space}`, t.tags && t.tags.map((x: string) => `#${x}`).join(' '), t.pinned && 'pinned', t.source && `source: ${dots(t.source.title, t.source.url)}`, `changed ${t.updated_at.slice(0, 10)}`)}`,
+  `  ${dots(t.space && `space: ${t.space}`, t.tags && t.tags.map((x: string) => `#${x}`).join(' '), t.pinned && 'pinned', t.made_by_claude && 'made by Claude', t.source && `source: ${dots(t.source.title, t.source.url)}`, `changed ${t.updated_at.slice(0, 10)}`)}`,
 );
-const link = (l: Answer) => lines(`- ${l.url}`, dots(l.title, l.author) && `  ${dots(l.title, l.author)}`, l.description && `  Saved text: ${l.description}`, l.from && `  In: ${l.from}`);
+const link = (l: Answer) => lines(`- ${l.url}`, dots(l.title, l.author) && `  ${dots(l.title, l.author)}`, l.description && `  Saved text: ${l.description}`, l.video_note && `  ${l.video_note}`, l.from && `  In: ${l.from}`);
 const file = (f: Answer) => `- ${dots(f.name, f.type, size(f.bytes), f.caption)} (file id: ${f.id})`;
 const connection = (c: Answer) => lines(`- ${c.type}: **${c.title}** (id: ${c.id})${c.label ? `, "${c.label}"` : ''}`, dots(c.excerpt, c.url) && `  ${dots(c.excerpt, c.url)}`);
 
@@ -62,11 +62,11 @@ const TEXT: Record<string, (a: Answer) => string> = {
   list_thoughts: (a) => (a.items.length ? a.items.map(thought).join('\n') : a.next_cursor ? 'Nothing on this page.' : 'No thoughts like this.') + more(a),
   get_thought: (a) => lines(
     `# ${a.title}`,
-    dots(`id: ${a.id}`, a.space && `space: ${a.space}`, a.tags.map((x: string) => `#${x}`).join(' '), a.pinned && 'pinned', `changed ${a.updated_at.slice(0, 10)}`),
+    dots(`id: ${a.id}`, a.space && `space: ${a.space}`, a.tags.map((x: string) => `#${x}`).join(' '), a.pinned && 'pinned', a.prompt_for && `a prompt for ${a.prompt_for}`, a.made_by_claude && 'made by Claude', `changed ${a.updated_at.slice(0, 10)}`),
     a.body && `\n${quoted(a.body)}`,
     a.body_was_cut && '(The text goes on in beRuang.)',
     a.quote && `\n## Quote\n${quoted(a.quote)}`,
-    a.source && `\n## Source\n${lines(dots(a.source.title, a.source.author), a.source.url, a.source.description && `Saved text: ${a.source.description}`)}`,
+    a.source && `\n## Source\n${lines(dots(a.source.title, a.source.author), a.source.url, a.source.description && `Saved text: ${a.source.description}`, a.source.video_note)}`,
     section('Follow-ups', (a.follow_ups ?? []).map((f: Answer) => `- ${f.created_at.slice(0, 10)}: ${f.text}`)),
     section('Files', a.files.map(file)),
     section('Connected', a.connections.map(connection)),
@@ -74,8 +74,10 @@ const TEXT: Record<string, (a: Answer) => string> = {
   list_board: (a) => (a.items.length ? a.items.map((c: Answer) => lines(
     `- ${c.kind}: **${c.title ?? 'untitled'}** (card id: ${c.id})`,
     dots(c.text, c.details, c.link && dots(c.link.url, c.link.author, c.link.description)) && `  ${dots(c.text, c.details, c.link && dots(c.link.url, c.link.author, c.link.description))}`,
+    c.link?.video_note && `  ${c.link.video_note}`,
     dots(c.colors?.join(' '), c.collection && `collection: ${c.collection}`, c.tags?.map((x: string) => `#${x}`).join(' '), c.file_id && `file id: ${c.file_id}`) && `  ${dots(c.colors?.join(' '), c.collection && `collection: ${c.collection}`, c.tags?.map((x: string) => `#${x}`).join(' '), c.file_id && `file id: ${c.file_id}`)}`,
   )).join('\n') : a.next_cursor ? 'Nothing on this page.' : 'This board is empty.') + more(a),
+  list_prompts: (a) => (a.items.length ? a.items.map((p: Answer) => lines(`- **${p.title}** (thought id: ${p.id}): for ${p.for}${p.space ? `, space: ${p.space}` : ''}, ${p.characters} characters`, p.excerpt && `  ${p.excerpt}`)).join('\n') : a.next_cursor ? 'Nothing on this page.' : 'No prompts are kept yet.') + more(a),
   search: (a) => (a.items.length ? a.items.map((f: Answer) => lines(`- ${f.type}: **${f.title}** (id: ${f.id}${f.space ? `, space: ${f.space}` : ''})`, f.excerpt && `  ${f.excerpt}`)).join('\n') : `Nothing found for "${a.query}". Try other words.`),
 };
 

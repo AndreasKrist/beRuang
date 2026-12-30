@@ -41,10 +41,13 @@ export interface TodoItem {
   claudeNotes?: number;
   /** Where the request came from, and that Claude made it. Only the server writes these. */
   source?: { label: string; url?: string };
-  byClaude?: { name: string; at: number };
+  byClaude?: ByClaude;
   linkedNoteId?: string;
   createdAt: number;
 }
+
+/** Through which connection, and when. */
+export interface ByClaude { name: string; at: number }
 
 export interface Subtask { id: string; title: string; done: boolean }
 
@@ -88,6 +91,7 @@ export interface CanvasItem {
   metaJson?: string;
   /** Where it stands on the Board once someone moved it. */
   boardOrder?: number;
+  byClaude?: ByClaude;
   updatedAt: number;
 }
 
@@ -165,6 +169,9 @@ export interface Thought {
   legacyKind?: 'note' | 'commonplace';
   addedByName?: string;
   isFromSharedSpace?: boolean;
+  /** That Claude made it, and what a kept prompt is for. Only the server writes these. */
+  byClaude?: ByClaude;
+  promptFor?: 'claude' | 'claude-code' | 'other';
   createdAt: number;
   updatedAt: number;
 }

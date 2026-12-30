@@ -1,7 +1,7 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 import { step } from './bearTools';
-import { noteKind } from './noteKinds';
+import { noteKind, promptFor } from './noteKinds';
 
 /** On what Claude made: which connection, and when. */
 const byClaude = v.optional(v.object({ connectionId: v.id('mcpConnections'), name: v.string(), at: v.number() }));
@@ -379,7 +379,14 @@ export default defineSchema({
     addedByName: v.optional(v.string()),
     addedByUserId: v.optional(v.string()),
     byClaude,
+    /** Hash of what Claude calls the thing it came from, so that saving it twice makes one thought. */
+    dedupe: v.optional(v.string()),
+    /** Follows the tag `prompt`, because an index can't look into the tags. */
+    isPrompt: v.optional(v.boolean()),
+    promptFor: v.optional(promptFor),
   })
+    .index('by_owner_dedupe', ['ownerId', 'dedupe'])
+    .index('by_owner_prompt', ['ownerId', 'isPrompt', 'updatedAt'])
     .index('by_ownerId', ['ownerId'])
     .index('by_owner_clientId', ['ownerId', 'clientId'])
     .index('by_owner_spaceId', ['ownerId', 'spaceId'])
@@ -541,12 +548,18 @@ export default defineSchema({
     callHash: v.string(),
     createdAt: v.number(),
     undoneAt: v.optional(v.number()),
-    /** The task that went when making it was undone, as JSON, so that it can come back. */
-    removed: v.optional(v.string()),
+    /** The item went when making it was undone, and can come back from `claudeRemoved`. */
+    removed: v.optional(v.boolean()),
   })
     .index('by_owner_createdAt', ['ownerId', 'createdAt'])
+    .index('by_owner_undoneAt', ['ownerId', 'undoneAt', 'createdAt'])
     .index('by_owner_target', ['ownerId', 'targetId', 'createdAt'])
     .index('by_createdAt', ['createdAt']),
+
+  /** Items that went when making them was undone, whole and as JSON. As long as the action they belong to. */
+  claudeRemoved: defineTable({ ownerId: v.string(), actionId: v.id('claudeActions'), item: v.string() })
+    .index('by_actionId', ['actionId'])
+    .index('by_ownerId', ['ownerId']),
 
   spaceMembers: defineTable({
     spaceOwnerId: v.string(),

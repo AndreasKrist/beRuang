@@ -17,6 +17,14 @@ export function continuePrompt(task: { id: string; title: string }, lang: 'en' |
     : `Use the beRuang connector. Go on with the task "${title}" (id: ${task.id}). Read it with get_task, including the last progress note, and the brief of its space with get_context. Sum up where it stands in 3 lines, then do the next step together with me. At the end, save the new progress with add_task_note, kind progress: how far it got, and what comes next.`;
 }
 
+/** For work that was asked for by email or chat. Where that is read is up to Claude and the person: beRuang only gets the tasks. */
+export function requestPrompt(space: { id: string; name: string } | null, lang: 'en' | 'id'): string {
+  const where = space && `"${oneLine(space.name)}" (space_id: ${space.id})`;
+  return lang === 'id'
+    ? `Dari request kerja yang aku tempel atau yang aku tunjuk, buat tugas di beRuang dengan create_tasks${where ? `, di ruang ${where}` : ''}. Satu tugas per permintaan yang jelas: judul singkat dengan kata kerja, tenggat kalau disebut, sumbernya (siapa, kapan, link) di source, dan id pesannya di dedupe_key. Kalau satu pesan berisi beberapa permintaan, tambahkan nomor di dedupe_key. Tanyakan dulu kalau ${where ? 'tenggatnya' : 'ruang atau tenggatnya'} tidak jelas. Jangan membalas email atau pesan apa pun. Terakhir, tunjukkan daftar tugas yang dibuat.`
+    : `From the work requests I paste or point to, make tasks in beRuang with create_tasks${where ? `, in the space ${where}` : ''}. One task for each clear request: a short title that starts with a verb, the due date if one is given, where it came from (who, when, link) in source, and the id of the message in dedupe_key. When one message holds several requests, add a number to the dedupe_key. Ask me first when ${where ? 'the due date isn’t' : 'the space or the due date isn’t'} clear. Don’t answer any email or message. At the end, show the tasks you made.`;
+}
+
 export function nowPrompt(lang: 'en' | 'id'): string {
   return lang === 'id'
     ? 'Pakai get_today, lalu sarankan SATU hal yang paling layak aku kerjakan sekarang dan alasannya, plus langkah pertama yang bisa langsung dimulai.'

@@ -2,9 +2,12 @@ import { ConvexError, v, type ObjectType, type PropertyValidators } from 'convex
 import { mayClaude, type ClaudeAbility } from '../src/utils/claudeMay';
 import type { Doc, Id } from './_generated/dataModel';
 import { internalMutation, type MutationCtx, type QueryCtx } from './_generated/server';
+import { sha256Hex } from './auth';
 import { appUrl } from './mail';
-import { requireMcpUser, type McpUser } from './mcpAuth';
+import { requireMcpUser, zoneOf, type McpUser } from './mcpAuth';
 import { WRITE } from './oauthRules';
+import { countForNew } from './ownedCounts';
+import { resolveEffectivePlanForUser, type EffectivePlan } from './plansHelper';
 
 /*
  * The one way for Claude to change something (docs/claude-connector.md): the connection must be allowed to, the person
@@ -36,6 +39,52 @@ const turnedOff = (ability: ClaudeAbility) => `Nothing was changed. The user tur
 export const NOT_ALLOWED = 'Nothing was changed. This connection may read beRuang and add notes to tasks, but not change anything else: it was made before that was possible. The user can allow it in beRuang: Settings > Claude > "Update permission" ("Perbarui izin"), which disconnects and connects again. Everything else keeps working until then.';
 
 export const taskUrl = (id: string): string => `${appUrl()}/?task=${encodeURIComponent(id)}`;
+/** Where an item is in the app. */
+export function itemUrl(kind: string, id: string, spaceId: string): string {
+  if (kind === 'todo') return taskUrl(id);
+  const at = `${appUrl()}/?space=${encodeURIComponent(spaceId)}`;
+  return kind === 'thought' ? `${at}&view=thoughts&note=${encodeURIComponent(id)}` : kind === 'canvas_item' ? `${at}&view=moodboard` : appUrl();
+}
+export const tail = (action: string) => `Action id: ${action} (undo_last_change takes it back).`;
+
+/** One line, without marks that turn text around or can't be seen. */
+export const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim();
+/** A http or https address. It is only kept: nothing here ever opens it. */
+export function webAddress(raw: string, most = 2000): string {
+  let url: URL | null = null;
+  try { url = new URL(raw.trim()); } catch { /* answered below */ }
+  return url && ['http:', 'https:'].includes(url.protocol) && url.href.length <= most ? url.href : refuse(`The url must be a http or https address of at most ${most} characters. Leave it out if there is none.`);
+}
+
+export async function ownSpace(ctx: QueryCtx, { ownerId }: McpUser, id: string): Promise<Doc<'spaces'>> {
+  const space = await ctx.db.query('spaces').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', id)).first();
+  return space ?? refuse(`There is no space with the id "${id}" among the user’s own spaces. Ids come from list_spaces.`);
+}
+
+/** Refuses when the plan of the person has no room for this many more. */
+export async function roomFor(ctx: MutationCtx, { ownerId, user }: McpUser, kind: 'thoughts' | 'todos' | 'canvasItems' | 'connections', limitOf: (limits: EffectivePlan['limits']) => number | null, adding = 1): Promise<void> {
+  const plan = await resolveEffectivePlanForUser(ctx, user);
+  const most = limitOf(plan.limits);
+  if (most === null) return;
+  const room = most - (await countForNew(ctx, ownerId, kind, most, adding));
+  const what = { thoughts: 'thoughts', todos: 'tasks', canvasItems: 'cards', connections: 'connections' }[kind];
+  if (room < adding) refuse(`Nothing was saved. The user’s ${plan.name} plan has room for ${most} ${what}, and ${room > 0 ? `only ${room} more fit` : 'it is full'}. They can delete some in beRuang.`);
+}
+
+/** Above what Claude adds to a text of the person: from whom, and the day. */
+export async function byLine(ctx: QueryCtx, who: McpUser): Promise<string> {
+  const lang = who.user.language === 'id' ? 'id-ID' : 'en-GB';
+  return `[Claude, ${new Date(Date.now()).toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric', timeZone: await zoneOf(ctx, who) })}]`;
+}
+
+/**
+ * What a person can change in a thought or a card, as a hash: when it is another one by now, someone changed it since.
+ * What the app finds out about a link by itself isn't in it, nor where a card stands.
+ */
+export function printOf(item: Partial<Doc<'thoughts'>> | Partial<Doc<'canvasItems'>>, untitled = false): Promise<string> {
+  const i = item as Partial<Doc<'thoughts'> & Doc<'canvasItems'>>;
+  return sha256Hex(JSON.stringify([untitled ? '' : i.title ?? '', i.body ?? '', i.content ?? '', i.passage ?? '', i.tags ?? [], i.pinned ?? false, i.sourceUrl ?? '', i.linkUrl ?? '', i.collection ?? '', i.swatches ?? [], i.followUps?.map((f) => f.text) ?? [], i.attachments?.map((a) => a.id) ?? [], i.storageId ?? '', i.spaceId ?? '']));
+}
 
 export type Caller = McpUser & { callHash: string };
 
@@ -46,8 +95,8 @@ async function sameCall(ctx: QueryCtx, { ownerId, connection, callHash }: Caller
   if (!last || last.callHash !== callHash || last.connectionId !== connection._id || last.undoneAt) return null;
   const rows = last.batchId ? await batchOf(ctx, last) : [last];
   return {
-    text: `This exact call was already done a moment ago, so nothing was done twice.\n${rows.map((r) => `- ${r.title} (id: ${r.targetId}): ${taskUrl(r.targetId)}`).join('\n')}\nAction id: ${rows[0]._id}`,
-    about: { already_done: true, action_id: String(rows[0]._id), items: rows.map((r) => ({ id: r.targetId, title: r.title, url: taskUrl(r.targetId) })) },
+    text: `This exact call was already done a moment ago, so nothing was done twice.\n${rows.map((r) => `- ${r.title} (id: ${r.targetId}): ${itemUrl(r.targetKind, r.targetId, r.spaceId)}`).join('\n')}\nAction id: ${rows[0]._id}`,
+    about: { already_done: true, action_id: String(rows[0]._id), items: rows.map((r) => ({ id: r.targetId, title: r.title, url: itemUrl(r.targetKind, r.targetId, r.spaceId) })) },
   };
 }
 
