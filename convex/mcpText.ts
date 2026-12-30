@@ -28,7 +28,7 @@ const file = (f: Answer) => `- ${dots(f.name, f.type, size(f.bytes), f.caption)}
 const connection = (c: Answer) => lines(`- ${c.type}: **${c.title}** (id: ${c.id})${c.label ? `, "${c.label}"` : ''}`, dots(c.excerpt, c.url) && `  ${dots(c.excerpt, c.url)}`);
 
 const TEXT: Record<string, (a: Answer) => string> = {
-  list_spaces: (a) => (a.spaces.length ? a.spaces.map((s: Answer) => `- **${s.name}** (space id: ${s.id})`).join('\n') : 'There are no spaces yet.'),
+  list_spaces: (a) => (a.spaces.length ? a.spaces.map((s: Answer) => `- **${s.name}** (space id: ${s.id})${s.has_brief ? ', has a brief' : ''}`).join('\n') : 'There are no spaces yet.'),
   get_today: (a) => lines(
     `Today is ${a.today}, ${a.time_now} (${a.time_zone}).`,
     section(a.more_overdue ? 'Overdue (the latest; more with list_tasks due=overdue)' : 'Overdue', a.overdue.map(task)),
@@ -36,11 +36,14 @@ const TEXT: Record<string, (a: Answer) => string> = {
     section('Tomorrow', a.due_tomorrow.map(task)),
     !a.overdue.length && !a.due_today.length && !a.due_tomorrow.length && '\nNo task is due by tomorrow. Tasks without a date: list_tasks with due=none.',
     section('Thoughts changed last', a.recent_thoughts.map(thought)),
+    a.spaces_with_brief.length > 0 && `\nSpaces with a brief (get_context): ${a.spaces_with_brief.map((s: Answer) => `${s.name} (space id: ${s.id})`).join(', ')}`,
   ),
   list_tasks: (a) => (a.items.length ? a.items.map(task).join('\n') : a.next_cursor ? 'Nothing on this page.' : 'No tasks like this.') + more(a),
   get_task: (a) => lines(
     `# ${a.task.title}`,
     dots(`id: ${a.task.id}`, a.task.status, when(a.task) ? `due ${when(a.task)}` : 'no date', a.task.repeats && repeatLabel(a.task.repeats, 'en'), a.task.priority !== 'normal' && a.task.priority, a.task.space && `space: ${a.task.space}`, a.task.made_by_claude && 'made by Claude'),
+    a.task.has_brief && `The space of this task has a brief (get_context with space_id ${a.task.space_id}).`,
+    a.last_progress && `\n## Where the work stands (${dots(a.last_progress.created_at.slice(0, 10), a.last_progress.title)})\n${quoted(a.last_progress.body)}`,
     a.task.source && `From: ${dots(a.task.source.label, a.task.source.url)}`,
     a.task.note && `\n## Note\n${quoted(a.task.note)}`,
     section('Sub-tasks', (a.task.subtasks ?? []).map((s: Answer) => `- [${s.done ? 'x' : ' '}] ${s.title} (sub-task id: ${s.id})`)),
@@ -49,6 +52,12 @@ const TEXT: Record<string, (a: Answer) => string> = {
     section('Links', a.links.map(link)),
     section('Files', a.files.map(file)),
     section('Earlier notes from Claude', a.notes_from_claude.map((n: Answer) => `### ${dots(n.title || n.kind, n.created_at.slice(0, 10))}\n${quoted(n.body)}`)),
+  ),
+  get_context: (a) => lines(
+    `# About the user\n${a.about_me ? quoted(a.about_me) : 'Nothing written yet.'}`,
+    a.space && `\n# Brief of ${a.space} (space id: ${a.space_id})\n${a.brief ? quoted(a.brief) : 'This space has no brief yet.'}`,
+    a.briefs && section('Briefs of spaces (the start of each)', a.briefs.map((b: Answer) => `- **${b.space}** (space id: ${b.space_id}): ${b.excerpt.replace(/\s+/g, ' ')}`)),
+    a.briefs && !a.briefs.length && '\nNo space has a brief yet.',
   ),
   list_thoughts: (a) => (a.items.length ? a.items.map(thought).join('\n') : a.next_cursor ? 'Nothing on this page.' : 'No thoughts like this.') + more(a),
   get_thought: (a) => lines(

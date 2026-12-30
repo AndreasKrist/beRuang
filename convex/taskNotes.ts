@@ -7,6 +7,7 @@ import { requireSessionUser } from './auth';
 import { record } from './claudeChanges';
 import { DELETED_ITEM_TTL_MS } from './deletedItems';
 import { requireMcpUser } from './mcpAuth';
+import { noteKind } from './noteKinds';
 import { WRITE_NOTES } from './oauthRules';
 import { resolveEffectivePlanForUser } from './plansHelper';
 import { enforceRateLimit } from './rateLimit';
@@ -17,7 +18,6 @@ import { addNoteBytes, textBytes, textUse } from './storageUse';
  * of one task when its options are open; the list only knows how many there are, from `todos.claudeNotes`.
  */
 
-export const NOTE_KINDS = ['plan', 'draft', 'summary', 'checklist', 'other'] as const;
 export const MOST_TITLE = 120;
 export const MOST_BODY = 20_000;
 /** Reading a task's notes reads them whole, so there can't be endlessly many. */
@@ -42,7 +42,7 @@ export const livingNotes = async (ctx: QueryCtx, ownerId: string, taskId: string
 export const add = internalMutation({
   args: {
     tokenHash: v.string(), taskId: v.string(), title: v.optional(v.string()), body: v.string(),
-    kind: v.union(v.literal('plan'), v.literal('draft'), v.literal('summary'), v.literal('checklist'), v.literal('other')),
+    kind: noteKind,
   },
   handler: async (ctx, { tokenHash, taskId, kind, title, body }): Promise<{ id: string; title: string } | { refused: string }> => {
     const who = await requireMcpUser(ctx, tokenHash, WRITE_NOTES);

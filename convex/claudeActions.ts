@@ -5,6 +5,7 @@ import type { Doc } from './_generated/dataModel';
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { requireSessionUser } from './auth';
 import { batchOf, changes, refuse } from './claudeChanges';
+import { waitingCount, withdraw } from './claudeContext';
 import { DELETED_ITEM_TTL_MS, isDeleted } from './deletedItems';
 import { living, zoneOf } from './mcpAuth';
 import { enforceRateLimit } from './rateLimit';
@@ -14,6 +15,7 @@ import { followRepeat, removeTask } from './workspace';
 /* What Claude changed: shown in the app, and taken back from there or by Claude itself. */
 
 type Action = Doc<'claudeActions'>;
+const SUGGESTION = 'suggest_context_update';
 /** Why something stayed as it is: the person changed it since, Claude did, or it is no longer there. */
 type Kept = 'changed' | 'newer' | 'gone';
 
@@ -30,6 +32,7 @@ async function undoTask(ctx: MutationCtx, action: Action, today: string | undefi
     const note = id && (await ctx.db.get(id));
     return note && (await markNote(ctx, note, true)) ? {} : { why: 'gone' };
   }
+  if (action.tool === SUGGESTION) return (await withdraw(ctx, ownerId, targetId)) ? {} : { why: 'gone' };
   const task = await ctx.db.query('todos').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', targetId)).first();
   if (!task) return { why: 'gone' };
   if (task.updatedAt !== action.stamp) {
@@ -147,7 +150,7 @@ export const undoLast = changes(null, { action_id: v.optional(v.string()) }, asy
   const about = kept.map((k) => `- "${k.title}" (id: ${k.id}): ${WHY[k.why]}.`);
   if (!undone.length) return refuse(`Nothing was undone.\n${about.join('\n')}`);
   return {
-    text: [`Undone (${action.tool}): ${undone.map((u) => `"${u.title}"`).join(', ')}.`, ...(about.length ? ['Not undone:', ...about] : [])].join('\n'),
+    text: [`Undone (${action.tool}): ${undone.map((u) => `"${u.title || 'about the user'}"`).join(', ')}.`, ...(about.length ? ['Not undone:', ...about] : [])].join('\n'),
     about: { tool: action.tool, undone, not_undone: kept.map(({ id: item, title, why }) => ({ id: item, title, why: WHY[why] })) },
   };
 });
@@ -169,18 +172,18 @@ export type ClaudeActionLine = ReturnType<typeof line>;
 /** One line for each call, however many items it touched: the first of them. The rows come newest first. */
 const oneEach = (rows: Action[]): Action[] => rows.filter((r, i) => !r.batchId || rows[i + 1]?.batchId !== r.batchId);
 
-/** What Claude did since this tab was opened. It stays small: five rows, and none at all without a living connection. */
+/** What Claude did since this tab was opened, and how many suggestions wait. It stays small: five rows, and none at all without a living connection. */
 export const news = query({
   args: { sessionToken: v.optional(v.string()), since: v.number() },
   handler: async (ctx, { sessionToken, since }) => {
     const user = await requireSessionUser(ctx, sessionToken).catch(() => null);
     if (!user || !(await living(ctx, user.userId)).length) return null;
     const rows = await ctx.db.query('claudeActions').withIndex('by_owner_createdAt', (q) => q.eq('ownerId', user.userId).gt('createdAt', since)).order('desc').take(5);
-    return oneEach(rows).map(line);
+    return { lines: oneEach(rows).map(line), waiting: await waitingCount(ctx, user.userId) };
   },
 });
 
-/** The last 50 changes, for Settings. Notes from before changes were written down fill the rest of the list. */
+/** The last 50 changes, for Settings. Suggestions are answered above that list, not undone in it. Notes from before changes were written down fill the rest of the list. */
 export const recent = query({
   args: { sessionToken: v.optional(v.string()) },
   handler: async (ctx, { sessionToken }) => {
@@ -188,7 +191,7 @@ export const recent = query({
     if (!user) return null;
     const MOST = 50;
     const rows = await ctx.db.query('claudeActions').withIndex('by_owner_createdAt', (q) => q.eq('ownerId', user.userId)).order('desc').take(MOST);
-    const lines = oneEach(rows).map((r) => ({ ...line(r), undoable: !r.undoneAt }));
+    const lines = oneEach(rows).map((r) => ({ ...line(r), undoable: !r.undoneAt && r.tool !== SUGGESTION }));
     return rows.length === MOST ? lines : [...lines, ...(await oldNotes(ctx, user.userId, rows, MOST - rows.length))].sort((a, b) => b.createdAt - a.createdAt);
   },
 });

@@ -290,7 +290,7 @@ describe('taking it back', () => {
     expect((await list())[2]).toMatchObject({ undone: true, undoable: false });
 
     const news = (since: number) => t.query(api.claudeActions.news, { ...own, since });
-    expect((await news(NOW + 2500))!.map((x) => x.tool)).toEqual(['update_task', 'create_tasks']);
+    expect((await news(NOW + 2500))!.lines.map((x) => x.tool)).toEqual(['update_task', 'create_tasks']);
     const [{ id }] = (await t.query(api.mcpAuth.status, own))!.connections;
     await t.mutation(api.mcpAuth.disconnect, { ...own, id: id as never });
     expect(await news(0)).toBeNull();
@@ -308,7 +308,7 @@ describe('what the person allows', () => {
     await fill(t, ana);
     const { access_token: token } = await connect(t, ana);
     const status = async () => (await t.query(api.mcpAuth.status, { sessionToken: ana.sessionToken }))!.may;
-    expect(await status()).toEqual({ createTasks: true, changeTasks: true, finishTasks: false, writeThoughts: true, addCards: true, planDay: true });
+    expect(await status()).toEqual({ createTasks: true, changeTasks: true, finishTasks: false, writeThoughts: true, addCards: true, planDay: true, suggestContext: true });
     const before = await tasks(t, ana);
     expect(await refused(t, token, 'complete_task', { task_id: 't-now', done: true })).toMatch(/turned this off in beRuang: Settings > Claude > "Mark tasks as done \/ Menandai tugas selesai"/);
     await may(t, ana, 'createTasks', false);

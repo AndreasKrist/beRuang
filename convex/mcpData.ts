@@ -5,6 +5,7 @@ import { dayPlus } from '../src/utils/repeat';
 import { clockIn } from '../src/utils/zones';
 import type { Doc, Id } from './_generated/dataModel';
 import { internalQuery, type QueryCtx } from './_generated/server';
+import { contextOf } from './claudeContext';
 import { requireMcpUser, zoneOf, type McpUser } from './mcpAuth';
 import { READ } from './oauthRules';
 import { livingNotes } from './taskNotes';
@@ -181,7 +182,9 @@ function tasksIn(ctx: QueryCtx, ownerId: string, spaceId: string | undefined, do
 
 const spacesOf = async (ctx: QueryCtx, ownerId: string) =>
   ctx.db.query('spaces').withIndex('by_ownerId', (q) => q.eq('ownerId', ownerId)).take(100);
-const spaceNames = async (ctx: QueryCtx, ownerId: string) => new Map((await spacesOf(ctx, ownerId)).map((s) => [s.clientId, s.name]));
+const spaceNames = async (ctx: QueryCtx, ownerId: string) => namesOf(await spacesOf(ctx, ownerId));
+const namesOf = (spaces: Doc<'spaces'>[]) => new Map(spaces.map((s) => [s.clientId, s.name]));
+const hasBrief = (space: Doc<'spaces'> | null) => (space?.brief ? true : undefined);
 
 const PRIORITY: Record<string, string> = { high: 'important', low: 'can wait' };
 const taskLine = (t: Todo, names: Map<string, string>) => ({
@@ -281,7 +284,7 @@ const paged = <T>(items: T[], next: string | undefined) => ({ count: items.lengt
 
 export const listSpaces = reads({}, async (ctx, { ownerId }) => {
   const rows = await spacesOf(ctx, ownerId);
-  return { spaces: rows.sort((a, b) => a.createdAt - b.createdAt).map((s) => ({ id: s.clientId, name: s.name })) };
+  return { spaces: rows.sort((a, b) => a.createdAt - b.createdAt).map((s) => ({ id: s.clientId, name: s.name, has_brief: hasBrief(s) })) };
 });
 
 export const getToday = reads({}, async (ctx, who) => {
@@ -291,13 +294,14 @@ export const getToday = reads({}, async (ctx, who) => {
   const tomorrow = dayPlus(day, 1);
   const LATE = 30;
   const open = (from: string, to: string) => ctx.db.query('todos').withIndex('by_owner_done_due', (q) => q.eq('ownerId', ownerId).eq('done', false).gte('dueDate', from).lte('dueDate', to));
-  const [names, late, today, next, thoughts] = await Promise.all([
-    spaceNames(ctx, ownerId),
+  const [spaces, late, today, next, thoughts] = await Promise.all([
+    spacesOf(ctx, ownerId),
     open('0', dayPlus(day, -1)).order('desc').take(LATE + 1),
     open(day, day).take(50),
     open(tomorrow, tomorrow).take(30),
     ctx.db.query('thoughts').withIndex('by_owner_updatedAt', (q) => q.eq('ownerId', ownerId)).order('desc').take(5),
   ]);
+  const names = namesOf(spaces);
   const lines = (rows: Todo[]) => rows.sort(inOrderOfDay).map((t) => taskLine(t, names));
   return {
     today: day,
@@ -308,6 +312,7 @@ export const getToday = reads({}, async (ctx, who) => {
     due_today: lines(today),
     due_tomorrow: lines(next),
     recent_thoughts: thoughts.map((t) => thoughtLine(t, names)),
+    spaces_with_brief: spaces.filter(hasBrief).map((s) => ({ id: s.clientId, name: s.name, has_brief: true })),
   };
 });
 
@@ -338,8 +343,17 @@ export const getTask = reads({ task_id: v.string() }, async (ctx, { ownerId }, a
   ]);
   const linkedFiles = linked ? await filesOfThought(ctx, linked) : [];
   let room = 6000;
+  const noteOf = (n: Doc<'taskNotes'>) => {
+    const body = cut(n.body, Math.max(200, room))!;
+    room -= body.length;
+    return { id: String(n._id), kind: n.kind, title: n.title, created_at: iso(n.createdAt), body };
+  };
+  // Where the work stands comes first, so that a new chat knows it at once. The notes are newest first.
+  const progress = notes.find((n) => n.kind === 'progress');
+  const lastProgress = progress && noteOf(progress);
   const task = {
     ...taskLine(t, new Map(space ? [[space.clientId, space.name]] : [])),
+    has_brief: hasBrief(space),
     note_excerpt: undefined,
     note: t.note,
     subtasks: t.subtasks?.map((s) => ({ id: s.id, title: s.title, done: s.done })),
@@ -348,6 +362,7 @@ export const getTask = reads({ task_id: v.string() }, async (ctx, { ownerId }, a
   };
   return {
     task,
+    last_progress: lastProgress,
     linked_thought: linked ? { id: linked.clientId, title: nameOfThought(linked), body: cut(linked.body, 4000), quote: cut(linked.passage, 2000) } : undefined,
     connections: around.items.map(connectionLine),
     more_connections: around.more || undefined,
@@ -356,11 +371,7 @@ export const getTask = reads({ task_id: v.string() }, async (ctx, { ownerId }, a
       [...(t.source?.url ? [{ url: t.source.url, from: 'where the task came from' }] : []), ...urlsIn(t.note).map((url) => ({ url, from: 'task note' })), ...urlsIn(linked?.body).map((url) => ({ url, from: 'linked thought' })), ...around.items.flatMap((i) => i.urls.map((url) => ({ url, from: `${i.type}: ${i.title}` })))],
     ),
     files: once([...linkedFiles, ...around.items.flatMap((i) => i.files)]),
-    notes_from_claude: notes.slice(0, 10).map((n) => {
-      const body = cut(n.body, Math.max(200, room))!;
-      room -= body.length;
-      return { id: String(n._id), kind: n.kind, title: n.title, created_at: iso(n.createdAt), body };
-    }),
+    notes_from_claude: notes.filter((n) => n !== progress).slice(0, 10).map(noteOf),
   };
 });
 
@@ -471,6 +482,19 @@ export const getFile = reads({ file_id: v.string() }, async (ctx, { ownerId }, a
   const id = ctx.db.system.normalizeId('_storage', a.file_id);
   const file = id && (await fileInfo(ctx, ownerId, id));
   return file ?? gone('file');
+});
+
+/** What the person wrote for Claude. Whole for one space; without one the start of each brief, which the spaces know themselves. */
+export const getContext = reads({ space_id: v.optional(v.string()) }, async (ctx, { ownerId }, a) => {
+  const me = (await contextOf(ctx, ownerId, undefined))?.text.trim() || undefined;
+  if (a.space_id === undefined) {
+    const spaces = (await spacesOf(ctx, ownerId)).filter((s) => s.brief);
+    return { about_me: me, briefs: spaces.map((s) => ({ space_id: s.clientId, space: s.name, excerpt: s.brief })) };
+  }
+  const space = await ctx.db.query('spaces').withIndex('by_owner_clientId', (q) => q.eq('ownerId', ownerId).eq('clientId', a.space_id!)).first();
+  if (!space) return gone('space');
+  const brief = space.brief ? await contextOf(ctx, ownerId, space.clientId) : null;
+  return { about_me: me, space: space.name, space_id: space.clientId, brief: brief?.text, brief_updated_at: brief ? iso(brief.updatedAt) : undefined };
 });
 
 export const taskName = reads({ task_id: v.string() }, async (ctx, { ownerId }, a) => {

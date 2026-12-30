@@ -2,7 +2,7 @@
  * What a connected Claude may do, chosen in Settings. The server checks it with every change (`claudeChanges.ts`).
  * The value is what counts until someone chooses.
  */
-export const CLAUDE_MAY = { createTasks: true, changeTasks: true, finishTasks: false, writeThoughts: true, addCards: true, planDay: true };
+export const CLAUDE_MAY = { createTasks: true, changeTasks: true, finishTasks: false, writeThoughts: true, addCards: true, planDay: true, suggestContext: true };
 export type ClaudeAbility = keyof typeof CLAUDE_MAY;
 export const ABILITIES = Object.keys(CLAUDE_MAY) as ClaudeAbility[];
 /** Already on the list, but nothing uses them yet. */

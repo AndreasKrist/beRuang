@@ -29,6 +29,7 @@ export const NAMES: Record<ClaudeAbility, string> = {
   writeThoughts: 'Create and add to thoughts / Membuat dan menambah pikiran',
   addCards: 'Add cards to the Board / Menambah kartu Papan',
   planDay: 'Write the plan of the day / Menulis rencana hari',
+  suggestContext: 'Suggest changes to what you wrote for it / Mengusulkan perubahan pada yang kamu tulis untuknya',
 };
 const turnedOff = (ability: ClaudeAbility) => `Nothing was changed. The user turned this off in beRuang: Settings > Claude > "${NAMES[ability]}". They can turn it on there and ask again.`;
 /** For connections from before `beruang.write`. An answer and not a 403, which would make a good connection look broken. */

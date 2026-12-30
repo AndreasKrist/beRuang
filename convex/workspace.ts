@@ -16,6 +16,7 @@ import {
 import { canUsePhoto, hasConcurrentEditConflict } from './sharingRules';
 import { deleteDesignsForSpace } from './designs';
 import { isDeleted, markDeleted } from './deletedItems';
+import { deleteContextOf } from './claudeContext';
 import { deleteNotesOf, restoreNotesOf } from './taskNotes';
 import { countForNew } from './ownedCounts';
 import { cardRows, connectionRows, drawingRows, noteRows, quoteRows, spaceRows, thoughtRows, todoRows } from './workspaceShape';
@@ -524,6 +525,7 @@ export const deleteSpace = mutation({
     for (const d of drawings) await ctx.db.delete(d._id);
     for (const cp of cpItems) await ctx.db.delete(cp._id);
     for (const c of conns) await ctx.db.delete(c._id);
+    await deleteContextOf(ctx, userId, id);
     await deleteRecallForSpace(ctx, userId, id);
     await deleteDesignsForSpace(ctx, userId, id);
   },

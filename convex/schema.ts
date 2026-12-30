@@ -1,6 +1,7 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 import { step } from './bearTools';
+import { noteKind } from './noteKinds';
 
 /** On what Claude made: which connection, and when. */
 const byClaude = v.optional(v.object({ connectionId: v.id('mcpConnections'), name: v.string(), at: v.number() }));
@@ -195,6 +196,8 @@ export default defineSchema({
     name: v.string(),
     accent: v.string(),
     motif: v.string(),
+    /** How the brief for Claude begins, when there is one. The whole text is in `claudeContext`. */
+    brief: v.optional(v.string()),
     createdAt: v.number(),
   })
     .index('by_clientId', ['clientId'])
@@ -475,7 +478,7 @@ export default defineSchema({
     ownerId: v.string(),
     taskId: v.string(),
     spaceId: v.string(),
-    kind: v.union(v.literal('plan'), v.literal('draft'), v.literal('summary'), v.literal('checklist'), v.literal('other')),
+    kind: noteKind,
     title: v.optional(v.string()),
     body: v.string(),
     author: v.literal('claude'),
@@ -490,6 +493,28 @@ export default defineSchema({
     .index('by_owner_task', ['ownerId', 'taskId', 'createdAt'])
     .index('by_owner_createdAt', ['ownerId', 'createdAt'])
     .index('by_deletedAt', ['deletedAt']),
+
+  /** What someone wrote for Claude: about themself, and a brief for each space (`claudeContext.ts`). */
+  claudeContext: defineTable({
+    ownerId: v.string(),
+    /** Missing for the text about the person. */
+    spaceId: v.optional(v.string()),
+    text: v.string(),
+    updatedAt: v.number(),
+  }).index('by_owner_space', ['ownerId', 'spaceId']),
+
+  /** What Claude would like to change in those texts. Gone once the person has answered. */
+  contextSuggestions: defineTable({
+    ownerId: v.string(),
+    connectionId: v.id('mcpConnections'),
+    clientName: v.string(),
+    spaceId: v.optional(v.string()),
+    text: v.string(),
+    /** The passage it takes the place of. Without one it is added at the end. */
+    replaces: v.optional(v.string()),
+    reason: v.string(),
+    createdAt: v.number(),
+  }).index('by_ownerId', ['ownerId']),
 
   /** What Claude changed, one row for each item, to show it and to take it back (`claudeActions.ts`). Kept for 30 days. */
   claudeActions: defineTable({
