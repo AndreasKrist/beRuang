@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 import { Check, Plus, X } from 'lucide-react';
 import { useLanguage, useT } from '../i18n/translations';
 import type { Subtask, TodoItem } from '../types/workspace';
@@ -74,15 +74,24 @@ export function TaskDetails({ todo, onChange }: { todo: TodoItem; onChange: Chan
   const list = useRef<HTMLUListElement>(null);
   const subtasks = todo.subtasks ?? [];
   const set = (next: Subtask[]) => onChange({ subtasks: next.length ? next : undefined });
-  const focus = (index: number) => window.setTimeout(() => list.current?.querySelectorAll<HTMLInputElement>('.subtask__title')[index]?.focus(), 0);
+  /** The sub-task to type in next. Focused as soon as it is there: a moment later, fast typing would still end up in the old one. */
+  const next = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const row = next.current === null ? -1 : subtasks.findIndex((s) => s.id === next.current);
+    if (row < 0) return;
+    next.current = null;
+    list.current?.querySelectorAll<HTMLInputElement>('.subtask__title')[row]?.focus();
+  });
   const addAfter = (index: number) => {
     if (subtasks.length >= MOST_SUBTASKS) return;
-    set([...subtasks.slice(0, index + 1), { id: `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, title: '', done: false }, ...subtasks.slice(index + 1)]);
-    focus(index + 1);
+    const id = `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    next.current = id;
+    set([...subtasks.slice(0, index + 1), { id, title: '', done: false }, ...subtasks.slice(index + 1)]);
   };
   const remove = (index: number, back = false) => {
-    set(subtasks.filter((_, i) => i !== index));
-    if (back) focus(Math.max(0, index - 1));
+    const rest = subtasks.filter((_, i) => i !== index);
+    if (back) next.current = rest[Math.max(0, index - 1)]?.id ?? null;
+    set(rest);
   };
   return (
     <>
