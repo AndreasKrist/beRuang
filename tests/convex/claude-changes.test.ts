@@ -364,7 +364,7 @@ describe('what the person allows', () => {
     const { t, token } = await ready();
     const { result } = await (await ask(t, token, 'tools/list')).json();
     const hint = Object.fromEntries(result.tools.map((x: { name: string; annotations: { readOnlyHint: boolean; destructiveHint?: boolean } }) => [x.name, x.annotations.readOnlyHint ? 'reads' : x.annotations.destructiveHint ? 'changes' : 'adds']));
-    expect(hint).toMatchObject({ get_task: 'reads', add_task_note: 'adds', create_tasks: 'adds', add_subtasks: 'adds', update_task: 'changes', set_subtask_done: 'changes', complete_task: 'changes', undo_last_change: 'changes' });
+    expect(hint).toMatchObject({ get_task: 'reads', add_task_note: 'adds', create_tasks: 'adds', add_subtasks: 'adds', update_task: 'changes', set_subtask_done: 'changes', complete_task: 'changes', set_day_plan: 'changes', get_week: 'reads', undo_last_change: 'changes' });
     const update = result.tools.find((x: { name: string }) => x.name === 'update_task').inputSchema;
     expect([update.properties.due_date.type, update.required, update.additionalProperties]).toEqual([['string', 'null'], ['task_id'], false]);
     const one = result.tools.find((x: { name: string }) => x.name === 'create_tasks').inputSchema.properties.tasks;

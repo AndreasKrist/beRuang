@@ -79,7 +79,7 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     const day = (i) => new Date(Date.now() + (i - 20) * 86_400_000).toISOString().slice(0, 10);
     fill(backend, 'thoughts', Array.from({ length: 300 }, (_, i) => ({ ownerId, clientId: `th-${i}`, spaceId: SPACE, title: `Thought ${i}`, body: words(330, i).slice(0, 2000), tags: ['daily', WORDS[i % WORDS.length]], pinned: false, createdAt: old + i * 3_600_000, updatedAt: old + i * 3_600_000 })));
     fill(backend, 'thoughts', Array.from({ length: 30 }, (_, i) => ({ ownerId, clientId: `pr-${i}`, spaceId: SPACE, title: `Prompt ${i}`, body: words(660, i).slice(0, 4000), tags: ['prompt'], isPrompt: true, promptFor: i % 2 ? 'claude' : 'claude-code', pinned: false, createdAt: old - i, updatedAt: old - i * 1000 })));
-    fill(backend, 'todos', Array.from({ length: 150 }, (_, i) => ({ ownerId, clientId: `todo-${i}`, spaceId: SPACE, title: `Task ${i} ${words(5, i)}`, done: i % 3 === 0, priority: i % 5 ? 'medium' : 'high', ...(i % 4 ? { dueDate: day(i % 40) } : {}), ...(i === 1 ? { linkedNoteId: 'th-1', note: 'Call them first' } : {}), createdAt: old + i * 3_600_000 })));
+    fill(backend, 'todos', Array.from({ length: 150 }, (_, i) => ({ ownerId, clientId: `todo-${i}`, spaceId: SPACE, title: `Task ${i} ${words(5, i)}`, done: i % 3 === 0, priority: i % 5 ? 'medium' : 'high', ...(i % 4 ? { dueDate: day(i % 40) } : {}), ...(i === 1 ? { linkedNoteId: 'th-1', note: 'Call them first' } : {}), createdAt: old + i * 3_600_000, updatedAt: old + i * 3_600_000, ...(i % 3 ? {} : { doneAt: Date.now() - i * 60_000 }) })));
     fill(backend, 'canvasItems', Array.from({ length: 60 }, (_, i) => ({ ownerId, clientId: `ci-${i}`, spaceId: SPACE, kind: i % 2 ? 'link' : 'image', x: i * 20, y: i * 10, width: 260, height: 180, zIndex: i, tone: 'paper', title: `Card ${i}`, content: words(30, i), tags: [], updatedAt: old })));
     fill(backend, 'connections', Array.from({ length: 6 }, (_, i) => ({ ownerId, clientId: `conn-${i}`, spaceId: SPACE, fromId: 'todo-1', fromType: 'todo', toId: i % 2 ? `th-${i + 50}` : `ci-${i}`, toType: i % 2 ? 'thought' : 'canvas_item', createdAt: old })));
   }, { timeout: 170_000 });
@@ -167,6 +167,7 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     // The button on the task: the prompt is copied, and Claude opens with it.
     await page.evaluate(() => { window.open = (to) => { window.opened = to; return {}; }; });
     await page.getByRole('button', { name: 'Start with Claude' }).click();
+    await page.getByRole('menuitem', { name: 'Prepare it' }).click();
     await page.waitForFunction(() => window.opened);
     const opened = new URL(await page.evaluate(() => window.opened));
     assert.equal(opened.origin + opened.pathname, 'https://claude.ai/new');
@@ -239,25 +240,34 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     if (!access) { t.skip('needs Chrome or Edge'); return; }
     await page.goto('about:blank');
     spent = meter(backend);
+    // All of them together have to stay below the 120 requests a minute a connection has.
+    const TIMES = 8;
     const questions = {
       get_today: ['getToday', () => ({})], list_tasks: ['listTasks', () => ({})], get_task: ['getTask', () => ({ task_id: 'todo-1' })],
       search: ['search', (i) => ({ query: `${WORDS[i]} ${WORDS[i + 3]}` })], list_thoughts: ['listThoughts', () => ({})],
-      get_thought: ['getThought', (i) => ({ thought_id: `th-${i}` })], list_board: ['listBoard', () => ({ space_id: SPACE })], list_spaces: ['listSpaces', () => ({})], get_context: ['getContext', () => ({ space_id: SPACE })], list_prompts: ['listPrompts', () => ({})],
+      get_thought: ['getThought', (i) => ({ thought_id: `th-${i}` })], list_board: ['listBoard', () => ({ space_id: SPACE })], list_spaces: ['listSpaces', () => ({})], get_context: ['getContext', () => ({ space_id: SPACE })], get_week: ['getWeek', () => ({})], get_day_plan: ['getDayPlan', () => ({})], list_prompts: ['listPrompts', () => ({})],
     };
-    for (const [name, [, args]] of Object.entries(questions)) for (let i = 0; i < 10; i++) {
+    const today = (await tool('get_today')).today;
+    /** As full as it gets. */
+    const plan = (i) => ({ day: today, summary: words(60, i).slice(0, 500), items: Array.from({ length: 12 }, (_, n) => ({ text: words(12, i + n), task_id: `todo-${n + i}`, start: '09:00', end: '09:30', note: words(30, n).slice(0, 200) })) });
+    await tool('set_day_plan', plan(0));
+    spent();
+    for (const [name, [, args]] of Object.entries(questions)) for (let i = 0; i < TIMES; i++) {
       // Each one a little different, so that no answer comes from Convex's cache.
       if (i) await backend.mutation('workspace:upsertSpace', { sessionToken: token, id: SPACE, name: `Daily ${name} ${i}`, accent: 'cobalt', motif: 'arch', createdAt: 1 });
+      // This one doesn't ask for spaces.
+      if (name === 'get_day_plan') for (const removed of [true, false]) await backend.mutation('dayPlans:setRemoved', { sessionToken: token, day: today, removed });
       const got = await tool(name, args(i));
       assert.ok(JSON.stringify(got).length < 20_000);
       if (name === 'list_tasks' || name === 'list_thoughts') assert.equal(got.count, 25);
     }
     const all = spent();
-    spent.table('10 of each question', all);
+    spent.table(`${TIMES} of each question`, all);
     for (const [name, [fn]] of Object.entries(questions)) {
       const row = all.rows.find((r) => r.name === `mcpData:${fn}`);
-      assert.equal(row?.calls, 10, `every ${name} was measured`);
-      console.log(`# ${name}: ${(row.read / 10).toFixed(1)} KB read each`);
-      assert.ok(process.env.MEASURE || row.read / 10 <= MOST_KB, `${name}: ${row.read / 10} KB`);
+      assert.equal(row?.calls, TIMES, `every ${name} was measured`);
+      console.log(`# ${name}: ${(row.read / TIMES).toFixed(1)} KB read each`);
+      assert.ok(process.env.MEASURE || row.read / TIMES <= MOST_KB, `${name}: ${row.read / TIMES} KB`);
     }
     const admit = all.rows.find((r) => r.name === 'mcpAuth:admit');
     console.log(`# letting each one in: ${(admit.read / admit.calls).toFixed(1)} KB read, ${(admit.write / admit.calls).toFixed(1)} KB written`);
@@ -282,6 +292,7 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
       add_subtasks: ['claudeTasks:addSubtasks', (i) => ({ task_id: `todo-${i + 20}`, titles: ['one', 'two', 'three', 'four', 'five'] })],
       set_subtask_done: ['claudeTasks:setSubtaskDone', (i) => ({ task_id: `todo-${i + 20}`, subtask_id: steps[i], done: true })],
       complete_task: ['claudeTasks:completeTask', (i) => ({ task_id: `todo-${i * 3 + 40}`, done: true })],
+      set_day_plan: ['dayPlans:setDayPlan', plan],
       suggest_context_update: ['claudeContext:suggest', (i) => ({ text: `Fact ${i} ${words(60, i)}`, reason: 'You said so' })],
       append_to_thought: ['claudeThoughts:appendToThought', (i) => ({ thought_id: `th-${i + 100}`, text: words(60, i) })],
       add_board_card: ['claudeBoard:addCard', (i) => ({ space_id: SPACE, kind: 'link', link_url: `https://example.test/${i}`, content: words(20, i) })],

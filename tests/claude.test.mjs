@@ -89,7 +89,7 @@ test('the page that asks for permission has an address of its own, that stays as
 });
 
 test('nothing for Claude on the server asks an AI', () => {
-  for (const file of readdirSync('convex').filter((f) => /^(mcp|oauth|taskNotes|http)/.test(f))) {
+  for (const file of readdirSync('convex').filter((f) => /^(mcp|oauth|taskNotes|http|claude|dayPlans)/.test(f))) {
     assert.doesNotMatch(readFileSync(`convex/${file}`, 'utf8'), /generativelanguage|gemini|api\.anthropic|api\.openai|from '\.\/(aiRecap|aiGuard|bear)/i, file);
   }
 });
