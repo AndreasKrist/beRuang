@@ -1,6 +1,6 @@
 # beRuang di Claude (server MCP)
 
-Claude membaca tugas, pikiran, link, dan file dari beRuang, menambah dan mengubah tugas, dan menyimpan rencana atau draf ke sebuah tugas. Claude tidak pernah menghapus, dan semua perubahannya bisa diurungkan. Semua pemikiran terjadi di akun Claude milik orangnya. Server beRuang hanya menjawab pertanyaan data dan tidak pernah memanggil AI untuk fitur ini.
+Claude membaca tugas, pikiran, link, dan file dari beRuang, menambah dan mengubah tugas, menyimpan pikiran, prompt, dan kartu Papan, dan menyimpan rencana atau draf ke sebuah tugas. Claude tidak pernah menghapus, dan semua perubahannya bisa diurungkan. Semua pemikiran terjadi di akun Claude milik orangnya. Server beRuang hanya menjawab pertanyaan data dan tidak pernah memanggil AI untuk fitur ini.
 
 ## Alamat
 
@@ -37,6 +37,8 @@ Settings mengambil URL connector dari server (`mcpAuth:status`), bukan dari env 
 | `convex/mcpText.ts` | Jawaban sebagai Markdown |
 | `convex/claudeChanges.ts` | Satu-satunya jalan untuk mengubah: scope, izin per kemampuan, panggilan ganda, catatan perubahan |
 | `convex/claudeTasks.ts` | Tool tugas |
+| `convex/claudeThoughts.ts` | Pikiran baru, tambahan di akhir pikiran, prompt |
+| `convex/claudeBoard.ts` | Kartu Papan |
 | `convex/claudeActions.ts` | Mengurungkan, mengembalikan, Aktivitas, kabar untuk toast |
 | `convex/claudeContext.ts` | "Tentang aku", brief per ruang, dan usulan Claude untuk keduanya |
 | `convex/taskNotes.ts` | Catatan dari Claude: tambah, hapus, pulihkan |
@@ -67,10 +69,10 @@ Satu baris `mcpConnections` adalah satu keluarga token, jadi `mcpTokens` tidak p
 
 ## Tool
 
-- Scope `beruang.read`: `list_spaces`, `get_today`, `list_tasks`, `get_task`, `list_thoughts`, `get_thought`, `list_board`, `search`, `get_file`, `get_context`.
+- Scope `beruang.read`: `list_spaces`, `get_today`, `list_tasks`, `get_task`, `list_thoughts`, `get_thought`, `list_board`, `search`, `get_file`, `get_context`, `list_prompts`.
 - Scope `beruang.notes.write`: `add_task_note`.
 - Scope `beruang.write`: tool di tabel ini.
-- Prompt di menu Claude: `siapkan_tugas`, `lanjutkan_tugas`, `apa_sekarang`.
+- Prompt di menu Claude: `siapkan_tugas`, `lanjutkan_tugas`, `request_jadi_tugas`, `apa_sekarang`.
 - Resources, isinya sama dengan `get_context`: `beruang://context/me` dan `beruang://context/space/{space_id}`. Butuh token dan scope `beruang.read`. Tanpa subscriptions, karena Claude belum mendukungnya.
 
 | Tool | Kemampuan di Settings | Anotasi |
@@ -79,6 +81,8 @@ Satu baris `mcpConnections` adalah satu keluarga token, jadi `mcpTokens` tidak p
 | `add_subtasks` | Mengubah tugas | menambah |
 | `update_task`, `set_subtask_done` | Mengubah tugas | `destructiveHint` |
 | `complete_task` | Menandai tugas selesai (awalnya mati) | `destructiveHint` |
+| `create_thought`, `append_to_thought`, `save_prompt` | Membuat dan menambah pikiran | menambah |
+| `add_board_card` | Menambah kartu Papan | menambah |
 | `suggest_context_update` | Mengusulkan perubahan konteks | menambah |
 | `undo_last_change` | selalu boleh | `destructiveHint` |
 
@@ -86,9 +90,10 @@ Aturan dan batasnya:
 
 - Jawaban maksimal ±20.000 karakter (`get_thought` 45.000). Yang terlalu panjang dipotong mulai dari teks terpanjang.
 - Halaman bisa berisi lebih sedikit dari `limit` dan tetap punya `next_cursor`: pembacaan berhenti di sekitar 90.000 karakter.
-- Batas per koneksi: 120 permintaan per menit, 30 catatan per jam, 120 perubahan per jam. Satu tugas menampung 30 catatan yang belum dihapus.
+- Batas per koneksi: 120 permintaan per menit, 30 catatan per jam, 240 perubahan per jam. Satu tugas menampung 30 catatan yang belum dihapus.
 - Hari dan jam mengikuti zona waktu email pagi kalau menyala, lalu browser yang memberi izin, lalu Asia/Jakarta.
 - `get_file` hanya mengirim gambar sampai 1 MB. URL penyimpanan tidak pernah dikirim.
+- Link Instagram, TikTok, dan YouTube membawa `video_note`: videonya tidak bisa ditonton, yang ada hanya judul, pembuat, dan caption yang tersimpan.
 - Ruang yang dibagikan orang lain tidak terbaca. Foto yang ditaruh tamu di ruangmu juga tidak, karena itu milik mereka.
 
 Tool baru wajib: lewat `requireMcpUser` dengan scope (yang mengubah: lewat `changes()` di `convex/claudeChanges.ts`), membaca hanya lewat index `ownerId`, tidak mengembalikan URL penyimpanan, ikut diukur di `tests/live/claude.test.mjs`, dan tidak memanggil AI di server. Token, kode, dan id permintaan hanya disimpan sebagai hash SHA-256.
@@ -104,9 +109,10 @@ Tool baru wajib: lewat `requireMcpUser` dengan scope (yang mengubah: lewat `chan
 - Setiap perubahan menulis satu baris `claudeActions` per item, berisi hanya yang berubah. Kalimatnya dibuat app, karena bahasanya dua. Dibuang setelah 30 hari.
 - `todos.updatedAt` adalah nomor versi. Mengurungkan hanya jalan kalau versinya masih yang ditinggalkan Claude. Kalau sudah diubah orangnya, item itu dibiarkan. Setelah diurungkan, versinya kembali ke yang lama, jadi perubahan Claude sebelumnya juga bisa diurungkan, mulai dari yang terbaru.
 - Satu panggilan yang membuat banyak tugas (`batchId`) diurungkan sekaligus, kecuali tugas yang sudah diubah orangnya.
-- Mengurungkan pembuatan menghapus tugasnya lewat jalur hapus biasa (`removeTask`). Isinya disimpan di `claudeActions.removed`, jadi bisa dikembalikan.
+- Pikiran dan kartu tidak punya nomor versi, karena app sendiri menambahkan judul dan gambar link. Di sana `printOf` membandingkan isi yang bisa diubah orangnya.
+- Mengurungkan pembuatan menghapus itemnya lewat jalur hapus biasa (`removeTask`, `removeThought`, `removeCard`). Isinya pindah ke `claudeRemoved`, jadi bisa dikembalikan selama 30 hari, dan daftar Aktivitas tidak ikut membacanya.
 - Menyelesaikan tugas berulang membuat tugas berikutnya (`followRepeat`). Kalau diurungkan, tugas berikutnya ikut pergi selama belum disentuh.
-- Panggilan yang persis sama dalam 2 menit tidak dikerjakan dua kali. `dedupe_key` di `create_tasks` mencegah tugas dobel selama tugasnya masih ada. Yang disimpan hanya hash-nya.
+- Panggilan yang persis sama dalam 2 menit tidak dikerjakan dua kali. `dedupe_key` di `create_tasks` dan `create_thought` mencegah item dobel selama itemnya masih ada. Yang disimpan hanya hash-nya.
 - Toast memakai `claudeActions:news`: paling banyak lima baris, dan hanya untuk akun yang pernah menyambungkan Claude (`users.claudeSince`).
 
 ## Konteks: tentang aku dan brief ruang
@@ -122,11 +128,20 @@ Tool baru wajib: lewat `requireMcpUser` dengan scope (yang mengubah: lewat `chan
 
 Catatan berjenis `progress` menyimpan sampai mana pekerjaan dan langkah berikutnya. `get_task` menaruh yang terbaru paling atas (`last_progress`), dan tugasnya punya tombol "Lanjutkan dengan Claude". Catatan berjenis `prompt` punya tombol "Salin prompt".
 
+## Pikiran, prompt, dan kartu Papan
+
+- **Pikiran.** `append_to_thought` hanya menambah di akhir, dengan baris `[Claude, 30 Des 2026]`. Teks yang sudah ada tidak bisa diganti.
+- **Prompt** adalah pikiran dengan tag `prompt`. `thoughts.isPrompt` mengikuti tag itu, supaya `list_prompts` bisa memakai index. `promptFor` mencatat untuk apa. Pikiran yang diberi tag sebelum versi ini baru terlihat oleh Claude setelah disimpan sekali lagi; filter Prompt di app langsung menampilkannya.
+- `save_prompt` dengan `task_id` menghubungkannya ke tugas, dan tugasnya menampilkan "Prompt untuk tugas ini".
+- **Kartu.** Jenisnya `note`, `link`, dan `color`. Kartu baru ada di paling atas dan urutan yang diatur orangnya tetap.
+- **Server tidak pernah membuka link dari Claude.** App yang mencari judul dan gambarnya, sekali, saat kartunya terlihat.
+
 ## Tab yang sedang terbuka
 
 Dulu tab mengirim tugas utuh, jadi salinannya yang lebih lama menimpa perubahan Claude. Sekarang `upsertTodo` juga menerima `edit`: apa saja yang diubah di tab itu, serta isi catatan dan sub-tugas sebelum diubah. `mergeTask` menyimpan hanya itu, sisanya tetap seperti di server.
 
 - Catatan: Claude hanya menambah di akhir. Tambahannya diletakkan di belakang yang sedang diketik.
+- Pikiran: `upsertThought` menerima `bodyWas`, isi sebelum diubah di tab itu, dan tambahan Claude di akhir tetap ada.
 - Sub-tugas digabung satu per satu.
 - Isian yang sama diubah di dua tempat: yang diketik orangnya menang.
 - Tab lama yang belum dimuat ulang masih mengirim tugas utuh.
@@ -137,6 +152,7 @@ Diukur `tests/live/claude.test.mjs` di akun berisi 300 pikiran (±2 KB), 150 tug
 
 | Tool | KB dibaca per panggilan |
 |---|---|
+| `list_prompts`, 15 prompt | ±71 |
 | `list_thoughts` | ±62 |
 | `search` | ±25 |
 | `get_today` | ±24 |
@@ -147,7 +163,10 @@ Diukur `tests/live/claude.test.mjs` di akun berisi 300 pikiran (±2 KB), 150 tug
 | `list_tasks` | ±10 |
 | `get_thought` | ±4 |
 | `list_spaces` | ±1 |
-| `undo_last_change` | ±31 (+2 ditulis) |
+| `undo_last_change` | ±31 sampai 48 (+2 sampai 4 ditulis) |
+| `add_board_card` | ±20 (+2,5 ditulis) |
+| `append_to_thought` | ±6 (+4,5 ditulis) |
+| `create_thought`, `save_prompt` | ±3 (+5 sampai 8 ditulis) |
 | `create_tasks`, 3 tugas | ±2 sampai 7 (+8 ditulis) |
 | `set_subtask_done`, `add_subtasks` | ±3 (+2,5 ditulis) |
 | `update_task`, `complete_task` | ±2 (+2 ditulis) |
@@ -155,7 +174,7 @@ Diukur `tests/live/claude.test.mjs` di akun berisi 300 pikiran (±2 KB), 150 tug
 
 Kalau app terbuka, setiap perubahan juga membuatnya membaca ulang satu bagian daftar tugas (±50 sampai 77 KB di akun ini) dan kabar untuk toast (±4 KB).
 
-Tes gagal di atas 90 KB. `list_thoughts` paling mahal karena Convex membaca baris utuh walau yang dikirim hanya potongannya.
+Tes gagal di atas 90 KB. `list_prompts` dan `list_thoughts` paling mahal karena Convex membaca baris utuh walau yang dikirim hanya potongannya. Item baru pertama tiap hari jauh lebih mahal (±870 KB di akun ini): saat itu `countForNew` menghitung ulang untuk batas paket, juga kalau orangnya sendiri yang menambah.
 
 ## Catatan dari Claude
 
@@ -217,7 +236,7 @@ Settings > Claude > Putuskan. Berlaku di permintaan berikutnya.
 
 ## Langkah berikutnya
 
-1. Tahap 3 dan 4 ronde ini: pikiran, kartu Papan dan prompt, lalu rencana hari dan review mingguan.
+1. Tahap 4 ronde ini: rencana hari dan review mingguan.
 2. Protokol MCP 2026-07-28, untuk [elicitation](https://claude.com/docs/connectors/building/elicitation) (formulir konfirmasi di chat) dan [Skills over MCP](https://claude.com/docs/connectors/building/skills). Butuh `server/discover` dan tetap melayani versi lama.
 3. [MCP App](https://claude.com/docs/connectors/building/mcp-apps/quickstart): daftar tugas dan papan yang bisa dipakai di dalam chat Claude.
 4. Unggah dan unduh file lewat Claude. Masih eksperimental, dan host penyimpanannya harus disetujui.
