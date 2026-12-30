@@ -79,6 +79,58 @@ const read = async (t: T, token: string, name: string, args: object = {}) => {
 
 const SIGN_IN = `Bearer resource_metadata="${SITE}/.well-known/oauth-protected-resource", scope="${ALL}"`;
 
+/* Through our own domain: `functions/_mcpSite.js` says so and who asks. */
+const FRONT = 'https://mcp.front.test';
+const via = (client = '203.0.113.7') => ({ 'Beruang-Via': 'mcp', 'Beruang-Client': client });
+
+describe('our own domain in front', () => {
+  beforeEach(() => vi.stubEnv('MCP_ORIGIN', `${FRONT}/`));
+
+  test('each address speaks about itself, and Settings gives the new one', async () => {
+    const t = start();
+    const ana = await makeUser(t, 'ana');
+    await open(t, ana);
+    for (const [site, headers] of [[FRONT, via()], [SITE, {}]] as const) {
+      for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
+        expect(await (await t.fetch(path, { headers })).json()).toMatchObject({ resource: `${site}/mcp`, authorization_servers: [site] });
+      }
+      const about = await (await t.fetch('/.well-known/oauth-authorization-server', { headers })).json();
+      expect(about).toMatchObject({ issuer: site, authorization_endpoint: `${site}/authorize`, token_endpoint: `${site}/token`, registration_endpoint: `${site}/register`, revocation_endpoint: `${site}/revoke` });
+      expect((await send(t, null, '{}', headers)).headers.get('WWW-Authenticate')).toContain(`resource_metadata="${site}/.well-known/oauth-protected-resource"`);
+      expect((await send(t, 'x'.repeat(40), 'not json', headers)).headers.get('WWW-Authenticate')).toContain(`"${site}/`);
+    }
+    expect((await t.query(api.mcpAuth.status, { sessionToken: ana.sessionToken }))?.url).toBe(`${FRONT}/mcp`);
+    vi.stubEnv('MCP_ORIGIN', '');
+    expect((await t.query(api.mcpAuth.status, { sessionToken: ana.sessionToken }))?.url).toBe(`${SITE}/mcp`);
+    expect(await (await t.fetch('/.well-known/oauth-protected-resource', { headers: via() })).json()).toMatchObject({ resource: `${SITE}/mcp` });
+  });
+
+  test('a connection from before keeps working, and the new address lets people in too', async () => {
+    const t = start();
+    const ana = await makeUser(t, 'ana');
+    vi.stubEnv('MCP_ORIGIN', '');
+    const old = await connect(t, ana);
+    vi.stubEnv('MCP_ORIGIN', FRONT);
+    expect((await ask(t, old.access_token, 'ping')).status).toBe(200);
+    const renewed = await form(t, '/token', { grant_type: 'refresh_token', client_id: old.clientId, refresh_token: old.refresh_token, resource: `${SITE}/mcp` });
+    expect(renewed.status).toBe(200);
+    const got = await getCode(t, ana, { resource: `${FRONT}/mcp` });
+    const res = await trade(t, got, { resource: `${FRONT}/mcp` });
+    expect(res.status).toBe(200);
+    const { access_token: token } = await res.json();
+    expect((await send(t, token, { jsonrpc: '2.0', id: 1, method: 'ping' }, via())).status).toBe(200);
+    expect(new URL((await authorize(t, { client_id: got.clientId, resource: 'https://evil.test/mcp' })).headers.get('Location')!).searchParams.get('error')).toBe('invalid_target');
+  });
+
+  test('one person who tries too often doesn’t stop the others', async () => {
+    const t = start();
+    const from = (client: string) => t.fetch('/register', { method: 'POST', headers: { 'Content-Type': 'application/json', ...via(client) }, body: JSON.stringify({ client_name: 'Claude', redirect_uris: [CLAUDE] }) });
+    for (let i = 0; i < 30; i++) expect((await from('203.0.113.7')).status).toBe(201);
+    expect((await from('203.0.113.7')).status).toBe(429);
+    expect((await from('203.0.113.8')).status).toBe(201);
+  });
+});
+
 describe('letting Claude in', () => {
   test('from the first 401 to an answer, and nothing secret is stored', async () => {
     const t = start();
@@ -127,7 +179,7 @@ describe('letting Claude in', () => {
     expect(tokens).toMatchObject({ token_type: 'Bearer', expires_in: 3600, scope: ALL });
 
     const hello = await (await ask(t, tokens.access_token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'x', version: '1' } })).json();
-    expect(hello.result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'beruang' } });
+    expect(hello.result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'beruang', title: 'beRuang', icons: [{ src: `${APP}/icon-512.png`, mimeType: 'image/png', sizes: ['512x512'] }, { src: `${APP}/beruang-icon.svg` }] } });
     const news = await send(t, tokens.access_token, { jsonrpc: '2.0', method: 'notifications/initialized' });
     expect([news.status, await news.text()]).toEqual([202, '']);
     const { result } = await (await ask(t, tokens.access_token, 'tools/list')).json();

@@ -16,9 +16,26 @@ export const REFRESH_TTL_MS = 60 * 24 * 60 * 60_000;
 export const DOCUMENT_TTL_MS = 24 * 60 * 60_000;
 export const UNUSED_CLIENT_TTL_MS = 7 * 24 * 60 * 60_000;
 
-/** Where this server answers, by Convex itself: never write the address anywhere else. */
-export const issuer = (): string => (process.env.CONVEX_SITE_URL ?? '').replace(/\/+$/, '');
-export const mcpUrl = (): string => `${issuer()}/mcp`;
+const origin = (raw: string | undefined): string => (raw ?? '').trim().replace(/\/+$/, '');
+/** Where this server answers, by Convex itself. It stays, for everyone who connected with it. */
+const ownSite = (): string => origin(process.env.CONVEX_SITE_URL);
+/** Our own domain in front of it (`functions/_mcpSite.js`), once `MCP_ORIGIN` says that it is there. */
+const frontSite = (): string => origin(process.env.MCP_ORIGIN);
+/** The address to give to people. */
+export const mcpUrl = (): string => `${frontSite() || ownSite()}/mcp`;
+
+/**
+ * The address a request was sent to. Everything the answer says about addresses has to begin with it: Claude compares.
+ * Anyone can say they came through our domain, but that only gets them our own address back.
+ */
+export const siteOf = (request: Request): string => (request.headers.get('Beruang-Via') === 'mcp' && frontSite()) || ownSite();
+
+/** Who sent it, by the word of our domain: Convex itself only sees Cloudflare then. Undefined when it came directly. */
+export const senderOf = (request: Request): string | undefined => {
+  if (request.headers.get('Beruang-Via') !== 'mcp') return undefined;
+  const ip = request.headers.get('Beruang-Client') ?? '';
+  return /^[0-9a-f.:]{3,45}$/i.test(ip) ? ip : 'unknown';
+};
 
 const CLAUDE_CALLBACKS = ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback'];
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1'];
@@ -64,12 +81,12 @@ export function readScopes(raw: string | null): McpScope[] | null {
   return known.length ? known : null;
 }
 
-/** RFC 8707: the token is for this server and no other. */
+/** RFC 8707: the token is for this server and no other, whichever of its two addresses is used. */
 export function isThisResource(raw: string | null): boolean {
   if (!raw) return true;
   try {
     const plain = (u: string) => new URL(u).toString().replace(/\/$/, '');
-    return plain(raw) === plain(mcpUrl());
+    return [ownSite(), frontSite()].some((site) => site !== '' && plain(raw) === plain(`${site}/mcp`));
   } catch {
     return false;
   }
@@ -84,20 +101,20 @@ export async function challengeOf(verifier: string): Promise<string | null> {
   return btoa(String.fromCharCode(...hash)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 
-export const resourceMetadata = () => ({
-  resource: mcpUrl(),
-  authorization_servers: [issuer()],
+export const resourceMetadata = (site: string) => ({
+  resource: `${site}/mcp`,
+  authorization_servers: [site],
   scopes_supported: MCP_SCOPES,
   bearer_methods_supported: ['header'],
   resource_name: 'beRuang',
 });
 
-export const serverMetadata = () => ({
-  issuer: issuer(),
-  authorization_endpoint: `${issuer()}/authorize`,
-  token_endpoint: `${issuer()}/token`,
-  registration_endpoint: `${issuer()}/register`,
-  revocation_endpoint: `${issuer()}/revoke`,
+export const serverMetadata = (site: string) => ({
+  issuer: site,
+  authorization_endpoint: `${site}/authorize`,
+  token_endpoint: `${site}/token`,
+  registration_endpoint: `${site}/register`,
+  revocation_endpoint: `${site}/revoke`,
   response_types_supported: ['code'],
   grant_types_supported: ['authorization_code', 'refresh_token'],
   code_challenge_methods_supported: ['S256'],
@@ -107,8 +124,8 @@ export const serverMetadata = () => ({
   client_id_metadata_document_supported: true,
 });
 
-const METADATA_AT = () => `resource_metadata="${issuer()}/.well-known/oauth-protected-resource"`;
+const metadataAt = (site: string) => `resource_metadata="${site}/.well-known/oauth-protected-resource"`;
 /** What starts the sign-in: Claude only looks at it on a 401. */
-export const askToSignIn = (): string => `Bearer ${METADATA_AT()}, scope="${MCP_SCOPES.join(' ')}"`;
+export const askToSignIn = (site: string): string => `Bearer ${metadataAt(site)}, scope="${MCP_SCOPES.join(' ')}"`;
 /** On a 403: signed in, but allowed less than this needs. */
-export const askForMore = (): string => `Bearer error="insufficient_scope", scope="${MCP_SCOPES.join(' ')}", ${METADATA_AT()}`;
+export const askForMore = (site: string): string => `Bearer error="insufficient_scope", scope="${MCP_SCOPES.join(' ')}", ${metadataAt(site)}`;

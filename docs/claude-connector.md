@@ -4,7 +4,14 @@ Claude membaca tugas, pikiran, link, dan file dari beRuang, lalu menyimpan renca
 
 ## Alamat
 
-Semuanya HTTP action Convex di `CONVEX_SITE_URL` (`convex/http.ts`). Alamatnya selalu dari env itu, tidak ditulis di kode.
+Yang dipasang di Claude: `https://mcp.getberuang.com/mcp`. Alamat lama di `CONVEX_SITE_URL` (`https://fiery-chinchilla-634.convex.site/mcp`) tetap jalan untuk sambungan yang sudah ada.
+
+Servernya sendiri HTTP action Convex (`convex/http.ts`). Domain sendiri di Convex butuh paket Professional, jadi `mcp.getberuang.com` adalah proyek Cloudflare Pages yang sama dengan aplikasi: `functions/_mcpSite.js` meneruskan hanya alamat di bawah ini ke Convex, menyajikan ikon dan satu halaman kecil, dan menjawab 404 untuk sisanya. Aplikasi tidak pernah terbuka di sana, dan cookie tidak ikut diteruskan.
+
+- **Dua alamat, satu server.** Perantaranya mengirim header `Beruang-Via: mcp`. `siteOf` (`convex/oauthRules.ts`) memilih alamat mana yang disebut di metadata dan di 401, karena Claude mencocokkannya dengan URL yang ditempel. Token berlaku di keduanya.
+- **`MCP_ORIGIN`** di env Convex menyalakan alamat baru (`https://mcp.getberuang.com`, tanpa `/mcp`). Selama kosong, Settings menampilkan alamat Convex. Isi setelah domainnya benar-benar menjawab.
+- **Batas percobaan.** Lewat perantara, Convex hanya melihat alamat Cloudflare. Header `Beruang-Client` membawa alamat orangnya. Siapa pun bisa memalsukannya langsung ke Convex, jadi alamat yang dilihat Convex tetap dihitung juga, dengan batas 10 kali lipat (`limitByNetwork`).
+- **Ikon di Claude** tidak didokumentasikan Anthropic. Menurut laporan pengguna di [claude-ai-mcp#152](https://github.com/anthropics/claude-ai-mcp/issues/152), Claude memakai layanan favicon Google untuk dua bagian terakhir nama domain, jadi `getberuang.com`, dan mengabaikan `serverInfo.icons`. Karena itu `favicon.ico` ada di semua domain, juga `serverInfo.icons` kalau nanti dipakai.
 
 | Alamat | Guna |
 |---|---|
@@ -14,12 +21,13 @@ Semuanya HTTP action Convex di `CONVEX_SITE_URL` (`convex/http.ts`). Alamatnya s
 | `/register`, `/authorize`, `/token`, `/revoke` | OAuth 2.1 |
 | `<app>/connect?request=…` | Halaman izin, di aplikasi (`src/components/ConnectPage.tsx`) |
 
-Settings mengambil URL connector dari server (`mcpAuth:status`), bukan dari env build, supaya tidak pernah berbeda dari `resource`.
+Settings mengambil URL connector dari server (`mcpAuth:status`), bukan dari env build.
 
 ## Berkas
 
 | Berkas | Isi |
 |---|---|
+| `functions/_mcpSite.js` | `mcp.getberuang.com`: meneruskan ke Convex, ikon, halaman kecil |
 | `convex/oauthRules.ts` | Aturan tanpa database: alamat kembali, scope, PKCE, metadata, masa berlaku |
 | `convex/oauth.ts` | Pendaftaran, izin, kode, token, pembersihan harian |
 | `convex/mcpAuth.ts` | `requireMcpUser`, siapa yang boleh menyambung, daftar dan pemutusan koneksi |
@@ -122,6 +130,12 @@ Dengan MCP Inspector:
 6. Di Tools, jalankan `get_today`, lalu `add_task_note` dengan id tugas dari sana.
 7. Buka tugas itu di beRuang: catatannya ada di "Dari Claude". Hapus, lalu Urungkan.
 
+Lewat domain sendiri, dengan runtime Cloudflare yang asli (`npm run build` dulu):
+
+1. `npx convex env set MCP_ORIGIN http://127.0.0.1:8788` di backend lokal.
+2. `npx wrangler pages dev dist --port 8788 --ip 127.0.0.1 --binding MCP_HOST=127.0.0.1 --binding MCP_UPSTREAM=http://127.0.0.1:3211`
+3. Pakai `http://127.0.0.1:8788/mcp` di Inspector.
+
 Inspector menyimpan token di `~/.mcp-inspector` dan di penyimpanan kredensial sistem.
 
 ## Memutus
@@ -131,7 +145,6 @@ Settings > Claude > Putuskan. Berlaku di permintaan berikutnya.
 ## Langkah berikutnya
 
 1. Ruang yang dibagikan orang lain.
-2. Alamat yang lebih cantik, misalnya `mcp.getberuang.com`. `resource` dan `issuer` harus ikut berubah, dan semua orang harus menyambung ulang.
-3. Tahap 3: membuat dan mengubah tugas, dengan scope baru.
-4. Tombol di Admin Console untuk membuka fitur ini per orang.
-5. Catatan dari Claude di cadangan JSON.
+2. Tahap 3: membuat dan mengubah tugas, dengan scope baru.
+3. Tombol di Admin Console untuk membuka fitur ini per orang.
+4. Catatan dari Claude di cadangan JSON.

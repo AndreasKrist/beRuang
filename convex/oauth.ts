@@ -8,7 +8,7 @@ import { appUrl, escapeHtml } from './mail';
 import { endConnection, livingUser, makeRoom, mayConnect } from './mcpAuth';
 import {
   ACCESS_TTL_MS, CODE_TTL_MS, DOCUMENT_TTL_MS, REFRESH_TTL_MS, REQUEST_TTL_MS, UNUSED_CLIENT_TTL_MS,
-  challengeOf, isAllowedRedirect, isChallenge, isDocumentId, isLoopback, isThisResource, matchesRedirect, readScopes, resourceMetadata, serverMetadata,
+  challengeOf, isAllowedRedirect, isChallenge, isDocumentId, isLoopback, isThisResource, matchesRedirect, readScopes, resourceMetadata, senderOf, serverMetadata, siteOf,
 } from './oauthRules';
 import { enforceRateLimit, limitByNetwork } from './rateLimit';
 import { isPrivateOrBlockedHost } from './workspace';
@@ -33,7 +33,7 @@ export const preflight = httpAction(async () => new Response(null, { status: 204
 export const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS, ...headers } });
 
-const metadata = (body: () => object) => httpAction(async () => json(body(), 200, { 'Cache-Control': 'public, max-age=300' }));
+const metadata = (body: (site: string) => object) => httpAction(async (_ctx, request) => json(body(siteOf(request)), 200, { 'Cache-Control': 'public, max-age=300' }));
 export const aboutResource = metadata(resourceMetadata);
 export const aboutServer = metadata(serverMetadata);
 
@@ -48,11 +48,14 @@ export const clientById = internalQuery({
   handler: (ctx, { clientId }) => ctx.db.query('oauthClients').withIndex('by_clientId', (q) => q.eq('clientId', clientId)).unique(),
 });
 
+/** Who asks, when that came through our own domain (`senderOf`). */
+const sender = v.optional(v.string());
+
 /** Before this server reads a document from somewhere else. */
 export const limitDocuments = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    await limitByNetwork(ctx, 'oauth-document', 30, 10 * 60_000, 'Too many attempts.');
+  args: { sender },
+  handler: async (ctx, args) => {
+    await limitByNetwork(ctx, 'oauth-document', 30, 10 * 60_000, 'Too many attempts.', args.sender);
     await enforceRateLimit(ctx, 'oauth:documents', 300, HOUR, 'Too many attempts.');
   },
 });
@@ -69,9 +72,9 @@ export const saveDocument = internalMutation({
 });
 
 export const saveRegistered = internalMutation({
-  args: clientFields,
-  handler: async (ctx, args): Promise<void> => {
-    await limitByNetwork(ctx, 'oauth-register', 30, HOUR, 'Too many attempts.');
+  args: { ...clientFields, sender },
+  handler: async (ctx, { sender: from, ...args }): Promise<void> => {
+    await limitByNetwork(ctx, 'oauth-register', 30, HOUR, 'Too many attempts.', from);
     await enforceRateLimit(ctx, 'oauth:register', 300, HOUR, 'Too many attempts.');
     await ctx.db.insert('oauthClients', { ...args, kind: 'registered', createdAt: Date.now() });
   },
@@ -110,12 +113,12 @@ async function readDocument(clientId: string): Promise<{ clientId: string; name:
   }
 }
 
-async function findClient(ctx: ActionCtx, clientId: string): Promise<Pick<Doc<'oauthClients'>, 'clientId' | 'name' | 'redirectUris'> | null> {
+async function findClient(ctx: ActionCtx, clientId: string, from: string | undefined): Promise<Pick<Doc<'oauthClients'>, 'clientId' | 'name' | 'redirectUris'> | null> {
   if (!clientId || clientId.length > 500) return null;
   const kept = await ctx.runQuery(internal.oauth.clientById, { clientId });
   if (kept && (kept.kind === 'registered' || Date.now() - kept.createdAt < DOCUMENT_TTL_MS)) return kept;
   if (!isDocumentId(clientId)) return null;
-  await ctx.runMutation(internal.oauth.limitDocuments, {});
+  await ctx.runMutation(internal.oauth.limitDocuments, { sender: from });
   const read = await readDocument(clientId);
   if (read) await ctx.runMutation(internal.oauth.saveDocument, read);
   return read;
@@ -133,7 +136,7 @@ export const register = httpAction(async (ctx, request) => {
   }
   const client = { clientId: `dcr_${randomHex(16)}`, name: cleanName(body.client_name) || 'MCP client', redirectUris: uris as string[] };
   try {
-    await ctx.runMutation(internal.oauth.saveRegistered, client);
+    await ctx.runMutation(internal.oauth.saveRegistered, { ...client, sender: senderOf(request) });
   } catch (err) {
     const busy = isBusy(err);
     if (busy) return refuse('temporarily_unavailable', busy, 429);
@@ -150,10 +153,10 @@ export const register = httpAction(async (ctx, request) => {
 export const saveRequest = internalMutation({
   args: {
     requestHash: v.string(), clientId: v.string(), clientName: v.string(), redirectUri: v.string(), codeChallenge: v.string(),
-    scopes: v.array(v.string()), state: v.optional(v.string()),
+    scopes: v.array(v.string()), state: v.optional(v.string()), sender,
   },
-  handler: async (ctx, args): Promise<void> => {
-    await limitByNetwork(ctx, 'oauth-authorize', 60, 10 * 60_000, 'Too many attempts.');
+  handler: async (ctx, { sender: from, ...args }): Promise<void> => {
+    await limitByNetwork(ctx, 'oauth-authorize', 60, 10 * 60_000, 'Too many attempts.', from);
     await ctx.db.insert('oauthRequests', { ...args, expiresAt: Date.now() + REQUEST_TTL_MS });
   },
 });
@@ -177,7 +180,7 @@ export const authorize = httpAction(async (ctx, request) => {
   const redirectUri = asked.get('redirect_uri') ?? '';
   let client: Awaited<ReturnType<typeof findClient>>;
   try {
-    client = await findClient(ctx, asked.get('client_id') ?? '');
+    client = await findClient(ctx, asked.get('client_id') ?? '', senderOf(request));
   } catch (err) {
     const busy = isBusy(err);
     if (busy) return problemPage(busy, 429);
@@ -199,7 +202,7 @@ export const authorize = httpAction(async (ctx, request) => {
 
   const id = randomHex(32);
   try {
-    await ctx.runMutation(internal.oauth.saveRequest, { requestHash: await sha256Hex(id), clientId: client.clientId, clientName: client.name, redirectUri, codeChallenge, scopes, state });
+    await ctx.runMutation(internal.oauth.saveRequest, { requestHash: await sha256Hex(id), clientId: client.clientId, clientName: client.name, redirectUri, codeChallenge, scopes, state, sender: senderOf(request) });
   } catch (err) {
     const busy = isBusy(err);
     if (busy) return problemPage(busy, 429);

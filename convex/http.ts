@@ -2,7 +2,7 @@ import { httpRouter } from 'convex/server';
 import { notAllowed, post } from './mcp';
 import { aboutResource, aboutServer, authorize, preflight, register, revoke, token } from './oauth';
 
-/* The addresses for Claude, on `CONVEX_SITE_URL`. How they work together: docs/claude-connector.md. */
+/* The addresses for Claude, on `CONVEX_SITE_URL` and through `functions/_mcpSite.js` on our own domain. How they work together: docs/claude-connector.md. */
 
 const http = httpRouter();
 const both = (path: string, method: 'GET' | 'POST', handler: typeof post) => {

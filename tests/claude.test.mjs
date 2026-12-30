@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { onRequest } from '../functions/_middleware.js';
 import { claudeUrl } from '../src/utils/openClaude.ts';
 import { nowPrompt, taskPrompt } from '../src/utils/claudePrompt.ts';
 import { readMarkdown } from '../src/utils/markdown.ts';
@@ -89,4 +90,48 @@ test('nothing for Claude on the server asks an AI', () => {
   for (const file of readdirSync('convex').filter((f) => /^(mcp|oauth|taskNotes|http)/.test(f))) {
     assert.doesNotMatch(readFileSync(`convex/${file}`, 'utf8'), /generativelanguage|gemini|api\.anthropic|api\.openai|from '\.\/(aiRecap|aiGuard|bear)/i, file);
   }
+});
+
+/* mcp.getberuang.com (functions/_mcpSite.js) */
+
+const FRONT = 'https://mcp.getberuang.com';
+/** Asks our domain something. What it sends on to Convex is kept in `sent`. */
+async function askFront(path, init = {}, answer = () => Response.json({ ok: 1 })) {
+  const sent = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, options) => { sent.push({ url: String(url), method: options.method, redirect: options.redirect, headers: Object.fromEntries(options.headers), body: options.body ? await new Response(options.body).text() : null }); return answer(); };
+  try {
+    const res = await onRequest({ request: new Request(FRONT + path, init), env: {}, next: async () => new Response('file') });
+    return { res, sent };
+  } finally { globalThis.fetch = real; }
+}
+
+test('our domain passes on what is for Claude, and only what Convex needs of it', async () => {
+  const { res, sent } = await askFront('/mcp?a=1', { method: 'POST', body: '{"id":1}', headers: { Authorization: 'Bearer x', 'Content-Type': 'application/json', 'Mcp-Protocol-Version': '2025-11-25', Cookie: 'beruang_session=secret', 'CF-Connecting-IP': '203.0.113.7', 'Beruang-Client': '1.1.1.1' } },
+    () => new Response('{}', { status: 401, headers: { 'WWW-Authenticate': 'Bearer y' } }));
+  assert.deepEqual([res.status, res.headers.get('www-authenticate'), res.headers.get('x-content-type-options')], [401, 'Bearer y', 'nosniff']);
+  assert.deepEqual(sent, [{
+    url: 'https://fiery-chinchilla-634.convex.site/mcp?a=1', method: 'POST', redirect: 'manual', body: '{"id":1}',
+    headers: { authorization: 'Bearer x', 'beruang-client': '203.0.113.7', 'beruang-via': 'mcp', 'content-type': 'application/json', 'mcp-protocol-version': '2025-11-25' },
+  }]);
+  const moved = await askFront('/authorize?state=a%26b', {}, () => new Response(null, { status: 302, headers: { Location: 'https://app.getberuang.com/connect?request=1' } }));
+  assert.deepEqual([moved.res.status, moved.res.headers.get('location'), moved.sent[0].url.endsWith('/authorize?state=a%26b')], [302, 'https://app.getberuang.com/connect?request=1', true]);
+  for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server', '/token', '/register', '/revoke']) assert.equal((await askFront(path)).sent.length, 1, path);
+  assert.equal((await askFront('/mcp', { method: 'OPTIONS' })).sent[0].method, 'OPTIONS');
+  assert.equal((await askFront('/mcp', { method: 'POST', body: '{}' }, () => { throw new TypeError('down'); })).res.status, 502);
+});
+
+test('our domain shows the icon and a page, and never the app', async () => {
+  const home = await askFront('/');
+  assert.match(await home.res.text(), /<link rel="icon" href="\/favicon\.ico"/);
+  assert.match(home.res.headers.get('content-security-policy'), /default-src 'none'.*frame-ancestors 'none'/);
+  assert.equal(await (await askFront('/favicon.ico')).res.text(), 'file');
+  for (const path of ['/index.html', '/connect?request=1', '/signout', '/assets/main.js', '/mcp/', '/api/query', '/.well-known/openid-configuration']) {
+    const { res, sent } = await askFront(path);
+    assert.deepEqual([res.status, sent.length], [404, 0], path);
+  }
+  assert.equal((await askFront('/', { method: 'POST', body: 'x' })).res.status, 404);
+  assert.match(readFileSync('index.html', 'utf8'), /<link rel="icon" href="\/favicon\.ico"/);
+  const ico = readFileSync('public/favicon.ico');
+  assert.deepEqual([ico.readUInt16LE(2), Array.from({ length: ico.readUInt16LE(4) }, (_, i) => ico[6 + 16 * i])], [1, [16, 32, 48, 64, 128]]);
 });

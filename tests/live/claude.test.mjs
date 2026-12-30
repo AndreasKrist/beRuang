@@ -2,15 +2,17 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { onRequest } from '../../functions/_middleware.js';
 import { newPage, openBrowser, serve, violations } from '../a11y/browser.mjs';
 import { missingBackend, startBackend } from './backend.mjs';
 import { fill, meter, WORDS, words } from './usage.mjs';
 
 /*
  * Claude and beRuang on a real backend: someone allows it in the browser, it reads and writes a note over HTTP the way
- * Claude does, and the note shows up next to the task. And what each question costs in an account as big as a real one.
+ * Claude does, and the note shows up next to the task. All of it through our own domain, like in production. And what each question costs in an account as big as a real one.
  */
 
 const SPACE = 'daily-space';
@@ -19,8 +21,25 @@ const VERIFIER = 'made-up-verifier-that-is-long-enough-for-the-rules-000';
 /** KB read for one question, on average. A list of 25 thoughts of 2 KB is the most there is; the spec asked for at most 150. */
 const MOST_KB = 90;
 
+/** mcp.getberuang.com on this computer: the same function, with Convex next to it. */
+async function serveFront(upstream) {
+  const front = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const request = new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, body: chunks.length ? Buffer.concat(chunks) : undefined });
+    const answer = await onRequest({ request, env: { MCP_HOST: '127.0.0.1', MCP_UPSTREAM: upstream }, next: async () => new Response(readFileSync(`public${new URL(request.url).pathname}`)) });
+    // What Node already unpacked can't be called packed any more.
+    const headers = Object.fromEntries([...answer.headers].filter(([k]) => !['content-encoding', 'content-length', 'transfer-encoding', 'connection'].includes(k)));
+    res.writeHead(answer.status, headers).end(Buffer.from(await answer.arrayBuffer()));
+  });
+  // Measuring stops everything for a while, and a connection closed in between can't be used any more.
+  front.keepAliveTimeout = 0;
+  await new Promise((done) => front.listen(0, '127.0.0.1', done));
+  return { url: `http://127.0.0.1:${front.address().port}`, close: () => { front.closeAllConnections(); front.close(); } };
+}
+
 describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
-  let browser; let server; let backend; let page; let token; let site; let access; let spent;
+  let browser; let server; let backend; let page; let token; let site; let front; let direct; let access; let spent;
   const convex = (...args) => {
     const run = spawnSync(process.execPath, ['node_modules/convex/bin/main.js', ...args], { cwd: backend.home, env: backend.env, encoding: 'utf8', timeout: 60_000 });
     if (run.status !== 0) throw new Error(`convex ${args[0]}: ${run.stdout}${run.stderr}`);
@@ -41,8 +60,11 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     [browser, backend] = await Promise.all([openBrowser(), startBackend()]);
     if (!browser) return;
     server = await serve(backend.url);
-    site = /^(?:VITE_)?CONVEX_SITE_URL=(\S+)/m.exec(readFileSync(join(backend.home, '.env.local'), 'utf8'))?.[1] ?? backend.url.replace(/\d+$/, (port) => String(Number(port) + 1));
+    direct = /^(?:VITE_)?CONVEX_SITE_URL=(\S+)/m.exec(readFileSync(join(backend.home, '.env.local'), 'utf8'))?.[1] ?? backend.url.replace(/\d+$/, (port) => String(Number(port) + 1));
+    front = await serveFront(direct);
+    site = front.url;
     convex('env', 'set', 'APP_URL', server.url);
+    convex('env', 'set', 'MCP_ORIGIN', site);
     token = (await backend.mutation('auth:registerWithEmail', { name: 'Ana', email: 'ana@example.test', password: `made-up-${crypto.randomUUID()}` })).sessionToken;
     convex('run', 'mcpAuth:allow', JSON.stringify({ email: 'ana@example.test', on: true }));
     const ownerId = (await backend.query('auth:getAuthStatus', { sessionToken: token })).user.id;
@@ -55,7 +77,7 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     fill(backend, 'canvasItems', Array.from({ length: 60 }, (_, i) => ({ ownerId, clientId: `ci-${i}`, spaceId: SPACE, kind: i % 2 ? 'link' : 'image', x: i * 20, y: i * 10, width: 260, height: 180, zIndex: i, tone: 'paper', title: `Card ${i}`, content: words(30, i), tags: [], updatedAt: old })));
     fill(backend, 'connections', Array.from({ length: 6 }, (_, i) => ({ ownerId, clientId: `conn-${i}`, spaceId: SPACE, fromId: 'todo-1', fromType: 'todo', toId: i % 2 ? `th-${i + 50}` : `ci-${i}`, toType: i % 2 ? 'thought' : 'canvas_item', createdAt: old })));
   }, { timeout: 170_000 });
-  after(async () => { await browser?.close(); await server?.close(); await backend?.stop(); });
+  after(async () => { await browser?.close(); await server?.close(); front?.close(); await backend?.stop(); });
 
   test('someone allows Claude in the browser, and it gets in with that', { timeout: 60_000 }, async (t) => {
     if (!browser) { t.skip('needs Chrome or Edge'); return; }
@@ -87,7 +109,11 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     const res = await post('/token', new URLSearchParams({ grant_type: 'authorization_code', client_id: clientId, code: answer.searchParams.get('code'), redirect_uri: CALLBACK, code_verifier: VERIFIER }));
     assert.equal(res.status, 200);
     access = (await res.json()).access_token;
-    assert.equal((await rpc('initialize', { protocolVersion: '2025-11-25' })).protocolVersion, '2025-11-25');
+    const hello = await rpc('initialize', { protocolVersion: '2025-11-25' });
+    assert.deepEqual([hello.protocolVersion, hello.serverInfo.icons[0].src], ['2025-11-25', `${server.url}/icon-512.png`]);
+    // The address from before our domain still answers, about itself and with the same connection.
+    assert.equal((await (await fetch(`${direct}/.well-known/oauth-protected-resource`)).json()).resource, `${direct}/mcp`);
+    assert.equal((await fetch(`${direct}/mcp`, { method: 'POST', headers: { Authorization: `Bearer ${access}` }, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}' })).status, 200);
     await page.goBack().catch(() => {});
     await page.goto(ask.replace('state=abc', 'state=def').replace(clientId, 'dcr_nobody'));
     assert.match(await page.locator('body').innerText(), /can’t be made/);

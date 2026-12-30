@@ -62,9 +62,18 @@ export function networkOf(ip: string | null): string | null {
 /**
  * Limits one connection, whichever emails it tries. Only a hash of the address is stored, and
  * the cleanup removes it soon after. Phones often share an address, so keep these limits roomy.
+ *
+ * `sender` is who it came from by the word of our own domain, where Convex sees the same few addresses of Cloudflare
+ * for everyone. Anyone can claim one, so the address Convex sees still counts too, with ten times the room.
  */
-export async function limitByNetwork(ctx: MutationCtx, what: string, max: number, windowMs: number, message: string): Promise<void> {
-  const network = networkOf((await ctx.meta.getRequestMetadata()).ip);
+export async function limitByNetwork(ctx: MutationCtx, what: string, max: number, windowMs: number, message: string, sender?: string): Promise<void> {
+  const seen = networkOf((await ctx.meta.getRequestMetadata()).ip);
+  if (sender === undefined) return limitOne(ctx, what, seen, max, windowMs, message);
+  await limitOne(ctx, what, networkOf(sender), max, windowMs, message);
+  await limitOne(ctx, `${what}:via`, seen, max * 10, windowMs, message);
+}
+
+async function limitOne(ctx: MutationCtx, what: string, network: string | null, max: number, windowMs: number, message: string): Promise<void> {
   if (!network) return;
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`beruang-net:${network}`));
   const key = Array.from(new Uint8Array(hash).slice(0, 12)).map((b) => b.toString(16).padStart(2, '0')).join('');
