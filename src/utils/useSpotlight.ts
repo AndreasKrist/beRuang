@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-export interface Spotlight { id: string; at: number }
+export interface Spotlight { id: string; at: number; /** Shows its options too. */ open?: boolean }
 
 /** Scrolls to an item someone opened from search and briefly outlines it. */
 export function useSpotlight(target: Spotlight | null) {

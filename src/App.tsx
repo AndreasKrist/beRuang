@@ -45,6 +45,7 @@ import { BearChatLauncher } from './components/BearChatLauncher';
 import { MorningMailZone } from './components/MorningMailCard';
 import { ReminderHost } from './components/ReminderHost';
 import { ShareCaptureScreen } from './components/ShareCaptureScreen';
+import { ConnectPage } from './components/ConnectPage';
 import { LandingPage } from './components/LandingPage';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { pluralKey, useLanguage, useT } from './i18n/translations';
@@ -222,6 +223,9 @@ const openedEmailLink = takeEmailLink();
 /** `/?new=thought` and `/?new=task`: the shortcuts of the app icon on a phone. */
 const newOnOpen = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('new');
 
+/** `/?task=<id>`: the link Claude gives after saving a note. */
+const taskOnOpen = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('task');
+
 const VALID_VIEWS: ViewMode[] = views.map((t) => t.id);
 
 const PLACE_KEY = 'beruang:last-place';
@@ -389,6 +393,7 @@ export const App: React.FC = () => {
   const [restoreSummary, setRestoreSummary] = useState<BackupSummary | null>(null);
   // Emails link to the settings with #settings.
   const [settingsOpen, setSettingsOpen] = useState(() => window.location.hash === '#settings');
+  const [settingsToClaude, setSettingsToClaude] = useState(false);
   const [upgradeFor, setUpgradeFor] = useState<'spaces' | 'anything' | null>(null);
   const [sharingSpace, setSharingSpace] = useState<Space | null>(null);
   const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() =>
@@ -413,7 +418,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (surface === 'landing') {
-      if (route === 'invite' || route === 'share') {
+      if (route === 'invite' || route === 'share' || route === 'connect') {
         window.location.replace(`${SURFACE_ORIGINS.app}${window.location.pathname}${window.location.search}`);
       } else if (route === 'admin') {
         window.location.replace(SURFACE_ORIGINS.admin);
@@ -478,6 +483,18 @@ export const App: React.FC = () => {
     }
   }, [activeSpace, activeSpaceId, isLoading]);
 
+  const taskShown = useRef(!taskOnOpen || surface === 'design');
+  useEffect(() => {
+    if (taskShown.current || isLoading || !auth.authenticated || !state.spaces.length) return;
+    taskShown.current = true;
+    const wanted = state.todos.find((t) => t.id === taskOnOpen);
+    if (!wanted) return;
+    setHomeOpen(false);
+    setActiveSpaceId(wanted.spaceId);
+    setSpotlight({ id: wanted.id, at: Date.now(), open: true });
+    setViewMode('todos');
+  }, [isLoading, auth.authenticated, state.spaces, state.todos]);
+
   // Each place gets its own history entry, so Back returns to the previous
   // view or note instead of leaving the app.
   const placed = useRef(false);
@@ -509,6 +526,7 @@ export const App: React.FC = () => {
     if (!activeSpace) return;
     const params = new URLSearchParams(window.location.search);
     params.delete('admin');
+    params.delete('task');
     const current = new URLSearchParams(window.location.search).toString();
     const known = state.spaces.some((s) => s.id === params.get('space'));
     params.set('space', activeSpace.id);
@@ -945,6 +963,7 @@ export const App: React.FC = () => {
       route === 'admin' ||
       route === 'share' ||
       route === 'invite' ||
+      route === 'connect' ||
       sharedPayload ||
       pendingInviteToken ||
       auth.pendingEmail ||
@@ -966,6 +985,10 @@ export const App: React.FC = () => {
         })}
       />
     );
+  }
+
+  if (route === 'connect') {
+    return <ConnectPage sessionToken={syncMode === 'convex' ? auth.sessionToken : null} onLeave={goHome} />;
   }
 
   if ((surface === 'admin' || route === 'admin' || adminOpen) && !canOpenAdmin) {
@@ -1120,7 +1143,7 @@ export const App: React.FC = () => {
     dismissToast();
   };
 
-  const openItem = (kind: EntityKind, id: string, spaceId?: string) => {
+  const openItem = (kind: EntityKind, id: string, spaceId?: string, options = false) => {
     if (kind === 'design') {
       const parsed = parseDesignTarget(id);
       const home = spaceId ?? activeSpace?.id;
@@ -1168,11 +1191,15 @@ export const App: React.FC = () => {
       setJump((n) => n + 1);
       setViewMode('canvas');
     } else {
-      setSpotlight({ id, at: Date.now() });
+      setSpotlight({ id, at: Date.now(), open: options });
       setViewMode('todos');
     }
   };
   const handleShowCard = (cardId: string) => openItem('canvas_item', cardId, activeSpace?.id);
+  const openClaudeSettings = () => {
+    setSettingsToClaude(true);
+    setSettingsOpen(true);
+  };
   const handleOpenNote = (noteId: string) => openItem('thought', noteId);
 
   const addReadTask = (spaceId: string, { title, dueDate, dueTime, repeat }: TaskGuess) => {
@@ -1768,6 +1795,9 @@ export const App: React.FC = () => {
         <div className="studio-main studio-main--settings" inert={drawerOpen}>
           <SettingsView
             onClose={() => setSettingsOpen(false)}
+            toClaude={settingsToClaude}
+            onClaudeShown={() => setSettingsToClaude(false)}
+            onOpenTask={(taskId, spaceId) => openItem('todo', taskId, spaceId, true)}
             onRequestRestore={handleRequestRestore}
             restoring={restoring}
             onToast={showToast}
@@ -2075,6 +2105,7 @@ export const App: React.FC = () => {
                   spotlight={spotlight}
                   onOpenNote={handleOpenNote}
                   onOpenDesign={(designId, nodeId) => openItem('design', encodeDesignTarget(designId, nodeId), activeSpace.id)}
+                  onOpenClaudeSettings={openClaudeSettings}
                   onToast={showToast}
                 />
               )}

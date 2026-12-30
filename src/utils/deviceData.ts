@@ -20,6 +20,7 @@ const KEEP = new Set([
   'beruang:theme',
   'beruang:debug',
   'beruang:image-quality',
+  'beruang:open-claude-in',
   'beruang:gfonts-catalog:v1',
   'beruang_pending_item_deletes_v1',
   'beruang_pending_space_deletes_v1',

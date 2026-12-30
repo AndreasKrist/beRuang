@@ -37,6 +37,8 @@ export interface TodoItem {
   repeat?: string;
   note?: string;
   subtasks?: Subtask[];
+  /** How many notes from Claude the server has for it. Never sent back. */
+  claudeNotes?: number;
   linkedNoteId?: string;
   createdAt: number;
 }

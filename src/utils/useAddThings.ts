@@ -97,12 +97,13 @@ export function useAddThings(spaceId: string, place: Place, onToast: ShowToast) 
     });
     if (!picture) {
       void fetchLinkPreview(url).then((meta) => {
-        if (!meta.title && !meta.thumbnailUrl && !meta.author) return;
+        if (!meta.title && !meta.thumbnailUrl && !meta.author && !meta.description) return;
         updateCanvasItem({
           ...card,
           title: title.trim() || meta.title || card.title,
           imageUrl: meta.thumbnailUrl || card.imageUrl,
           sourceLabel: meta.author || card.sourceLabel,
+          metaJson: meta.description ? JSON.stringify({ description: meta.description }) : card.metaJson,
           height: meta.thumbnailUrl && card.height < 260 ? 270 : card.height,
         });
       });

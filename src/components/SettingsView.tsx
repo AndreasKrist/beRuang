@@ -1,3 +1,4 @@
+import { ClaudeSettingsCard } from './ClaudeSettingsCard';
 import { MorningMailCard } from './MorningMailCard';
 import { AccountSecurity } from './AccountSecurity';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -443,6 +444,10 @@ interface SettingsViewProps {
   onRequestRestore: (file: File) => void;
   restoring: boolean;
   onToast: ShowToast;
+  onOpenTask: (taskId: string, spaceId: string) => void;
+  /** Opened for the part about Claude. */
+  toClaude?: boolean;
+  onClaudeShown?: () => void;
 }
 
 function friendlyImageLabel(
@@ -674,6 +679,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onRequestRestore,
   restoring,
   onToast,
+  onOpenTask,
+  toClaude,
+  onClaudeShown,
 }) => {
   const { auth, syncMode, exportBackup } = useWorkspace();
   const tr = useT();
@@ -818,6 +826,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {syncMode === 'convex' && auth.sessionToken && <MorningMailCard sessionToken={auth.sessionToken} onToast={onToast} />}
+        {syncMode === 'convex' && auth.sessionToken && <ClaudeSettingsCard sessionToken={auth.sessionToken} focus={toClaude} onFocused={onClaudeShown} onOpenTask={onOpenTask} onToast={onToast} />}
 
         {/* 3. Look (Light / Dark / System) */}
         <div className="settings-card">

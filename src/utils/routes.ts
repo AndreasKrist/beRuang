@@ -1,4 +1,4 @@
-export type AppRoute = 'home' | 'admin' | 'share' | 'invite' | 'design_share' | 'not_found';
+export type AppRoute = 'home' | 'admin' | 'share' | 'invite' | 'design_share' | 'connect' | 'not_found';
 
 export type AppSurface = 'landing' | 'app' | 'design' | 'admin' | 'unified';
 
@@ -80,6 +80,7 @@ export function resolvePathname(pathname: string): AppRoute {
   if (normalized === '/' || normalized === '/index.html') return 'home';
   if (normalized === '/admin') return 'admin';
   if (normalized === '/share') return 'share';
+  if (normalized === '/connect') return 'connect';
   if (/^\/invite\/[a-zA-Z0-9_-]{8,96}$/.test(normalized)) return 'invite';
   if (/^\/design-share\/[a-zA-Z0-9_-]{16,96}$/.test(normalized)) return 'design_share';
   return 'not_found';

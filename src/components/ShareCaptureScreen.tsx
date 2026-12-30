@@ -194,6 +194,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
       sourceTitle,
       sourceAuthor: fetchedAuthor || undefined,
       sourceThumbnailUrl: fetchedThumb || undefined,
+      sourceMeta: isXLink ? undefined : fetchedDesc || undefined,
       tags: selectedTags,
       needsThought,
     });
@@ -207,6 +208,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
           sourceAuthor: meta.author || created.sourceAuthor,
           sourceThumbnailUrl: meta.thumbnailUrl || created.sourceThumbnailUrl,
           passage: isXLink && meta.description && !created.passage ? meta.description : created.passage,
+          sourceMeta: (!isXLink && meta.description) || created.sourceMeta,
         });
       });
     }

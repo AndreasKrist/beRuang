@@ -1,0 +1,34 @@
+import { useState } from 'react';
+
+/* Where the button on a task opens Claude. Chosen on each device, because not every device has the desktop app. */
+
+export type ClaudePlace = 'browser' | 'desktop';
+const KEY = 'beruang:open-claude-in';
+
+export function savedClaudePlace(): ClaudePlace {
+  try { return localStorage.getItem(KEY) === 'desktop' ? 'desktop' : 'browser'; }
+  catch { return 'browser'; }
+}
+
+export function useClaudePlace(): [ClaudePlace, (place: ClaudePlace) => void] {
+  const [place, setPlace] = useState(savedClaudePlace);
+  return [place, (next) => {
+    setPlace(next);
+    try { localStorage.setItem(KEY, next); }
+    catch { /* Private browsing can disable storage. */ }
+  }];
+}
+
+export const claudeUrl = (place: ClaudePlace, prompt: string): string =>
+  `${place === 'desktop' ? 'claude://claude.ai/new' : 'https://claude.ai/new'}?q=${encodeURIComponent(prompt)}`;
+
+/** False when the browser didn't let a new tab open. */
+export function openClaude(place: ClaudePlace, prompt: string): boolean {
+  if (place === 'desktop') {
+    window.location.assign(claudeUrl(place, prompt));
+    return true;
+  }
+  const tab = window.open(claudeUrl(place, prompt), '_blank');
+  if (tab) tab.opener = null;
+  return Boolean(tab);
+}

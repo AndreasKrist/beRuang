@@ -588,7 +588,7 @@ export function ThoughtEditor({
       if (meta.author && !cur.sourceAuthor) patch.sourceAuthor = meta.author;
       if (meta.description && !cur.passage && /x\.com|twitter\.com/i.test(safeUrl)) {
         patch.passage = meta.description;
-      }
+      } else if (meta.description && !cur.sourceMeta) patch.sourceMeta = meta.description;
       if (Object.keys(patch).length > 0) {
         onChange({ ...cur, ...patch, updatedAt: Date.now() });
       }

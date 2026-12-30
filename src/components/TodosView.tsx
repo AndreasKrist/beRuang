@@ -4,7 +4,7 @@ import { spaceTasks } from '../utils/spaceItems';
 import { DatePicker } from './DatePicker';
 import { StudioSelect } from './StudioSelect';
 import React, { useMemo, useRef, useState } from 'react';
-import { Calendar, Check, ChevronDown, Ellipsis, FileText, Flag, ListChecks, PenTool, Plus, Repeat, StickyNote, Trash2 } from 'lucide-react';
+import { Calendar, Check, ChevronDown, Ellipsis, FileText, Flag, ListChecks, PenTool, Plus, Repeat, Sparkles, StickyNote, Trash2 } from 'lucide-react';
 import { designLinksForEntity } from '../design/model/workspaceLinks';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { ShowToast, TodoItem, TodoPriority } from '../types/workspace';
@@ -16,6 +16,7 @@ import { useSpotlight } from '../utils/useSpotlight';
 import type { Spotlight } from '../utils/useSpotlight';
 
 import { BearPrompt } from './BearMascot';
+import { TaskClaude } from './ClaudeParts';
 import { TaskDetails, TaskTiming } from './TaskOptions';
 import { TaskGuessLine, useTaskText } from './TaskText';
 import { pluralKey, useLanguage, useT } from '../i18n/translations';
@@ -25,6 +26,8 @@ interface TodosViewProps {
   spotlight: Spotlight | null;
   onOpenNote: (noteId: string) => void;
   onOpenDesign?: (designId: string, nodeId: string | null) => void;
+  /** To the part of Settings about Claude. */
+  onOpenClaudeSettings?: () => void;
   onToast: ShowToast;
 }
 
@@ -54,7 +57,7 @@ function DuePicker({ value, onChange }: { value: string; onChange: (due: string)
   );
 }
 
-export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpenNote, onOpenDesign, onToast }) => {
+export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpenNote, onOpenDesign, onOpenClaudeSettings, onToast }) => {
   const tr = useT();
   const [lang] = useLanguage();
   const { state, addTodo, updateTodo, deleteTodo } = useWorkspace();
@@ -71,6 +74,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
   if (spotlight && spotlight !== seen) {
     setSeen(spotlight);
     if (state.todos.find((t) => t.id === spotlight.id)?.done) setShowDone(true);
+    if (spotlight.open) setEditingId(spotlight.id);
   }
   useSpotlight(spotlight);
 
@@ -170,6 +174,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
               </span>
             )}
             {todo.note && <span className="task-mark" title={todo.note.slice(0, 200)}><StickyNote size={12} aria-hidden="true" /><span className="sr-only">{tr('tasks.hasNote')}</span></span>}
+            {todo.claudeNotes ? <span className="task-mark" title={tr('claude.noteCount', { count: todo.claudeNotes })}><Sparkles size={12} aria-hidden="true" /><span className="sr-only">{tr('claude.noteCount', { count: todo.claudeNotes })}</span></span> : null}
             {todo.priority === 'high' && <span className="priority-pill priority-pill--high">{tr('tasks.important')}</span>}
             {todo.priority === 'low' && <span className="priority-pill priority-pill--low">{tr('tasks.canWait')}</span>}
             {linkedThought && (
@@ -223,6 +228,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
                 ))}
             </div>
             <TaskDetails todo={todo} onChange={(change) => updateTodo({ ...todo, ...change })} />
+            <TaskClaude todo={todo} onChange={(change) => updateTodo({ ...todo, ...change })} onToast={onToast} onOpenSettings={onOpenClaudeSettings} />
             <div className="todo-edit__last">
               <StudioSelect
                 className="field-select"
