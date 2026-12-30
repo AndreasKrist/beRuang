@@ -72,7 +72,7 @@ export function MorningMailCard({ sessionToken, onToast }: { sessionToken: strin
       <p className="muted-hint" id="morning-hint">{tr('settings.morningHint')}</p>
       {!can && <p className="muted-hint">{tr(data.available ? 'settings.morningConfirm' : 'settings.morningUnavailable')}</p>}
       <div className="morning-row">
-        <button type="button" role="switch" aria-checked={data.on} aria-describedby="morning-hint" className="choice" disabled={busy || (!can && !data.on)}
+        <button type="button" role="switch" aria-checked={data.on} aria-describedby="morning-hint" className={`choice ${data.on ? 'is-on' : ''}`} disabled={busy || (!can && !data.on)}
           onClick={() => void change({ on: !data.on }, tr(data.on ? 'settings.morningOff' : 'settings.morningOn', { time: kept }))}>
           {data.on ? tr('switch.on') : tr('switch.off')}
         </button>

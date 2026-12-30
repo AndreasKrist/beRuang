@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, test } from 'node:test';
+import { newPage, openBrowser, serve, violations } from '../a11y/browser.mjs';
+import { missingBackend, startBackend } from './backend.mjs';
+
+/* A day with notes, tasks and the board, in a real browser on a real backend: what someone types is what is saved. */
+
+const SPACE = 'home-space'; const WORK = 'work-space';
+const pad = (n) => String(n).padStart(2, '0');
+const day = (add = 0) => { const d = new Date(); d.setDate(d.getDate() + add); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+/** The next Monday, or today when it is one. */
+const monday = () => day((8 - new Date().getDay()) % 7);
+
+describe('every day', { concurrency: 1, skip: missingBackend() ?? false }, () => {
+  let browser; let server; let backend; let token; let page;
+  const saved = async (kind) => (await backend.query('workspace:getWorkspace', { sessionToken: token }))[kind];
+  const until = async (what, look) => { let last; for (let i = 0; i < 50; i++) { last = await look(); if (last) return last; await new Promise((r) => setTimeout(r, 200)); } return assert.fail(`never happened: ${what}`); };
+  const task = (title) => until(`the task “${title}”`, async () => (await saved('todos')).find((t) => t.title === title && !t.done));
+  const go = async (where, options) => { const p = options ? await newPage(browser, `${server.url}/${where}`, { token, ...options }) : page; if (!options) await p.goto(`${server.url}/${where}`, { waitUntil: 'domcontentloaded' }); await p.waitForSelector('main, .home-layout'); return p; };
+  const none = (found) => assert.equal(found.length, 0, `\n${found.join('\n')}`);
+  const inChrome = (name, fn) => test(name, { timeout: 90_000 }, async (t) => (browser ? fn(t) : t.skip('needs Chrome or Edge')));
+
+  before(async () => {
+    [browser, backend] = await Promise.all([openBrowser(), startBackend()]);
+    if (!browser) return;
+    server = await serve(backend.url);
+    token = (await backend.mutation('auth:registerWithEmail', { name: 'Ana', email: 'ana@example.test', password: `made-up-${crypto.randomUUID()}` })).sessionToken;
+    for (const [id, name] of [[SPACE, 'Rumah'], [WORK, 'Kerja']]) await backend.mutation('workspace:upsertSpace', { sessionToken: token, id, name, accent: 'cobalt', motif: 'arch', createdAt: Date.now() });
+    await backend.mutation('auth:completeOnboarding', { sessionToken: token });
+    await backend.mutation('auth:setLanguage', { sessionToken: token, language: 'id' });
+    await backend.mutation('workspace:upsertThought', { sessionToken: token, id: 'th-work', spaceId: WORK, title: 'Catatan kerja', body: 'halo', tags: [], pinned: false });
+    page = await newPage(browser, `${server.url}/?view=todos&space=${SPACE}`, { token, lang: 'id' });
+  }, { timeout: 170_000 });
+  after(async () => { await browser?.close(); await server?.close(); await backend?.stop(); });
+
+  inChrome('a task from words, shown before it is saved, and taken back with one click', async () => {
+    const line = page.locator('.todo-composer__input');
+    await line.fill('kirim laporan besok jam 3');
+    assert.match(await page.locator('.todo-composer .task-guess').innerText(), /Besok, 15:00.*kirim laporan/s);
+    await line.press('Enter');
+    const report = await task('kirim laporan');
+    assert.deepEqual([report.dueDate, report.dueTime], [day(1), '15:00']);
+    await page.waitForSelector('.due-pill:has-text("Besok, 15:00")');
+
+    await line.fill('baca buku senin');
+    await page.locator('.todo-composer .task-guess button').click();
+    await line.press('Enter');
+    assert.equal((await task('baca buku senin')).dueDate, undefined);
+  });
+
+  inChrome('one that comes back: the tick makes next week’s, and undo takes it away', async () => {
+    await page.locator('.todo-composer__input').fill('olahraga tiap senin');
+    await page.locator('.todo-composer__input').press('Enter');
+    const first = await task('olahraga');
+    assert.deepEqual([first.repeat, first.dueDate], ['weekly:1', monday()]);
+    await page.getByRole('checkbox', { name: 'olahraga' }).click();
+    const next = await until('next week’s', async () => (await saved('todos')).find((t) => t.title === 'olahraga' && !t.done && t.id !== first.id));
+    assert.equal(Math.round((Date.parse(next.dueDate) - Date.parse(first.dueDate)) / 86_400_000), 7);
+    await page.locator('.toast button, [role=status] button').filter({ hasText: 'Urungkan' }).click();
+    await until('only the first again', async () => { const all = (await saved('todos')).filter((t) => t.title === 'olahraga'); return all.length === 1 && !all[0].done; });
+  });
+
+  inChrome('time, note and sub-tasks in the options, for everyone', async () => {
+    const row = page.locator('.todo-row', { has: page.getByRole('checkbox', { name: 'baca buku senin' }) });
+    await row.locator('button.icon-btn[aria-expanded]').click();
+    await row.locator('input[type=time]').fill('09:30');
+    await row.getByRole('textbox', { name: 'Catatan' }).fill('bab tiga');
+    await row.locator('.subtask-add').click();
+    await page.keyboard.type('cari bukunya');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('baca');
+    await row.locator('.subtasks .todo-check').first().click();
+    const t = await until('all of it', async () => (await saved('todos')).find((x) => x.title === 'baca buku senin' && x.subtasks?.[0]?.done && x.subtasks[1]?.title === 'baca' && x.note));
+    assert.deepEqual([t.dueTime, t.note, t.subtasks.map((s) => s.title)], ['09:30', 'bab tiga', ['cari bukunya', 'baca']]);
+    assert.ok(t.dueDate, 'a time brings a day');
+    const found = await violations(page, 'tasks with the options open');
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.waitForTimeout(300);
+    found.push(...await violations(page, 'tasks, small'));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    none(found);
+  });
+
+  inChrome('a reminder in the app when the time comes, once', async () => {
+    const at = new Date(Date.now() + 60_000 - (Date.now() % 60_000));
+    // Too close to the minute to be made before it.
+    if (at.getTime() - Date.now() < 4_000) { await page.waitForTimeout(5_000); at.setMinutes(at.getMinutes() + 1); }
+    const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+    await backend.mutation('workspace:upsertTodo', { sessionToken: token, id: 'soon', spaceId: SPACE, title: 'minum air', done: false, priority: 'medium', dueDate: `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`, dueTime: time, createdAt: 1 });
+    await page.getByText(`${time} · minum air`).waitFor({ timeout: 80_000 });
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('beruang:reminded')).length), 1);
+  });
+
+  inChrome('N, T and / from anywhere, but not while typing', async () => {
+    await go('');
+    await page.waitForSelector('.home-layout');
+    await page.locator('body').click({ position: { x: 700, y: 5 } });
+    await page.keyboard.press('t');
+    await page.getByRole('dialog', { name: 'Tugas baru' }).waitFor();
+    await page.keyboard.type('telepon notaris lusa');
+    const found = await violations(page, 'new task');
+    await page.keyboard.press('Enter');
+    assert.equal((await task('telepon notaris')).dueDate, day(2));
+    await page.keyboard.press('n');
+    await page.getByRole('dialog', { name: 'Tangkap pikiran' }).waitFor();
+    await page.keyboard.type('todo: bayar pajak besok');
+    await page.getByRole('button', { name: 'Simpan tugas' }).click();
+    assert.equal((await task('bayar pajak')).dueDate, day(1));
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+    await page.keyboard.press('/');
+    await page.locator('.find-input input').waitFor();
+    await page.keyboard.type('todo: beli kopi besok');
+    assert.match(await page.locator('.find-guess').innerText(), /Besok.*beli kopi/s);
+    found.push(...await violations(page, 'find, a task'));
+    await page.keyboard.press('Enter');
+    assert.equal((await task('beli kopi')).dueDate, day(1));
+    // On Home there is a line for today.
+    const line = page.locator('.home-add-task input');
+    await line.click();
+    await page.keyboard.type('nt/');
+    assert.equal(await page.locator('dialog[open]').count(), 0);
+    await line.fill('siram tanaman');
+    await line.press('Enter');
+    assert.equal((await task('siram tanaman')).dueDate, day());
+    found.push(...await violations(page, 'home'));
+    await page.locator('.guide-trigger').first().click();
+    await page.getByText('Pintasan keyboard').waitFor();
+    found.push(...await violations(page, 'how it works'));
+    await page.keyboard.press('Escape');
+    none(found);
+  });
+
+  inChrome('the shortcuts of the app icon open right where something can be typed', async () => {
+    for (const [what, name] of [['task', 'Tugas baru'], ['thought', 'Tangkap pikiran']]) {
+      const p = await go(`?new=${what}`, { lang: 'id', width: 390, height: 800 });
+      await p.getByRole('dialog', { name }).waitFor();
+      assert.ok(await p.evaluate(() => /INPUT|TEXTAREA/.test(document.activeElement.tagName)));
+      assert.equal(new URL(p.url()).search, '');
+      await p.context().close();
+    }
+  });
+
+  const paste = (p, { text = '', image = false }) => p.evaluate(async ([t, img]) => {
+    const data = new DataTransfer();
+    if (t) data.setData('text/plain', t);
+    if (img) {
+      const c = new OffscreenCanvas(300, 200); const g = c.getContext('2d'); g.fillStyle = '#FF5626'; g.fillRect(0, 0, 300, 200);
+      data.items.add(new File([await c.convertToBlob({ type: 'image/png' })], 'image.png', { type: 'image/png' }));
+    }
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, [text, image]);
+  const card = (what, look) => until(what, async () => (await saved('canvasItems')).find(look));
+
+  inChrome('pasting on the board and the canvas', async () => {
+    await go(`?view=moodboard&space=${SPACE}`);
+    await page.waitForSelector('.moodboard-layout');
+    await paste(page, { image: true });
+    const photo = await card('a photo card', (c) => c.kind === 'image');
+    assert.ok(photo.storageId && photo.imageUrl.startsWith('http'));
+    assert.match((await fetch(photo.imageUrl)).headers.get('content-type'), /webp/);
+    await paste(page, { text: 'https://example.com/ide' });
+    await card('a link card', (c) => c.linkUrl === 'https://example.com/ide');
+    await paste(page, { text: 'warna senja di Bandung' });
+    await until('a thought', async () => (await saved('thoughts')).find((t) => t.body === 'warna senja di Bandung'));
+    // Cells of a spreadsheet: the words, not their picture.
+    await go(`?view=canvas&space=${SPACE}`);
+    await page.waitForSelector('.canvas-layout, .canvas-stage, .canvas-viewport');
+    await page.waitForTimeout(500);
+    await paste(page, { text: 'kopi\t12.000', image: true });
+    await card('a sticky', (c) => c.kind === 'sticky' && c.content === 'kopi\t12.000');
+    // In a field the words go into the field.
+    const before = (await saved('canvasItems')).length;
+    await page.evaluate(() => { const f = document.createElement('div'); f.contentEditable = 'true'; f.id = 'field'; document.body.append(f); const d = new DataTransfer(); d.setData('text/plain', 'x'); f.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); f.remove(); });
+    await page.waitForTimeout(800);
+    assert.equal((await saved('canvasItems')).length, before);
+  });
+
+  inChrome('cards in an order of their own, by mouse and keyboard, still there after a reload', async () => {
+    for (let i = 0; i < 4; i++) await backend.mutation('workspace:upsertCanvasItem', { sessionToken: token, id: `ci-${(Date.now() + 1000 + i).toString(36)}-c${i}`, spaceId: WORK, kind: 'swatch', x: 0, y: 0, width: 260, height: 180, zIndex: 1, tone: 'paper', title: `Kartu ${i}`, content: '', swatches: ['#2653F5'], tags: [], updatedAt: 1 });
+    await go(`?view=moodboard&space=${WORK}`);
+    const order = () => page.locator('.masonry-pin h3').allInnerTexts();
+    await until('all cards', async () => (await order()).length === 4);
+    assert.deepEqual(await order(), ['Kartu 3', 'Kartu 2', 'Kartu 1', 'Kartu 0']);
+    const grip = (n) => page.locator('.masonry-pin', { hasText: `Kartu ${n}` }).locator('.pin-grip');
+    const from = await grip(0).boundingBox(); const to = await page.locator('.masonry-pin', { hasText: 'Kartu 3' }).boundingBox();
+    await page.mouse.move(from.x + 5, from.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + 20, { steps: 6 });
+    await page.mouse.move(to.x + 20, to.y + 30, { steps: 4 });
+    await page.mouse.up();
+    assert.deepEqual(await order(), ['Kartu 0', 'Kartu 3', 'Kartu 2', 'Kartu 1']);
+    await grip(1).focus();
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(100);
+    await page.keyboard.press('ArrowLeft');
+    assert.deepEqual(await order(), ['Kartu 0', 'Kartu 1', 'Kartu 3', 'Kartu 2']);
+    assert.match(await page.evaluate(() => document.activeElement.className), /pin-grip/);
+    await until('saved', async () => (await saved('canvasItems')).filter((c) => c.boardOrder !== undefined).length === 2);
+    const found = await violations(page, 'board');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await until('all cards again', async () => (await order()).length === 4);
+    assert.deepEqual(await order(), ['Kartu 0', 'Kartu 1', 'Kartu 3', 'Kartu 2']);
+    none(found);
+  });
+
+  inChrome('thoughts of all spaces in one list', async () => {
+    await go(`?view=thoughts&space=${SPACE}`);
+    await page.waitForSelector('.notes-list');
+    assert.equal(await page.getByText('Catatan kerja').count(), 0);
+    await page.getByRole('button', { name: 'Semua ruang' }).click();
+    await page.locator('.thought-card', { hasText: 'Catatan kerja' }).click();
+    assert.match(await page.locator('.thought-card', { hasText: 'Catatan kerja' }).innerText(), /Kerja/);
+    await page.locator('[data-row="0"] textarea').click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' dunia');
+    // Going to another field saves at once.
+    await page.locator('.notes-list-pane input[type=search]').click();
+    const t = await until('the change', async () => (await saved('thoughts')).find((x) => x.id === 'th-work' && x.body === 'halo dunia'));
+    assert.equal(t.spaceId, WORK);
+    none(await violations(page, 'thoughts of all spaces'));
+  });
+});

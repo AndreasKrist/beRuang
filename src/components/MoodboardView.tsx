@@ -1,3 +1,4 @@
+import { moveOnBoard, sortBoard } from '../utils/boardOrder';
 import { TitleField } from './TitleField';
 import { plainTitle } from '../utils/plainTitle';
 import { copyText } from '../utils/clipboard';
@@ -10,6 +11,7 @@ import {
   ExternalLink,
   Film,
   FolderOpen,
+  GripVertical,
   ImagePlus,
   LayoutGrid,
   Link2,
@@ -24,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
-import { safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
+import { readUrl, safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
 import type { CanvasItem, ShowToast } from '../types/workspace';
 import {
   buildLinearGradientCss,
@@ -74,7 +76,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
 }) => {
   const [lang] = useLanguage();
   const tr = useT();
-  const { state, addCanvasItem, updateCanvasItem, deleteCanvasItem, uploadMoodboardImage } = useWorkspace();
+  const { state, addCanvasItem, updateCanvasItem, deleteCanvasItem, uploadMoodboardImage, addThought, deleteThought } = useWorkspace();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [filter, setFilter] = useState<MoodFilter>('all');
@@ -110,26 +112,10 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
     }
   }, [lightboxId]);
 
-  const visualItems = useMemo(() => {
-    const extractCreatedOrder = (id: string): number => {
-      // Client IDs have the form `ci-<base36_ms>-<rand>`; parse timestamp for stable creation order.
-      const part = id.split('-')[1];
-      if (!part) return 0;
-      const parsed = parseInt(part, 36);
-      return Number.isFinite(parsed) ? parsed : 0;
-    };
-    return state.canvasItems
-      .filter((c) => c.spaceId === spaceId && BOARD_KINDS.has(c.kind))
-      .sort((a, b) => {
-        // Stable deterministic order: created time (newest first), then canvas position, then ID.
-        const ca = extractCreatedOrder(a.id);
-        const cb = extractCreatedOrder(b.id);
-        if (cb !== ca) return cb - ca;
-        if (a.y !== b.y) return a.y - b.y;
-        if (a.x !== b.x) return a.x - b.x;
-        return a.id.localeCompare(b.id);
-      });
-  }, [state.canvasItems, spaceId]);
+  const visualItems = useMemo(
+    () => sortBoard(state.canvasItems.filter((c) => c.spaceId === spaceId && BOARD_KINDS.has(c.kind))),
+    [state.canvasItems, spaceId]
+  );
 
   const allCollections = useMemo(() => {
     const set = new Set<string>();
@@ -193,9 +179,53 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   };
 
   usePaste(handlePhotos, (text) => {
-    resetFilters();
-    void addLink(text);
+    if (readUrl(text)) {
+      resetFilters();
+      void addLink(text);
+      return;
+    }
+    // Words aren't a picture for the board, but they are never lost.
+    const thought = addThought(spaceId, { body: text.slice(0, 50_000) });
+    onToast(tr('board.textToThought'), () => { deleteThought(thought.id); });
   });
+
+  const grid = useRef<HTMLDivElement>(null);
+  /** The card being dragged, and the one it would come before. Null is the end. */
+  const [drag, setDrag] = useState<{ id: string; before: string | null } | null>(null);
+  const [moved, setMoved] = useState('');
+  const nameOf = (item: CanvasItem) => cardLabel(item, tr('board.photoTitle'), tr('board.untitledCard'));
+  const moveCard = (id: string, before: string | null) => {
+    const next = moveOnBoard(visualItems, id, before);
+    for (const item of visualItems) if (next.has(item.id)) updateCanvasItem({ ...item, boardOrder: next.get(item.id) });
+    if (!next.size) return;
+    const shown = filteredItems.filter((c) => c.id !== id);
+    const at = before === null ? shown.length : shown.findIndex((c) => c.id === before);
+    setMoved(tr('board.movedTo', { name: nameOf(visualItems.find((c) => c.id === id)!), at: at + 1, count: filteredItems.length }));
+  };
+  /** With a filter on, the end is after the last card that is shown, not after everything. */
+  const endOfShown = (id: string): string | null => {
+    const last = filteredItems.filter((c) => c.id !== id).at(-1);
+    const rest = visualItems.filter((c) => c.id !== id);
+    return (last && rest[rest.indexOf(last) + 1]?.id) ?? null;
+  };
+  const step = (id: string, by: -1 | 1) => {
+    const at = filteredItems.findIndex((c) => c.id === id);
+    if (at + by < 0 || at + by >= filteredItems.length) return;
+    moveCard(id, by < 0 ? filteredItems[at - 1].id : filteredItems[at + 2]?.id ?? endOfShown(id));
+    // The card moves in the page, which takes the focus away from it.
+    window.setTimeout(() => grid.current?.querySelector<HTMLButtonElement>(`[data-card="${CSS.escape(id)}"] .pin-grip`)?.focus(), 0);
+  };
+  const dragOver = (id: string, x: number, y: number) => {
+    const over = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-card]');
+    if (!over || !grid.current?.contains(over)) return;
+    const target = over.dataset.card!;
+    if (target === id) { setDrag({ id, before: id }); return; }
+    const box = over.getBoundingClientRect();
+    const oneColumn = getComputedStyle(grid.current).gridTemplateColumns.split(' ').length === 1;
+    const after = oneColumn ? y > box.top + box.height / 2 : x > box.left + box.width / 2;
+    const shown = filteredItems.filter((c) => c.id !== id);
+    setDrag({ id, before: after ? shown[shown.findIndex((c) => c.id === target) + 1]?.id ?? endOfShown(id) : target });
+  };
 
   const handleAddLink = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -281,7 +311,9 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
     const imgSrc = safeImageUrl(item.imageUrl);
     const linkHref = safeHttpUrl(item.linkUrl);
     return (
-    <article key={item.id} className="masonry-pin">
+    <article key={item.id} data-card={item.id}
+      className={['masonry-pin', drag?.id === item.id && 'is-dragged', drag && drag.id !== item.id && drag.before === item.id && 'drop-before',
+        drag && drag.id !== item.id && drag.before === endOfShown(drag.id) && drag.before !== item.id && filteredItems.filter((c) => c.id !== drag.id).at(-1)?.id === item.id && 'drop-after'].filter(Boolean).join(' ')}>
       {item.kind === 'image' && imgSrc && (
         <button
           type="button"
@@ -476,6 +508,41 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             </button>
           </h3>
           <div className="masonry-pin__actions">
+            {filteredItems.length > 1 && (
+              <button
+                type="button"
+                className="icon-btn pin-grip"
+                aria-label={tr('board.move', { name: nameOf(item) })}
+                title={tr('board.move', { name: nameOf(item) })}
+                onPointerDown={(e) => {
+                  if (e.button !== 0 || !e.isPrimary) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setDrag({ id: item.id, before: item.id });
+                }}
+                onPointerMove={(e) => {
+                  if (drag?.id !== item.id || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                  dragOver(item.id, e.clientX, e.clientY);
+                  // Near the top or bottom the page moves along.
+                  const page = grid.current?.closest('.moodboard-layout');
+                  const box = page?.getBoundingClientRect();
+                  if (page && box) page.scrollTop += e.clientY < box.top + 50 ? -14 : e.clientY > box.bottom - 50 ? 14 : 0;
+                }}
+                onPointerUp={() => {
+                  if (drag?.id === item.id && drag.before !== item.id) moveCard(item.id, drag.before);
+                  setDrag(null);
+                }}
+                onPointerCancel={() => setDrag(null)}
+                onKeyDown={(e) => {
+                  const by = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : 0;
+                  if (e.key === 'Escape' && drag) { e.stopPropagation(); setDrag(null); }
+                  if (!by) return;
+                  e.preventDefault();
+                  step(item.id, by);
+                }}
+              >
+                <GripVertical size={15} />
+              </button>
+            )}
             {linkHref && (
               <a
                 href={linkHref}
@@ -751,9 +818,11 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             </BearPrompt>
           </div>
         ) : (
-          <div className="masonry-grid">{filteredItems.map(renderPinCard)}</div>
+          <div className="masonry-grid" ref={grid}>{filteredItems.map(renderPinCard)}</div>
         )}
       </div>
+
+      <p className="sr-only" role="status">{moved}</p>
 
       {/* Lightbox Modal for inspecting & editing a photo pin */}
       {lightboxItem && (

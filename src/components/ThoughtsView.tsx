@@ -74,14 +74,17 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
   const [search, setSearch] = useState('');
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [linkTargetId, setLinkTargetId] = useState('');
+  /** All spaces at once. Kept, so that a reload still finds the open thought. */
+  const [everywhere, setEverywhere] = useStoredFlag('beruang:thoughts-everywhere');
+  const all = everywhere && state.spaces.length > 1;
   const [listHidden, setListHidden] = useStoredFlag('beruang:notes-list-hidden');
   const [blankDraft, setBlankDraft] = useState<Thought | null>(null);
   const promotedDraftKeyRef = useRef<{ realId: string; stableKey: string } | null>(null);
 
   const spaceThoughts = useMemo(() => {
-    return thoughtsIn(state, spaceId)
+    return (all ? [...(state.thoughts ?? [])] : thoughtsIn(state, spaceId))
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
-  }, [state.thoughts, spaceId]);
+  }, [state.thoughts, spaceId, all]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -109,6 +112,8 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
     return blankDraft && blankDraft.spaceId === spaceId ? blankDraft : null;
   }, [spaceThoughts, selectedThoughtId, blankDraft, spaceId]);
 
+  /** The space of the open thought, which can be another one than the current. */
+  const homeId = activeThought?.spaceId ?? spaceId;
   const isBlankDraftActive = Boolean(blankDraft && activeThought?.id === blankDraft.id);
 
   const handleQuickAdd = (e: React.FormEvent) => {
@@ -181,18 +186,18 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
   };
 
   const handlePinOnCanvas = (thought: Thought) => {
-    const existing = state.canvasItems.find((ci) => ci.spaceId === spaceId && ci.refNoteId === thought.id);
+    const existing = state.canvasItems.find((ci) => ci.spaceId === thought.spaceId && ci.refNoteId === thought.id);
     if (existing) {
-      onOpenItem('canvas_item', existing.id, spaceId);
+      onOpenItem('canvas_item', existing.id, thought.spaceId);
       return;
     }
     const spot = freeSpot(
-      state.canvasItems.filter((c) => c.spaceId === spaceId),
+      state.canvasItems.filter((c) => c.spaceId === thought.spaceId),
       300,
       196
     );
     const created = addCanvasItem({
-      spaceId,
+      spaceId: thought.spaceId,
       kind: 'note_ref',
       x: spot.x,
       y: spot.y,
@@ -203,7 +208,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
       content: '',
       refNoteId: thought.id,
     });
-    onToast(tr('thoughts.putOnCanvas'), () => onOpenItem('canvas_item', created.id, spaceId), tr('settings.openImage'));
+    onToast(tr('thoughts.putOnCanvas'), () => onOpenItem('canvas_item', created.id, thought.spaceId), tr('settings.openImage'));
   };
 
   const handleDelete = (thought: Thought) => {
@@ -310,7 +315,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
   );
 
   const pinnedOnCanvas = Boolean(
-    activeThought && state.canvasItems.some((ci) => ci.spaceId === spaceId && ci.refNoteId === activeThought.id)
+    activeThought && state.canvasItems.some((ci) => ci.spaceId === homeId && ci.refNoteId === activeThought.id)
   );
 
   return (
@@ -353,6 +358,13 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
             <span>{tr('thoughts.quickSave')}</span>
           </button>
         </form>
+
+        {state.spaces.length > 1 && (
+          <div className="filter-tabs" role="group" aria-label={tr('thoughts.whichSpaces')}>
+            <button type="button" className={`filter-tab ${all ? '' : 'is-active'}`} aria-pressed={!all} onClick={() => setEverywhere(false)}>{tr('tasks.thisSpace')}</button>
+            <button type="button" className={`filter-tab ${all ? 'is-active' : ''}`} aria-pressed={all} onClick={() => setEverywhere(true)}>{tr('tasks.allSpaces')}</button>
+          </div>
+        )}
 
         {/* One-tap filters */}
         <div className="filter-tabs thought-filters" role="group" aria-label={tr('aria.filterThoughts')}>
@@ -474,6 +486,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                   )}
 
                   <div className="thought-card__meta">
+                    {all && <span className="thought-card__space">{state.spaces.find((s) => s.id === th.spaceId)?.name}</span>}
                     {th.addedByName && th.isFromSharedSpace && (
                       <span className="thought-card__author">{tr('thoughts.addedBy', { name: th.addedByName })}</span>
                     )}
@@ -539,9 +552,9 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
             }}
             onLinkThought={(targetId, reason) => {
               if (isBlankDraftActive) return;
-              addConnection(spaceId, activeThought.id, 'thought', targetId, 'thought', reason || 'linked');
+              addConnection(homeId, activeThought.id, 'thought', targetId, 'thought', reason || 'linked');
             }}
-            onCreateAndLinkThought={(title) => addThought(spaceId, { title, body: '' })}
+            onCreateAndLinkThought={(title) => addThought(homeId, { title, body: '' })}
             onOpenThought={(id, spId) => onOpenItem('thought', id, spId)}
             onUploadImage={uploadMoodboardImage}
             onBack={() => {
@@ -623,7 +636,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                     e.preventDefault();
                     const picked = linkCandidates.find((c) => c.id === linkTargetId);
                     if (!picked) return;
-                    addConnection(spaceId, activeThought.id, 'thought', picked.id, picked.kind, 'linked');
+                    addConnection(homeId, activeThought.id, 'thought', picked.id, picked.kind, 'linked');
                     setLinkTargetId('');
                     onToast(tr('toast.linked'));
                   }}

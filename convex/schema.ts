@@ -256,6 +256,8 @@ export default defineSchema({
     sourceLabel: v.optional(v.string()),
     collection: v.optional(v.string()),
     metaJson: v.optional(v.string()),
+    /** Where it stands on the Board once someone moved it (`src/utils/boardOrder.ts`). */
+    boardOrder: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index('by_clientId', ['clientId'])

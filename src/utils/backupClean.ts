@@ -170,6 +170,7 @@ function readCard(r: Raw): CanvasItem | null {
     tags: Array.isArray(r.tags) ? tags(r.tags) : undefined,
     sourceLabel: maybeText(r.sourceLabel),
     collection: maybeText(r.collection),
+    boardOrder: maybeNum(r.boardOrder),
     metaJson: maybeText(r.metaJson),
     updatedAt: num(r.updatedAt, Date.now()),
   });

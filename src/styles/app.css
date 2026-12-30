@@ -2195,7 +2195,7 @@
 .morning-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 
 .todo-time .field-input { width: auto; min-width: 112px; }
-.todo-note { min-height: 40px; resize: none; line-height: 1.45; }
+.todo-note { min-height: 40px; padding-block: 9px; resize: none; line-height: 1.45; }
 
 .subtasks {
   list-style: none;
@@ -2227,7 +2227,7 @@
 .find-guess { padding: 2px 14px 6px; }
 .home-add-task { margin-top: 6px; }
 
-.guide-keys { display: grid; gap: 6px; }
+.guide-keys { display: grid; gap: 6px; margin-bottom: 12px; }
 .guide-keys h3 { font-size: var(--text-sm); letter-spacing: 0; }
 .guide-keys dl { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; }
 .guide-keys dl > div { display: inline-flex; align-items: center; gap: 7px; }
@@ -3425,6 +3425,14 @@
   transform: translateY(-2px);
   box-shadow: var(--shadow-studio-sm);
 }
+
+.masonry-pin.is-dragged { opacity: .45; }
+/* The place where a dragged card lands. A line of its own, because the card hides what sticks out. */
+.masonry-pin.drop-before { box-shadow: -8px 0 0 -3px var(--color-cobalt); }
+.masonry-pin.drop-after { box-shadow: 8px 0 0 -3px var(--color-cobalt); }
+.pin-grip { touch-action: none; cursor: grab; }
+.masonry-pin.is-dragged .pin-grip { cursor: grabbing; }
+.thought-card__space { font-weight: 600; }
 
 .masonry-pin__media {
   display: block;

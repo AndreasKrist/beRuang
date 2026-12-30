@@ -120,10 +120,12 @@ export function usePaste(onFiles: (files: File[]) => void, onText: (text: string
   handlers.current = { onFiles, onText };
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if ((e.target as Element | null)?.closest?.('input, textarea, select')) return;
+      if ((e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]')) return;
       if (document.querySelector('dialog[open]')) return;
-      const files = Array.from(e.clipboardData?.files ?? []);
       const text = e.clipboardData?.getData('text/plain').trim() ?? '';
+      // Cells of a spreadsheet come with a picture of themselves. A copied file comes with its name.
+      const found = Array.from(e.clipboardData?.files ?? []);
+      const files = !text || found.some((f) => text.split('\n').some((line) => line.trim().endsWith(f.name))) ? found : [];
       if (!files.length && !text) return;
       e.preventDefault();
       if (files.length) handlers.current.onFiles(files);

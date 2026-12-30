@@ -81,6 +81,8 @@ export interface CanvasItem {
   sourceLabel?: string;
   collection?: string;
   metaJson?: string;
+  /** Where it stands on the Board once someone moved it. */
+  boardOrder?: number;
   updatedAt: number;
 }
 

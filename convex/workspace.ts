@@ -741,6 +741,7 @@ export const upsertCanvasItem = mutation({
     sourceLabel: v.optional(v.string()),
     collection: v.optional(v.string()),
     metaJson: v.optional(v.string()),
+    boardOrder: v.optional(v.number()),
     updatedAt: v.number(),
     restore: v.optional(v.boolean()),
   },
@@ -872,6 +873,7 @@ export const upsertCanvasItem = mutation({
       sourceLabel: args.sourceLabel ? clampStr(args.sourceLabel, 140) : undefined,
       collection: args.collection ? clampStr(args.collection.trim(), 60) : undefined,
       metaJson: args.metaJson ? clampStr(args.metaJson, 8000) : undefined,
+      boardOrder: args.boardOrder === undefined ? undefined : assertFinite(args.boardOrder, -1e15, 1e15, 'order'),
       updatedAt: Date.now(),
     };
 

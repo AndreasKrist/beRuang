@@ -223,6 +223,7 @@ function sanitizeCanvasItemForServer(item: CanvasItem) {
     sourceLabel: item.sourceLabel,
     collection: item.collection,
     metaJson: item.metaJson,
+    boardOrder: item.boardOrder,
     updatedAt: item.updatedAt,
   };
 }

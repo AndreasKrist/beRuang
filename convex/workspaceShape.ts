@@ -121,6 +121,7 @@ export async function cardRows(ctx: QueryCtx, rows: Doc<'canvasItems'>[], skippe
     sourceLabel: item.sourceLabel,
     collection: item.collection,
     metaJson: item.metaJson,
+    boardOrder: item.boardOrder,
     updatedAt: number(item.updatedAt, 0),
   })));
 }
