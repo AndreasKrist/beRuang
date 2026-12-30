@@ -44,6 +44,7 @@ import { UpgradeDialog } from './components/UpgradeDialog';
 import { BearChatLauncher } from './components/BearChatLauncher';
 import { MorningMailZone } from './components/MorningMailCard';
 import { ClaudeNews } from './components/ClaudeChanges';
+import { SpaceBrief } from './components/ClaudeContext';
 import { ReminderHost } from './components/ReminderHost';
 import { ShareCaptureScreen } from './components/ShareCaptureScreen';
 import { ConnectPage } from './components/ConnectPage';
@@ -1341,7 +1342,7 @@ export const App: React.FC = () => {
       {surface !== 'admin' && <ReminderHost todos={state.todos} onOpen={(t) => openItem('todo', t.id, t.spaceId)} onToast={showToast} />}
       {syncMode === 'convex' && auth.sessionToken && surface !== 'admin' && <MorningMailZone sessionToken={auth.sessionToken} />}
       {syncMode === 'convex' && auth.sessionToken && auth.user?.hasClaude && surface !== 'admin' && (
-        <ClaudeNews sessionToken={auth.sessionToken} busy={() => Boolean(toastRef.current?.action)} onOpenTask={(id, spaceId) => openItem('todo', id, spaceId, true)} onToast={showToast} />
+        <ClaudeNews sessionToken={auth.sessionToken} busy={() => Boolean(toastRef.current?.action)} onOpenSettings={openClaudeSettings} onOpenTask={(id, spaceId) => openItem('todo', id, spaceId, true)} onToast={showToast} />
       )}
       {captureOpen && !isShareRoute && activeSpace && (
         <ShareCaptureScreen
@@ -1575,7 +1576,9 @@ export const App: React.FC = () => {
                     }}
                     onCancel={() => setEditingSpaceId(null)}
                     onDelete={ownSpacesCount > 1 ? () => handleDeleteSpace(space) : undefined}
-                  />
+                  >
+                    {syncMode === 'convex' && auth.sessionToken && !space.isShared && <SpaceBrief sessionToken={auth.sessionToken} space={space} onToast={showToast} />}
+                  </SpaceForm>
                 );
               }
 

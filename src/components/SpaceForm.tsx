@@ -25,10 +25,12 @@ interface SpaceFormProps {
   onSave: (look: Look) => void;
   onCancel: () => void;
   onDelete?: () => void;
+  /** More about an existing space, like its brief for Claude. */
+  children?: React.ReactNode;
 }
 
 /** Creates a space, or changes an existing one when `space` is given. */
-export function SpaceForm({ space, onSave, onCancel, onDelete }: SpaceFormProps) {
+export function SpaceForm({ space, onSave, onCancel, onDelete, children }: SpaceFormProps) {
   const tr = useT();
   const [name, setName] = useState(space?.name ?? '');
   const [accent, setAccent] = useState<AccentColor>(space?.accent ?? 'cobalt');
@@ -89,6 +91,7 @@ export function SpaceForm({ space, onSave, onCancel, onDelete }: SpaceFormProps)
         </button>
         <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>{tr('common.cancel')}</button>
       </div>
+      {children}
       {onDelete && (
         <button type="button" className="btn btn--ghost btn--danger btn--sm space-form-delete" onClick={onDelete}>
           <Trash2 size={14} />

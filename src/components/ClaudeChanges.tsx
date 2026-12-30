@@ -18,13 +18,14 @@ const mUndo = makeFunctionReference<'mutation'>('claudeActions:undo');
 const mPutBack = makeFunctionReference<'mutation'>('claudeActions:putBack');
 
 interface Line {
-  id: string; batchId: string | null; tool: string; title: string; count: number; targetId: string; spaceId: string; fields: string[]; done: boolean | null;
+  id: string; batchId: string | null; tool: string; title: string; count: number; targetKind: string; targetId: string; spaceId: string; fields: string[]; done: boolean | null;
   clientName: string; createdAt: number; undone: boolean; back: boolean; undoable?: boolean;
 }
 interface Undone { undone: { id: string }[]; kept: { id: string; spaceId: string; why: 'changed' | 'newer' | 'gone' }[] }
 export type OpenTask = (taskId: string, spaceId: string) => void;
 interface Props { sessionToken: string; onOpenTask: OpenTask; onToast: ShowToast }
 
+const SUGGESTION = 'suggest_context_update';
 const FIELDS = ['title', 'dueDate', 'dueTime', 'repeat', 'priority', 'spaceId', 'note'] as const;
 
 /** Like “Claude added 3 sub-tasks to “Monthly report””, in the language of the app. */
@@ -40,6 +41,7 @@ function useSentence(): (line: Line) => string {
       case 'set_subtask_done': return said(line.done ? 'claude.did.ticked' : 'claude.did.unticked');
       case 'complete_task': return said(line.done ? 'claude.did.done' : 'claude.did.open');
       case 'add_task_note': return said('claude.did.note');
+      case SUGGESTION: return line.title ? said('claude.did.suggestSpace') : said('claude.did.suggestMe');
       default: return said('claude.did.update', { what: FIELDS.filter((f) => line.fields.includes(f)).map((f) => tr(`claude.what.${f}`)).join(', ') });
     }
   };
@@ -67,28 +69,44 @@ function useUndo({ sessionToken, onOpenTask, onToast }: Props) {
 /** A day back, because the clock of this device may be wrong. What was there before the tab opened isn't news. */
 const DAY_MS = 86_400_000;
 
+/** Suggestions from before the app was opened are mentioned once, not after every reload. */
+function toldAlready(count: number): boolean {
+  const KEY = 'beruang:claude-suggestions';
+  try {
+    if (Number(sessionStorage.getItem(KEY) ?? 0) >= count) return true;
+    sessionStorage.setItem(KEY, String(count));
+  } catch { /* Private browsing can disable storage. Then it is said again. */ }
+  return false;
+}
+
 /** Says it while the app is open. Asks for five rows at most, and only once Claude was connected. */
-export function ClaudeNews({ busy, ...props }: Props & { busy: () => boolean }) {
+export function ClaudeNews({ busy, onOpenSettings, ...props }: Props & { busy: () => boolean; onOpenSettings: () => void }) {
+  const tr = useT();
   const [since] = useState(() => Date.now() - DAY_MS);
-  const { data } = useResilientQuery<Line[] | null>(qNews, 'claudeActions:news', { sessionToken: props.sessionToken, since });
+  const { data } = useResilientQuery<{ lines: Line[]; waiting: number } | null>(qNews, 'claudeActions:news', { sessionToken: props.sessionToken, since });
   const sentence = useSentence();
   const { take } = useUndo(props);
   const seen = useRef<Set<string> | null>(null);
   const waiting = useRef<number | undefined>(undefined);
   // The newest words and actions, for a message that had to wait.
-  const now = useRef({ sentence, take, busy, onToast: props.onToast });
-  now.current = { sentence, take, busy, onToast: props.onToast };
+  const now = useRef({ sentence, take, busy, onToast: props.onToast, onOpenSettings, tr });
+  now.current = { sentence, take, busy, onToast: props.onToast, onOpenSettings, tr };
   useEffect(() => {
     if (!data) return;
     const key = (l: Line) => l.batchId ?? l.id;
-    const fresh = seen.current ? data.find((l) => !seen.current!.has(key(l)) && !l.undone) : undefined;
-    seen.current = new Set([...(seen.current ?? []), ...data.map(key)]);
-    if (!fresh) return;
+    const first = !seen.current;
+    const fresh = seen.current ? data.lines.find((l) => !seen.current!.has(key(l)) && !l.undone) : undefined;
+    seen.current = new Set([...(seen.current ?? []), ...data.lines.map(key)]);
+    const remind = first && data.waiting > 0 && !toldAlready(data.waiting);
+    if (!fresh && !remind) return;
     window.clearTimeout(waiting.current);
     const say = () => {
       // Someone may just have deleted something and still want to press Undo.
       if (now.current.busy()) { waiting.current = window.setTimeout(say, 1500); return; }
-      now.current.onToast(now.current.sentence(fresh), () => void now.current.take(fresh));
+      const { sentence: words, take: undo, onToast, onOpenSettings: look, tr: word } = now.current;
+      if (!fresh) onToast(word('context.waitingCount', { count: data.waiting }), look, word('context.look'));
+      else if (fresh.tool === SUGGESTION) onToast(words(fresh), look, word('context.look'));
+      else onToast(words(fresh), () => void undo(fresh));
     };
     say();
   }, [data]);
@@ -117,7 +135,7 @@ export function ClaudeActivity(props: Props) {
           <li key={line.id}>
             <span>
               <strong>{said}</strong>
-              <span className="muted-hint">{shortTime(line.createdAt, lang)}{line.undone ? ` · ${tr('claude.wasUndone')}` : !task ? ` · ${tr('claude.taskGone')}` : ''}</span>
+              <span className="muted-hint">{shortTime(line.createdAt, lang)}{line.undone ? ` · ${tr('claude.wasUndone')}` : !task && line.targetKind === 'todo' ? ` · ${tr('claude.taskGone')}` : ''}</span>
             </span>
             <span className="claude-list__actions">
               {task && (

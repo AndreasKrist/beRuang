@@ -9,6 +9,7 @@ import { ABILITIES, LATER, type ClaudeAbility } from '../utils/claudeMay';
 import { addToClaudeUrl, CONNECTORS_URL, useClaudePlace, type ClaudePlace } from '../utils/openClaude';
 import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
 import { ClaudeActivity, type OpenTask } from './ClaudeChanges';
+import { ContextBox, Suggestions } from './ClaudeContext';
 import { shortTime, useClaudeStatus, type ClaudeStatus } from './ClaudeParts';
 import { StudioDialog } from './StudioDialog';
 
@@ -39,7 +40,7 @@ function May({ sessionToken, may, writes, onToast }: { sessionToken: string; may
       <ul className="claude-may">
         {ABILITIES.map((ability) => {
           const on = wish[ability] ?? may[ability];
-          const hint = ability === 'changeTasks' ? tr('claude.may.changeTasksHint') : LATER.includes(ability) ? tr('claude.later') : '';
+          const hint = ability === 'changeTasks' ? tr('claude.may.changeTasksHint') : ability === 'suggestContext' ? tr('claude.may.suggestContextHint') : LATER.includes(ability) ? tr('claude.later') : '';
           return (
             <li key={ability} className="settings-toggle-row">
               <div className="settings-toggle-copy">
@@ -132,6 +133,7 @@ export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenTask,
         <span className={`claude-state ${connected ? 'is-on' : ''}`}>{tr(connected ? 'claude.connected' : 'claude.notConnected')}</span>
       </h2>
       <p className="muted-hint">{tr('claude.about')}</p>
+      <Suggestions sessionToken={sessionToken} onToast={onToast} />
 
       <a className={`btn ${connected ? 'btn--secondary' : 'btn--primary'} claude-add`} href={addToClaudeUrl(data.url)} target="_blank" rel="noopener noreferrer">
         <ExternalLink size={15} /><span>{tr('claude.add')}</span>
@@ -182,6 +184,8 @@ export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenTask,
           </ul>
         </>
       )}
+
+      <ContextBox sessionToken={sessionToken} label={tr('context.me')} hint={tr('context.meHint')} placeholder={tr('context.mePlaceholder')} onToast={onToast} />
 
       {data.may && <May sessionToken={sessionToken} may={data.may} writes={writes || !connected} onToast={onToast} />}
 
