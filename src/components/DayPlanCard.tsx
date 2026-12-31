@@ -1,8 +1,9 @@
 import { Check, Trash2, Undo2 } from 'lucide-react';
 import { makeFunctionReference } from 'convex/server';
-import { useT } from '../i18n/translations';
+import { useLanguage, useT } from '../i18n/translations';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { EntityKind, ShowToast, TodoItem } from '../types/workspace';
+import { clockText } from '../utils/clock';
 import { dayKey } from '../utils/dueDates';
 import { friendlyError } from '../utils/friendlyError';
 import { plainTitle } from '../utils/plainTitle';
@@ -22,6 +23,7 @@ interface Props { sessionToken: string; onOpenItem: (kind: EntityKind, id: strin
 
 export function DayPlanCard({ sessionToken, onOpenItem, onTick, onToast }: Props) {
   const tr = useT();
+  const [lang] = useLanguage();
   const { state } = useWorkspace();
   const day = dayKey();
   const { data: plan, refetch } = useResilientQuery<Plan | null>(qPlan, 'dayPlans:forDay', { sessionToken, day });
@@ -51,7 +53,7 @@ export function DayPlanCard({ sessionToken, onOpenItem, onTick, onToast }: Props
           const title = todo && plainTitle(todo.title);
           const about = (
             <>
-              <span>{step.start && <time className="day-plan__time">{step.start}{step.end && `–${step.end}`}</time>}{step.text}</span>
+              <span>{step.start && <time className="day-plan__time">{clockText(step.start, lang)}{step.end && `–${clockText(step.end, lang)}`}</time>}{step.text}</span>
               {title && title !== step.text && <small>{tr('plan.task', { title })}</small>}
               {step.note && <small>{step.note}</small>}
             </>

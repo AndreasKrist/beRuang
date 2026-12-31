@@ -678,7 +678,7 @@
 }
 
 /* Small either-or choices, such as due dates */
-.choice-row, .todo-composer__choices {
+.choice-row {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
@@ -2177,26 +2177,8 @@
   font-weight: 600;
 }
 
-.todo-edit__timing {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.todo-edit__timing .studio-select { flex: 0 1 240px; }
-
-.todo-time {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
 .morning-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 
-.todo-time .field-input { width: auto; min-width: 112px; }
 .todo-note { min-height: 40px; padding-block: 9px; resize: none; line-height: 1.45; }
 
 .subtasks {
@@ -2328,12 +2310,30 @@
 
 .todo-edit__last {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-line);
 }
 
-.todo-edit__last .studio-select {
-  flex: 0 1 280px;
+.task-field { display: grid; gap: 5px; min-width: 0; }
+.task-field__name { font-size: var(--text-xs); font-weight: 700; color: var(--color-ink-muted); }
+@media (min-width: 768px) {
+  .task-field:has(> .task-field__name) { grid-template-columns: 116px minmax(0, 1fr); align-items: start; gap: 6px 12px; }
+  .task-field > .task-field__name { padding-top: 8px; }
+  .task-field > :not(.task-field__name) { grid-column: 2; }
+}
+.task-field > .studio-select { width: min(100%, 340px); }
+
+/* While its options are open, the title of a task looks like the first of them. */
+.todo-row.is-open .todo-row__title {
+  padding: 6px 10px;
+  border: 1.5px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper);
 }
 
 .todo-space {
@@ -4728,20 +4728,6 @@
 
   .todo-row__title {
     flex-basis: 100%;
-  }
-
-  /* One swipeable line instead of two or three rows of buttons. */
-  .todo-composer__choices {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    margin-inline: -10px;
-    padding-inline: 10px;
-  }
-
-  .todo-composer__choices > *, .todo-composer__choices .choice-row {
-    flex: none;
-    flex-wrap: nowrap;
   }
 
   .find-trigger kbd {
@@ -7930,27 +7916,6 @@
 
 .from-claude h4 { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; font-size: var(--text-sm); letter-spacing: 0; }
 
-.ask-menu {
-  position: fixed;
-  inset: auto;
-  z-index: 60;
-  min-width: 220px;
-  max-width: calc(100% - 16px);
-  margin: 0;
-  padding: 5px;
-  border: 1.5px solid var(--color-line-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-ink);
-  box-shadow: var(--shadow-float);
-  /* Less motion gives everything a very short transition, and then it would show up in the corner first. */
-  transition-property: none;
-}
-
-.ask-menu button { display: block; color: var(--color-ink); width: 100%; min-height: 40px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: var(--text-sm); text-align: left; }
-.ask-menu button:is(:hover, :focus-visible) { background: var(--color-marigold-soft); }
-@media (pointer: coarse) { .ask-menu button { min-height: 44px; } }
-
 .todos-header__side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 
 .home-section__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
@@ -8088,3 +8053,132 @@
 .connect-own { padding: 11px 13px; border-radius: var(--radius-md); background: var(--color-marigold-soft); color: var(--color-marigold-ink); }
 .connect-problem { color: var(--color-danger); font-weight: 600; }
 .connect-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* Chips of a task: what lights up, with its little cross */
+.task-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.chip-group { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.chip { display: inline-flex; min-width: 0; max-width: 100%; border-radius: var(--radius-pill); }
+.chip .choice { min-width: 0; max-width: 100%; }
+.chip .choice > span { overflow: hidden; text-overflow: ellipsis; }
+.chip.has-clear .choice { padding-right: 5px; border-right: 0; border-radius: var(--radius-pill) 0 0 var(--radius-pill); }
+.chip__clear {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  padding: 0 4px 0 0;
+  border: 1.5px solid var(--color-line-strong);
+  border-left: 0;
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  background: var(--color-marigold);
+  color: var(--color-on-bright);
+}
+.chip__clear:hover { background: color-mix(in srgb, var(--color-marigold) 80%, var(--color-on-bright)); }
+.chip :focus-visible { position: relative; z-index: 1; }
+
+/* Pickers and menus: at their button on a laptop, from the bottom on a phone */
+.popover {
+  position: fixed;
+  inset: auto;
+  z-index: 60;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1.5px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-float);
+  /* Less motion gives everything a very short transition, and then it would show up in the corner first. */
+  transition-property: none;
+}
+
+.popover--menu { min-width: 220px; padding: 5px; }
+.popover__title { margin-bottom: 8px; font-size: var(--text-base); letter-spacing: 0; }
+.popover__body { display: grid; gap: 10px; min-width: 0; }
+.popover__foot { display: flex; justify-content: flex-end; gap: 8px; }
+.popover__foot .btn--ghost { margin-right: auto; }
+.popover--day { width: 316px; }
+.popover--time { width: 292px; }
+.popover--repeat { width: 330px; }
+
+.note-sheet.is-sheet {
+  width: 100%;
+  max-width: none;
+  max-height: calc(100vh - 28px);
+  max-height: calc(100dvh - 28px - var(--keyboard, 0px));
+  margin: auto 0 var(--keyboard, 0px);
+  padding-bottom: env(safe-area-inset-bottom);
+  border: 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.is-sheet .note-sheet-content > header { position: sticky; top: 0; z-index: 2; margin-inline: -18px; padding: 10px 18px 8px; background: var(--color-paper); }
+.is-sheet .note-sheet-content { padding-top: 0; }
+.is-sheet .popover__foot .btn, .is-sheet .choice { min-height: 42px; }
+
+.task-sheet { height: calc(100vh - 28px); height: calc(100dvh - 28px); }
+.task-sheet .todo-edit { gap: 14px; padding: 0; border: 0; }
+.task-sheet .todo-row__title { width: 100%; padding: 10px 12px; border: 1.5px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-surface); font-size: 1.05rem; }
+
+.menu-list { display: grid; }
+.menu-list button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: left;
+}
+.menu-list button svg { flex: none; color: var(--color-accent-ink); }
+.menu-list button small { display: block; color: var(--color-ink-muted); font-size: var(--text-xs); font-weight: 400; }
+.menu-list button:is(:hover, :focus-visible) { background: var(--color-marigold-soft); }
+.menu-list button.is-danger, .menu-list button.is-danger svg { color: var(--color-danger); }
+.menu-list hr { width: 100%; margin: 5px 0; border: 0; border-top: 1px solid var(--color-line); }
+.menu-list__group { padding: 4px 12px 2px; color: var(--color-ink-muted); font-size: var(--text-xs); font-weight: 700; }
+.is-sheet .menu-list button { min-height: 50px; font-size: var(--text-base); }
+@media (pointer: coarse) { .menu-list button { min-height: 46px; } }
+
+.choice-list { display: grid; min-width: 200px; }
+.choice-list button { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 10px; border-radius: var(--radius-sm); font-weight: 600; text-align: left; }
+.choice-list button > svg:last-child { margin-left: auto; }
+.choice-list button:hover { background: var(--color-panel-hover); }
+.choice-list button[aria-pressed=true] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+
+.priority-dot { flex: none; width: 10px; height: 10px; border: 1.5px solid var(--color-line-strong); border-radius: 50%; }
+.priority-dot--high { background: var(--color-vermilion); }
+.priority-dot--low { background: var(--color-mint); }
+
+.day-quick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.day-quick .choice { justify-content: space-between; border-radius: var(--radius-sm); }
+.day-quick small { color: inherit; font-size: .7rem; font-weight: 400; }
+.day-month { display: flex; align-items: center; justify-content: space-between; }
+.popover .date-grid button { min-height: 34px; }
+.day-time { display: flex; align-items: center; gap: 6px; padding-top: 10px; border-top: 1px solid var(--color-line); }
+.day-time label { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: 1; font-size: var(--text-sm); font-weight: 600; }
+.time-field { width: 116px; }
+.popover--time .time-field { width: 100%; }
+.time-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.time-list .choice { justify-content: center; border-radius: var(--radius-sm); }
+.day-names { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--color-line); font-size: var(--text-xs); font-weight: 700; color: var(--color-ink-muted); }
+.day-names > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.day-names .choice { justify-content: center; padding: 0 8px; }
+
+@media (max-width: 767px) {
+  /* Two rows that stay two rows, whatever lights up in them. */
+  .task-chips { flex-flow: column nowrap; }
+  .task-chips .chip-group { flex-wrap: nowrap; }
+  .task-chips .chip { flex: 0 1 auto; }
+}
+
+.popover.choice-sheet { min-width: 220px; max-width: min(420px, calc(100% - 16px)); padding: 6px; }
+.choice-sheet__body { display: grid; gap: 6px; min-width: 0; }
+.popover .choice-sheet__list button { min-height: 38px; padding-block: 6px; border-radius: var(--radius-sm); }

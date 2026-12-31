@@ -173,7 +173,7 @@ describe('Claude', { concurrency: 1, skip: missingBackend() ?? false }, () => {
     assert.equal(opened.origin + opened.pathname, 'https://claude.ai/new');
     assert.match(opened.searchParams.get('q'), /Prepare the task "Task 1 .*" \(id: todo-1\)/);
     assert.equal(await clipboard(), opened.searchParams.get('q'));
-    await page.getByRole('button', { name: 'Copy context for another AI' }).click();
+    await page.getByRole('button', { name: 'Copy for another AI' }).click();
     await page.waitForSelector('text=Paste it into ChatGPT');
     assert.match(await clipboard(), /^# Task 1 [\s\S]*Call them first[\s\S]*Thought 1/);
   });

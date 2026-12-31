@@ -184,9 +184,6 @@
   .draw-ink-dots { flex-wrap: wrap; }
   .canvas-connect-banner .canvas-connect-select { max-width: calc(100vw - 140px); }
   .todo-edit { min-width: 0; padding-inline: 0; grid-template-columns: minmax(0, 1fr); }
-  .todo-edit__last { flex-wrap: wrap; }
-  .todo-edit__last > .field-select { flex: 1 0 100%; }
-  .todo-edit__last .btn { margin-left: auto; }
   .todo-row__meta > *, .linked-note-pill { max-width: 100%; }
   .studio-toast { border-radius: 18px; gap: 8px; }
   .studio-toast span { min-width: 0; overflow-wrap: anywhere; }

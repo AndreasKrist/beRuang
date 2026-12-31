@@ -1,74 +1,22 @@
-import React, { useLayoutEffect, useRef } from 'react';
-import { Check, ExternalLink, Plus, X } from 'lucide-react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { Check, ClipboardCopy, ExternalLink, Plus, Trash2, X } from 'lucide-react';
 import { useLanguage, useT } from '../i18n/translations';
-import type { Subtask, TodoItem } from '../types/workspace';
-import { dayKey } from '../utils/dueDates';
-import { askToRemind } from '../utils/reminders';
-import { cleanRepeat, dayPlus, repeatDays, repeatFrom, repeatLabel, weekdayName, weekdayOf } from '../utils/repeat';
+import { useWorkspace } from '../store/WorkspaceContext';
+import type { ShowToast, Subtask, TodoItem } from '../types/workspace';
+import { copyText } from '../utils/clipboard';
 import { safeHttpUrl } from '../utils/safeUrl';
+import { taskContext } from '../utils/taskContext';
+import { thoughtHeadline } from '../utils/thoughtsMigration';
+import type { Timing } from '../utils/timing';
 import { AutoField } from './AutoField';
+import { TaskClaude } from './ClaudeParts';
 import { StudioSelect } from './StudioSelect';
+import { DayChips, PRIORITIES, RepeatChip, TimeChip } from './TaskChips';
 
 type Change = (change: Partial<TodoItem>) => void;
 
-/** The time of day and how often it comes back. Both need a day, so choosing one without a day picks the first that fits. */
-export function TaskTiming({ todo, onChange }: { todo: TodoItem; onChange: Change }) {
-  const tr = useT();
-  const [lang] = useLanguage();
-  const today = dayKey();
-  const day = todo.dueDate ?? today;
-  const days = todo.repeat ? repeatDays(todo.repeat) : [];
-  const choices = ['daily', 'weekdays', days.length ? todo.repeat! : `weekly:${weekdayOf(day)}`, todo.repeat?.startsWith('monthly') ? todo.repeat : `monthly:${Number(day.slice(8))}`];
-  const setRepeat = (repeat: string | null) => onChange({ repeat: repeat ?? undefined, dueDate: repeat ? repeatFrom(repeat, todo.dueDate && todo.dueDate > today ? todo.dueDate : today) : todo.dueDate });
-  return (
-    <>
-      <div className="todo-edit__timing">
-        <label className="todo-time">
-          <span>{tr('tasks.time')}</span>
-          <input
-            type="time"
-            className="field-input"
-            value={todo.dueTime ?? ''}
-            onChange={(e) => {
-              const dueTime = e.target.value || undefined;
-              if (dueTime) askToRemind();
-              const now = new Date();
-              const passed = dueTime && dueTime <= `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-              onChange({ dueTime, dueDate: todo.dueDate ?? (dueTime ? (passed ? dayPlus(today, 1) : today) : undefined) });
-            }}
-          />
-        </label>
-        {todo.dueTime && (
-          <button type="button" className="icon-btn" aria-label={tr('tasks.clearTime')} title={tr('tasks.clearTime')} onClick={() => onChange({ dueTime: undefined })}><X size={16} /></button>
-        )}
-        <StudioSelect
-          className="field-select"
-          aria-label={tr('tasks.repeat')}
-          value={todo.repeat ?? ''}
-          onChange={(next) => setRepeat(next || null)}
-          options={[{ value: '', label: tr('tasks.repeatNone') }, ...choices.map((value) => ({ value, label: repeatLabel(value, lang) }))]}
-        />
-      </div>
-      {days.length > 0 && (
-        <div className="choice-row" role="group" aria-label={tr('tasks.repeatOn')}>
-          {[1, 2, 3, 4, 5, 6, 0].map((d) => {
-            const on = days.includes(d);
-            return (
-              <button key={d} type="button" className="choice" aria-pressed={on} aria-label={weekdayName(d, lang)}
-                // The last day stays: a week without days isn't a repeat.
-                onClick={() => { if (!on || days.length > 1) setRepeat(cleanRepeat(`weekly:${(on ? days.filter((x) => x !== d) : [...days, d]).join(',')}`)); }}>
-                {weekdayName(d, lang).slice(0, 3)}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </>
-  );
-}
-
 /** Where the request came from, when Claude made the task from an email or a message. */
-export function TaskSource({ source }: { source: TodoItem['source'] }) {
+function TaskSource({ source }: { source: TodoItem['source'] }) {
   const tr = useT();
   if (!source) return null;
   const url = safeHttpUrl(source.url);
@@ -81,74 +29,156 @@ export function TaskSource({ source }: { source: TodoItem['source'] }) {
 }
 
 const MOST_SUBTASKS = 50;
+const newId = () => `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
-/** A short note and a checklist inside one task. */
-export function TaskDetails({ todo, onChange }: { todo: TodoItem; onChange: Change }) {
+/** The checklist inside a task. A row without words is only a place to type: it isn't counted and isn't saved. */
+function Subtasks({ todo, onChange }: { todo: TodoItem; onChange: Change }) {
   const tr = useT();
   const list = useRef<HTMLUListElement>(null);
   const subtasks = todo.subtasks ?? [];
   const set = (next: Subtask[]) => onChange({ subtasks: next.length ? next : undefined });
-  /** The sub-task to type in next. Focused as soon as it is there: a moment later, fast typing would still end up in the old one. */
+  /** The empty row, and which place it has. */
+  const [blank, setBlank] = useState<{ id: string; at: number; done?: boolean } | null>(null);
+  const at = blank ? Math.min(blank.at, subtasks.length) : 0;
+  const rows: Subtask[] = blank ? [...subtasks.slice(0, at), { id: blank.id, title: '', done: Boolean(blank.done) }, ...subtasks.slice(at)] : subtasks;
+  /** The row to type in next. Focused as soon as it is there: a moment later, fast typing would still end up in the old one. */
   const next = useRef<string | null>(null);
   useLayoutEffect(() => {
-    const row = next.current === null ? -1 : subtasks.findIndex((s) => s.id === next.current);
+    const row = next.current === null ? -1 : rows.findIndex((s) => s.id === next.current);
     if (row < 0) return;
     next.current = null;
     list.current?.querySelectorAll<HTMLInputElement>('.subtask__title')[row]?.focus();
   });
-  const addAfter = (index: number) => {
+  const add = (place: number) => {
     if (subtasks.length >= MOST_SUBTASKS) return;
-    const id = `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const id = blank && blank.at === place ? blank.id : newId();
     next.current = id;
-    set([...subtasks.slice(0, index + 1), { id, title: '', done: false }, ...subtasks.slice(index + 1)]);
+    setBlank({ id, at: place });
   };
-  const remove = (index: number, back = false) => {
-    const rest = subtasks.filter((_, i) => i !== index);
-    if (back) next.current = rest[Math.max(0, index - 1)]?.id ?? null;
-    set(rest);
+  const type = (s: Subtask, title: string) => {
+    if (s.id === blank?.id) {
+      if (!title.trim()) return;
+      // From here on it is a real one, in the same field.
+      set([...subtasks.slice(0, at), { ...s, title }, ...subtasks.slice(at)]);
+      setBlank(null);
+    } else if (title.trim()) set(subtasks.map((x) => (x.id === s.id ? { ...x, title } : x)));
+    else {
+      setBlank({ id: s.id, at: subtasks.findIndex((x) => x.id === s.id), done: s.done });
+      set(subtasks.filter((x) => x.id !== s.id));
+    }
+  };
+  const drop = (s: Subtask, row: number, back = false) => {
+    if (back) next.current = rows[row - 1]?.id ?? rows[row + 1]?.id ?? null;
+    if (s.id === blank?.id) setBlank(null);
+    else set(subtasks.filter((x) => x.id !== s.id));
   };
   return (
-    <>
-      <AutoField
-        addedTo
-        className="field-input todo-note"
-        maxLength={4000}
-        aria-label={tr('tasks.note')}
-        placeholder={tr('tasks.notePlaceholder')}
-        value={todo.note ?? ''}
-        onChange={(e) => onChange({ note: e.target.value || undefined })}
-      />
-      {subtasks.length > 0 && (
-        <ul className="subtasks" ref={list} aria-label={tr('tasks.subtasks')}>
-          {subtasks.map((s, i) => (
-            <li key={s.id} className={s.done ? 'is-done' : ''}>
-              <button type="button" role="checkbox" aria-checked={s.done} className={`todo-check ${s.done ? 'is-checked' : ''}`} aria-label={s.title || tr('tasks.subtask')}
-                onClick={() => set(subtasks.map((x) => (x.id === s.id ? { ...x, done: !x.done } : x)))}>
-                {s.done && <Check size={13} strokeWidth={3} />}
-              </button>
-              <input
-                type="text"
-                autoComplete="off"
-                className="subtask__title"
-                maxLength={240}
-                aria-label={tr('tasks.subtask')}
-                placeholder={tr('tasks.subtask')}
-                value={s.title}
-                onChange={(e) => set(subtasks.map((x) => (x.id === s.id ? { ...x, title: e.target.value } : x)))}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing) return;
-                  if (e.key === 'Enter') { e.preventDefault(); if (s.title.trim()) addAfter(i); }
-                  else if (e.key === 'Backspace' && !s.title) { e.preventDefault(); remove(i, true); }
-                }}
-              />
-              <button type="button" className="icon-btn" aria-label={tr('aria.removeNamed', { name: s.title || tr('tasks.subtask') })} onClick={() => remove(i)}><X size={15} /></button>
-            </li>
-          ))}
-        </ul>
+    <div className="task-field">
+      {rows.length > 0 && (
+        <>
+          <span className="task-field__name" aria-hidden="true">{tr('tasks.subtasks')}</span>
+          <ul className="subtasks" ref={list} aria-label={tr('tasks.subtasks')}>
+            {rows.map((s, i) => (
+              <li key={s.id} className={s.done ? 'is-done' : ''}>
+                <button type="button" role="checkbox" aria-checked={s.done} disabled={s.id === blank?.id} className={`todo-check ${s.done ? 'is-checked' : ''}`} aria-label={s.title || tr('tasks.subtask')}
+                  onClick={() => set(subtasks.map((x) => (x.id === s.id ? { ...x, done: !x.done } : x)))}>
+                  {s.done && <Check size={13} strokeWidth={3} />}
+                </button>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  className="subtask__title"
+                  maxLength={240}
+                  aria-label={tr('tasks.subtask')}
+                  placeholder={tr('tasks.subtask')}
+                  value={s.title}
+                  onChange={(e) => type(s, e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (s.title.trim()) add(subtasks.findIndex((x) => x.id === s.id) + 1);
+                      else drop(s, i, true);
+                    } else if (e.key === 'Backspace' && !s.title) { e.preventDefault(); drop(s, i, true); }
+                  }}
+                />
+                <button type="button" className="icon-btn" aria-label={tr('aria.removeNamed', { name: s.title || tr('tasks.subtask') })} title={tr('common.delete')} onClick={() => drop(s, i)}><X size={15} /></button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
-      <button type="button" className="btn btn--ghost btn--sm subtask-add" disabled={subtasks.length >= MOST_SUBTASKS} onClick={() => addAfter(subtasks.length - 1)}>
+      <button type="button" className="btn btn--ghost btn--sm subtask-add" disabled={subtasks.length >= MOST_SUBTASKS} onClick={() => add(subtasks.length)}>
         <Plus size={15} /><span>{tr('tasks.addSubtask')}</span>
       </button>
+    </div>
+  );
+}
+
+interface PanelProps {
+  todo: TodoItem;
+  onChange: Change;
+  onTiming: (timing: Timing) => void;
+  onDelete: () => void;
+  onToast: ShowToast;
+  onOpenThought: (id: string) => void;
+  onOpenSettings?: () => void;
+}
+
+/** Everything about one task below its title, from what changes most to what changes least. */
+export function TaskPanel({ todo, onChange, onTiming, onDelete, onToast, onOpenThought, onOpenSettings }: PanelProps) {
+  const tr = useT();
+  const [lang] = useLanguage();
+  const { state } = useWorkspace();
+  const linked = (state.thoughts ?? []).find((t) => t.id === todo.linkedNoteId);
+  const timing: Timing = { dueDate: todo.dueDate, dueTime: todo.dueTime, repeat: todo.repeat };
+  return (
+    <>
+      <TaskSource source={todo.source} />
+      <div className="task-field">
+        <span className="task-field__name" aria-hidden="true">{tr('tasks.dateTime')}</span>
+        <div className="chip-group"><DayChips timing={timing} onChange={onTiming} /><TimeChip timing={timing} onChange={onTiming} /></div>
+      </div>
+      <div className="task-field">
+        <span className="task-field__name" aria-hidden="true">{tr('tasks.repeat')}</span>
+        <div className="chip-group"><RepeatChip timing={timing} onChange={onTiming} none={tr('tasks.repeatNone')} /></div>
+      </div>
+      <div className="task-field">
+        <span className="task-field__name" aria-hidden="true">{tr('tasks.priority')}</span>
+        <div className="choice-row" role="group" aria-label={tr('tasks.priority')}>
+          {PRIORITIES.map(([id, key]) => (
+            <button key={id} type="button" className="choice" aria-pressed={todo.priority === id} onClick={() => onChange({ priority: id })}>{tr(key)}</button>
+          ))}
+        </div>
+      </div>
+      <div className="task-field">
+        <span className="task-field__name" aria-hidden="true">{tr('tasks.note')}</span>
+        <AutoField addedTo className="field-input todo-note" maxLength={4000} aria-label={tr('tasks.note')} placeholder={tr('tasks.notePlaceholder')}
+          value={todo.note ?? ''} onChange={(e) => onChange({ note: e.target.value || undefined })} />
+      </div>
+      <Subtasks todo={todo} onChange={onChange} />
+      <div className="task-field">
+        <span className="task-field__name" aria-hidden="true">{tr('aria.linkedThought')}</span>
+        <StudioSelect
+          className="field-select"
+          aria-label={tr('aria.linkedThought')}
+          value={linked?.id ?? ''}
+          onChange={(next) => onChange({ linkedNoteId: next || undefined })}
+          options={[
+            { value: '', label: tr('tasks.noLinkedThought') },
+            ...(state.thoughts ?? []).filter((t) => t.spaceId === todo.spaceId || t.id === linked?.id).map((t) => ({ value: t.id, label: thoughtHeadline(t) })),
+          ]}
+        />
+      </div>
+      <TaskClaude todo={todo} onChange={onChange} onToast={onToast} onOpenSettings={onOpenSettings} onOpenThought={onOpenThought} />
+      <div className="todo-edit__last">
+        <button type="button" className="btn btn--ghost btn--sm" onClick={() => void copyText(taskContext(state, todo, lang), tr('claude.contextCopied'), onToast)}>
+          <ClipboardCopy size={15} aria-hidden="true" /><span>{tr('claude.copyContext')}</span>
+        </button>
+        <button type="button" className="btn btn--ghost btn--danger btn--sm" onClick={onDelete}>
+          <Trash2 size={15} aria-hidden="true" /><span>{tr('common.delete')}</span>
+        </button>
+      </div>
     </>
   );
 }

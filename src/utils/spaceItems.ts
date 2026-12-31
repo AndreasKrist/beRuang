@@ -14,6 +14,17 @@ export const spaceCards = (state: WorkspaceState, spaceId: string): CanvasItem[]
 export const spaceTasks = (state: WorkspaceState, spaceId: string): TodoItem[] =>
   state.todos.filter((t) => t.spaceId === spaceId);
 
+/** Sub-tasks without words were saved by an older version. They are left out when read, and gone with the next change. */
+export function withoutEmptySteps(todos: TodoItem[]): TodoItem[] {
+  const empty = (t: TodoItem) => t.subtasks?.some((s) => !s.title.trim());
+  if (!todos.some(empty)) return todos;
+  return todos.map((t) => {
+    if (!empty(t)) return t;
+    const kept = t.subtasks!.filter((s) => s.title.trim());
+    return { ...t, subtasks: kept.length ? kept : undefined };
+  });
+}
+
 /** Thoughts, open tasks and cards. A card that only mirrors a thought is not a second item. */
 export function countSpaceItems(state: WorkspaceState, spaceId: string): number {
   return (

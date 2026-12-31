@@ -28,7 +28,7 @@ import { ConfirmDialog } from './components/ConfirmDialog';
 import { RestoreSummaryDialog } from './components/RestoreSummaryDialog';
 import { SpaceForm } from './components/SpaceForm';
 import { TaskCaptureDialog } from './components/TaskCaptureDialog';
-import { taskWhen } from './components/TaskText';
+import { taskWhen, type NewTask } from './components/TaskText';
 import { ViewIcon } from './components/ViewIcon';
 import { BrandMark } from './components/BrandMark';
 import { SpaceMotifIcon } from './components/SpaceMotifIcon';
@@ -1211,9 +1211,9 @@ export const App: React.FC = () => {
   };
   const handleOpenNote = (noteId: string) => openItem('thought', noteId);
 
-  const addReadTask = (spaceId: string, { title, dueDate, dueTime, repeat }: TaskGuess) => {
+  const addReadTask = (spaceId: string, { title, dueDate, dueTime, repeat, priority = 'medium' }: TaskGuess & Partial<NewTask>) => {
     if (dueTime) askToRemind();
-    const todo = addTodo(spaceId, title.slice(0, 240), 'medium', undefined, dueDate, { dueTime, repeat });
+    const todo = addTodo(spaceId, title.slice(0, 240), priority, undefined, dueDate, { dueTime, repeat });
     return { id: todo.id, said: dueDate ? tr('toast.taskAddedWhen', { when: taskWhen(todo, lang) }) : tr('toast.taskAdded') };
   };
 

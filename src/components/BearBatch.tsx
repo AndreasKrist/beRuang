@@ -3,6 +3,7 @@ import { ArrowUpRight, Check, Undo2 } from 'lucide-react';
 import { makeFunctionReference } from 'convex/server';
 import type { BatchState as Status, BearLimitMeta, BearResult, Decision, ReviewFilter } from '../../convex/bearTools';
 import { useLanguage, type Language } from '../i18n/translations';
+import { clockText } from '../utils/clock';
 import { dayKey, whenLabel } from '../utils/dueDates';
 import { repeatLabel } from '../utils/repeat';
 import { formatPlanDisplayName, formatResetTime } from '../utils/planLimits';
@@ -182,7 +183,7 @@ export function BearBatch({ batch, sessionToken, status, onStatus, onChanged, op
           <div className="bear-batch-meta">
             {s.done !== undefined && (s.done ? (id ? 'Selesai · ' : 'Done · ') : (id ? 'Belum selesai · ' : 'Open · '))}
             {s.dueDate && (id ? 'Tenggat ' : 'Due ') + whenLabel(s, lang) + ' · '}
-            {!s.dueDate && s.dueTime && (id ? 'Jam ' : 'At ') + s.dueTime + ' · '}
+            {!s.dueDate && s.dueTime && (id ? 'Jam ' : 'At ') + clockText(s.dueTime, lang) + ' · '}
             {s.repeat && (s.repeat === 'none' ? (id ? 'Tidak berulang lagi' : 'No longer repeats') : repeatLabel(s.repeat, lang)) + ' · '}
             {s.fromName && s.fromName + ' → '}{s.space}{s.shared && (id ? ' (bersama)' : ' (shared)')}
           </div>

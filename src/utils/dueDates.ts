@@ -1,4 +1,5 @@
 import type { TodoItem } from '../types/workspace';
+import { clockText } from './clock.ts';
 
 /** A calendar day in the person's own time zone, as YYYY-MM-DD. */
 export function dayKey(date = new Date(), addDays = 0): string {
@@ -7,6 +8,7 @@ export function dayKey(date = new Date(), addDays = 0): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** The Monday that comes next, on a Monday the one after. */
 export function nextMonday(date = new Date()): string {
   return dayKey(date, ((8 - date.getDay()) % 7) || 7);
 }
@@ -26,7 +28,7 @@ export function dueLabel(due: string, now = new Date(), lang: 'en' | 'id' = 'en'
 /** The day, and the time when there is one: "Tomorrow, 15:00". */
 export function whenLabel(task: Pick<TodoItem, 'dueDate' | 'dueTime'>, lang: 'en' | 'id' = 'en', now = new Date()): string {
   if (!task.dueDate) return '';
-  return dueLabel(task.dueDate, now, lang) + (task.dueTime ? `, ${task.dueTime}` : '');
+  return dueLabel(task.dueDate, now, lang) + (task.dueTime ? `, ${clockText(task.dueTime, lang)}` : '');
 }
 
 /** The moment a task with a time is due, on this device's clock. */

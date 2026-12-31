@@ -1,3 +1,4 @@
+import { clock } from './clock.ts';
 import { dayPlus, isDay, repeatFrom, weekdayOf } from './repeat.ts';
 
 /*
@@ -28,22 +29,10 @@ const PART_TIME: Record<string, string> = { pagi: '08:00', morning: '08:00', sia
 const pad = (n: number) => String(n).padStart(2, '0');
 const makeDay = (y: number, m: number, d: number): string | null => { const day = `${y}-${pad(m)}-${pad(d)}`; return isDay(day) ? day : null; };
 
-/** Hours as people say them: "3" on its own is in the afternoon, "7" in the morning, "12 malam" the end of the day. */
-function clock(hour: number, minute: number, part?: string): string | null {
-  let h = hour;
-  const p = part?.toLowerCase().replace(/\./g, '');
-  if (minute > 59 || h > 24) return null;
-  if (p && h > 12) return h < 24 ? `${pad(h)}:${pad(minute)}` : null;
-  if (p === 'am' || p === 'pagi' || p === 'morning') h %= 12;
-  else if (p === 'pm' || p === 'sore' || p === 'afternoon' || p === 'evening') h = (h % 12) + 12;
-  else if (p === 'siang' || p === 'noon') h = h <= 4 ? h + 12 : h;
-  else if (p === 'malam' || p === 'night') { if (h === 12) return '23:59'; if (h >= 5) h += 12; }
-  else if (h >= 1 && h <= 6) h += 12;
-  if (h === 24) return '23:59';
-  return `${pad(h)}:${pad(minute)}`;
-}
+/** Leave these in the words. */
+export interface KeepWords { time?: boolean; repeat?: boolean }
 
-export function readTask(text: string, now = new Date()): TaskGuess | null {
+export function readTask(text: string, now = new Date(), keep: KeepWords = {}): TaskGuess | null {
   const original = text.replace(/\s+/g, ' ').trim();
   // Addresses and quoted words belong to the title.
   let rest = original.replace(/\S+:\/\/\S+|"[^"]*"|“[^”]*”/g, (m) => '\u0001'.repeat(m.length));
@@ -55,41 +44,43 @@ export function readTask(text: string, now = new Date()): TaskGuess | null {
   let repeat: string | undefined;
 
   /** Runs `use` on the first match that it accepts, and takes that match out of the title. */
-  const take = (pattern: string, use: (m: string[]) => boolean) => {
+  const take = (pattern: string, use: (m: string[]) => boolean, stays = false) => {
     // The character before is matched along: older Safari has no way to only look back at it.
     const re = new RegExp(`(^|[^\\p{L}\\p{N}\\u0001])(${pattern})(?![\\p{L}\\p{N}\\u0001])`, 'giu');
     for (let m = re.exec(rest); m; m = re.exec(rest)) {
       const [, before, ...found] = m;
       const at = m.index + before.length;
       if (!found[0] || !use(found)) { re.lastIndex = at + 1; continue; }
-      taken.push([at, at + found[0].length]);
-      rest = rest.slice(0, at) + '\u0002'.repeat(found[0].length) + rest.slice(at + found[0].length);
+      if (!stays) taken.push([at, at + found[0].length]);
+      rest = rest.slice(0, at) + (stays ? '\u0001' : '\u0002').repeat(found[0].length) + rest.slice(at + found[0].length);
       return true;
     }
     return false;
   };
-  const partOf = (word?: string) => { if (word && !time) time = PART_TIME[word.toLowerCase()]; };
+  const partOf = (word?: string) => { if (word && !time && !keep.time) time = PART_TIME[word.toLowerCase()]; };
   const setDay = (day: string | null) => { if (!day) return false; due = day; return true; };
 
   // ── again and again ──
   const every = '(?:tiap|setiap|every|each)';
   const list = `(?:${SHORT})(?:\\s*(?:,|&|\\+|dan|and)\\s*(?:(?:hari|every|tiap)\\s+)?(?:${SHORT}))*`;
-  void (take(`${every}\\s+(?:hari\\s+kerja|weekdays?|work(?:ing)?\\s?days?)`, () => { repeat = 'weekdays'; return true; })
-    || take(`${every}\\s+(?:tanggal|tgl)\\s*(\\d{1,2})|${every}\\s+(?:month\\s+on\\s+the\\s+)?(\\d{1,2})(?:st|nd|rd|th)(?:\\s+of\\s+the\\s+month)?`, (m) => { const n = Number(m[1] ?? m[2]); if (n < 1 || n > 31) return false; repeat = `monthly:${n}`; return true; })
-    || take(`${every}\\s+(?:hari\\s+)?(minggu|sunday)\\s+(${PART})`, (m) => { repeat = 'weekly:0'; partOf(m[2]); return true; })
+  const again = (pattern: string, use: (m: string[]) => boolean) => take(pattern, use, keep.repeat);
+  void (again(`${every}\\s+(?:hari\\s+kerja|weekdays?|work(?:ing)?\\s?days?)`, () => { repeat = 'weekdays'; return true; })
+    || again(`${every}\\s+(?:tanggal|tgl)\\s*(\\d{1,2})|${every}\\s+(?:month\\s+on\\s+the\\s+)?(\\d{1,2})(?:st|nd|rd|th)(?:\\s+of\\s+the\\s+month)?`, (m) => { const n = Number(m[1] ?? m[2]); if (n < 1 || n > 31) return false; repeat = `monthly:${n}`; return true; })
+    || again(`${every}\\s+(?:hari\\s+)?(minggu|sunday)\\s+(${PART})`, (m) => { repeat = 'weekly:0'; partOf(m[2]); return true; })
     // "tiap minggu" is every week, "tiap hari minggu" is every Sunday.
-    || take(`${every}\\s+(?:minggu|week)(?!\\s*(?:,|&|dan|and)\\s*(?:${SHORT}))|seminggu\\s+sekali|once\\s+a\\s+week`, () => { repeat = 'weekly'; return true; })
-    || take(`${every}\\s+(?:hari\\s+)?(${list})(?:\\s+(${PART}))?`, (m) => {
+    || again(`${every}\\s+(?:minggu|week)(?!\\s*(?:,|&|dan|and)\\s*(?:${SHORT}))|seminggu\\s+sekali|once\\s+a\\s+week`, () => { repeat = 'weekly'; return true; })
+    || again(`${every}\\s+(?:hari\\s+)?(${list})(?:\\s+(${PART}))?`, (m) => {
       const days = [...new Set(m[1].split(/\s*(?:,|&|\+|\bdan\b|\band\b)\s*/i).map((w) => dayOf(w.replace(/^(?:hari|every|tiap)\s+/i, ''))))].sort();
       if (days.includes(-1)) return false;
       repeat = days.length === 7 ? 'daily' : `weekly:${days.join(',')}`; partOf(m[2]); return true;
     })
-    || take(`${every}\\s+(?:hari|day)(?:\\s+(${PART}))?|${every}\\s+(${PART})`, (m) => { repeat = 'daily'; partOf(m[1] ?? m[2]); return true; })
-    || take(`${every}\\s+(?:bulan|month)|sebulan\\s+sekali|once\\s+a\\s+month`, () => { repeat = 'monthly'; return true; }));
+    || again(`${every}\\s+(?:hari|day)(?:\\s+(${PART}))?|${every}\\s+(${PART})`, (m) => { repeat = 'daily'; partOf(m[1] ?? m[2]); return true; })
+    || again(`${every}\\s+(?:bulan|month)|sebulan\\s+sekali|once\\s+a\\s+month`, () => { repeat = 'monthly'; return true; }));
+  if (keep.repeat) { repeat = undefined; time = undefined; }
 
   // ── which day ──
   const lead = '(?:(?:on|by|due|this|pada|untuk|hari|paling\\s+lambat)\\s+)*';
-  const tail = `(?:\\s+(${PART}))?`;
+  const tail = keep.time ? '' : `(?:\\s+(${PART}))?`;
   const week = (weekday: number) => dayPlus(today, ((weekday - weekdayOf(today) + 7) % 7) || 7);
   const monday = dayPlus(today, ((8 - weekdayOf(today)) % 7) || 7);
   void (take(`${lead}(?:lusa|(?:the\\s+)?day\\s+after\\s+tomorrow)${tail}`, (m) => { partOf(m[1]); return setDay(dayPlus(today, 2)); })
@@ -121,12 +112,14 @@ export function readTask(text: string, now = new Date()): TaskGuess | null {
   // ── what time ──
   const soon = "(?=\\s*(?:$|[,.;!\\u0002]))";
   const at = (h: string, min: string | undefined, part?: string) => { const t = clock(Number(h), Number(min ?? 0), part); if (!t) return false; time = t; return true; };
-  void (take(`(?:pada\\s+)?(?:jam|pukul|pkl\\.?)\\s+setengah\\s+(\\d{1,2})(?:\\s+(pagi|siang|sore|malam))?`, (m) => { const h = Number(m[1]); return h >= 1 && h <= 12 && at(String(h === 1 ? 12 : h - 1), '30', m[2]); })
-    || take(`(?:pada\\s+)?(?:jam|pukul|pkl\\.?)\\s*(\\d{1,2})(?:[:.](\\d\\d))?(?:\\s*(pagi|siang|sore|malam))?`, (m) => (m[2] && !m[3] && Number(m[1]) < 24 && m[1].length === 2 ? at(m[1], m[2], 'as is') : at(m[1], m[2], m[3])))
-    || take(`(?:(?:at|by|@)\\s*)?(\\d{1,2})(?:[:.](\\d\\d))?\\s*([ap]\\.?m\\.?)`, (m) => Number(m[1]) >= 1 && Number(m[1]) <= 12 && at(m[1], m[2], m[3]))
-    || take(`(?:(?:at|by|@)\\s*)?(\\d{1,2}):(\\d\\d)(?:\\s*(pagi|siang|sore|malam))?`, (m) => { if (Number(m[1]) > 23 || Number(m[2]) > 59) return false; if (m[3]) return at(m[1], m[2], m[3]); time = `${pad(Number(m[1]))}:${m[2]}`; return true; })
-    || take(`(\\d{1,2})\\s+(pagi|siang|sore|malam)`, (m) => { const h = Number(m[1]); return h >= 1 && h <= 12 && !(m[2].toLowerCase() === 'malam' && h < 6) && at(m[1], undefined, m[2]); })
-    || take(`(?:at|@)\\s*(\\d{1,2})${soon}`, (m) => Number(m[1]) <= 23 && at(m[1], undefined)));
+  const hour = (pattern: string, use: (m: string[]) => boolean) => take(pattern, use, keep.time);
+  void (hour(`(?:pada\\s+)?(?:jam|pukul|pkl\\.?)\\s+setengah\\s+(\\d{1,2})(?:\\s+(pagi|siang|sore|malam))?`, (m) => { const h = Number(m[1]); return h >= 1 && h <= 12 && at(String(h === 1 ? 12 : h - 1), '30', m[2]); })
+    || hour(`(?:pada\\s+)?(?:jam|pukul|pkl\\.?)\\s*(\\d{1,2})(?:[:.](\\d\\d))?(?:\\s*(pagi|siang|sore|malam))?`, (m) => (m[2] && !m[3] && Number(m[1]) < 24 && m[1].length === 2 ? at(m[1], m[2], 'as is') : at(m[1], m[2], m[3])))
+    || hour(`(?:(?:at|by|@)\\s*)?(\\d{1,2})(?:[:.](\\d\\d))?\\s*([ap]\\.?m\\.?)`, (m) => Number(m[1]) >= 1 && Number(m[1]) <= 12 && at(m[1], m[2], m[3]))
+    || hour(`(?:(?:at|by|@)\\s*)?(\\d{1,2}):(\\d\\d)(?:\\s*(pagi|siang|sore|malam))?`, (m) => { if (Number(m[1]) > 23 || Number(m[2]) > 59) return false; if (m[3]) return at(m[1], m[2], m[3]); time = `${pad(Number(m[1]))}:${m[2]}`; return true; })
+    || hour(`(\\d{1,2})\\s+(pagi|siang|sore|malam)`, (m) => { const h = Number(m[1]); return h >= 1 && h <= 12 && !(m[2].toLowerCase() === 'malam' && h < 6) && at(m[1], undefined, m[2]); })
+    || hour(`(?:at|@)\\s*(\\d{1,2})${soon}`, (m) => Number(m[1]) <= 23 && at(m[1], undefined)));
+  if (keep.time) time = undefined;
 
   if (!due && !time && !repeat) return null;
 

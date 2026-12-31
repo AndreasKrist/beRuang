@@ -1,14 +1,13 @@
 import { TitleField } from './TitleField';
 import { plainTitle } from '../utils/plainTitle';
 import { spaceTasks } from '../utils/spaceItems';
-import { DatePicker } from './DatePicker';
-import { StudioSelect } from './StudioSelect';
-import React, { useMemo, useRef, useState } from 'react';
-import { Calendar, Check, ChevronDown, Ellipsis, FileText, Flag, ListChecks, PenTool, Plus, Repeat, Sparkles, StickyNote, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Calendar, Check, ChevronDown, Ellipsis, FileText, ListChecks, PenTool, Plus, Repeat, Sparkles, StickyNote } from 'lucide-react';
 import { designLinksForEntity } from '../design/model/workspaceLinks';
 import { useWorkspace } from '../store/WorkspaceContext';
-import type { ShowToast, TodoItem, TodoPriority } from '../types/workspace';
-import { dayKey, dueMoment, groupTodos, nextMonday, whenLabel } from '../utils/dueDates';
+import type { ShowToast, TodoItem } from '../types/workspace';
+import { dayKey, dueMoment, groupTodos, whenLabel } from '../utils/dueDates';
+import { useMedia, useWide } from '../utils/media';
 import { askToRemind } from '../utils/reminders';
 import { nextDay, repeatLabel } from '../utils/repeat';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
@@ -17,10 +16,13 @@ import type { Spotlight } from '../utils/useSpotlight';
 
 import { BearPrompt } from './BearMascot';
 import { AskClaude } from './AskClaude';
-import { ByClaude, TaskClaude } from './ClaudeParts';
+import { ByClaude } from './ClaudeParts';
 import { spacePrompt } from '../utils/claudePrompt';
-import { TaskDetails, TaskSource, TaskTiming } from './TaskOptions';
-import { TaskGuessLine, useTaskText } from './TaskText';
+import { inPage, popoverOpen } from './Popover';
+import { StudioDialog } from './StudioDialog';
+import { TaskChips } from './TaskChips';
+import { TaskPanel } from './TaskOptions';
+import { taskWhen, useTaskText } from './TaskText';
 import { pluralKey, useLanguage, useT } from '../i18n/translations';
 
 interface TodosViewProps {
@@ -33,39 +35,13 @@ interface TodosViewProps {
   onToast: ShowToast;
 }
 
-function DuePicker({ value, onChange }: { value: string; onChange: (due: string) => void }) {
-  const tr = useT();
-  const quick = [
-    { label: tr('tasks.today'), day: dayKey() },
-    { label: tr('tasks.tomorrow'), day: dayKey(new Date(), 1) },
-    { label: tr('tasks.nextWeek'), day: nextMonday() },
-  ].filter((q, i, all) => all.findIndex((other) => other.day === q.day) === i);
-  const custom = value && !quick.some((q) => q.day === value);
-  return (
-    <div className="choice-row" role="group" aria-label={tr('tasks.dueDate')}>
-      {quick.map((q) => (
-        <button
-          key={q.day}
-          type="button"
-          className="choice"
-          aria-pressed={value === q.day}
-          onClick={() => onChange(value === q.day ? '' : q.day)}
-        >
-          {q.label}
-        </button>
-      ))}
-      <DatePicker value={value} onChange={onChange} custom={!!custom} />
-    </div>
-  );
-}
-
 export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpenNote, onOpenDesign, onOpenClaudeSettings, onToast }) => {
   const tr = useT();
   const [lang] = useLanguage();
   const { state, addTodo, updateTodo, deleteTodo } = useWorkspace();
   const line = useTaskText();
-  const [important, setImportant] = useState(false);
-  const [due, setDue] = useState('');
+  const wide = useWide();
+  const narrow = useMedia('(max-width: 479px)');
   const [everywhere, setEverywhere] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
@@ -79,6 +55,31 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
     if (spotlight.open) setEditingId(spotlight.id);
   }
   useSpotlight(spotlight);
+
+  const closeOptions = (id: string) => setEditingId((open) => (open === id ? null : open));
+  // The options in the list close like any other window: with Escape and with a click elsewhere on the page.
+  useEffect(() => {
+    if (!editingId || !wide) return;
+    const row = () => document.getElementById(`item-${editingId}`);
+    const outside = (target: EventTarget | null) => inPage(target) && !row()?.contains(target as Node);
+    let from: EventTarget | null = null;
+    const down = (e: Event) => { from = e.target; };
+    // After the click has done its work: closing first would move what was clicked away from under it.
+    const click = (e: Event) => { if (outside(from) && outside(e.target)) window.setTimeout(() => closeOptions(editingId), 0); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || popoverOpen() || document.querySelector('dialog[open]')) return;
+      closeOptions(editingId);
+      row()?.querySelector<HTMLElement>('.todo-row__options')?.focus({ preventScroll: true });
+    };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('click', click, true);
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('click', click, true);
+      window.removeEventListener('keydown', key);
+    };
+  }, [editingId, wide]);
 
   const todos = useMemo(
     () => (everywhere ? state.todos : spaceTasks(state, spaceId)),
@@ -98,17 +99,15 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
     { id: 'anytime', label: tr('tasks.anyTime'), items: groups.anytime },
   ].filter((s) => s.items.length);
   const openCount = todos.length - groups.done.length;
+  const inSheet = wide ? undefined : todos.find((t) => t.id === editingId);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!line.text.trim()) return;
-    const { title, dueDate, dueTime, repeat } = line.task;
+    const { title, dueDate, dueTime, repeat, priority } = line.task;
     if (dueTime) askToRemind();
-    // A day chosen with the buttons counts more than one in the words.
-    addTodo(spaceId, title, important ? 'high' : 'medium', undefined, due || dueDate, { dueTime, repeat });
+    addTodo(spaceId, title, priority, undefined, dueDate, { dueTime, repeat });
     line.clear();
-    setDue('');
-    setImportant(false);
   };
 
   /** Their own change of the day moves it at once. */
@@ -137,12 +136,35 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
       () => undos.forEach((undo) => undo()));
   };
 
+  const titleField = (todo: TodoItem) => (
+    <TitleField
+      grows
+      className="todo-row__title"
+      maxLength={240}
+      aria-label={tr('aria.taskTitle')}
+      value={todo.title}
+      onFocus={() => { titleBefore.current = todo.title; }}
+      onChange={(e) => updateTodo({ ...todo, title: e.target.value.replace(/\n/g, ' ') })}
+      onBlur={() => { if (!todo.title.trim()) updateTodo({ ...todo, title: titleBefore.current }); }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.currentTarget.blur();
+        }
+      }}
+    />
+  );
+  const panel = (todo: TodoItem) => (
+    <TaskPanel todo={todo} onTiming={(timing) => setTiming(todo, timing)} onChange={(change) => updateTodo({ ...todo, ...change })} onDelete={() => remove(todo)}
+      onToast={onToast} onOpenThought={onOpenNote} onOpenSettings={onOpenClaudeSettings} />
+  );
+
   const renderTask = (todo: TodoItem, late = false) => {
     const linkedThought = (state.thoughts ?? []).find((t) => t.id === todo.linkedNoteId);
     const linkedDesigns = designLinksForEntity(state.connections, todo.id, todo.spaceId);
     const editing = editingId === todo.id;
     return (
-      <li key={todo.id} id={'item-' + todo.id} className={`todo-row ${todo.done ? 'is-done' : ''}`}
+      <li key={todo.id} id={'item-' + todo.id} className={`todo-row ${todo.done ? 'is-done' : ''} ${editing && wide ? 'is-open' : ''}`}
         onFocus={(e) => { if (held?.id !== todo.id && e.target.matches('textarea, input[type=text]')) setHeld({ id: todo.id, dueDate: todo.dueDate, dueTime: todo.dueTime, done: todo.done }); }}
         onBlur={(e) => { if (held && !e.currentTarget.contains(e.relatedTarget)) setHeld(null); }}>
         <button
@@ -157,22 +179,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
         </button>
 
         <div className="todo-row__main">
-          <TitleField
-            grows
-            className="todo-row__title"
-            maxLength={240}
-            aria-label={tr('aria.taskTitle')}
-            value={todo.title}
-            onFocus={() => { titleBefore.current = todo.title; }}
-            onChange={(e) => updateTodo({ ...todo, title: e.target.value.replace(/\n/g, ' ') })}
-            onBlur={() => { if (!todo.title.trim()) updateTodo({ ...todo, title: titleBefore.current }); }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                e.currentTarget.blur();
-              }
-            }}
-          />
+          {titleField(todo)}
           <div className="todo-row__meta">
             {todo.dueDate && (
               <button type="button" className={`due-pill ${late || (!todo.done && (dueMoment(todo) ?? Infinity) < Date.now()) ? 'is-late' : ''}`}
@@ -183,7 +190,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
               </button>
             )}
             {todo.repeat && <span className="task-mark"><Repeat size={12} aria-hidden="true" />{repeatLabel(todo.repeat, lang)}</span>}
-            {todo.subtasks && (
+            {todo.subtasks && todo.subtasks.length > 0 && (
               <span className="task-mark">
                 <ListChecks size={13} aria-hidden="true" />
                 <span aria-hidden="true">{todo.subtasks.filter((s) => s.done).length}/{todo.subtasks.length}</span>
@@ -220,54 +227,17 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
 
         <button
           type="button"
-          className="icon-btn"
-          aria-label={`${tr('aria.optionsFor')} ${plainTitle(todo.title) || tr('tasks.title').toLowerCase()}`}
-          title={tr('aria.options')}
+          className={`todo-row__options ${editing && wide ? 'btn btn--secondary btn--sm' : 'icon-btn'}`}
+          aria-label={editing && wide ? undefined : `${tr('aria.optionsFor')} ${plainTitle(todo.title) || tr('tasks.title').toLowerCase()}`}
+          title={editing && wide ? undefined : tr('aria.options')}
+          aria-haspopup={wide ? undefined : 'dialog'}
           aria-expanded={editing}
           onClick={() => setEditingId(editing ? null : todo.id)}
         >
-          <Ellipsis size={18} />
+          {editing && wide ? tr('common.done') : <Ellipsis size={18} />}
         </button>
 
-        {editing && (
-          <div className="todo-edit">
-            <TaskSource source={todo.source} />
-            <DuePicker
-              value={todo.dueDate ?? ''}
-              onChange={(day) => setTiming(todo, { dueDate: day || undefined, ...(day ? {} : { dueTime: undefined, repeat: undefined }) })}
-            />
-            <TaskTiming todo={todo} onChange={(change) => setTiming(todo, change)} />
-            <div className="choice-row" role="group" aria-label={tr('tasks.important')}>
-              {([['high', tr('tasks.important')], ['medium', tr('tasks.normal')], ['low', tr('tasks.canWait')]] as [TodoPriority, string][])
-                .map(([id, label]) => (
-                  <button key={id} type="button" className="choice" aria-pressed={todo.priority === id}
-                    onClick={() => updateTodo({ ...todo, priority: id })}>
-                    {label}
-                  </button>
-                ))}
-            </div>
-            <TaskDetails todo={todo} onChange={(change) => updateTodo({ ...todo, ...change })} />
-            <TaskClaude todo={todo} onChange={(change) => updateTodo({ ...todo, ...change })} onToast={onToast} onOpenSettings={onOpenClaudeSettings} onOpenThought={onOpenNote} />
-            <div className="todo-edit__last">
-              <StudioSelect
-                className="field-select"
-                aria-label={tr('aria.linkedThought')}
-                value={linkedThought?.id ?? ''}
-                onChange={(next) => updateTodo({ ...todo, linkedNoteId: next || undefined })}
-                options={[
-                  { value: '', label: tr('tasks.noLinkedThought') },
-                  ...(state.thoughts ?? [])
-                    .filter(t => t.spaceId === todo.spaceId || t.id === linkedThought?.id)
-                    .map(t => ({ value: t.id, label: thoughtHeadline(t) })),
-                ]}
-              />
-              <button type="button" className="btn btn--ghost btn--danger btn--sm" onClick={() => remove(todo)}>
-                <Trash2 size={15} />
-                <span>{tr('common.delete')}</span>
-              </button>
-            </div>
-          </div>
-        )}
+        {editing && wide && <div className="todo-edit">{panel(todo)}</div>}
       </li>
     );
   };
@@ -313,7 +283,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
               type="text"
               autoComplete="off"
               className="field-input todo-composer__input"
-              placeholder={tr('tasks.placeholder')}
+              placeholder={tr(wide ? 'tasks.placeholder' : narrow ? 'tasks.placeholderShort' : 'tasks.placeholderPhone')}
               maxLength={240}
               aria-label={tr('tasks.placeholder')}
               enterKeyHint="done"
@@ -325,13 +295,7 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
               <span>{tr('tasks.add')}</span>
             </button>
           </div>
-          <TaskGuessLine guess={line.guess && due ? { ...line.guess, dueDate: due } : line.guess} onKeepWords={line.keepWords} />
-          <div className="todo-composer__choices">
-            <DuePicker value={due || line.guess?.dueDate || ''} onChange={setDue} />
-            <button type="button" className="choice" aria-pressed={important} onClick={() => setImportant(!important)}>
-              <Flag size={15} aria-hidden="true" /> {tr('tasks.important')}
-            </button>
-          </div>
+          <TaskChips timing={line.timing} priority={line.priority} guessed={line.guessed} said={line.text.trim() ? taskWhen(line.timing, lang) : ''} onChange={line.setTiming} onPriority={line.setPriority} />
         </form>
 
         {openCount === 0 && (
@@ -368,6 +332,21 @@ export const TodosView: React.FC<TodosViewProps> = ({ spaceId, spotlight, onOpen
           </div>
         )}
       </div>
+      {inSheet && (
+        <StudioDialog className="note-sheet is-sheet task-sheet" aria-label={tr('tasks.options')} onCancel={() => closeOptions(inSheet.id)}
+          onClick={(e) => { if (e.target === e.currentTarget) closeOptions(inSheet.id); }}>
+          <div className="note-sheet-content">
+            <header>
+              <h3>{tr('tasks.options')}</h3>
+              <button type="button" className="btn btn--primary btn--sm" onClick={() => closeOptions(inSheet.id)}>{tr('common.done')}</button>
+            </header>
+            <div className="todo-edit">
+              {titleField(inSheet)}
+              {panel(inSheet)}
+            </div>
+          </div>
+        </StudioDialog>
+      )}
     </section>
   );
 };

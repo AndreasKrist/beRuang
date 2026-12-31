@@ -1,17 +1,18 @@
 import React, { useState } from 'react';
 import { Plus, X } from 'lucide-react';
-import { useT } from '../i18n/translations';
+import { useLanguage, useT } from '../i18n/translations';
 import type { Space } from '../types/workspace';
-import type { TaskGuess } from '../utils/taskText';
 import { StudioDialog } from './StudioDialog';
 import { StudioSelect } from './StudioSelect';
-import { TaskGuessLine, useTaskText } from './TaskText';
+import { TaskChips } from './TaskChips';
+import { taskWhen, useTaskText, type NewTask } from './TaskText';
 
 /** One line for a new task, from anywhere in the app. */
 export function TaskCaptureDialog({ spaces, defaultSpaceId, onAdd, onClose }: {
-  spaces: Space[]; defaultSpaceId: string; onAdd: (spaceId: string, task: TaskGuess) => void; onClose: () => void;
+  spaces: Space[]; defaultSpaceId: string; onAdd: (spaceId: string, task: NewTask) => void; onClose: () => void;
 }) {
   const tr = useT();
+  const [lang] = useLanguage();
   const line = useTaskText();
   const [spaceId, setSpaceId] = useState(defaultSpaceId);
   return (
@@ -23,8 +24,8 @@ export function TaskCaptureDialog({ spaces, defaultSpaceId, onAdd, onClose }: {
         </header>
         <form className="capture-form" onSubmit={(e) => { e.preventDefault(); if (line.text.trim()) onAdd(spaceId, line.task); }}>
           <input type="text" autoComplete="off" className="field-input" maxLength={240} enterKeyHint="done"
-            placeholder={tr('tasks.placeholder')} aria-label={tr('tasks.placeholder')} value={line.text} onChange={(e) => line.setText(e.target.value)} />
-          <TaskGuessLine guess={line.guess} onKeepWords={line.keepWords} />
+            placeholder={tr('tasks.placeholderShort')} aria-label={tr('tasks.placeholder')} value={line.text} onChange={(e) => line.setText(e.target.value)} />
+          <TaskChips timing={line.timing} priority={line.priority} guessed={line.guessed} said={taskWhen(line.timing, lang)} onChange={line.setTiming} onPriority={line.setPriority} />
           <div className="capture-footer">
             {spaces.length > 1 && (
               <StudioSelect className="field-select capture-space-select" aria-label={tr('capture.spaceLabel')} value={spaceId} onChange={setSpaceId}

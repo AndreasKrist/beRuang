@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { ChevronDown, Settings, Sparkles, X } from 'lucide-react';
 import { makeFunctionReference } from 'convex/server';
 import { useLanguage, useT, type TranslationKey } from '../i18n/translations';
@@ -7,6 +7,7 @@ import type { ShowToast } from '../types/workspace';
 import type { ClaudeAbility } from '../utils/claudeMay';
 import { fitsInAddress, openClaude, savedClaudePlace } from '../utils/openClaude';
 import { useResilientQuery } from '../utils/useResilientConvex';
+import { Menu } from './Popover';
 import { StudioDialog } from './StudioDialog';
 
 /* The buttons that open Claude with a prompt. The prompts themselves: `utils/claudePrompt.ts`. */
@@ -67,67 +68,12 @@ function Ask({ sessionToken, choices, icon, className = 'btn btn--secondary btn-
     <>
       <button ref={button} type="button" className={className} aria-haspopup={menu && connected ? 'menu' : undefined} aria-expanded={menu && connected ? open : undefined}
         aria-label={icon ? label : undefined} title={icon ? label : undefined} onClick={press}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' && menu && connected) { e.preventDefault(); setOpen(true); }
-          if (open && (e.key === 'Escape' || e.key === 'Tab')) { e.stopPropagation(); setOpen(false); }
-        }}>
+        onKeyDown={(e) => { if (e.key === 'ArrowDown' && menu && connected) { e.preventDefault(); setOpen(true); } }}>
         <Sparkles size={icon ? 19 : 15} aria-hidden="true" />{!icon && <span>{label}</span>}{!icon && menu && <ChevronDown size={14} aria-hidden="true" />}
       </button>
-      {open && <Menu label={label} choices={choices} button={button} onClose={() => setOpen(false)} onChoose={run} />}
+      {open && <Menu anchor={button} label={label} items={choices.map((choice) => ({ id: choice.label, label: tr(choice.label), onSelect: () => run(choice) }))} onClose={() => setOpen(false)} />}
       {first && <ConnectFirst onClose={() => setFirst(false)} onOpenSettings={onOpenSettings} />}
     </>
-  );
-}
-
-function Menu({ label, choices, button, onClose, onChoose }: { label: string; choices: ClaudeChoice[]; button: React.RefObject<HTMLButtonElement | null>; onClose: () => void; onChoose: (choice: ClaudeChoice) => void }) {
-  const tr = useT();
-  const ref = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState({ left: 0, top: 0 });
-  const close = useRef(onClose);
-  close.current = onClose;
-  useLayoutEffect(() => {
-    const menu = ref.current!;
-    // On top of everything without leaving its place in the page. An old browser shows it in place.
-    menu.showPopover?.();
-    const place = () => {
-      if (!button.current) return;
-      const [from, size] = [button.current.getBoundingClientRect(), menu.getBoundingClientRect()];
-      const below = from.bottom + 6;
-      setAt({ left: Math.max(8, Math.min(from.left, document.documentElement.clientWidth - size.width - 8)), top: below + size.height > window.innerHeight - 8 ? Math.max(8, from.top - 6 - size.height) : below });
-    };
-    // Before anything is painted, so it is never seen anywhere else.
-    place();
-    menu.querySelector('button')?.focus({ preventScroll: true });
-    // It stays at its button, also while the page is still on its way to a task.
-    window.addEventListener('scroll', place, true);
-    window.addEventListener('resize', place);
-    return () => { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); };
-  }, [button]);
-  useEffect(() => {
-    const away = (e: Event) => { if (!(e.target instanceof Node) || !(ref.current?.contains(e.target) || button.current?.contains(e.target))) close.current(); };
-    window.addEventListener('pointerdown', away, true);
-    return () => window.removeEventListener('pointerdown', away, true);
-  }, [button]);
-  const leave = () => { onClose(); button.current?.focus({ preventScroll: true }); };
-  return (
-    <div ref={ref} className="ask-menu" popover="manual" role="menu" aria-label={label} style={at}
-      onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Escape') { e.preventDefault(); leave(); return; }
-        // On to what comes after the button, as if the menu hadn't been there.
-        if (e.key === 'Tab') { leave(); return; }
-        const all = [...ref.current!.querySelectorAll('button')];
-        const now = all.indexOf(document.activeElement as HTMLButtonElement);
-        const to = { ArrowDown: now + 1, ArrowUp: now - 1, Home: 0, End: -1 }[e.key];
-        if (to === undefined) return;
-        e.preventDefault();
-        all.at(to % all.length)?.focus();
-      }}>
-      {choices.map((choice) => (
-        <button key={choice.label} type="button" role="menuitem" tabIndex={-1} onClick={() => { leave(); onChoose(choice); }}>{tr(choice.label)}</button>
-      ))}
-    </div>
   );
 }
 

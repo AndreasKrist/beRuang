@@ -15,6 +15,7 @@ import {
   type PendingItemDelete,
 } from './PendingDeletes';
 import { removeItems, removeSpaces } from './removeItems';
+import { withoutEmptySteps } from '../utils/spaceItems';
 import { useAction, useConvexConnectionState, useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { createStarterWorkspace } from '../data/starterWorkspace';
@@ -2023,7 +2024,7 @@ export const ConvexWorkspaceProvider: React.FC<{
             thoughts: edits.overlay('thoughts', effectiveRemote.thoughts ?? []),
             notes: edits.overlay('notes', effectiveRemote.notes),
             canvasItems: edits.overlay('canvasItems', effectiveRemote.canvasItems),
-            todos: edits.overlay('todos', effectiveRemote.todos),
+            todos: withoutEmptySteps(edits.overlay('todos', effectiveRemote.todos)),
             drawings: effectiveRemote.drawings ?? [],
             commonplace: effectiveRemote.commonplace ?? [],
           }

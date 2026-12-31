@@ -33,19 +33,67 @@ describe('every day', { concurrency: 1, skip: missingBackend() ?? false }, () =>
   }, { timeout: 170_000 });
   after(async () => { await browser?.close(); await server?.close(); await backend?.stop(); });
 
+  const lit = () => page.locator('.todo-composer .chip.is-on').allInnerTexts();
+  const nothingOpen = () => page.waitForFunction(() => !document.querySelector('.popover, dialog[open]'));
+
   inChrome('a task from words, shown before it is saved, and taken back with one click', async () => {
     const line = page.locator('.todo-composer__input');
     await line.fill('kirim laporan besok jam 3');
-    assert.match(await page.locator('.todo-composer .task-guess').innerText(), /Besok, 15:00.*kirim laporan/s);
+    assert.deepEqual(await lit(), ['Besok', '15:00']);
     await line.press('Enter');
     const report = await task('kirim laporan');
     assert.deepEqual([report.dueDate, report.dueTime], [day(1), '15:00']);
     await page.waitForSelector('.due-pill:has-text("Besok, 15:00")');
 
     await line.fill('baca buku senin');
-    await page.locator('.todo-composer .task-guess button').click();
+    assert.deepEqual(await lit(), [monday() === day() ? 'Hari ini' : monday() === day(1) ? 'Besok' : await page.locator('.todo-composer .chip.is-on').innerText()]);
+    await page.locator('.todo-composer .chip.is-on').getByRole('button', { name: 'Jangan diatur' }).click();
+    assert.deepEqual(await lit(), []);
     await line.press('Enter');
     assert.equal((await task('baca buku senin')).dueDate, undefined);
+  });
+
+  inChrome('the same task with the buttons only, on every width', async () => {
+    const wanted = (() => { const d = new Date(); d.setDate(d.getDate() + 1); while (d.getDay() !== 1) d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; })();
+    for (const width of [390, 500, 768, 1440]) {
+      await page.setViewportSize({ width, height: 860 });
+      const chips = page.locator('.todo-composer');
+      const height = (await chips.boundingBox()).height;
+      const title = `kirim laporan ${width}`;
+      await chips.locator('.todo-composer__input').fill(title);
+      const near = async (button) => {
+        const [at, box] = [await button.boundingBox(), await page.locator(width < 768 ? 'dialog[open]' : '.popover').boundingBox()];
+        if (width < 768) assert.ok(Math.abs(box.y + box.height - 860) < 2 && box.width === width, 'a sheet from the bottom');
+        else assert.ok(Math.abs(box.x - at.x) < 330 && (Math.abs(box.y - at.y - at.height - 6) < 2 || Math.abs(box.y + box.height + 6 - at.y) < 2), 'at its button');
+      };
+      await chips.getByRole('button', { name: 'Besok' }).click();
+      const [time, repeat, pick] = [chips.getByRole('button', { name: /^Jam/ }), chips.getByRole('button', { name: /^Ulang/ }), chips.getByRole('button', { name: 'Pilih tanggal' })];
+      await time.click(); await near(time);
+      await page.getByRole('dialog', { name: 'Jam' }).getByRole('button', { name: '15:00' }).click();
+      await nothingOpen();
+      await repeat.click(); await near(repeat);
+      const days = page.getByRole('dialog', { name: 'Ulang' });
+      await days.getByRole('button', { name: 'Senin' }).click();
+      await days.getByRole('button', { name: 'Selesai' }).click();
+      await nothingOpen();
+      const flag = chips.getByRole('button', { name: /^Prioritas/ });
+      await flag.click(); await near(flag);
+      await page.keyboard.press('Escape');
+      await nothingOpen();
+      await flag.click();
+      await page.getByRole('dialog', { name: 'Prioritas' }).getByRole('button', { name: 'Penting' }).click();
+      assert.equal((await chips.boundingBox()).height, height, 'nothing jumps');
+      if (width === 1440) { await chips.getByRole('button', { name: /^Tenggat waktu/ }).click(); await page.mouse.click(700, 700); await nothingOpen(); } else assert.ok(await pick.count() < 2);
+      await chips.locator('.todo-composer__input').press('Enter');
+      const made = await task(title);
+      assert.deepEqual([made.dueDate, made.dueTime, made.repeat, made.priority], [wanted, '15:00', 'weekly:1', 'high'], String(width));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out');
+    }
+    await page.locator('.todo-composer__input').fill('kirim laporan besok jam 3 tiap senin');
+    assert.equal((await lit()).length, 3);
+    await page.locator('.todo-composer__input').press('Enter');
+    const typed = await until('typed', async () => (await saved('todos')).find((t) => t.title === 'kirim laporan' && t.repeat));
+    assert.deepEqual([typed.dueDate, typed.dueTime, typed.repeat], [wanted, '15:00', 'weekly:1']);
   });
 
   inChrome('one that comes back: the tick makes next week’s, and undo takes it away', async () => {
@@ -62,8 +110,11 @@ describe('every day', { concurrency: 1, skip: missingBackend() ?? false }, () =>
 
   inChrome('time, note and sub-tasks in the options, for everyone', async () => {
     const row = page.locator('.todo-row', { has: page.getByRole('checkbox', { name: 'baca buku senin' }) });
-    await row.locator('button.icon-btn[aria-expanded]').click();
-    await row.locator('input[type=time]').fill('09:30');
+    const options = row.locator('.todo-row__options');
+    await options.click();
+    await row.getByRole('button', { name: 'Jam', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Jam' }).fill('0930');
+    await page.keyboard.press('Escape');
     await row.getByRole('textbox', { name: 'Catatan' }).fill('bab tiga');
     await row.locator('.subtask-add').click();
     await page.keyboard.type('cari bukunya');
@@ -73,10 +124,32 @@ describe('every day', { concurrency: 1, skip: missingBackend() ?? false }, () =>
     const t = await until('all of it', async () => (await saved('todos')).find((x) => x.title === 'baca buku senin' && x.subtasks?.[0]?.done && x.subtasks[1]?.title === 'baca' && x.note));
     assert.deepEqual([t.dueTime, t.note, t.subtasks.map((s) => s.title)], ['09:30', 'bab tiga', ['cari bukunya', 'baca']]);
     assert.ok(t.dueDate, 'a time brings a day');
+    // A row without words is only a place to type.
+    await row.locator('.subtask-add').click();
+    assert.equal(await row.locator('.subtask__title').count(), 3);
+    assert.match(await row.locator('.todo-row__meta').innerText(), /1\/2/);
+    await page.keyboard.press('Enter');
+    assert.equal(await row.locator('.subtask__title').count(), 2, 'Enter in an empty one closes it');
+    await row.locator('.subtask__title').last().fill('');
+    await page.keyboard.type('baca lagi');
+    await until('two with words', async () => { const x = (await saved('todos')).find((y) => y.id === t.id); return x.subtasks.map((s) => s.title).join() === 'cari bukunya,baca lagi'; });
+    // Escape, a click elsewhere and the button all close the options, and a picker in them closes first.
+    const shown = row.locator('.todo-edit');
+    await row.getByRole('button', { name: /^Ulang/ }).click();
+    await page.keyboard.press('Escape');
+    assert.ok(await shown.isVisible());
+    await page.keyboard.press('Escape');
+    await shown.waitFor({ state: 'detached' });
+    assert.ok(await options.evaluate((el) => el === document.activeElement));
+    for (const close of [() => page.mouse.click(1420, 700), () => row.getByRole('button', { name: 'Selesai' }).click()]) { await options.click(); await shown.waitFor(); await close(); await shown.waitFor({ state: 'detached' }); }
+    await options.click();
     const found = await violations(page, 'tasks with the options open');
     await page.setViewportSize({ width: 390, height: 800 });
     await page.waitForTimeout(300);
+    const sheet = page.getByRole('dialog', { name: 'Opsi tugas' });
+    await sheet.getByRole('textbox', { name: 'Judul tugas' }).waitFor();
     found.push(...await violations(page, 'tasks, small'));
+    for (const close of [() => page.keyboard.press('Escape'), () => page.mouse.click(200, 8), () => sheet.getByRole('button', { name: 'Selesai', exact: true }).click()]) { await close(); await sheet.waitFor({ state: 'detached' }); if (close.toString().includes('Selesai')) break; await options.click(); await sheet.waitFor(); }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out');
     await page.setViewportSize({ width: 1440, height: 900 });
     none(found);

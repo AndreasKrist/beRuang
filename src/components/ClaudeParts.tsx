@@ -9,7 +9,6 @@ import { copyText } from '../utils/clipboard';
 import { friendlyError } from '../utils/friendlyError';
 import { plainTitle } from '../utils/plainTitle';
 import { thoughtHeadline } from '../utils/thoughtsMigration';
-import { taskContext } from '../utils/taskContext';
 import { MOST_NOTE } from '../utils/taskMerge';
 import { useResilientMutation, useResilientQuery } from '../utils/useResilientConvex';
 import { AskClaude, useAskClaude, type ClaudeChoice } from './AskClaude';
@@ -170,10 +169,9 @@ function FromClaude({ sessionToken, todo, onChange, onToast, found: { data, refe
   );
 }
 
-/** Below the options of a task. Claude only reaches someone's own tasks, so a task in a friend's space can just be copied. */
+/** In the options of a task. Claude only reaches someone's own tasks, so there is nothing here for a task in a friend's space. */
 export function TaskClaude({ todo, onChange, onToast, onOpenSettings, onOpenThought }: TaskProps & { onOpenSettings?: () => void; onOpenThought?: (id: string) => void }) {
   const tr = useT();
-  const [lang] = useLanguage();
   const { state, syncMode, auth } = useWorkspace();
   const token = syncMode === 'convex' && !state.spaces.find((s) => s.id === todo.spaceId)?.isShared ? auth.sessionToken : null;
   const found = useNotes(token || null, todo.id);
@@ -190,13 +188,10 @@ export function TaskClaude({ todo, onChange, onToast, onOpenSettings, onOpenThou
     <>
       {token && <FromClaude sessionToken={token} todo={todo} found={found} onChange={onChange} onToast={onToast} />}
       <TaskPrompts todo={todo} onToast={onToast} onOpen={onOpenThought} />
-      <div className="task-claude">
-        {token && onOpenSettings && goesOn && <AskClaude choices={[goOn('claude.goOn')]} className="btn btn--primary btn--sm" onToast={onToast} onOpenSettings={onOpenSettings} />}
-        {token && onOpenSettings && <AskClaude choices={choices} onToast={onToast} onOpenSettings={onOpenSettings} />}
-        <button type="button" className="btn btn--ghost btn--sm" onClick={() => void copyText(taskContext(state, todo, lang), tr('claude.contextCopied'), onToast)}>
-          <ClipboardCopy size={15} aria-hidden="true" /><span>{tr('claude.copyContext')}</span>
-        </button>
-      </div>
+      {token && onOpenSettings && <div className="task-claude">
+        {goesOn && <AskClaude choices={[goOn('claude.goOn')]} className="btn btn--primary btn--sm" onToast={onToast} onOpenSettings={onOpenSettings} />}
+        <AskClaude choices={choices} onToast={onToast} onOpenSettings={onOpenSettings} />
+      </div>}
     </>
   );
 }
