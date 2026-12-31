@@ -139,7 +139,8 @@ export function ClaudeSettingsCard({ sessionToken, focus, onFocused, onOpenItem,
     onFocused?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus, ready]);
-  if (!data?.available) return null;
+  if (!data) return null;
+  if (!data.available) return <div className="settings-card settings-card--quiet"><p className="muted-hint"><Sparkles size={15} aria-hidden="true" /> {tr('settings.claudeUnavailable')}</p></div>;
 
   const connected = data.connections.length > 0;
   const writes = data.connections.some((c) => c.scopes.includes(WRITE));

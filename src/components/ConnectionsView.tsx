@@ -79,7 +79,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         id: c.id,
         type: 'canvas_item' as const,
         title: stripWikiBrackets(cardLabel(c, tr('board.photoTitle'), tr('board.untitledCard'))),
-        tone: c.tone,
+        tone: 'paper',
       })),
       ...todos.map((t) => ({ id: t.id, type: 'todo' as const, title: stripWikiBrackets(t.title), tone: 'mint' })),
       ...designs.map((d) => ({ id: d.id, type: 'design' as const, title: d.name || tr('nav.design'), tone: 'orchid' })),
@@ -187,6 +187,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
     onToast(tr('toast.linked'));
   };
 
+  const legend = ([['thought', 'cobalt', FileText, 'find.kindThought'], ['todo', 'mint', CheckSquare, 'find.kindTask'], ['canvas_item', 'paper', LayoutGrid, 'map.card'], ['design', 'orchid', PenTool, 'nav.design']] as const)
+    .filter(([type]) => nodes.some((n) => n.type === type));
+
   const handleNodeClick = (node: GraphNode) => onOpenItem(node.type, node.id);
 
   const options = ([
@@ -217,23 +220,25 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             </p>
           </div>
           <form className="connection-creator" onSubmit={handleConnect}>
+            <span className="connection-creator__word" aria-hidden="true">{tr('map.connect')}</span>
             <StudioSelect
               className="field-select"
-              aria-label={tr('map.linkThis')}
+              aria-label={tr('map.first')}
               value={fromKey}
               onChange={setFromKey}
               options={[
-                { value: '', label: tr('map.linkThis') },
+                { value: '', label: tr('map.pick') },
                 ...options,
               ]}
             />
+            <span className="connection-creator__word" aria-hidden="true">{tr('map.with')}</span>
             <StudioSelect
               className="field-select"
-              aria-label={tr('map.toThis')}
+              aria-label={tr('map.second')}
               value={toKey}
               onChange={setToKey}
               options={[
-                { value: '', label: tr('map.toThis') },
+                { value: '', label: tr('map.pick') },
                 ...options,
               ]}
             />
@@ -256,6 +261,12 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             </button>
           </form>
         </header>
+
+        {legend.length > 0 && (
+          <ul className="map-legend" aria-label={tr('map.legend')}>
+            {legend.map(([type, tone, Icon, key]) => <li key={type}><span className={`map-legend__sign graph-node--tone-${tone}`}><Icon size={12} aria-hidden="true" /></span>{tr(key)}</li>)}
+          </ul>
+        )}
 
         <div className="graph-stage">
           {nodes.length === 0 ? (

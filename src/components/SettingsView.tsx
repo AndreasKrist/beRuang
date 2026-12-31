@@ -6,6 +6,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   Download,
   ExternalLink,
   Globe,
@@ -467,6 +468,8 @@ function friendlyImageLabel(
   return raw.replace(/\.[a-z0-9]{2,5}$/i, '') || photoFallback;
 }
 
+/** How many pictures show before someone asks for the rest. */
+const FEW = 5;
 const isFont = (row: UserFileRow) => row.kind === 'font' || row.contentType.startsWith('font/');
 
 const ConvexImagesManager: React.FC<{
@@ -480,6 +483,8 @@ const ConvexImagesManager: React.FC<{
   const deleteFileMut = useMutation(mDeleteUserFile);
   const [pendingImage, setPendingImage] = useState<UserFileRow | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [lang] = useLanguage();
 
   useEffect(() => {
     if (liveFiles !== undefined) {
@@ -503,11 +508,12 @@ const ConvexImagesManager: React.FC<{
 
   const allFiles = liveFiles ?? httpFiles;
   const files = useMemo(() => allFiles?.filter((f) => !isFont(f)), [allFiles]);
+  const biggest = useMemo(() => [...(files ?? [])].sort((a, b) => b.sizeBytes - a.sizeBytes), [files]);
   const fonts = useMemo(() => allFiles?.filter(isFont) ?? [], [allFiles]);
   const nameOf = (row: UserFileRow) =>
     isFont(row)
       ? row.fileName.replace(/\.(woff2|ttf|otf)$/i, '') || tr('restore.kind.font')
-      : friendlyImageLabel(row, titleByStorageId, tr('board.photoTitle'));
+      : friendlyImageLabel(row, titleByStorageId, `${tr('board.photoTitle')} · ${new Date(row.createdAt).toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`);
 
   const titleByStorageId = useMemo(() => {
     const map = new Map<string, string>();
@@ -601,7 +607,7 @@ const ConvexImagesManager: React.FC<{
         <p className="muted-hint">{tr('settings.noImages')}</p>
       ) : (
         <ul className="settings-file-list">
-          {files.map((row) => (
+          {(showAll ? biggest : biggest.slice(0, FEW)).map((row) => (
             <li key={row.id} className="settings-file-row">
               {row.url ? (
                 <img src={row.url} alt="" className="settings-file-thumb" loading="lazy" decoding="async" />
@@ -609,7 +615,7 @@ const ConvexImagesManager: React.FC<{
                 <div className="settings-file-thumb settings-file-thumb--empty" />
               )}
               <div className="settings-file-meta">
-                <strong>{friendlyImageLabel(row, titleByStorageId, tr('board.photoTitle'))}</strong>
+                <strong>{nameOf(row)}</strong>
                 <span>
                   {row.originalSizeBytes && row.originalSizeBytes > row.sizeBytes
                     ? Object.values(formatSavings(row.originalSizeBytes, row.sizeBytes)).join(' → ')
@@ -643,6 +649,9 @@ const ConvexImagesManager: React.FC<{
             </li>
           ))}
         </ul>
+      )}
+      {files.length > FEW && (
+        <button type="button" className="btn btn--secondary btn--sm" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>{showAll ? tr('settings.showFewer') : tr('settings.showAll', { count: files.length })}</button>
       )}
       {fonts.length > 0 && (
         <>
@@ -693,9 +702,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [quality, setQuality] = useState<ImageQualityPreset>(() => getSavedImageQuality());
   const [nameDraft, setNameDraft] = useState(auth.user?.name ?? '');
   const [savingName, setSavingName] = useState(false);
+  const [nameSaved, setNameSaved] = useState(false);
+  const savedTimer = useRef<number | undefined>(undefined);
   const [backingUp, setBackingUp] = useState(false);
   const [restoreWarnOpen, setRestoreWarnOpen] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
+  const page = useRef<HTMLElement>(null);
+  const [here, setHere] = useState('profile');
+  const online = syncMode === 'convex' && Boolean(auth.sessionToken);
+  const parts = ([['profile', tr('settings.profile'), Boolean(auth.user)], ['look', tr('settings.languageLook'), true], ['reminders', tr('settings.morning'), online], ['ai', tr('settings.bearAi'), online], ['claude', 'Claude', online], ['storage', tr('settings.storage'), true], ['backup', tr('settings.backupTitle'), true], ['bear', tr('settings.dressUp'), true], ['account', tr('settings.account'), syncMode === 'convex']] as [string, string, boolean][]).filter(([, , shown]) => shown);
+  const jump = (id: string) => {
+    const part = document.getElementById(`settings-${id}`);
+    part?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    part?.focus({ preventScroll: true });
+    setHere(id);
+  };
+  // The list on the left follows what is on screen.
+  useEffect(() => {
+    const layout = page.current;
+    if (!layout) return;
+    const look = () => {
+      const top = layout.getBoundingClientRect().top + 120;
+      const all = [...layout.querySelectorAll<HTMLElement>('.settings-part')];
+      const last = layout.scrollTop + layout.clientHeight >= layout.scrollHeight - 4 ? all.at(-1) : all.filter((el) => el.getBoundingClientRect().top <= top).at(-1);
+      if (last) setHere(last.id.replace('settings-', ''));
+    };
+    layout.addEventListener('scroll', look, { passive: true });
+    return () => layout.removeEventListener('scroll', look);
+  }, []);
 
   const furLabel = (furId: BearFurId) => {
     const map: Record<BearFurId, Parameters<typeof tr>[0]> = {
@@ -740,13 +775,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSavedImageQuality(preset);
   };
 
-  const handleSaveName = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!nameDraft.trim() || nameDraft.trim() === auth.user?.name) return;
+  const handleSaveName = async () => {
+    if (savingName) return;
+    if (!nameDraft.trim()) { setNameDraft(auth.user?.name ?? ''); return; }
+    if (syncMode !== 'convex' || nameDraft.trim() === auth.user?.name) return;
     setSavingName(true);
     try {
       await auth.updateProfile(nameDraft.trim());
-      onToast(tr('thoughts.savedStatus'));
+      setNameSaved(true);
+      window.clearTimeout(savedTimer.current);
+      savedTimer.current = window.setTimeout(() => setNameSaved(false), 2500);
     } catch (err) {
       onToast(friendlyError(err));
     } finally {
@@ -755,7 +793,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <main className="settings-layout" aria-label={tr('settings.title')}>
+    <main className="settings-layout" aria-label={tr('settings.title')} ref={page}>
+      <div className="settings-columns">
+      <nav className="settings-toc" aria-label={tr('settings.parts')}>
+        {parts.map(([id, label]) => (
+          <a key={id} href={`#settings-${id}`} aria-current={here === id || undefined} onClick={(e) => { e.preventDefault(); jump(id); }}>{label}</a>
+        ))}
+      </nav>
       <div className="settings-container">
         <header className="settings-header">
           <h1>{tr('settings.title')}</h1>
@@ -764,8 +808,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </header>
 
-        {/* 1. Profile */}
         {auth.user && (
+          <section id="settings-profile" className="settings-part" tabIndex={-1}>
           <div className="settings-card">
             <h2 className="settings-card__title">
               <User size={16} />
@@ -779,7 +823,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {(auth.user.name[0] || 'B').toUpperCase()}
                 </span>
               )}
-              <form className="settings-profile-form" onSubmit={handleSaveName}>
+              <form className="settings-profile-form" onSubmit={(e) => { e.preventDefault(); (document.activeElement as HTMLElement | null)?.blur(); }}>
                 <input
                   type="text"
                   autoComplete="off"
@@ -788,25 +832,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   maxLength={80}
                   aria-label={tr('aria.name')}
                   onChange={(e) => setNameDraft(e.target.value)}
+                  onBlur={() => void handleSaveName()}
                 />
+                <span className="settings-saved" role="status">{savingName ? tr('thoughts.savingStatus') : nameSaved && <><Check size={13} aria-hidden="true" />{tr('thoughts.savedStatus')}</>}</span>
                 <span className="muted-hint">{auth.user.email}</span>
-                {syncMode === 'convex' && nameDraft.trim() !== auth.user.name && (
-                  <button type="submit" className="btn btn--primary btn--sm" disabled={savingName || !nameDraft.trim()}>
-                    {tr('common.save')}
-                  </button>
-                )}
               </form>
             </div>
             {syncMode === 'convex' && <AccountSecurity onToast={onToast} />}
           </div>
+          </section>
         )}
 
-        {/* 2. Language */}
-        <div className="settings-card">
-          <h2 className="settings-card__title">
-            <Globe size={16} />
-            <span>{tr('settings.language')}</span>
-          </h2>
+        <section id="settings-look" className="settings-part" tabIndex={-1}>
+          <div className="settings-card">
+            <h2 className="settings-card__title">
+              <Globe size={16} />
+              <span>{tr('settings.languageLook')}</span>
+            </h2>
+            <h3 className="settings-subheading">{tr('settings.language')}</h3>
           <div className="choice-row" role="group" aria-label={tr('settings.language')}>
             {(
               [
@@ -825,17 +868,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             ))}
           </div>
-        </div>
-
-        {syncMode === 'convex' && auth.sessionToken && <MorningMailCard sessionToken={auth.sessionToken} onToast={onToast} />}
-        {syncMode === 'convex' && auth.sessionToken && <ClaudeSettingsCard sessionToken={auth.sessionToken} focus={toClaude} onFocused={onClaudeShown} onOpenItem={onOpenItem} onToast={onToast} />}
-
-        {/* 3. Look (Light / Dark / System) */}
-        <div className="settings-card">
-          <h2 className="settings-card__title">
-            <Sun size={16} />
-            <span>{tr('settings.appearance')}</span>
-          </h2>
+            <h3 className="settings-subheading">{tr('settings.appearance')}</h3>
           <div className="choice-row" role="group" aria-label={tr('settings.appearance')}>
             {(
               [
@@ -856,65 +889,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             ))}
           </div>
-        </div>
-
-        {/* 3.5 Dress up the bear (Phase 12 — fun, nothing to unlock or buy) */}
-        <div className="settings-card">
-          <h2 className="settings-card__title">
-            <BearAvatar mood="happy" size={24} />
-            <span>{lang === 'id' ? 'Dandani beruangmu' : 'Dress up your bear'}</span>
-          </h2>
-          <div className="bear-wardrobe">
-            <div className="bear-wardrobe__preview">
-              <BearAvatar mood="happy" size={76} />
-            </div>
-            <div className="bear-wardrobe__controls">
-              <span className="settings-subheading">{lang === 'id' ? 'Warna' : 'Color'}</span>
-              <div className="choice-row">
-                {(Object.keys(BEAR_FURS) as BearFurId[]).map((furId) => (
-                  <button
-                    key={furId}
-                    type="button"
-                    className="choice"
-                    aria-pressed={bearStyle.fur === furId}
-                    onClick={() => setBearStyle({ ...bearStyle, fur: furId })}
-                  >
-                    <span
-                      className={`palette-chip-dot ${furId === 'polar' ? 'palette-chip-dot--polar' : ''}`}
-                      style={{ backgroundColor: BEAR_FURS[furId].fur }}
-                    />
-                    <span>{furLabel(furId)}</span>
-                  </button>
-                ))}
-              </div>
-              <span className="settings-subheading">{lang === 'id' ? 'Aksesori' : 'Accessory'}</span>
-              <div className="choice-row">
-                {BEAR_ACCESSORIES.map((acc) => (
-                  <button
-                    key={acc.id}
-                    type="button"
-                    className="choice"
-                    aria-pressed={bearStyle.accessory === acc.id}
-                    onClick={() => setBearStyle({ ...bearStyle, accessory: acc.id })}
-                  >
-                    {accessoryLabel(acc.id, acc.label)}
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
-        </div>
+        </section>
 
-        {/* 3.7 Weekly AI Recap (Opt-in ON/OFF + Admin master switch) */}
         {syncMode === 'convex' && auth.sessionToken && (
+          <section id="settings-reminders" className="settings-part" tabIndex={-1}>
+        <MorningMailCard sessionToken={auth.sessionToken} onToast={onToast} />
+          </section>
+        )}
+
+        {syncMode === 'convex' && auth.sessionToken && (
+          <section id="settings-ai" className="settings-part" tabIndex={-1}>
           <AiRecapSettingsPanel
             sessionToken={auth.sessionToken}
             isAdmin={auth.user?.role === 'admin' || Boolean(auth.user?.adminPermissions?.includes('ai.manage'))}
             onToast={onToast}
           />
+          </section>
         )}
 
-        {/* 4. Storage & images */}
+        {syncMode === 'convex' && auth.sessionToken && (
+          <section id="settings-claude" className="settings-part" tabIndex={-1}>
+        <ClaudeSettingsCard sessionToken={auth.sessionToken} focus={toClaude} onFocused={onClaudeShown} onOpenItem={onOpenItem} onToast={onToast} />
+
+          </section>
+        )}
+
+        <section id="settings-storage" className="settings-part" tabIndex={-1}>
         <div className="settings-card">
           <h2 className="settings-card__title">
             <HardDrive size={16} />
@@ -1006,11 +1007,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </div>
 
-        {/* 5. Backup, Restore & Sign out */}
-        <div className="settings-card">
+        </section>
+
+        <section id="settings-backup" className="settings-part" tabIndex={-1}>
+                <div className="settings-card">
           <h2 className="settings-card__title">
             <Download size={16} />
-            <span>{tr('settings.dataAccount')}</span>
+            <span>{tr('settings.backupTitle')}</span>
           </h2>
           <div className="settings-account-actions">
             <button
@@ -1071,18 +1074,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {tr('settings.restoreWarnBody')}
               </ConfirmDialog>
             )}
-            {syncMode === 'convex' && (
-              <button
-                type="button"
-                className="btn btn--ghost btn--danger"
-                onClick={() => void auth.logout()}
-              >
-                <LogOut size={15} />
-                <span>{tr('settings.signOut')}</span>
-              </button>
-            )}
           </div>
         </div>
+        </section>
+
+        <section id="settings-bear" className="settings-part" tabIndex={-1}>
+        <div className="settings-card">
+          <h2 className="settings-card__title">
+            <BearAvatar mood="happy" size={24} />
+            <span>{tr('settings.dressUp')}</span>
+          </h2>
+          <div className="bear-wardrobe">
+            <div className="bear-wardrobe__preview">
+              <BearAvatar mood="happy" size={76} />
+            </div>
+            <div className="bear-wardrobe__controls">
+              <span className="settings-subheading">{lang === 'id' ? 'Warna' : 'Color'}</span>
+              <div className="choice-row">
+                {(Object.keys(BEAR_FURS) as BearFurId[]).map((furId) => (
+                  <button
+                    key={furId}
+                    type="button"
+                    className="choice"
+                    aria-pressed={bearStyle.fur === furId}
+                    onClick={() => setBearStyle({ ...bearStyle, fur: furId })}
+                  >
+                    <span
+                      className={`palette-chip-dot ${furId === 'polar' ? 'palette-chip-dot--polar' : ''}`}
+                      style={{ backgroundColor: BEAR_FURS[furId].fur }}
+                    />
+                    <span>{furLabel(furId)}</span>
+                  </button>
+                ))}
+              </div>
+              <span className="settings-subheading">{lang === 'id' ? 'Aksesori' : 'Accessory'}</span>
+              <div className="choice-row">
+                {BEAR_ACCESSORIES.map((acc) => (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    className="choice"
+                    aria-pressed={bearStyle.accessory === acc.id}
+                    onClick={() => setBearStyle({ ...bearStyle, accessory: acc.id })}
+                  >
+                    {accessoryLabel(acc.id, acc.label)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        </section>
+
+        {syncMode === 'convex' && (
+          <section id="settings-account" className="settings-part settings-part--account" tabIndex={-1}>
+            <div className="settings-card">
+              <h2 className="settings-card__title"><LogOut size={16} /><span>{tr('settings.account')}</span></h2>
+              {auth.user && <p className="muted-hint">{tr('settings.signedInAs', { email: auth.user.email })}</p>}
+              <button type="button" className="btn btn--secondary btn--danger settings-signout" onClick={() => void auth.logout()}>
+                <LogOut size={15} /><span>{tr('settings.signOut')}</span>
+              </button>
+            </div>
+          </section>
+        )}
+      </div>
       </div>
     </main>
   );

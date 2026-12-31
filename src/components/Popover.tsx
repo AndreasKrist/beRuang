@@ -34,8 +34,9 @@ function Floating({ anchor, onClose, className, children, onKeyDown, ...props }:
   const [at, setAt] = useState<React.CSSProperties>({ left: 0, top: 0 });
   const close = useRef(onClose);
   close.current = onClose;
-  // A window that is open keeps everything outside it asleep, so the popover has to be in there with its button.
-  const [host] = useState(() => anchor.current?.closest('dialog') ?? document.body);
+  // A window that is open keeps everything outside it asleep, so the popover has to be in there with its button. Else it
+  // goes in the same part of the page, where a screen reader looks for it.
+  const [host] = useState(() => { const from = anchor.current; return from?.closest('dialog') ?? from?.closest('main') ?? from?.closest('.studio-topbar') ?? document.body; });
 
   useLayoutEffect(() => {
     const box = ref.current!;

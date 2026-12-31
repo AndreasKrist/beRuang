@@ -34,6 +34,7 @@ import { SpaceForm } from './components/SpaceForm';
 import { TaskCaptureDialog } from './components/TaskCaptureDialog';
 import { taskWhen, type NewTask } from './components/TaskText';
 import { Menu } from './components/Popover';
+import { SyncNote } from './components/SyncNote';
 import { QuickPhotos } from './components/QuickPhotos';
 import { ViewIcon } from './components/ViewIcon';
 import { BrandMark } from './components/BrandMark';
@@ -1143,6 +1144,12 @@ export const App: React.FC = () => {
     setViewMode(id);
   };
 
+  /** Trouble that costs nothing yet: a small sign. The banner is for changes that really aren't saved. */
+  const syncNote = (dot?: boolean) => unsavedCount === 0 && (isOffline || (syncMode === 'convex' && showReconnectBanner)) && (
+    <SyncNote dot={dot} busy={isReconnecting} onRetry={isOffline ? undefined : refreshWorkspace}
+      text={tr(isOffline ? 'load.offlineBanner' : connectionHealth === 'cached' ? 'load.cachedBanner' : reconnectFailed ? 'load.reconnectFailedBanner' : 'load.httpBanner')} />
+  );
+
   const openCapture = (link = false) => {
     setSharedPayload(null);
     setCaptureLink(link);
@@ -1798,6 +1805,7 @@ export const App: React.FC = () => {
                             : tr('common.synced')}
               </span>
             </div>
+            {syncNote()}
             {guideButton}
           </div>
           <button
@@ -1872,6 +1880,7 @@ export const App: React.FC = () => {
               </>
             )}
           </h1>
+          {compact && syncNote(true)}
           {compact && activeSpace && (
             <>
               <button ref={addRef} type="button" className="icon-btn guide-trigger" aria-label={tr('add.title')} title={tr('add.title')}
@@ -1973,33 +1982,13 @@ export const App: React.FC = () => {
           })}
         </nav>
 
-        {(isOffline || unsavedCount > 0 || (syncMode === 'convex' && showReconnectBanner)) && (
+        {unsavedCount > 0 && (
           <div className="offline-banner" role="status">
             <WifiOff size={14} />
-            <span className="offline-banner__text">
-              {isOffline
-                ? tr('load.offlineBanner')
-                : unsavedCount > 0
-                  ? tr('load.unsavedBanner', { count: unsavedCount })
-                  : connectionHealth === 'cached'
-                    ? tr('load.cachedBanner')
-                    : reconnectFailed
-                      ? tr('load.reconnectFailedBanner')
-                      : tr('load.httpBanner')}
-            </span>
-            {!isOffline && unsavedCount > 0 && (
+            <span className="offline-banner__text">{tr('load.unsavedBanner', { count: unsavedCount })}</span>
+            {!isOffline && (
               <button type="button" className="btn btn--secondary btn--sm offline-banner__btn" onClick={retryUnsaved}>
                 {tr('load.retrySave')}
-              </button>
-            )}
-            {!isOffline && unsavedCount === 0 && showReconnectBanner && (
-              <button
-                type="button"
-                className="btn btn--secondary btn--sm offline-banner__btn"
-                disabled={isReconnecting}
-                onClick={refreshWorkspace}
-              >
-                {isReconnecting ? tr('load.reconnectingBtn') : tr('load.retryNow')}
               </button>
             )}
           </div>

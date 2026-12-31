@@ -2177,8 +2177,6 @@
   font-weight: 600;
 }
 
-.morning-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
-
 .todo-note { min-height: 40px; padding-block: 9px; resize: none; line-height: 1.45; }
 
 .subtasks {
@@ -2472,7 +2470,8 @@
    ======================== */
 .connection-creator {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 190px auto;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) 190px auto;
+  align-items: center;
   gap: 8px;
   width: 100%;
 }
@@ -8232,3 +8231,50 @@
 .note-commands hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--color-line); }
 .note-commands .btn--danger { color: var(--color-danger); }
 
+
+/* Live sync has trouble, but everything is saved */
+.popover--sync { max-width: 320px; }
+.popover--sync p { font-size: var(--text-sm); line-height: 1.5; }
+.sync-dot { position: relative; flex: none; width: 32px; height: 40px; }
+.sync-dot::before { content: ''; position: absolute; inset: 0; width: 11px; height: 11px; margin: auto; border: 1.5px solid var(--color-line-strong); border-radius: 50%; background: var(--color-marigold); }
+.sidebar-status .sync-info { flex: none; width: 30px; height: 28px; color: var(--color-ink-muted); }
+@media (min-width: 961px) {
+  .sidebar-status { position: relative; }
+  .sidebar-status .sync-info { position: absolute; top: 0; right: 0; }
+  .is-rail .sidebar-status .sync-info { visibility: hidden; }
+}
+
+.connection-creator__word { font-size: var(--text-sm); font-weight: 600; }
+@media (max-width: 960px) {
+  .connection-creator { grid-template-columns: auto minmax(0, 1fr); }
+  .connection-creator > :is(input, button[type=submit]) { grid-column: 1 / -1; }
+}
+.map-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 0; list-style: none; font-size: var(--text-xs); font-weight: 600; }
+.map-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.map-legend__sign { display: grid; place-items: center; width: 22px; height: 22px; border-width: 1.5px; border-style: solid; border-radius: 7px; }
+
+.site-label { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--text-xs); font-weight: 600; }
+.site-label > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site-label__sign { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 5px; background: var(--color-orchid); color: var(--color-on-bright); font-size: .68rem; font-weight: 800; }
+.canvas-card__board { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; margin-bottom: 4px; color: var(--color-ink-muted); font-size: .7rem; font-weight: 600; }
+.moodboard-header__actions .btn.is-active { background: var(--color-marigold); color: var(--color-on-bright); }
+.site-label__icon { flex: none; width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }
+
+/* Settings: parts in one column, with a list to jump on a wide page */
+.settings-part { scroll-margin-top: 12px; outline: none; }
+.settings-toc { display: none; }
+.settings-part--account { margin-top: 20px; }
+.settings-signout { align-self: flex-start; }
+.settings-saved { display: inline-flex; align-items: center; gap: 4px; min-height: 1.3em; color: var(--color-mint-ink); font-size: var(--text-xs); font-weight: 600; }
+.settings-toggle-row .todo-time { flex-wrap: wrap; }
+.todo-time.is-off { color: var(--color-ink-muted); }
+.time-field:disabled { background: var(--color-panel); border-color: var(--color-line); color: var(--color-ink-muted); cursor: not-allowed; }
+@media (min-width: 1100px) {
+  .settings-columns { display: grid; grid-template-columns: 190px minmax(0, 680px); justify-content: center; gap: 36px; }
+  .settings-container { width: 100%; margin: 0; }
+  .settings-toc { position: sticky; top: 0; display: grid; align-self: start; gap: 2px; padding-top: 52px; }
+  .settings-toc a { padding: 7px 12px; border-radius: var(--radius-sm); color: var(--color-ink-muted); font-size: var(--text-sm); font-weight: 600; }
+  .settings-toc a:hover { background: var(--color-panel-hover); color: var(--color-ink); }
+  .settings-toc a[aria-current] { background: var(--color-marigold-soft); color: var(--color-marigold-ink); }
+}
+.settings-card--quiet p { display: flex; align-items: center; gap: 8px; }

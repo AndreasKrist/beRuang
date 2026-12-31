@@ -1,9 +1,9 @@
-import { moveOnBoard, sortBoard } from '../utils/boardOrder';
+import { BOARD_KINDS, moveOnBoard, sortBoard } from '../utils/boardOrder';
 import { TitleField } from './TitleField';
-import { plainTitle } from '../utils/plainTitle';
 import { copyText } from '../utils/clipboard';
 import { ColorPicker } from './ColorPicker';
 import { StudioDialog } from './StudioDialog';
+import { Menu, type MenuItem } from './Popover';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Columns2,
@@ -42,13 +42,15 @@ import { freeSpot } from '../utils/canvasGeometry';
 import { useAddThings, useLinkPreviews, usePaste } from '../utils/useAddThings';
 import type { Place } from '../utils/useAddThings';
 import { captionOf, cardLabel } from '../utils/workspaceText';
+import { useWide } from '../utils/media';
 import { extractPaletteFromUrl } from '../utils/colorPalette';
-import { useLanguage, useT } from '../i18n/translations';
+import { useLanguage, useT, type TranslationKey } from '../i18n/translations';
 import { BearPrompt } from './BearMascot';
 import { AskClaude } from './AskClaude';
 import { ByClaude } from './ClaudeParts';
 import { boardPrompt } from '../utils/claudePrompt';
 import { LinkPreviewCard } from './LinkPreviewCard';
+import { SiteLabel } from './SiteLabel';
 import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
 
 interface MoodboardViewProps {
@@ -62,17 +64,6 @@ interface MoodboardViewProps {
 
 type MoodFilter = 'all' | 'image' | 'swatch' | 'design' | 'link';
 
-const BOARD_KINDS = new Set([
-  'image',
-  'swatch',
-  'link',
-  'font_pair',
-  'ui_snippet',
-  'before_after',
-  'gradient',
-  'icon',
-  'motion',
-]);
 
 export const MoodboardView: React.FC<MoodboardViewProps> = ({
   spaceId, initialCardId,
@@ -90,7 +81,10 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeCollection, setActiveCollection] = useState<string | null>(null);
   const [addingLink, setAddingLink] = useState(false);
-  const [libraryMenuOpen, setLibraryMenuOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const addRef = useRef<HTMLButtonElement>(null);
+  const linkField = useRef<HTMLInputElement>(null);
+  const wide = useWide();
   const [linkUrl, setLinkUrl] = useState('');
   const [tagDraft, setTagDraft] = useState('');
 
@@ -240,8 +234,9 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
     e.preventDefault();
     resetFilters();
     if (!(await addLink(linkUrl))) return;
+    // The field stays, for the next one.
     setLinkUrl('');
-    setAddingLink(false);
+    linkField.current?.focus();
   };
 
   const handleAddColors = () => {
@@ -257,7 +252,6 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   const handleAddLibraryCard = (
     kind: 'font_pair' | 'gradient' | 'ui_snippet' | 'before_after' | 'icon' | 'motion'
   ) => {
-    setLibraryMenuOpen(false);
     const col = activeCollection ?? undefined;
     let card: CanvasItem;
     if (kind === 'font_pair') {
@@ -396,10 +390,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
                 <img src={linkThumb} alt={item.title || ''} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
               </div>
             )}
-            <div className="masonry-pin__link-banner">
-              <Link2 size={16} />
-              <span>{plainTitle(item.title) || item.linkUrl || item.content}</span>
-            </div>
+            <div className="masonry-pin__link-banner"><SiteLabel url={item.linkUrl || item.content} /></div>
           </div>
         );
       })()}
@@ -623,12 +614,18 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
     );
   };
 
-  const photoButton = (label: string) => (
-    <button type="button" className="btn btn--primary" disabled={busy} onClick={() => fileInputRef.current?.click()}>
-      <ImagePlus size={16} />
-      <span>{busy ? tr('board.adding') : label}</span>
-    </button>
-  );
+  const closeLink = () => { setAddingLink(false); setLinkUrl(''); addRef.current?.focus({ preventScroll: true }); };
+  const more: [Parameters<typeof handleAddLibraryCard>[0], TranslationKey, typeof Type][] = [
+    ['font_pair', 'board.fontPair', Type], ['ui_snippet', 'board.uiSnippet', Sparkles], ['before_after', 'board.beforeAfter', Columns2],
+    ['gradient', 'board.gradient', Palette], ['icon', 'board.icon', Shapes], ['motion', 'board.motion', Film],
+  ];
+  const kinds: MenuItem[] = [
+    { id: 'photo', label: tr('board.photos'), icon: <ImagePlus size={18} />, onSelect: () => fileInputRef.current?.click() },
+    // After the menu has given the focus back to its button.
+    { id: 'link', label: tr('board.link'), icon: <Link2 size={18} />, onSelect: () => window.setTimeout(() => { setAddingLink(true); linkField.current?.focus(); }, 0) },
+    { id: 'colors', label: tr('board.colors'), icon: <Palette size={18} />, onSelect: handleAddColors },
+    ...more.map(([kind, key, Icon], i): MenuItem => ({ id: kind, label: tr(key), icon: <Icon size={18} />, after: i === 0 ? tr('board.more') : undefined, onSelect: () => handleAddLibraryCard(kind) })),
+  ];
 
   return (
     <section
@@ -648,57 +645,26 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
             <p className="muted-hint">{tr('board.subtitle')}</p>
           </div>
           <div className="moodboard-header__actions">
-            <button
-              type="button"
-              className="btn btn--secondary"
-              aria-expanded={libraryMenuOpen}
-              onClick={() => setLibraryMenuOpen((v) => !v)}
-            >
-              <Plus size={15} />
-              <span>{tr('board.library')}</span>
+            {wide && (
+              <>
+                <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+                  <ImagePlus size={16} /><span>{tr('board.photos')}</span>
+                </button>
+                <button type="button" className={`btn btn--secondary ${addingLink ? 'is-active' : ''}`} aria-expanded={addingLink} onClick={() => (addingLink ? closeLink() : setAddingLink(true))}>
+                  <Link2 size={16} /><span>{tr('board.link')}</span>
+                </button>
+              </>
+            )}
+            <button ref={addRef} type="button" className="btn btn--primary" aria-haspopup="menu" aria-expanded={addOpen} disabled={busy} onClick={() => setAddOpen(!addOpen)}>
+              <Plus size={16} /><span>{busy ? tr('board.adding') : tr('board.add')}</span>
             </button>
-            <button type="button" className="btn btn--secondary" onClick={handleAddColors}>
-              <Palette size={15} />
-              <span>{tr('board.colors')}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn--secondary"
-              aria-expanded={addingLink}
-              onClick={() => setAddingLink(!addingLink)}
-            >
-              {addingLink ? <X size={16} /> : <Link2 size={16} />}
-              <span>{tr('board.link')}</span>
-            </button>
-            {photoButton(tr('board.photos'))}
+            {addOpen && <Menu anchor={addRef} label={tr('board.addTitle')} items={kinds} onClose={() => setAddOpen(false)} />}
             {visualItems.length > 0 && ownSpace && onOpenClaudeSettings && (
               <AskClaude className="btn btn--secondary" choices={[{ label: 'claude.ask.board', prompt: (l) => boardPrompt(ownSpace, l) }]} onToast={onToast} onOpenSettings={onOpenClaudeSettings} />
             )}
           </div>
         </header>
 
-        {libraryMenuOpen && (
-          <div className="board-library-picker" role="group" aria-label={tr('board.library')}>
-            <button type="button" className="choice" onClick={() => handleAddLibraryCard('font_pair')}>
-              <Type size={14} /> {tr('board.fontPair')}
-            </button>
-            <button type="button" className="choice" onClick={() => handleAddLibraryCard('ui_snippet')}>
-              <Sparkles size={14} /> {tr('board.uiSnippet')}
-            </button>
-            <button type="button" className="choice" onClick={() => handleAddLibraryCard('before_after')}>
-              <Columns2 size={14} /> {tr('board.beforeAfter')}
-            </button>
-            <button type="button" className="choice" onClick={() => handleAddLibraryCard('gradient')}>
-              <Palette size={14} /> {tr('board.gradient')}
-            </button>
-            <button type="button" className="choice" onClick={() => handleAddLibraryCard('icon')}>
-              <Shapes size={14} /> {tr('board.icon')}
-            </button>
-            <button type="button" className="choice" onClick={() => handleAddLibraryCard('motion')}>
-              <Film size={14} /> {tr('board.motion')}
-            </button>
-          </div>
-        )}
         <input
           ref={fileInputRef}
           type="file"
@@ -713,21 +679,23 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
         />
 
         {addingLink && (
-          <form className="link-composer" onSubmit={handleAddLink}>
+          <form className="link-composer" onSubmit={handleAddLink} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); closeLink(); } }}>
             <input
               type="text"
               autoComplete="off"
               inputMode="url"
               autoFocus
+              ref={linkField}
               className="field-input"
               placeholder={tr('board.linkPlaceholder')}
               aria-label={tr('board.link')}
               value={linkUrl}
               onChange={(e) => setLinkUrl(e.target.value)}
             />
-            <button type="submit" className="btn btn--primary" disabled={!linkUrl.trim() || busy}>
-              {busy ? tr('board.adding') : tr('tasks.add')}
+            <button type="submit" className="btn btn--secondary" disabled={!linkUrl.trim() || busy}>
+              {busy ? tr('board.adding') : tr('board.addThis')}
             </button>
+            <button type="button" className="icon-btn" aria-label={tr('common.close')} title={tr('common.close')} onClick={closeLink}><X size={18} /></button>
           </form>
         )}
 
@@ -826,9 +794,7 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="empty-panel">
-            <BearPrompt mood="curious" size={44} line={tr('bear.emptyBoard')}>
-              <div style={{ marginTop: 6 }}>{photoButton(tr('board.addPhotos'))}</div>
-            </BearPrompt>
+            <BearPrompt mood="curious" size={44} line={tr('bear.emptyBoard')} />
           </div>
         ) : (
           <div className="masonry-grid" ref={grid}>{filteredItems.map(renderPinCard)}</div>

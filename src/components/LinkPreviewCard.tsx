@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ExternalLink, Eye, EyeOff, Link2, Play } from 'lucide-react';
 import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
+import { SiteLabel } from './SiteLabel';
 import { safeHttpUrl } from '../utils/safeUrl';
 import { useT, type TranslationKey } from '../i18n/translations';
 
@@ -11,6 +12,8 @@ interface LinkPreviewCardProps {
   thumbnailUrl?: string;
   /** Compact mode for Capture screen or Canvas cards. */
   compact?: boolean;
+  /** On a card that already has the title: only the picture and the site. */
+  bare?: boolean;
   /** Allow toggling the official iframe embed (Instagram/YouTube/TikTok). */
   allowEmbed?: boolean;
 }
@@ -31,6 +34,7 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({
   author,
   thumbnailUrl,
   compact = false,
+  bare = false,
   allowEmbed = true,
 }) => {
   const tr = useT();
@@ -101,12 +105,14 @@ export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({
 
       <div className="link-preview-card__body">
         <div className="link-preview-card__meta">
+          {bare ? <SiteLabel url={href} /> : <>
           <span className="link-preview-card__badge">
             <Link2 size={11} />
             {localizedPlatformLabel}
           </span>
           <strong className="link-preview-card__title">{displayTitle}</strong>
           <span className="link-preview-card__sub">{subline}</span>
+          </>}
         </div>
 
         <div className="link-preview-card__actions">

@@ -14,6 +14,7 @@ import {
   ExternalLink,
   FileText,
   Highlighter,
+  Image as ImageIcon,
   ImagePlus,
   Link2,
   Maximize2,
@@ -43,6 +44,7 @@ import { notePreview } from '../utils/noteBlocks';
 import { isThoughtNamed, thoughtHeadline } from '../utils/thoughtsMigration';
 import { extractInlineTags, extractWikiLinkTitles, stripWikiBrackets } from '../utils/wikiLinks';
 import { useWorkspace } from '../store/WorkspaceContext';
+import { BOARD_KINDS } from '../utils/boardOrder';
 import { clampZoom, compactStroke, dragBox, linkWire, pinchView, spotNear, worldCoordinate } from '../utils/canvasGeometry';
 import { groupTodos } from '../utils/dueDates';
 import { readUrl, safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
@@ -931,14 +933,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           type="button"
           className={`filter-tab ${subView === 'canvas' ? 'is-active' : ''}`}
           aria-pressed={subView === 'canvas'}
+          title={tr('canvas.freeHint')}
           onClick={() => setSubView('canvas')}
         >
-          {tr('nav.canvas')}
+          {tr('canvas.free')}
         </button>
         <button
           type="button"
           className={`filter-tab ${subView === 'map' ? 'is-active' : ''}`}
           aria-pressed={subView === 'map'}
+          title={tr('canvas.mapHint')}
           onClick={() => { setConnectingFromId(null); setDock(null); setSubView('map'); }}
         >
           {tr('nav.map')}
@@ -1165,6 +1169,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 </header>
 
                 <div className="canvas-card__body">
+                  {BOARD_KINDS.has(item.kind) && (
+                    <span className="canvas-card__board" title={tr('canvas.onBoardHint')}><ImageIcon size={11} aria-hidden="true" />{tr('canvas.onBoard')}</span>
+                  )}
                   {item.kind === 'sticky' && (
                     <textarea
                       className="canvas-sticky-input"
@@ -1354,6 +1361,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                           author={item.sourceLabel}
                           thumbnailUrl={item.imageUrl}
                           compact
+                          bare
                           allowEmbed
                         />
                       ) : (

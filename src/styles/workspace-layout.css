@@ -142,21 +142,7 @@
   }
 }
 @media (max-width: 740px) {
-  .moodboard-header { flex-wrap: wrap; }
-  .moodboard-header__actions {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    flex: 1 0 100%;
-    gap: 6px;
-  }
-  .moodboard-header__actions .btn {
-    flex-direction: column;
-    min-width: 0;
-    gap: 4px;
-    padding: 7px 2px;
-    font-size: var(--text-xs);
-    white-space: nowrap;
-  }
+  .moodboard-header__actions { flex: none; flex-wrap: wrap; justify-content: flex-end; }
   .moodboard-controls .filter-tabs { width: 100%; }
   .moodboard-controls .filter-tab { flex: 1 0 auto; }
   .note-editor__bar button { width: 40px; }

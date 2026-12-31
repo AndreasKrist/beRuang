@@ -41,3 +41,6 @@ export function moveOnBoard(cards: Card[], id: string, before: string | null): M
     if (to + 1 < line.length) to++;
   }
 }
+
+/** The cards that are on the Board. They are on the canvas too: it is the same card in both places. */
+export const BOARD_KINDS: ReadonlySet<string> = new Set(['image', 'swatch', 'link', 'font_pair', 'ui_snippet', 'before_after', 'gradient', 'icon', 'motion']);
