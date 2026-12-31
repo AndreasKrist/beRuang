@@ -26,6 +26,7 @@ Simpan jalan setelah jeda ketik 1,5 detik, saat pindah ke kotak lain, dan saat t
 - `src/utils/taskText.ts` hanya mengambil frasa yang jelas. Kata biasa tetap jadi judul ("olahraga pagi", "hotel 3 malam"). Jam tanpa keterangan: 1–6 berarti sore, 7–11 pagi.
 - Nama hari berarti kemunculan berikutnya, tidak pernah hari ini; "Rabu ini" boleh hari ini.
 - Chip di form tambah (`src/components/TaskChips.tsx`) menyala dari kata-kata yang diketik. Yang dipilih lewat chip menang. Tanda x di chip mengembalikan kata-katanya ke judul (`KeepWords` di `readTask`).
+- Tanggal yang disebut atau dipilih selalu jadi kemunculan pertama: "besok tiap Senin" berarti besok, lalu tiap Senin. Tanggal yang hanya ikut dari jam atau pengulangan (`followed` di `src/utils/timing.ts`) menyesuaikan diri.
 - Sub-tugas tanpa kata tidak disimpan dan tidak dihitung. Yang kosong dari versi lama disaring saat dibaca (`withoutEmptySteps`), tanpa migrasi.
 - Tugas berulang: centang membuat yang berikutnya di server, membatalkan centang menghapusnya lagi kalau belum disentuh.
 - Pengingat hanya saat aplikasi terbuka: pesan di aplikasi, plus notifikasi browser kalau diizinkan. Di Chrome Android hanya pesan di aplikasi, karena notifikasinya butuh service worker.
