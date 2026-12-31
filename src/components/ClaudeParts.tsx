@@ -5,6 +5,7 @@ import { useLanguage, useT, type TranslationKey } from '../i18n/translations';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { ByClaude as MadeBy, ShowToast, Thought, TodoItem } from '../types/workspace';
 import { codePrompt, continuePrompt, splitPrompt, taskPrompt } from '../utils/claudePrompt';
+import { twelveHours } from '../utils/clock';
 import { copyText } from '../utils/clipboard';
 import { friendlyError } from '../utils/friendlyError';
 import { plainTitle } from '../utils/plainTitle';
@@ -23,7 +24,7 @@ interface ClaudeNote { id: string; kind: NoteKind; title: string; body: string; 
 const noteKindKey = (kind: NoteKind): TranslationKey => `claude.kind.${kind}`;
 
 export const shortTime = (at: number, lang: 'en' | 'id'): string =>
-  new Date(at).toLocaleString(lang === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  new Date(at).toLocaleString(lang === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: twelveHours(lang) });
 
 interface TaskProps { todo: TodoItem; onChange: (change: Partial<TodoItem>) => void; onToast: ShowToast }
 

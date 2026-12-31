@@ -6,7 +6,10 @@ import { copyText } from '../utils/clipboard';
 import {
   contactLinks,
   DEVELOPER_EMAIL,
+  formatBytes,
+  formatCountCap,
   formatPlanPrice,
+  formatStorageCap,
   isPaidPlan,
   planQuotas,
   type UserPlanSummary,
@@ -17,16 +20,19 @@ import { StudioDialog } from './StudioDialog';
 interface UpgradeDialogProps {
   plan: UserPlanSummary;
   accountEmail: string;
+  usage: { spaces: number; storageBytes: number };
   spacesFull: boolean;
   onClose: () => void;
   onToast: ShowToast;
 }
 
 /** Asking for a bigger plan. There is no checkout: it hands over to WhatsApp or email. */
-export function UpgradeDialog({ plan, accountEmail, spacesFull, onClose, onToast }: UpgradeDialogProps) {
+export function UpgradeDialog({ plan, accountEmail, usage, spacesFull, onClose, onToast }: UpgradeDialogProps) {
   const tr = useT();
   const [lang] = useLanguage();
-  const paidPlans = usePublicPlans().filter((p) => isPaidPlan(p) && p.slug !== plan.slug);
+  const allPlans = usePublicPlans();
+  const mine = allPlans.find((p) => p.slug === plan.slug);
+  const paidPlans = allPlans.filter((p) => isPaidPlan(p) && p.slug !== plan.slug);
   const [chosenId, setChosenId] = useState<string | null>(null);
   const chosen = paidPlans.find((p) => p.id === chosenId)
     ?? paidPlans.find((p) => p.isHighlighted)
@@ -56,6 +62,15 @@ export function UpgradeDialog({ plan, accountEmail, spacesFull, onClose, onToast
               : tr('upgrade.currentPlan', { plan: planName })}
           </p>
           <p>{tr('upgrade.how')}</p>
+        </div>
+        <div className="upgrade-plan upgrade-plan--now">
+          <span className="upgrade-plan__name">
+            <strong>{planName} <span className="upgrade-plan__badge">{tr('upgrade.now')}</span></strong>
+            <strong>{mine && isPaidPlan(mine) ? formatPlanPrice(mine.priceMonthly, mine.currency, mine.billingPeriod, lang) : ''}</strong>
+          </span>
+          <span className="upgrade-plan__quotas">
+            {tr('upgrade.used', { spaces: `${usage.spaces}/${formatCountCap(plan.limits.maxSpaces, lang)}`, storage: `${formatBytes(usage.storageBytes)}/${formatStorageCap(plan.limits.maxStorageMb, lang)}` })}
+          </span>
         </div>
         {paidPlans.length > 0 && (
           <fieldset className="upgrade-plans" aria-label={tr('upgrade.choosePlan')}>

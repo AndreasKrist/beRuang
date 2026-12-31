@@ -1,6 +1,7 @@
 import type { Language } from '../i18n/translations';
 import type { AdminPermission } from '../../convex/adminPermissions';
 import type { AccentColor } from '../types/workspace';
+import { twelveHours } from './clock.ts';
 
 export type UserRole = 'user' | 'admin';
 export type BillingPeriod = 'free' | 'month' | 'year' | 'once';
@@ -356,6 +357,7 @@ export function formatResetTime(resetAtMs: number, lang: Language = 'en'): strin
       month: 'short',
       hour: '2-digit',
       minute: '2-digit',
+      hour12: twelveHours(lang),
     }).format(new Date(resetAtMs));
   } catch {
     return new Date(resetAtMs).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';

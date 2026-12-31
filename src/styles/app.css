@@ -641,14 +641,14 @@
   background: var(--color-paper);
 }
 
-.find-save > span {
+.find-heading {
   display: block;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.find-save > div {
+.find-save__kinds {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -4111,7 +4111,7 @@
       color var(--dur-micro), background-color var(--dur-micro);
   }
 
-  .space-nav-row:not(:hover, :focus-within) .space-edit-btn {
+  .space-nav-row:not(:hover, :focus-within, .is-current) .space-edit-btn {
     width: 0;
     opacity: 0;
   }
@@ -4674,7 +4674,7 @@
     white-space: nowrap;
   }
 
-  .find-save > div {
+  .find-save__kinds {
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
@@ -8278,3 +8278,50 @@
   .settings-toc a[aria-current] { background: var(--color-marigold-soft); color: var(--color-marigold-ink); }
 }
 .settings-card--quiet p { display: flex; align-items: center; gap: 8px; }
+
+.space-form-end { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--color-line); }
+.space-form-end .btn { margin-inline: -8px; }
+.space-form-end p { font-size: var(--text-xs); }
+
+.open-space { grid-area: views; align-self: center; margin-right: 20px; }
+.view-switcher[data-none]::before { display: none; }
+
+.guide-more__title { font-size: var(--text-sm); letter-spacing: 0; }
+.guide-more { display: grid; gap: 6px; margin: 6px 0 14px; font-size: var(--text-xs); line-height: 1.45; }
+.guide-more dt { display: inline; margin-right: 6px; font-weight: 700; }
+.guide-more dd { display: inline; margin: 0; color: var(--color-ink-muted); }
+
+.find-save__where { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; margin-bottom: 4px; }
+.find-save__where .find-heading { padding-block: 0; }
+.find-space { min-height: 30px; max-width: 220px; padding: 0 8px; border: 1.5px solid var(--color-line); border-radius: var(--radius-sm); background: var(--color-surface); font-size: var(--text-xs); font-weight: 600; }
+.find-chip.is-first { border-width: 2px; }
+.find-chip kbd { padding: 1px 6px; border: 1px solid currentColor; border-radius: 5px; font: 600 .68rem var(--font-body); opacity: .75; }
+
+.upgrade-plan--now { cursor: default; background: var(--color-panel); }
+.upgrade-plan__badge { padding: 1px 7px; border: 1px solid var(--color-line-strong); border-radius: var(--radius-pill); font-size: var(--text-xs); font-weight: 600; }
+
+/* The Bear next to the notes */
+.bear-panel {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 40;
+  width: 380px;
+  max-width: 100%;
+  border-left: 1.5px solid var(--color-line-strong);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-float);
+}
+@media (min-width: 1200px) {
+  .bear-panel { box-shadow: none; }
+  :root[data-bear] .app-shell { padding-right: 380px; }
+}
+
+.upgrade-plan.upgrade-plan--now { display: grid; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1200px) and (max-width: 1720px) {
+  /* Less room for the page while the Bear is open: signs instead of words */
+  :root[data-bear] :is(.topbar-capture-btn span, .bear-chat-fab span, .tool-pill-btn__text) { display: none; }
+  :root[data-bear] .topbar-capture-btn { width: 36px; padding: 0; }
+  :root[data-bear] .view-switcher { margin-right: 10px; }
+  :root[data-bear] .view-tab { padding-inline: 9px; font-size: var(--text-xs); }
+}

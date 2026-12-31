@@ -1417,3 +1417,6 @@
 @media (max-width: 359px) {
   .hero-actions .landing-button { padding-inline: .9em; font-size: 13px; }
 }
+
+.landing-plan__plus { margin: 14px 0 0; font-weight: 700; }
+.landing-plan__less { margin: -12px 0 18px; font-size: .85rem; }

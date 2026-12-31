@@ -24,6 +24,7 @@ interface SpaceFormProps {
   space?: Space;
   onSave: (look: Look) => void;
   onCancel: () => void;
+  /** Asks first. Missing for the only space there is. */
   onDelete?: () => void;
   /** More about an existing space, like its brief for Claude. */
   children?: React.ReactNode;
@@ -87,16 +88,19 @@ export function SpaceForm({ space, onSave, onCancel, onDelete, children }: Space
       </div>
       <div className="new-space-card__actions">
         <button type="submit" className="btn btn--primary btn--sm" disabled={!name.trim()}>
-          {space ? tr('common.save') : tr('nav.newSpace')}
+          {space ? tr('common.save') : tr('space.make')}
         </button>
         <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>{tr('common.cancel')}</button>
       </div>
       {children}
-      {onDelete && (
-        <button type="button" className="btn btn--ghost btn--danger btn--sm space-form-delete" onClick={onDelete}>
-          <Trash2 size={14} />
-          <span>{tr('common.delete')}</span>
-        </button>
+      {space && (
+        <div className="space-form-end">
+          <button type="button" className="btn btn--ghost btn--danger btn--sm" disabled={!onDelete} aria-describedby={onDelete ? undefined : 'only-space'} onClick={onDelete}>
+            <Trash2 size={14} />
+            <span>{tr('space.delete')}</span>
+          </button>
+          {!onDelete && <p className="muted-hint" id="only-space">{tr('space.onlyOne')}</p>}
+        </div>
       )}
     </form>
   );

@@ -99,11 +99,13 @@ describe('signed in and shared, for everyone', { concurrency: 4, skip: missingBa
       await button.scrollIntoViewIfNeeded();
       await button.focus();
       await page.keyboard.press('Enter');
-      await page.waitForSelector('dialog[open]').catch(() => assert.fail(`${name} didn’t open`));
+      // The Bear is a panel next to the page: the page stays usable, so the focus may leave it.
+      const box = name === 'ask Bear' ? '.bear-panel' : 'dialog[open]';
+      await page.waitForSelector(box).catch(() => assert.fail(`${name} didn’t open`));
       await check(page, found, name);
-      found.push(...(await roundInside(page, 'dialog[open]')).map((w) => `${name}: ${w}`));
+      if (box === 'dialog[open]') found.push(...(await roundInside(page, box)).map((w) => `${name}: ${w}`));
       await page.keyboard.press('Escape');
-      await page.waitForSelector('dialog[open]', { state: 'detached', timeout: 3000 }).catch(() => found.push(`${name}: Escape doesn’t close it`));
+      await page.waitForSelector(box, { state: 'detached', timeout: 3000 }).catch(() => found.push(`${name}: Escape doesn’t close it`));
       if (!await button.evaluate((el) => el === document.activeElement)) found.push(`${name}: the focus didn’t come back`);
     }
     await page.getByRole('button', { name: 'New space' }).first().click();

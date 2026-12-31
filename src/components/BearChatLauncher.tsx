@@ -1,5 +1,6 @@
 import { StudioDialog } from './StudioDialog';
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MessageSquarePlus, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { makeFunctionReference } from 'convex/server';
 import { BearAvatar } from './BearMascot';
@@ -10,6 +11,9 @@ import type { BearResult, ReviewFilter } from '../../convex/bearTools';
 import { useWorkspace } from '../store/WorkspaceContext';
 import { plainBearText } from '../utils/bearText';
 import { dayKey } from '../utils/dueDates';
+import { useMedia, useWide } from '../utils/media';
+import { thoughtHeadline } from '../utils/thoughtsMigration';
+import { popoverOpen } from './Popover';
 import { formatResetTime } from '../utils/planLimits';
 import { RecallReview } from './RecallReview';
 import { useResilientAction, useResilientQuery } from '../utils/useResilientConvex';
@@ -94,6 +98,25 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
   const { data: past } = useResilientQuery<Batch[]>(qUndo, 'bear:undoHistory',
     open && active && showHistory ? { sessionToken } : 'skip');
   const scrollRef = useRef<HTMLDivElement>(null);
+  const wide = useWide();
+  /** Room for the notes and the Bear next to each other. */
+  const beside = useMedia('(min-width: 1200px)');
+  const fab = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const close = () => { setOpen(false); if (wide) fab.current?.focus({ preventScroll: true }); };
+  useEffect(() => {
+    if (!open || !wide) return;
+    input.current?.focus();
+    // The page moves over, so nothing of it is covered.
+    document.documentElement.dataset.bear = 'open';
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || popoverOpen() || document.querySelector('dialog[open], .todo-row.is-open')) return;
+      setOpen(false);
+      fab.current?.focus({ preventScroll: true });
+    };
+    window.addEventListener('keydown', key);
+    return () => { delete document.documentElement.dataset.bear; window.removeEventListener('keydown', key); };
+  }, [open, wide]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -107,17 +130,22 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
   }
 
   const id = lang === 'id';
-  const starters = id ? [
-    'Ubah catatan hari ini jadi tugas',
-    'Kuis aku tentang ruang ini',
-    'Beri tag #desain pada catatan tentang Dieter Rams',
-  ] : [
-    'Turn today’s notes into tasks',
-    'Quiz me on this space',
-    'Tag my Dieter Rams notes #design',
+  // Only about something that is really there. Friends' notes stay out.
+  const own = (noteRefs ?? []).filter((t) => !t.isFromSharedSpace && !t.tags.includes('prompt')).sort((a, b) => b.updatedAt - a.updatedAt);
+  const tag = own.flatMap((t) => t.tags)[0];
+  const untagged = own.find((t) => !t.tags.length && t.body.trim());
+  const name = untagged && thoughtHeadline(untagged);
+  const about = name && (name.length > 42 ? `${name.slice(0, 41).trimEnd()}…` : name);
+  const starters = [
+    id ? 'Ubah catatan hari ini jadi tugas' : 'Turn today’s notes into tasks',
+    id ? 'Kuis aku tentang ruang ini' : 'Quiz me on this space',
+    tag ? (id ? `Rangkum catatanku tentang #${tag}` : `Sum up my notes about #${tag}`)
+      : about ? (id ? `Beri tag yang cocok untuk “${about}”` : `Give “${about}” fitting tags`)
+        : (id ? 'Cari catatan minggu ini' : 'Find my notes from this week'),
   ];
   const openItem = (kind: EntityKind, item: string, space?: string) => {
-    setOpen(false);
+    // Next to the Bear, what was opened is in sight.
+    if (!beside) setOpen(false);
     setReview(undefined);
     onOpenItem(kind, item, space);
   };
@@ -174,14 +202,214 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
     }
   };
 
+  const shell = (
+    <div className="bear-chat-shell">
+      <header className="bear-chat-head">
+        <div className="bear-chat-head__title">
+          <BearAvatar mood="happy" size={34} />
+          <div>
+            <strong>
+              <Sparkles size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+              {lang === 'id' ? 'Tanya Beruang' : 'Ask the Bear'}
+            </strong>
+            <span>
+              {lang === 'id'
+                ? 'Tinjau setiap perubahan sebelum disimpan.'
+                : 'Review every change before it’s saved.'}
+            </span>
+          </div>
+        </div>
+        <div className="bear-chat-head__actions">
+          {messages.length > 0 && (
+            <button
+              type="button"
+              className="icon-btn"
+              title={lang === 'id' ? 'Mulai obrolan baru' : 'Clear chat'}
+              aria-label={lang === 'id' ? 'Mulai obrolan baru' : 'Clear chat'}
+              disabled={busy || changing}
+              onClick={() => { setMessages([]); setShowHistory(false); }}
+            >
+              <Trash2 size={16} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={lang === 'id' ? 'Tutup' : 'Close'}
+            onClick={close}
+          >
+            <X size={18} />
+          </button>
+        </div>
+      </header>
+
+      <div className="bear-chat-messages" ref={scrollRef}>
+        {messages.length === 0 ? (
+          <div className="bear-chat-empty">
+            <BearAvatar mood="curious" size={56} />
+            <p>
+              {lang === 'id'
+                ? 'Cari catatan, buat tugas, atau mulai kuis. Sebut nama ruang kalau mau ubah isi ruang bersama.'
+                : 'Find notes, make tasks, or start a quiz. To change something in a shared space, say its name.'}
+            </p>
+            <div className="bear-chat-starters">
+              {starters.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className="bear-chat-starter"
+                  onClick={() => void sendMessage(s)}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="bear-chat-save-btn" onClick={() => setShowHistory(!showHistory)}
+              aria-expanded={showHistory}>{id ? 'Perubahan terakhir' : 'Recent changes'}</button>
+            {showHistory && past && <div className="bear-history">
+              {!past.length && <p>{id ? 'Belum ada perubahan.' : 'No changes yet.'}</p>}
+              {past.filter(batch => !hidden.includes(batch.id)).map(batch =>
+                <BearBatch key={batch.id} {...batchProps} batch={batch} status="done"
+                  onStatus={() => setHidden(prev => [...prev, batch.id])}/>)}
+            </div>}
+          </div>
+        ) : (
+          messages.map((m) => (
+            <div
+              key={m.id}
+              className={`bear-chat-msg bear-chat-msg--${m.role} ${m.blocked ? 'is-blocked' : ''}`}
+            >
+              {m.role === 'model' && <BearAvatar mood={m.blocked ? 'curious' : 'happy'} size={24} />}
+              <div className="bear-chat-bubble">
+                {m.role === 'model' ? m.text && (
+                  <BearStreamText
+                    text={m.text}
+                    animate={Boolean(m.streaming)}
+                    notes={noteRefs}
+                    onOpenNote={openNote}
+                    onProgress={() => {
+                      if (scrollRef.current) {
+                        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+                      }
+                    }}
+                    onDone={() => {
+                      setMessages((prev) =>
+                        prev.map((item) =>
+                          item.id === m.id && item.streaming ? { ...item, streaming: false } : item
+                        )
+                      );
+                    }}
+                  />
+                ) : (
+                  <p><BearRichText text={m.text} notes={noteRefs} onOpenNote={openNote} /></p>
+                )}
+                {m.batch && <BearBatch {...batchProps} batch={m.batch} status={m.status ?? 'pending'}
+                  onStatus={status => setMessages(prev => prev.map(t => t.id === m.id ? { ...t, status } : t))} />}
+                {m.links?.map(l => <button className="bear-item-link" key={l.kind + l.id} type="button"
+                  onClick={() => openItem(l.kind, l.id, l.spaceId)}>{plainBearText(l.label)} ↗</button>)}
+                {m.review && <button type="button" className="bear-chat-save-btn" onClick={() => setReview(m.review)}>
+                  {id ? 'Mulai Ingat lagi' : 'Start Recall'}</button>}
+                {m.role === 'model' && m.text && !m.batch && !m.review && !m.blocked && !m.streaming && (
+                  <button
+                    type="button"
+                    className="bear-chat-save-btn"
+                    onClick={() => {
+                      onSaveThought(m.text);
+                      onToast(lang === 'id' ? 'Disimpan ke Pikiran!' : 'Saved as a Thought!');
+                    }}
+                  >
+                    <MessageSquarePlus size={12} />
+                    <span>{lang === 'id' ? 'Simpan jadi Pikiran' : 'Save as Thought'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+        {busy && (
+          <div className="bear-chat-msg bear-chat-msg--model">
+            <BearAvatar mood="curious" size={24} />
+            <div className="bear-chat-bubble bear-chat-bubble--typing">
+              <BearTypingDots label={lang === 'id' ? 'Beruang sedang mengetik…' : 'Bear is typing…'} />
+            </div>
+          </div>
+        )}
+      </div>
+
+      <form
+        className="bear-chat-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void sendMessage(draft);
+        }}
+      >
+        <textarea
+          ref={input}
+          className="bear-chat-input"
+          rows={2}
+          aria-label={id ? 'Pesan untuk Beruang' : 'Message Bear'}
+          maxLength={MAX_CHARS}
+          placeholder={
+            lang === 'id'
+              ? 'Tanya catatan atau minta bantuan…'
+              : 'Ask about your notes or request a change…'
+          }
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void sendMessage(draft);
+            }
+          }}
+        />
+        <div className="bear-chat-form__foot">
+          <span className="muted-hint bear-chat-quota">
+            {aiUsage ? (
+              aiUsage.globalBusy ? (
+                <span className="bear-chat-quota__warn">
+                  {id
+                    ? `Kapasitas bersama penuh · reset ${formatResetTime(aiUsage.monthlyResetAt, lang)}`
+                    : `Shared capacity full · resets ${formatResetTime(aiUsage.monthlyResetAt, lang)}`}
+                </span>
+              ) : aiUsage.messages.limit === null ? (
+                id
+                  ? `${aiUsage.messages.used} dipakai bulan ini · Tanpa batas`
+                  : `${aiUsage.messages.used} used this month · Unlimited`
+              ) : (
+                <span className={(aiUsage.messages.remaining ?? 0) <= 5 ? 'bear-chat-quota__warn' : undefined}>
+                  {id
+                    ? `Sisa ${aiUsage.messages.remaining}/${aiUsage.messages.limit} · reset ${formatResetTime(aiUsage.monthlyResetAt, lang)}`
+                    : `${aiUsage.messages.remaining}/${aiUsage.messages.limit} left · resets ${formatResetTime(aiUsage.monthlyResetAt, lang)}`}
+                </span>
+              )
+            ) : (
+              `${draft.length}/${MAX_CHARS}`
+            )}
+          </span>
+          <button
+            type="submit"
+            className="btn btn--primary btn--sm"
+            disabled={busy || changing || draft.trim().length < 2}
+          >
+            <Send size={13} />
+            <span>{lang === 'id' ? 'Kirim' : 'Send'}</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+
   return (
     <>
       <button
         type="button"
+        ref={fab}
         className="bear-chat-fab"
+        aria-expanded={wide ? open : undefined}
         aria-label={lang === 'id' ? 'Tanya Beruang' : 'Ask Bear'}
         title={lang === 'id' ? 'Tanya Beruang' : 'Ask Bear'}
-        onClick={() => setOpen(true)}
+        onClick={() => (open ? close() : setOpen(true))}
       >
         <BearAvatar mood="curious" size={26} />
         <span>{lang === 'id' ? 'Tanya Beruang' : 'Ask Bear'}</span>
@@ -189,212 +417,12 @@ export const BearChatLauncher: React.FC<BearChatLauncherProps> = ({
 
       {review && open && <RecallReview sessionToken={sessionToken} today={dayKey()} filter={review}
         onClose={() => setReview(undefined)} onOpenItem={openItem} onToast={onToast} />}
-      <StudioDialog open={open}
-        className="bear-chat-dialog"
-        aria-label={lang === 'id' ? 'Tanya Beruang' : 'Ask the Bear'}
-        onCancel={(e) => {
-          e.preventDefault();
-          setOpen(false);
-        }}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) setOpen(false);
-        }}
-      >
-        <div className="bear-chat-shell">
-          <header className="bear-chat-head">
-            <div className="bear-chat-head__title">
-              <BearAvatar mood="happy" size={34} />
-              <div>
-                <strong>
-                  <Sparkles size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
-                  {lang === 'id' ? 'Tanya Beruang' : 'Ask the Bear'}
-                </strong>
-                <span>
-                  {lang === 'id'
-                    ? 'Tinjau setiap perubahan sebelum disimpan.'
-                    : 'Review every change before it’s saved.'}
-                </span>
-              </div>
-            </div>
-            <div className="bear-chat-head__actions">
-              {messages.length > 0 && (
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title={lang === 'id' ? 'Mulai obrolan baru' : 'Clear chat'}
-                  aria-label={lang === 'id' ? 'Mulai obrolan baru' : 'Clear chat'}
-                  disabled={busy || changing}
-                  onClick={() => { setMessages([]); setShowHistory(false); }}
-                >
-                  <Trash2 size={16} />
-                </button>
-              )}
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={lang === 'id' ? 'Tutup' : 'Close'}
-                onClick={() => setOpen(false)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-          </header>
-
-          <div className="bear-chat-messages" ref={scrollRef}>
-            {messages.length === 0 ? (
-              <div className="bear-chat-empty">
-                <BearAvatar mood="curious" size={56} />
-                <p>
-                  {lang === 'id'
-                    ? 'Cari catatan, buat tugas, atau mulai kuis. Sebutkan nama ruang untuk mengedit ruang bersama.'
-                    : 'Find notes, make tasks, or start a quiz. Name a shared space to edit it.'}
-                </p>
-                <div className="bear-chat-starters">
-                  {starters.map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      className="bear-chat-starter"
-                      onClick={() => void sendMessage(s)}
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
-                <button type="button" className="bear-chat-save-btn" onClick={() => setShowHistory(!showHistory)}
-                  aria-expanded={showHistory}>{id ? 'Perubahan terakhir' : 'Recent changes'}</button>
-                {showHistory && past && <div className="bear-history">
-                  {!past.length && <p>{id ? 'Belum ada perubahan.' : 'No changes yet.'}</p>}
-                  {past.filter(batch => !hidden.includes(batch.id)).map(batch =>
-                    <BearBatch key={batch.id} {...batchProps} batch={batch} status="done"
-                      onStatus={() => setHidden(prev => [...prev, batch.id])}/>)}
-                </div>}
-              </div>
-            ) : (
-              messages.map((m) => (
-                <div
-                  key={m.id}
-                  className={`bear-chat-msg bear-chat-msg--${m.role} ${m.blocked ? 'is-blocked' : ''}`}
-                >
-                  {m.role === 'model' && <BearAvatar mood={m.blocked ? 'curious' : 'happy'} size={24} />}
-                  <div className="bear-chat-bubble">
-                    {m.role === 'model' ? m.text && (
-                      <BearStreamText
-                        text={m.text}
-                        animate={Boolean(m.streaming)}
-                        notes={noteRefs}
-                        onOpenNote={openNote}
-                        onProgress={() => {
-                          if (scrollRef.current) {
-                            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-                          }
-                        }}
-                        onDone={() => {
-                          setMessages((prev) =>
-                            prev.map((item) =>
-                              item.id === m.id && item.streaming ? { ...item, streaming: false } : item
-                            )
-                          );
-                        }}
-                      />
-                    ) : (
-                      <p><BearRichText text={m.text} notes={noteRefs} onOpenNote={openNote} /></p>
-                    )}
-                    {m.batch && <BearBatch {...batchProps} batch={m.batch} status={m.status ?? 'pending'}
-                      onStatus={status => setMessages(prev => prev.map(t => t.id === m.id ? { ...t, status } : t))} />}
-                    {m.links?.map(l => <button className="bear-item-link" key={l.kind + l.id} type="button"
-                      onClick={() => openItem(l.kind, l.id, l.spaceId)}>{plainBearText(l.label)} ↗</button>)}
-                    {m.review && <button type="button" className="bear-chat-save-btn" onClick={() => setReview(m.review)}>
-                      {id ? 'Mulai Ingat lagi' : 'Start Recall'}</button>}
-                    {m.role === 'model' && m.text && !m.batch && !m.review && !m.blocked && !m.streaming && (
-                      <button
-                        type="button"
-                        className="bear-chat-save-btn"
-                        onClick={() => {
-                          onSaveThought(m.text);
-                          onToast(lang === 'id' ? 'Disimpan ke Pikiran!' : 'Saved as a Thought!');
-                        }}
-                      >
-                        <MessageSquarePlus size={12} />
-                        <span>{lang === 'id' ? 'Simpan jadi Pikiran' : 'Save as Thought'}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-            {busy && (
-              <div className="bear-chat-msg bear-chat-msg--model">
-                <BearAvatar mood="curious" size={24} />
-                <div className="bear-chat-bubble bear-chat-bubble--typing">
-                  <BearTypingDots label={lang === 'id' ? 'Beruang sedang mengetik…' : 'Bear is typing…'} />
-                </div>
-              </div>
-            )}
-          </div>
-
-          <form
-            className="bear-chat-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void sendMessage(draft);
-            }}
-          >
-            <textarea
-              className="bear-chat-input"
-              rows={2}
-              aria-label={id ? 'Pesan untuk Beruang' : 'Message Bear'}
-              maxLength={MAX_CHARS}
-              placeholder={
-                lang === 'id'
-                  ? 'Tanya catatan atau minta bantuan…'
-                  : 'Ask about your notes or request a change…'
-              }
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void sendMessage(draft);
-                }
-              }}
-            />
-            <div className="bear-chat-form__foot">
-              <span className="muted-hint bear-chat-quota">
-                {aiUsage ? (
-                  aiUsage.globalBusy ? (
-                    <span className="bear-chat-quota__warn">
-                      {id
-                        ? `Kapasitas bersama penuh · reset ${formatResetTime(aiUsage.monthlyResetAt, lang)}`
-                        : `Shared capacity full · resets ${formatResetTime(aiUsage.monthlyResetAt, lang)}`}
-                    </span>
-                  ) : aiUsage.messages.limit === null ? (
-                    id
-                      ? `${aiUsage.messages.used} dipakai bulan ini · Tanpa batas`
-                      : `${aiUsage.messages.used} used this month · Unlimited`
-                  ) : (
-                    <span className={(aiUsage.messages.remaining ?? 0) <= 5 ? 'bear-chat-quota__warn' : undefined}>
-                      {id
-                        ? `Sisa ${aiUsage.messages.remaining}/${aiUsage.messages.limit} · reset ${formatResetTime(aiUsage.monthlyResetAt, lang)}`
-                        : `${aiUsage.messages.remaining}/${aiUsage.messages.limit} left · resets ${formatResetTime(aiUsage.monthlyResetAt, lang)}`}
-                    </span>
-                  )
-                ) : (
-                  `${draft.length}/${MAX_CHARS}`
-                )}
-              </span>
-              <button
-                type="submit"
-                className="btn btn--primary btn--sm"
-                disabled={busy || changing || draft.trim().length < 2}
-              >
-                <Send size={13} />
-                <span>{lang === 'id' ? 'Kirim' : 'Send'}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      </StudioDialog>
+      {wide ? open && createPortal(<aside className="bear-panel" aria-label={id ? 'Tanya Beruang' : 'Ask the Bear'}>{shell}</aside>, document.body) : (
+        <StudioDialog open={open} className="bear-chat-dialog" aria-label={id ? 'Tanya Beruang' : 'Ask the Bear'} onCancel={() => setOpen(false)}
+          onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
+          {shell}
+        </StudioDialog>
+      )}
     </>
   );
 };

@@ -262,7 +262,49 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <DayPlanCard sessionToken={auth.sessionToken} onOpenItem={onOpenItem} onTick={tick} onToast={onToast} />
         )}
 
-        {/* 1. The Bear brings ONE old thought */}
+        {/* 1. Today's tasks, with a line to add one */}
+        <section className="home-section" aria-label={tr('home.todayTasks')}>
+            <header className="home-section__head">
+              <h2 className="home-section__title">{tr('home.todayTasks')}</h2>
+              <AskClaude choices={CLAUDE} onToast={onToast} onOpenSettings={onOpenClaudeSettings} />
+            </header>
+            {todayTasks.length === 0 && <p className="muted-hint">{tr('home.noTasks')}</p>}
+            <ul className="home-task-list">
+              {todayTasks.map((todo) => (
+                <li key={todo.id} className="home-task-row">
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={todo.done}
+                    className="todo-check"
+                    aria-label={plainTitle(todo.title)}
+                    onClick={() => tick(todo)}
+                  >
+                    {todo.done && <Check size={14} strokeWidth={3} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="home-task-row__text"
+                    onClick={() => onOpenItem('todo', todo.id, todo.spaceId)}
+                  >
+                    <span>{plainTitle(todo.title)}</span>
+                    <small>
+                      {whenLabel(todo, lang)}
+                      {state.spaces.length > 1 ? ` · ${spaceName(todo.spaceId)}` : ''}
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <form className="home-inline-form home-add-task" onSubmit={handleAddTask}>
+              <input type="text" autoComplete="off" className="field-input" maxLength={240} enterKeyHint="done"
+                placeholder={tr('home.addTask')} aria-label={tr('home.addTask')} value={line.text} onChange={(e) => line.setText(e.target.value)} />
+              <button type="submit" className="btn btn--secondary btn--sm" disabled={!line.text.trim()}><Plus size={15} /><span>{tr('tasks.add')}</span></button>
+            </form>
+            <TaskGuessLine guess={line.guess} onKeepWords={line.keepWords} />
+        </section>
+
+        {/* 2. The Bear brings ONE old thought */}
         <article className="home-hero-card">
           {heroThought ? (
             <>
@@ -328,7 +370,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="home-hero-actions">
                 <button
                   type="button"
-                  className="btn btn--primary btn--sm"
+                  className="btn btn--secondary btn--sm"
                   aria-expanded={addingLine}
                   onClick={() => {
                     setAddingLine((v) => !v);
@@ -432,7 +474,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </>
           ) : (
             <BearPrompt mood="curious" size={50} line={tr(hasOwnThoughts ? 'bear.freshHome' : 'bear.emptyHome')}>
-              <button type="button" className="btn btn--primary btn--sm" onClick={onQuickCapture} style={{ alignSelf: 'flex-start', marginTop: 6 }}>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={onQuickCapture} style={{ alignSelf: 'flex-start', marginTop: 6 }}>
                 <Plus size={15} />
                 <span>{tr('home.writeFirst')}</span>
               </button>
@@ -456,7 +498,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 value={waitingDraft}
                 onChange={(e) => setWaitingDraft(e.target.value)}
               />
-              <button type="submit" className="btn btn--primary btn--sm" disabled={!waitingDraft.trim()}>
+              <button type="submit" className="btn btn--secondary btn--sm" disabled={!waitingDraft.trim()}>
                 {tr('common.save')}
               </button>
             </form>
@@ -477,48 +519,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onToast={onToast}
           />
         )}
-
-        {/* 2. Today's tasks, with a line to add one */}
-        <section className="home-section" aria-label={tr('home.todayTasks')}>
-            <header className="home-section__head">
-              <h2 className="home-section__title">{tr('home.todayTasks')}</h2>
-              <AskClaude choices={CLAUDE} onToast={onToast} onOpenSettings={onOpenClaudeSettings} />
-            </header>
-            {todayTasks.length === 0 && <p className="muted-hint">{tr('home.noTasks')}</p>}
-            <ul className="home-task-list">
-              {todayTasks.map((todo) => (
-                <li key={todo.id} className="home-task-row">
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={todo.done}
-                    className="todo-check"
-                    aria-label={plainTitle(todo.title)}
-                    onClick={() => tick(todo)}
-                  >
-                    {todo.done && <Check size={14} strokeWidth={3} />}
-                  </button>
-                  <button
-                    type="button"
-                    className="home-task-row__text"
-                    onClick={() => onOpenItem('todo', todo.id, todo.spaceId)}
-                  >
-                    <span>{plainTitle(todo.title)}</span>
-                    <small>
-                      {whenLabel(todo, lang)}
-                      {state.spaces.length > 1 ? ` · ${spaceName(todo.spaceId)}` : ''}
-                    </small>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <form className="home-inline-form home-add-task" onSubmit={handleAddTask}>
-              <input type="text" autoComplete="off" className="field-input" maxLength={240} enterKeyHint="done"
-                placeholder={tr('home.addTask')} aria-label={tr('home.addTask')} value={line.text} onChange={(e) => line.setText(e.target.value)} />
-              <button type="submit" className="btn btn--secondary btn--sm" disabled={!line.text.trim()}><Plus size={15} /><span>{tr('tasks.add')}</span></button>
-            </form>
-            <TaskGuessLine guess={line.guess} onKeepWords={line.keepWords} />
-        </section>
 
         {/* 3. Latest thoughts (last 3, user's words first, no wall of links) */}
         {latestThoughts.length > 0 && (

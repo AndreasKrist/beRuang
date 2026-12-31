@@ -122,7 +122,7 @@ export const RecallCard: React.FC<RecallCardProps> = ({ sessionToken, onOpenItem
           <button
             ref={startRef}
             type="button"
-            className="btn btn--primary btn--sm recall-card__start"
+            className="btn btn--secondary btn--sm recall-card__start"
             aria-label={tr(pluralKey('recall.startAria', due), { count: due })}
             onClick={() => setReviewOpen(true)}
           >

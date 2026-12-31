@@ -268,7 +268,8 @@ export const ShareSpaceDialog: React.FC<ShareSpaceDialogProps> = ({
               </>
             ) : (
               <>
-                <div className="choice-row" role="group" aria-label={tr('aria.linkExpiry')}>
+                <h4 className="settings-subheading" id="link-lasts">{tr('share.lasts')}</h4>
+                <div className="choice-row" role="group" aria-labelledby="link-lasts">
                   {[
                     [7, lang === 'id' ? '7 hari' : '7 days'],
                     [30, lang === 'id' ? '30 hari' : '30 days'],

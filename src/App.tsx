@@ -2,6 +2,7 @@ import { NoticeHost } from './components/NoticeHost';
 import { watchMedia } from './utils/media';
 import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
   ChevronDown,
   CheckSquare,
   CircleHelp,
@@ -102,7 +103,7 @@ import {
   isChunkLoadError,
   markChunkReloadAttempt,
 } from './utils/lazyRetry';
-import { countSpaceItems } from './utils/spaceItems';
+import { countSpaceItems, spaceCards, spaceTasks, spaceThoughts } from './utils/spaceItems';
 import { askToRemind } from './utils/reminders';
 import { smoothly } from './utils/smoothly';
 import { useKeyboardRoom } from './utils/media';
@@ -400,6 +401,7 @@ export const App: React.FC = () => {
   }, [skippedCount]);
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null);
   const [creatingSpace, setCreatingSpace] = useState(false);
+  const [deletingSpace, setDeletingSpace] = useState<Space | null>(null);
   const [authModalTab, setAuthModalTab] = useState<'signin' | 'signup' | null>(() => {
     const p = new URLSearchParams(window.location.search).get('auth');
     return p === 'signin' || p === 'signup' ? p : null;
@@ -1119,6 +1121,10 @@ export const App: React.FC = () => {
     setViewMode('design');
   };
 
+  // On a phone Design is in the menu of spaces: it is a place of its own, and five fit under a thumb.
+  const tabs = compact ? views.filter((v) => v.id !== 'design') : views;
+  const tabIndex = tabs.findIndex((v) => v.id === (viewMode === 'connections' ? 'canvas' : viewMode));
+
   const chooseView = (id: ViewMode) => {
     if (id === 'design' && surface === 'app') {
       navigateToDesignSurface(activeSpace?.id ?? '');
@@ -1242,9 +1248,8 @@ export const App: React.FC = () => {
     return { id: todo.id, said: dueDate ? tr('toast.taskAddedWhen', { when: taskWhen(todo, lang) }) : tr('toast.taskAdded') };
   };
 
-  const handleQuickSave = (kind: SaveKind, text: string, task?: TaskGuess) => {
-    if (!activeSpace) return;
-    const spaceId = activeSpace.id;
+  const handleQuickSave = (kind: SaveKind, text: string, task: TaskGuess | undefined, spaceId: string) => {
+    if (!state.spaces.some((s) => s.id === spaceId)) return;
     const place = (width: number, height: number) => ({
       ...freeSpot(state.canvasItems.filter((c) => c.spaceId === spaceId), width, height), width, height,
     });
@@ -1405,7 +1410,7 @@ export const App: React.FC = () => {
       {findOpen && (
         <FindDialog
           state={state}
-          spaceName={activeSpace?.name ?? 'My space'}
+          spaceId={activeSpace?.id ?? ''}
           ownerId={auth.user?.id ?? 'local'}
           sessionToken={syncMode === 'convex' ? auth.sessionToken : null}
           onOpen={(item) => openItem(item.kind, item.id, item.spaceId)}
@@ -1446,10 +1451,20 @@ export const App: React.FC = () => {
         <UpgradeDialog
           plan={auth.user.plan}
           accountEmail={auth.user.email}
+          usage={{ spaces: Math.max(ownSpacesCount, isLoading ? auth.user.usage?.spacesCount ?? 0 : 0), storageBytes: auth.user.usage?.storageBytes ?? 0 }}
           spacesFull={upgradeFor === 'spaces'}
           onClose={() => setUpgradeFor(null)}
           onToast={showToast}
         />
+      )}
+      {deletingSpace && (
+        <ConfirmDialog danger title={tr('space.deleteTitle', { name: deletingSpace.name })} action={tr('space.delete')} onClose={() => setDeletingSpace(null)} onConfirm={() => { handleDeleteSpace(deletingSpace); setDeletingSpace(null); }}>
+          {tr('space.deleteBody', {
+            thoughts: spaceThoughts(state, deletingSpace.id).length,
+            tasks: spaceTasks(state, deletingSpace.id).length,
+            cards: spaceCards(state, deletingSpace.id).filter((c) => c.kind !== 'note_ref').length,
+          })}
+        </ConfirmDialog>
       )}
       {sharingSpace && syncMode === 'convex' && auth.sessionToken && (
         <ShareSpaceDialog
@@ -1566,6 +1581,13 @@ export const App: React.FC = () => {
           <HomeIcon size={18} />
           <span>{tr('nav.home')}</span>
         </button>
+        {compact && (
+          <button type="button" className={`home-nav-btn ${viewMode === 'design' && !homeOpen && !settingsOpen && !adminOpen ? 'is-current' : ''}`} onClick={() => { setSidebarOpen(false); chooseView('design'); }}
+            aria-current={viewMode === 'design' && !homeOpen && !settingsOpen && !adminOpen ? 'page' : undefined}>
+            <ViewIcon view="design" />
+            <span>{tr('nav.design')}</span>
+          </button>
+        )}
 
         <div className="sidebar-section">
           <div className="sidebar-section__head">
@@ -1609,7 +1631,7 @@ export const App: React.FC = () => {
                       setEditingSpaceId(null);
                     }}
                     onCancel={() => setEditingSpaceId(null)}
-                    onDelete={ownSpacesCount > 1 ? () => handleDeleteSpace(space) : undefined}
+                    onDelete={ownSpacesCount > 1 ? () => setDeletingSpace(space) : undefined}
                   >
                     {syncMode === 'convex' && auth.sessionToken && !space.isShared && (
                       <>
@@ -1939,12 +1961,19 @@ export const App: React.FC = () => {
           )}
         </header>
 
-        <nav
-          className="view-switcher" data-home={homeOpen || undefined}
+        {homeOpen && !compact ? activeSpace && (
+          // No view is open on Home, so there is one way in instead of a row where nothing is chosen.
+          <button type="button" className="btn btn--secondary btn--sm open-space" onClick={() => setHomeOpen(false)}>
+            <SpaceMotifIcon motif={activeSpace.motif} accent={activeSpace.accent} size={18} />
+            <span>{tr('home.openNamed', { name: activeSpace.name })}</span>
+            <ArrowRight size={15} aria-hidden="true" />
+          </button>
+        ) : <nav
+          className="view-switcher" data-home={homeOpen || undefined} data-none={(!homeOpen && tabIndex < 0) || undefined}
           aria-label={tr('aria.workspaceView')}
           style={{
-            '--index': homeOpen ? 0 : (compact ? VALID_VIEWS.indexOf(viewMode) + 1 : VALID_VIEWS.indexOf(viewMode)),
-            '--count': compact ? views.length + 1 : views.length,
+            '--index': homeOpen ? 0 : compact ? tabIndex + 1 : tabIndex,
+            '--count': compact ? tabs.length + 1 : tabs.length,
           } as React.CSSProperties}
         >
           {compact && (
@@ -1958,7 +1987,7 @@ export const App: React.FC = () => {
               <span>{tr('nav.home')}</span>
             </button>
           )}
-          {views.map(({ id }) => {
+          {tabs.map(({ id }) => {
             const labelMap = {
               canvas: tr('nav.canvas'),
               thoughts: tr('nav.thoughts'),
@@ -1980,7 +2009,7 @@ export const App: React.FC = () => {
               </button>
             );
           })}
-        </nav>
+        </nav>}
 
         {unsavedCount > 0 && (
           <div className="offline-banner" role="status">

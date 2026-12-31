@@ -8,12 +8,13 @@ import { syncMonitor } from '../utils/syncMonitor';
 import { BrandMark } from './BrandMark';
 import { ViewIcon } from './ViewIcon';
 
+/** From what is opened most to what is opened least. */
 export const views = [
-  { id: 'canvas', label: 'Canvas', labelKey: 'nav.canvas', hintKey: 'guide.canvasHint', hint: 'Put stickies, thoughts, photos and links anywhere — or switch to Map to see all connections.' },
   { id: 'thoughts', label: 'Thoughts', labelKey: 'nav.thoughts', hintKey: 'guide.thoughtsHint', hint: 'Catch what clicked in your head — one line, a quote with its source, or a full page.' },
-  { id: 'moodboard', label: 'Board', labelKey: 'nav.board', hintKey: 'guide.boardHint', hint: 'Collect photos, colors, font pairs, gradients and UI references in one place.' },
-  { id: 'design', label: 'Design', labelKey: 'nav.design', hintKey: 'guide.designHint', hint: 'Make posters, social posts and app screens with frames, shapes and text.' },
   { id: 'todos', label: 'Tasks', labelKey: 'nav.tasks', hintKey: 'guide.tasksHint', hint: 'Type a task and press Add. Tap Today or Tomorrow to set when it’s due.' },
+  { id: 'moodboard', label: 'Board', labelKey: 'nav.board', hintKey: 'guide.boardHint', hint: 'Collect photos, colors, font pairs, gradients and UI references in one place.' },
+  { id: 'canvas', label: 'Canvas', labelKey: 'nav.canvas', hintKey: 'guide.canvasHint', hint: 'Put stickies, thoughts, photos and links anywhere — or switch to Map to see all connections.' },
+  { id: 'design', label: 'Design', labelKey: 'nav.design', hintKey: 'guide.designHint', hint: 'Make posters, social posts and app screens with frames, shapes and text.' },
 ] as const;
 
 const tipKey = 'beruang:studio-tips-dismissed';
@@ -110,6 +111,12 @@ export function StudioGuide({ view, onChoose, onClose }: GuideProps) {
             </button>
           ))}
         </div>
+        <h3 className="guide-more__title">{tr('guide.more')}</h3>
+        <dl className="guide-more">
+          {([['nav.home', 'guide.homeHint'], ['guide.bear', 'guide.bearHint'], ['nav.map', 'guide.mapHint'], ['guide.sharing', 'guide.sharingHint'], ['guide.together', 'guide.togetherHint']] as const).map(([name, does]) => (
+            <div key={name}><dt>{tr(name)}</dt><dd>{tr(does)}</dd></div>
+          ))}
+        </dl>
         {!isTouch && (
           <section className="guide-keys" aria-labelledby="guide-keys-title">
             <h3 id="guide-keys-title">{tr('guide.keys')}</h3>

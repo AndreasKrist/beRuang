@@ -1,4 +1,5 @@
 import { StudioDialog } from './StudioDialog';
+import { StudioSelect } from './StudioSelect';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckSquare, FileText, Frame, Image as ImageIcon, Link2, MessageSquareText, Palette, Quote, Search, StickyNote, X } from 'lucide-react';
 import type { EntityKind, WorkspaceState } from '../types/workspace';
@@ -55,23 +56,26 @@ interface DesignSearchEntry {
 
 interface FindDialogProps {
   state: WorkspaceState;
-  spaceName: string;
+  /** Where it is saved, unless someone picks another. */
+  spaceId: string;
   ownerId?: string;
   sessionToken?: string | null;
   onOpen: (item: Found) => void;
   onOpenDesign?: (designId: string, spaceId: string) => void;
   /** `task` holds what was read out of the words when it is saved as one. */
-  onSave: (kind: SaveKind, text: string, task?: TaskGuess) => void;
+  onSave: (kind: SaveKind, text: string, task: TaskGuess | undefined, spaceId: string) => void;
   onClose: () => void;
 }
 
-export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, onOpen, onOpenDesign, onSave, onClose }: FindDialogProps) {
+export function FindDialog({ state, spaceId, ownerId = 'local', sessionToken, onOpen, onOpenDesign, onSave, onClose }: FindDialogProps) {
   const tr = useT();
   const list = useRef<HTMLDivElement>(null);
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
   const [designs, setDesigns] = useState<DesignSearchEntry[]>([]);
   const query = text.trim();
+  const [target, setTarget] = useState(spaceId);
+  const spaceName = state.spaces.find((s) => s.id === target)?.name ?? '';
   /** "todo: …" is saved as a task, so there is nothing to look for. */
   const taskText = readTodoPrefix(query);
   const [keepWords, setKeepWords] = useState(false);
@@ -120,7 +124,8 @@ export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, 
     return matched.slice(0, query ? 8 : 3);
   }, [designs, onOpenDesign, query, state.spaces, taskText]);
   const saves = !query ? [] : taskText ? SAVES.filter((s) => s.kind === 'todo') : SAVES.filter((s) => s.kind !== 'link' || readUrl(query));
-  const total = results.length + designResults.length + saves.length;
+  const firstSave = results.length + designResults.length;
+  const total = firstSave + saves.length;
   const current = Math.min(active, Math.max(0, total - 1));
 
   useEffect(() => {
@@ -134,8 +139,8 @@ export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, 
       onOpenDesign?.(d.id, d.spaceId);
     } else if (saves[index - results.length - designResults.length]) {
       const { kind } = saves[index - results.length - designResults.length];
-      if (kind === 'todo') onSave(kind, query, guess ?? (taskText ? { title: taskText } : readTask(query) ?? undefined));
-      else onSave(kind, query);
+      if (kind === 'todo') onSave(kind, query, guess ?? (taskText ? { title: taskText } : readTask(query) ?? undefined), target);
+      else onSave(kind, query, undefined, target);
     }
   };
 
@@ -175,7 +180,8 @@ export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, 
               if (e.nativeEvent.isComposing) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
-                choose(current);
+                // Enter opens what was found. With Shift it is saved, whatever was found.
+                choose(e.shiftKey && saves.length ? firstSave : current);
               } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && total) {
                 e.preventDefault();
                 setActive((current + (e.key === 'ArrowDown' ? 1 : -1) + total) % total);
@@ -226,17 +232,23 @@ export function FindDialog({ state, spaceName, ownerId = 'local', sessionToken, 
           <FindAiSection
             sessionToken={sessionToken}
             query={query}
-            onSaveThought={(answerText) => onSave('thought', answerText)}
+            onSaveThought={(answerText) => onSave('thought', answerText, undefined, target)}
           />
         )}
 
         {saves.length > 0 && (
           <div className="find-save" role="group" aria-label={tr('find.saveInAs', { space: spaceName })}>
-            <span className="find-heading">{tr('find.saveInAs', { space: spaceName })}</span>
-            <div>
+            <div className="find-save__where">
+              <span className="find-heading">{tr('find.saveIn')}</span>
+              {state.spaces.length > 1
+                ? <StudioSelect className="find-space" aria-label={tr('capture.spaceLabel')} value={target} onChange={setTarget} options={state.spaces.map((s) => ({ value: s.id, label: s.name }))} />
+                : <strong>{spaceName}</strong>}
+              <span className="find-heading">{tr('find.as')}</span>
+            </div>
+            <div className="find-save__kinds">
               {saves.map(({ kind, Icon }, i) => (
-                <button key={kind} className="find-chip" {...optionProps(results.length + designResults.length + i)}>
-                  <Icon size={17} aria-hidden="true" /> {saveLabels[kind]}
+                <button key={kind} className={`find-chip ${i === 0 ? 'is-first' : ''}`} {...optionProps(firstSave + i)}>
+                  <Icon size={17} aria-hidden="true" /> {saveLabels[kind]}{i === 0 && <kbd>{firstSave ? 'Shift + Enter' : 'Enter'}</kbd>}
                 </button>
               ))}
             </div>
