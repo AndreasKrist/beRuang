@@ -1,6 +1,6 @@
 import { TitleField } from './TitleField';
+import { Popover } from './Popover';
 import { friendlyError } from '../utils/friendlyError';
-import { StudioDialog } from './StudioDialog';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -9,8 +9,10 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  CopyPlus,
   Ellipsis,
   ExternalLink,
+  FolderInput,
   GripVertical,
   Heading2,
   ImagePlus,
@@ -26,17 +28,20 @@ import {
   Tag,
   Trash2,
   Undo2,
+  Waypoints,
   X,
 } from 'lucide-react';
-import type { ShowToast, Thought, ThoughtAttachment } from '../types/workspace';
+import type { ShowToast, Space, Thought, ThoughtAttachment } from '../types/workspace';
 import { pluralKey, useLanguage, useT } from '../i18n/translations';
 import { AutoField } from './AutoField';
 import { ByClaude, PromptBar } from './ClaudeParts';
 import { BearPrompt } from './BearMascot';
 import { LinkPreviewCard } from './LinkPreviewCard';
+import { SpaceMotifIcon } from './SpaceMotifIcon';
 import { useWorkspace } from '../store/WorkspaceContext';
 import { editBlock, moveCheck, newBlock, noteBody, parseNote, toggleCheck } from '../utils/noteBlocks';
 import type { NoteBlock } from '../utils/noteBlocks';
+import { useWide } from '../utils/media';
 import { safeHttpUrl, safeImageUrl } from '../utils/safeUrl';
 import { isThoughtNamed, thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
 import {
@@ -74,7 +79,7 @@ function isGenericSourceTitle(title?: string, url?: string): boolean {
 }
 
 type Snapshot = Pick<Thought, 'title' | 'body' | 'passage' | 'attachments'>;
-type Panel = 'options' | 'tags' | 'links';
+type Panel = 'options' | 'tags' | 'links' | 'move';
 type Focus = { index: number; caret?: number; grip?: boolean };
 
 interface ThoughtEditorProps {
@@ -97,6 +102,11 @@ interface ThoughtEditorProps {
   onBack: () => void;
   onCanvas: () => void;
   onDelete: () => void;
+  /** Missing while there is nothing saved yet. */
+  onDuplicate?: () => void;
+  /** Other spaces it can go to. */
+  spaces: Space[];
+  onMove: (spaceId: string) => void;
   onToast: ShowToast;
   onFilterByTag: (tag: string) => void;
   pinnedOnCanvas: boolean;
@@ -121,6 +131,9 @@ export function ThoughtEditor({
   onBack,
   onCanvas,
   onDelete,
+  onDuplicate,
+  spaces,
+  onMove,
   onToast,
   onFilterByTag,
   pinnedOnCanvas,
@@ -140,7 +153,12 @@ export function ThoughtEditor({
   const total = items.length + checked.length;
 
   const [expanded, setExpanded] = useState(true);
+  const wide = useWide();
   const [panel, setPanel] = useState<Panel | null>(null);
+  const optionsRef = useRef<HTMLButtonElement>(null);
+  const tagsRef = useRef<HTMLButtonElement>(null);
+  const linksRef = useRef<HTMLButtonElement>(null);
+  const toggle = (which: Panel) => setPanel(panel === which ? null : which);
   const [showFormat, setShowFormat] = useState(false);
   const [showPassage, setShowPassage] = useState(Boolean(thought.passage));
   const [showSource, setShowSource] = useState(
@@ -148,6 +166,11 @@ export function ThoughtEditor({
   );
   const [tag, setTag] = useState('');
   const [followUpDraft, setFollowUpDraft] = useState('');
+  const [lateOpen, setLateOpen] = useState(false);
+  const lateField = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (lateOpen) lateField.current?.focus(); }, [lateOpen]);
+  // A tag that stands in the text is already there to see.
+  const looseTags = useMemo(() => { const inline = extractInlineTags(`${thought.title ?? ''}\n${thought.body}`); return thought.tags.filter((t) => !inline.includes(t)); }, [thought.title, thought.body, thought.tags]);
   const [wikiState, setWikiState] = useState<{ rowIndex: number; trigger: WikiTrigger } | null>(null);
   const [touched, setTouched] = useState(false);
   const saveState = isSaving(thought.id) ? 'saving' : touched ? 'saved' : 'idle';
@@ -573,7 +596,7 @@ export function ThoughtEditor({
 
   const canvasLabel = pinnedOnCanvas ? tr('thoughts.seeOnCanvas') : tr('thoughts.putOnCanvas');
   const panelTitle =
-    panel === 'tags' ? tr('thoughts.tags') : panel === 'links' ? tr('thoughts.links') : tr('thoughts.options');
+    panel === 'tags' ? tr('thoughts.tags') : panel === 'links' ? tr('thoughts.links') : panel === 'move' ? tr('thoughts.moveTo') : tr('thoughts.options');
   const safeUrl = safeHttpUrl(thought.sourceUrl);
   const fetchedForUrlRef = useRef<string>('');
 
@@ -602,6 +625,53 @@ export function ThoughtEditor({
       active = false;
     };
   }, [safeUrl, thought.sourceThumbnailUrl, thought.sourceTitle, thought.sourceAuthor, fetchLinkPreview, onChange]);
+
+  const checklist = () => {
+    commit(total
+      ? rows.map((r) => (r.kind === 'check' ? newBlock('text', r.text) : r))
+      : rows.flatMap((r) => (r.kind === 'text' ? r.text.split('\n').map((line) => newBlock('check', line)) : r)));
+  };
+  const format = (
+    <div className="thought-format-bar" role="group" aria-label={tr('thoughts.format')}>
+      <button type="button" onClick={() => insertSnippet('**', '**')}><Bold size={16} /> {tr('thoughts.bold')}</button>
+      <button type="button" onClick={() => insertSnippet('## ')}><Heading2 size={16} /> {tr('thoughts.heading')}</button>
+      <button type="button" onClick={() => insertSnippet('- ')}><List size={16} /> {tr('thoughts.bullet')}</button>
+      <button type="button" onClick={checklist}><ListChecks size={16} /> {total ? tr('thoughts.removeChecks') : tr('thoughts.makeChecklist')}</button>
+    </div>
+  );
+  /** Under the title on a laptop, where the eyes are, and above the keyboard on a phone, where the thumbs are. */
+  const tools = (
+    <div className={wide ? 'note-tools-top' : 'note-tools-bottom'}>
+      {!wide && showFormat && format}
+      <div className="note-tools" role="group" aria-label={tr('aria.thoughtTools')}>
+        <button type="button" className={showFormat ? 'is-active' : undefined} aria-pressed={showFormat} onClick={() => setShowFormat((v) => !v)}>
+          <Bold size={17} /> {tr('thoughts.format')}
+        </button>
+        <button type="button" onClick={() => insert('check')}>
+          <ListChecks size={19} /> {tr('thoughts.addChecklist')}
+        </button>
+        <button type="button" onClick={() => fileInputRef.current?.click()}>
+          <ImagePlus size={18} /> {tr('thoughts.addImage')}
+        </button>
+        <button type="button" className={showPassage ? 'is-active' : undefined} aria-pressed={showPassage} onClick={() => setShowPassage((v) => !v)}>
+          <Quote size={17} /> {tr('thoughts.addPassage')}
+        </button>
+        <button type="button" className={showSource ? 'is-active' : undefined} aria-pressed={showSource} onClick={() => setShowSource((v) => !v)}>
+          <BookOpen size={17} /> {tr('thoughts.addSource')}
+        </button>
+        <button ref={tagsRef} type="button" aria-haspopup="dialog" aria-expanded={panel === 'tags'} onClick={() => toggle('tags')}>
+          <Tag size={17} /> {tr('thoughts.tags')}
+        </button>
+        <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={triggerWikiFromButton} title={tr('thoughts.mentionHint')}>
+          <span className="note-tools__sign" aria-hidden="true">[[</span> {tr('thoughts.mention')}
+        </button>
+        <button ref={linksRef} type="button" aria-haspopup="dialog" aria-expanded={panel === 'links'} onClick={() => toggle('links')} title={tr('thoughts.linksHint')}>
+          <Waypoints size={18} /> {linkCount ? `${tr('thoughts.links')} (${linkCount})` : tr('thoughts.links')}
+        </button>
+      </div>
+      {wide && showFormat && format}
+    </div>
+  );
 
   return (
     <div
@@ -672,7 +742,7 @@ export function ThoughtEditor({
             <LayoutGrid size={19} />
           </button>
           {claude}
-          <button type="button" aria-label={tr('aria.options')} title={tr('aria.options')} onClick={() => setPanel('options')}>
+          <button ref={optionsRef} type="button" aria-label={tr('aria.options')} title={tr('aria.options')} aria-haspopup="dialog" aria-expanded={panel === 'options' || panel === 'move'} onClick={() => setPanel(panel === 'options' || panel === 'move' ? null : 'options')}>
             <Ellipsis size={21} />
           </button>
         </div>
@@ -698,9 +768,11 @@ export function ThoughtEditor({
           }}
         />
 
-        {thought.tags.length > 0 && (
+        {wide && tools}
+
+        {looseTags.length > 0 && (
           <div className="tag-strip">
-            {thought.tags.map((tagName) => (
+            {looseTags.map((tagName) => (
               <button
                 key={tagName}
                 type="button"
@@ -943,7 +1015,11 @@ export function ThoughtEditor({
               </ul>
             </>
           )}
-          <form
+          {!lateOpen && !thought.followUps?.length ? (
+            <button type="button" className="btn btn--ghost btn--sm thought-followups__open" onClick={() => setLateOpen(true)}>
+              <Plus size={15} aria-hidden="true" /><span>{tr('thoughts.laterLine')}</span>
+            </button>
+          ) : <form
             className="thought-followup-form"
             onSubmit={(e) => {
               e.preventDefault();
@@ -957,7 +1033,9 @@ export function ThoughtEditor({
               type="text"
               autoComplete="off"
               className="field-input"
+              ref={lateField}
               placeholder={tr('thoughts.addLinePlaceholder')}
+              aria-label={tr('thoughts.addLinePlaceholder')}
               value={followUpDraft}
               onChange={(e) => setFollowUpDraft(e.target.value)}
             />
@@ -965,59 +1043,11 @@ export function ThoughtEditor({
               <Send size={14} />
               <span>{tr('thoughts.addLineBtn')}</span>
             </button>
-          </form>
+          </form>}
         </div>
       </div>
 
-      {/* Formatting bar (kept out of the way until tapped) */}
-      {showFormat && (
-        <div className="thought-format-bar" role="group" aria-label={tr('thoughts.format')}>
-          <button type="button" onClick={() => insertSnippet('**', '**')}>
-            <Bold size={16} /> {tr('thoughts.bold')}
-          </button>
-          <button type="button" onClick={() => insertSnippet('## ')}>
-            <Heading2 size={16} /> {tr('thoughts.heading')}
-          </button>
-          <button type="button" onClick={() => insertSnippet('- ')}>
-            <List size={16} /> {tr('thoughts.bullet')}
-          </button>
-          <button type="button" onClick={() => insert('check')}>
-            <ListChecks size={16} /> {tr('thoughts.addChecklist')}
-          </button>
-        </div>
-      )}
-
-      <div className="note-tools" role="group" aria-label={tr('aria.thoughtTools')}>
-        <button
-          type="button"
-          className={showFormat ? 'is-active' : undefined}
-          aria-pressed={showFormat}
-          onClick={() => setShowFormat((v) => !v)}
-        >
-          <Bold size={17} /> {tr('thoughts.format')}
-        </button>
-        <button type="button" onClick={() => insert('check')}>
-          <ListChecks size={19} /> {tr('thoughts.addChecklist')}
-        </button>
-        <button type="button" onClick={() => fileInputRef.current?.click()}>
-          <ImagePlus size={18} /> {tr('thoughts.addImage')}
-        </button>
-        <button type="button" className={showPassage ? 'is-active' : undefined} aria-pressed={showPassage} onClick={() => setShowPassage((v) => !v)}>
-          <Quote size={17} /> {tr('thoughts.addPassage')}
-        </button>
-        <button type="button" className={showSource ? 'is-active' : undefined} aria-pressed={showSource} onClick={() => setShowSource((v) => !v)}>
-          <BookOpen size={17} /> {tr('thoughts.addSource')}
-        </button>
-        <button type="button" onClick={() => setPanel('tags')}>
-          <Tag size={17} /> {tr('thoughts.tags')}
-        </button>
-        <button type="button" onClick={triggerWikiFromButton} title={tr('thoughts.linkWhileWriting')}>
-          <Link2 size={17} /> [[ {tr('link.action')}
-        </button>
-        <button type="button" onClick={() => setPanel('links')}>
-          <Link2 size={18} /> {linkCount ? `${tr('thoughts.links')} (${linkCount})` : tr('thoughts.links')}
-        </button>
-      </div>
+      {!wide && tools}
 
       <input
         ref={fileInputRef}
@@ -1033,47 +1063,10 @@ export function ThoughtEditor({
       />
 
       {panel && (
-        <StudioDialog focusInput={panel === 'tags'}
-          className="note-sheet"
-          aria-label={panelTitle}
-          onCancel={() => setPanel(null)}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPanel(null);
-          }}
-        >
-          <div className="note-sheet-content">
-            <header>
-              <h3>{panelTitle}</h3>
-              <button type="button" className="icon-btn" aria-label={tr('common.close')} onClick={() => setPanel(null)}>
-                <X size={20} />
-              </button>
-            </header>
+        <Popover key={panel} anchor={panel === 'tags' ? tagsRef : panel === 'links' ? linksRef : optionsRef} label={panelTitle} titled={panel !== 'options'} className={`popover--${panel}`} onClose={() => setPanel(null)}>
             {panel === 'links' && children}
             {panel === 'options' && (
               <div className="note-commands">
-                <button type="button" onClick={onCanvas}>
-                  <LayoutGrid size={18} />
-                  {canvasLabel}
-                </button>
-                <button type="button" onClick={() => setPanel('links')}>
-                  <Link2 size={18} />
-                  {tr('thoughts.links')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const converted = total
-                      ? rows.map((r) => (r.kind === 'check' ? newBlock('text', r.text) : r))
-                      : rows.flatMap((r) =>
-                          r.kind === 'text' ? r.text.split('\n').map((line) => newBlock('check', line)) : r
-                        );
-                    commit(converted);
-                    setPanel(null);
-                  }}
-                >
-                  <ListChecks size={18} />
-                  {total ? tr('thoughts.removeChecks') : tr('thoughts.makeChecklist')}
-                </button>
                 {checked.length > 0 && (
                   <>
                     <button
@@ -1098,10 +1091,33 @@ export function ThoughtEditor({
                     </button>
                   </>
                 )}
-                <button type="button" className="btn--danger" onClick={onDelete}>
+                {spaces.length > 0 && (
+                  <button type="button" onClick={() => setPanel('move')}>
+                    <FolderInput size={18} />
+                    {tr('thoughts.moveTo')}…
+                  </button>
+                )}
+                {onDuplicate && (
+                  <button type="button" onClick={() => { setPanel(null); onDuplicate(); }}>
+                    <CopyPlus size={18} />
+                    {tr('thoughts.duplicate')}
+                  </button>
+                )}
+                {(spaces.length > 0 || onDuplicate || checked.length > 0) && <hr />}
+                <button type="button" className="btn--danger" onClick={() => { setPanel(null); onDelete(); }}>
                   <Trash2 size={18} />
                   {tr('thoughts.deleteConfirm')}
                 </button>
+              </div>
+            )}
+            {panel === 'move' && (
+              <div className="note-commands">
+                {spaces.map((s) => (
+                  <button key={s.id} type="button" onClick={() => { setPanel(null); onMove(s.id); }}>
+                    <SpaceMotifIcon motif={s.motif} accent={s.accent} size={20} />
+                    {s.name}
+                  </button>
+                ))}
               </div>
             )}
             {panel === 'tags' && (
@@ -1146,8 +1162,7 @@ export function ThoughtEditor({
                 </div>
               </>
             )}
-          </div>
-        </StudioDialog>
+        </Popover>
       )}
     </div>
   );

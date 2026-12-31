@@ -2,6 +2,7 @@ import { readUrl } from '../utils/safeUrl';
 import { StudioSelect } from './StudioSelect';
 import { StudioDialog } from './StudioDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Check, ImagePlus, Link2, Send, WifiOff, X } from 'lucide-react';
 import { useWorkspace } from '../store/WorkspaceContext';
 import { useT } from '../i18n/translations';
@@ -27,6 +28,8 @@ interface ShareCaptureScreenProps {
   defaultSpaceId: string;
   isOffline: boolean;
   standalone?: boolean;
+  /** Opened to keep a link, so that field comes first. */
+  startWithLink?: boolean;
   onClose: () => void;
   onSaved?: (thoughtId?: string) => void;
 }
@@ -36,6 +39,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
   defaultSpaceId,
   isOffline,
   standalone = false,
+  startWithLink = false,
   onClose,
   onSaved,
 }) => {
@@ -62,7 +66,9 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
   const [boardBusy, setBoardBusy] = useState(false);
   const [doneState, setDoneState] = useState<'idle' | 'saved' | 'offline'>('idle');
   const [keepWords, setKeepWords] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(startWithLink || Boolean(url));
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const linkRef = useRef<HTMLInputElement>(null);
   const boardPhotoRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -70,8 +76,13 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
   }, [spaceId, state.spaces]);
 
   useEffect(() => {
-    textRef.current?.focus();
+    (startWithLink ? linkRef : textRef).current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const openLink = () => {
+    flushSync(() => setLinkOpen(true));
+    linkRef.current?.focus();
+  };
 
   // Keep draft if the user leaves halfway
   useEffect(() => {
@@ -215,11 +226,14 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
     finishAndExit('saved', created.id);
   };
 
+  const spaceName = state.spaces.find((s) => s.id === spaceId)?.name;
   return (
     <StudioDialog
       onCancel={() => { clearPendingShare(); onClose(); }}
       className={`capture-overlay ${standalone ? 'is-standalone' : ''}`}
       aria-label={tr('capture.title')}
+      // What was typed is kept as a draft, so a slip costs nothing.
+      onClick={(e) => { if (e.target === e.currentTarget && !standalone && doneState === 'idle') { clearPendingShare(); onClose(); } }}
     >
       <div className="capture-card">
         <header className="capture-card__head">
@@ -251,7 +265,26 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
           </div>
         ) : (
           <form noValidate className="capture-form" onSubmit={(e) => handleSave(e)}>
-            <BearPrompt mood="curious" size={46} line={tr('bear.afterShare')} />
+            {initialShare && <BearPrompt mood="curious" size={46} line={tr('bear.afterShare')} />}
+            {/* Main thought box — auto-focused */}
+            <textarea
+              ref={textRef}
+              className="capture-textarea"
+              rows={3}
+              maxLength={50000}
+              placeholder={tr('thoughts.bodyPlaceholder')}
+              aria-label={tr('thoughts.bodyPlaceholder')}
+              value={body}
+              onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) setKeepWords(false); }}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSave();
+                }
+              }}
+            />
+
+            {tasks?.length === 1 && <TaskGuessLine guess={tasks[0].dueDate ? tasks[0] : null} onKeepWords={() => setKeepWords(true)} />}
 
             {/* Source chip & visual thumbnail preview when shared or pasted */}
             {url.trim() && readUrl(url) ? (
@@ -273,8 +306,8 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
               </div>
             ) : null}
 
-            {/* Link field (always accessible for iPad/iPhone paste or editing) */}
-            <input
+            {linkOpen && <input
+              ref={linkRef}
               type="url"
               autoComplete="off"
               aria-invalid={invalidUrl}
@@ -292,7 +325,7 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
                 setFetchedThumb('');
                 setFetchedDesc('');
               }}
-            />
+            />}
 
             {invalidUrl && <p id="capture-url-error" className="field-error" role="alert">{tr('capture.invalidLink')}</p>}
 
@@ -304,27 +337,12 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
               </div>
             )}
 
-            {/* Main thought box — auto-focused */}
-            <textarea
-              ref={textRef}
-              className="capture-textarea"
-              rows={3}
-              maxLength={50000}
-              placeholder={tr('thoughts.bodyPlaceholder')}
-              aria-label={tr('thoughts.bodyPlaceholder')}
-              value={body}
-              onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) setKeepWords(false); }}
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  handleSave();
-                }
-              }}
-            />
-
-            {tasks?.length === 1 && <TaskGuessLine guess={tasks[0].dueDate ? tasks[0] : null} onKeepWords={() => setKeepWords(true)} />}
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <div className="capture-more">
+              {!linkOpen && (
+                <button type="button" className="btn btn--secondary btn--sm" onClick={openLink}>
+                  <Link2 size={14} aria-hidden="true" /><span>{tr('capture.addLink')}</span>
+                </button>
+              )}
               <VoiceCaptureButton
                 onTranscript={(spoken) =>
                   setBody((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken))
@@ -438,11 +456,12 @@ export const ShareCaptureScreen: React.FC<ShareCaptureScreenProps> = ({
                     disabled={!body.trim() && !url.trim()}
                   >
                     <Send size={15} />
-                    <span>{tasks ? tr('tasks.save') : body.trim() ? tr('capture.save') : tr('capture.saveWithout')}</span>
+                    <span>{tr(tasks ? 'tasks.save' : 'common.save')}</span>
                   </button>
                 )}
               </div>
             </div>
+            {!isOffline && spaceName && <p className="muted-hint capture-where">{tr(tasks ? 'capture.toTasks' : 'capture.toThoughts', { space: spaceName })}</p>}
           </form>
         )}
       </div>

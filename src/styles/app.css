@@ -8182,3 +8182,53 @@
 .popover.choice-sheet { min-width: 220px; max-width: min(420px, calc(100% - 16px)); padding: 6px; }
 .choice-sheet__body { display: grid; gap: 6px; min-width: 0; }
 .popover .choice-sheet__list button { min-height: 38px; padding-block: 6px; border-radius: var(--radius-sm); }
+
+/* Nothing chosen yet: one quiet line in the middle */
+.thoughts-empty-stage { flex: 1; display: grid; place-items: center; padding: 24px; text-align: center; }
+
+.capture-more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.capture-where { margin: -4px 0 0; text-align: right; }
+
+@media (max-width: 767px) {
+  /* Next to the keyboard instead of in the middle of the page */
+  .capture-overlay:not(.is-standalone) { place-items: end stretch; padding: max(28px, env(safe-area-inset-top)) 0 var(--keyboard, 0px); }
+  .capture-overlay:not(.is-standalone) .capture-card {
+    width: 100%;
+    padding: 12px 16px max(14px, env(safe-area-inset-bottom));
+    border-width: 2px 0 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+}
+
+/* The title of a thought is faint until there is one. */
+.note-title-input::placeholder { color: var(--color-ink-subtle); font-weight: 400; }
+
+.note-tools__sign { display: grid; place-items: center; height: 21px; font-weight: 800; letter-spacing: -.08em; }
+.note-tools-bottom { display: grid; justify-items: center; min-width: 0; padding-bottom: var(--keyboard, 0px); }
+.note-tools-bottom .thought-format-bar { width: 100%; }
+
+.note-tools-top {
+  position: sticky;
+  top: -16px;
+  z-index: 3;
+  margin: 8px 0 4px;
+  padding-block: 4px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-line);
+}
+.thoughts-layout .note-tools-top .note-tools { width: 100%; max-width: 100%; margin: 0; padding: 0; justify-content: flex-start; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.thoughts-layout .note-tools-top .note-tools button { flex-direction: row; min-width: 0; min-height: 34px; padding: 4px 9px; gap: 6px; border-radius: var(--radius-sm); font-size: var(--text-xs); }
+.note-tools-top .note-tools :is(svg, .note-tools__sign) { height: 16px; width: 16px; }
+.note-tools-top .thought-format-bar { margin-top: 4px; padding: 6px 0; border-top: 1px dashed var(--color-line); background: none; }
+.note-tools-top .thought-format-bar button { min-height: 32px; }
+
+.thought-followups__open { justify-self: start; align-self: flex-start; margin-inline: -8px; }
+
+.popover--options, .popover--move { min-width: 230px; padding: 6px; }
+.popover--move .popover__title { padding: 6px 8px 0; }
+.popover--tags { width: 330px; }
+.popover--links { width: min(460px, calc(100% - 16px)); }
+.popover .note-commands button { min-height: 40px; }
+.note-commands hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--color-line); }
+.note-commands .btn--danger { color: var(--color-danger); }
+

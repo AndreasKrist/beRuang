@@ -3,12 +3,16 @@ import { watchMedia } from './utils/media';
 import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
+  CheckSquare,
   CircleHelp,
   Cloud,
   Download,
   HardDrive,
   Home as HomeIcon,
+  ImagePlus,
+  Link2,
   LogOut,
+  MessageSquareText,
   Pencil,
   Plus,
   Search,
@@ -29,6 +33,8 @@ import { RestoreSummaryDialog } from './components/RestoreSummaryDialog';
 import { SpaceForm } from './components/SpaceForm';
 import { TaskCaptureDialog } from './components/TaskCaptureDialog';
 import { taskWhen, type NewTask } from './components/TaskText';
+import { Menu } from './components/Popover';
+import { QuickPhotos } from './components/QuickPhotos';
 import { ViewIcon } from './components/ViewIcon';
 import { BrandMark } from './components/BrandMark';
 import { SpaceMotifIcon } from './components/SpaceMotifIcon';
@@ -98,6 +104,7 @@ import {
 import { countSpaceItems } from './utils/spaceItems';
 import { askToRemind } from './utils/reminders';
 import { smoothly } from './utils/smoothly';
+import { useKeyboardRoom } from './utils/media';
 import type { TaskGuess } from './utils/taskText';
 import type { Spotlight } from './utils/useSpotlight';
 import { useStoredFlag } from './utils/useStoredFlag';
@@ -337,7 +344,12 @@ export const App: React.FC = () => {
     }
     return Boolean(readPendingShare()) || newOnOpen === 'thought';
   });
+  const [captureLink, setCaptureLink] = useState(false);
   const [taskOpen, setTaskOpen] = useState(newOnOpen === 'task');
+  const [addOpen, setAddOpen] = useState(false);
+  const addRef = useRef<HTMLButtonElement>(null);
+  const photoRef = useRef<HTMLInputElement>(null);
+  useKeyboardRoom();
   const [sharedPayload, setSharedPayload] = useState<SharedPayload | null>(() => {
     if (resolvePathname(window.location.pathname) === 'share') {
       const p = new URLSearchParams(window.location.search);
@@ -1131,6 +1143,12 @@ export const App: React.FC = () => {
     setViewMode(id);
   };
 
+  const openCapture = (link = false) => {
+    setSharedPayload(null);
+    setCaptureLink(link);
+    setCaptureOpen(true);
+  };
+
   const openHome = () => {
     if (surface === 'design') {
       const external = surfaceUrl('app', '/');
@@ -1354,10 +1372,12 @@ export const App: React.FC = () => {
       {captureOpen && !isShareRoute && activeSpace && (
         <ShareCaptureScreen
           initialShare={sharedPayload}
+          startWithLink={captureLink}
           defaultSpaceId={activeSpace.id}
           isOffline={isOffline}
           onClose={() => {
             setCaptureOpen(false);
+            setCaptureLink(false);
             setSharedPayload(null);
             clearPendingShare();
           }}
@@ -1852,19 +1872,22 @@ export const App: React.FC = () => {
               </>
             )}
           </h1>
-          {compact && (
-            <button
-              type="button"
-              className="icon-btn guide-trigger"
-              aria-label={tr('capture.title')}
-              title={tr('capture.title')}
-              onClick={() => {
-                setSharedPayload(null);
-                setCaptureOpen(true);
-              }}
-            >
-              <Plus size={20} />
-            </button>
+          {compact && activeSpace && (
+            <>
+              <button ref={addRef} type="button" className="icon-btn guide-trigger" aria-label={tr('add.title')} title={tr('add.title')}
+                aria-haspopup="menu" aria-expanded={addOpen} onClick={() => setAddOpen(!addOpen)}>
+                <Plus size={20} />
+              </button>
+              {addOpen && (
+                <Menu anchor={addRef} label={tr('add.title')} onClose={() => setAddOpen(false)} items={[
+                  { id: 'thought', label: tr('find.kindThought'), icon: <MessageSquareText size={19} />, onSelect: () => openCapture() },
+                  { id: 'task', label: tr('find.kindTask'), icon: <CheckSquare size={19} />, onSelect: () => setTaskOpen(true) },
+                  { id: 'link', label: tr('find.kindLink'), hint: tr('add.linkHint'), icon: <Link2 size={19} />, onSelect: () => openCapture(true) },
+                  { id: 'photo', label: tr('board.photoTitle'), hint: tr('add.photoHint'), icon: <ImagePlus size={19} />, onSelect: () => photoRef.current?.click() },
+                ]} />
+              )}
+              <QuickPhotos ref={photoRef} spaceId={activeSpace.id} onToast={showToast} onOpen={() => chooseView('moodboard')} />
+            </>
           )}
           {compact && (
             <button type="button" className="icon-btn guide-trigger" aria-label={tr('nav.findOrAdd')}
@@ -1872,17 +1895,15 @@ export const App: React.FC = () => {
               <Search size={20} />
             </button>
           )}
-          {!compact && (
+          {/* Thoughts has its own field to catch one, always in sight. */}
+          {!compact && (homeOpen || viewMode !== 'thoughts') && (
             <button
               type="button"
-              className="btn btn--primary btn--sm topbar-capture-btn"
+              className={`btn ${homeOpen ? 'btn--primary' : 'btn--secondary'} btn--sm topbar-capture-btn`}
               aria-label={tr('capture.title')}
               aria-keyshortcuts="N"
               title={`${tr('capture.title')} (N)`}
-              onClick={() => {
-                setSharedPayload(null);
-                setCaptureOpen(true);
-              }}
+              onClick={() => openCapture()}
             >
               <Plus size={16} />
               <span>{tr('capture.title')}</span>
@@ -2049,10 +2070,7 @@ export const App: React.FC = () => {
             <HomeView
               spaceId={activeSpace.id}
               onOpenItem={openItem}
-              onQuickCapture={() => {
-                setSharedPayload(null);
-                setCaptureOpen(true);
-              }}
+              onQuickCapture={() => openCapture()}
               onOpenClaudeSettings={openClaudeSettings}
               onToast={showToast}
             />

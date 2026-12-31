@@ -133,3 +133,9 @@ export function resolveThoughtBacklinks(
   }
   return Array.from(byOther.values());
 }
+
+/** A title without the #tags that are shown next to it. One that is nothing but tags stays. */
+export function withoutTags(title: string, tags: string[]): string {
+  const left = title.replace(/(^|[\s(])#([a-zA-Z\u00C0-\u024F][a-zA-Z0-9\u00C0-\u024F_-]{0,38})/g, (all, before: string, tag: string) => (tags.includes(tag.toLowerCase()) ? before : all)).replace(/\s+/g, ' ').trim();
+  return /[\p{L}\p{N}]/u.test(left) ? left : title;
+}

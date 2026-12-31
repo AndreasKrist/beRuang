@@ -14,7 +14,6 @@ import {
   PenTool,
   Pin,
   Plus,
-  Quote,
   Search,
   Send,
   X,
@@ -23,12 +22,13 @@ import { useWorkspace } from '../store/WorkspaceContext';
 import type { EntityKind, ShowToast, Thought } from '../types/workspace';
 import { useLanguage, useT } from '../i18n/translations';
 import { freeSpot } from '../utils/canvasGeometry';
+import { friendlyError } from '../utils/friendlyError';
 import { notePreview } from '../utils/noteBlocks';
 import { safeImageUrl } from '../utils/safeUrl';
 import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
 import { thoughtHasSource, thoughtHeadline, thoughtMatchesQuery } from '../utils/thoughtsMigration';
 import { encodeDesignTarget, parseDesignLinkLabel } from '../design/model/workspaceLinks';
-import { resolveThoughtBacklinks, stripWikiBrackets } from '../utils/wikiLinks';
+import { resolveThoughtBacklinks, stripWikiBrackets, withoutTags } from '../utils/wikiLinks';
 import { useStoredFlag } from '../utils/useStoredFlag';
 import { cardLabel } from '../utils/workspaceText';
 import { AutoField } from './AutoField';
@@ -230,6 +230,39 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
     onToast(tr('toast.deletedNamed', { name: thoughtHeadline(thought) }), deleteThought(thought.id));
   };
 
+  const latest = useRef(state.thoughts);
+  latest.current = state.thoughts;
+  const nowOf = (thought: Thought) => latest.current?.find((t) => t.id === thought.id) ?? thought;
+
+  const handleMove = (thought: Thought, to: string) => {
+    const from = thought.spaceId;
+    const space = state.spaces.find((s) => s.id === to);
+    updateThought({ ...nowOf(thought), spaceId: to });
+    if (!all) onSelectThought(null);
+    onToast(tr('thoughts.moved', { space: space?.name ?? '' }), () => { updateThought({ ...nowOf(thought), spaceId: from }); onSelectThought(thought.id); });
+  };
+
+  const handleDuplicate = async (thought: Thought) => {
+    const { title, body, passage, sourceTitle, sourceAuthor, sourceUrl, sourceThumbnailUrl, sourceMeta, tags, followUps, attachments = [] } = thought;
+    const copy = addThought(thought.spaceId, { title: title?.trim() ? tr('thoughts.copyOf', { name: title.trim() }) : '', body, passage, sourceTitle, sourceAuthor, sourceUrl, sourceThumbnailUrl, sourceMeta, tags, followUps });
+    onSelectThought(copy.id);
+    onToast(tr('thoughts.duplicated'), () => { onSelectThought(thought.id); deleteThought(copy.id); });
+    if (!attachments.length) return;
+    try {
+      // Every thought has photos of its own: deleting one deletes its files.
+      const photos = await Promise.all(attachments.map(async ({ caption, ...photo }, i) => {
+        const id = `att-${Date.now().toString(36)}-${i}`;
+        if (!photo.storageId || !photo.imageUrl) return { ...photo, id, caption };
+        const file = await (await fetch(photo.imageUrl)).blob();
+        const up = await uploadMoodboardImage(new File([file], photo.fileName ?? 'photo', { type: file.type }));
+        return { id, caption, storageId: up.storageId, imageUrl: up.imageUrl || undefined, width: up.width, height: up.height, originalSizeBytes: up.originalSizeBytes, fileName: up.fileName };
+      }));
+      if (latest.current?.some((t) => t.id === copy.id)) updateThought({ ...nowOf(copy), attachments: photos });
+    } catch (err) {
+      onToast(friendlyError(err, tr('toast.imageFailed')));
+    }
+  };
+
   // Linked items (connections + tasks referencing this thought)
   const linkedItems = useMemo(() => {
     if (!activeThought) return [];
@@ -336,7 +369,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
       <aside className="notes-list-pane">
         <div className="notes-list-heading">
           <h2>{tr('thoughts.title')}</h2>
-          <button type="button" className="btn btn--primary btn--sm" onClick={handleNewBlank}>
+          <button type="button" className="btn btn--secondary btn--sm" onClick={handleNewBlank}>
             <Plus size={15} />
             <span>{tr('thoughts.newThought')}</span>
           </button>
@@ -429,12 +462,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
         <div className="notes-list">
           {filtered.length === 0 ? (
             <div className="empty-panel">
-              <BearPrompt mood="calm" size={40} line={tr(filter === 'prompt' ? 'thoughts.noPrompts' : 'bear.emptyThoughts')}>
-                <button type="button" className="btn btn--primary btn--sm" onClick={handleNewBlank}>
-                  <Plus size={14} />
-                  <span>{tr('thoughts.newThought')}</span>
-                </button>
-              </BearPrompt>
+              <BearPrompt mood="calm" size={40} line={tr(filter === 'prompt' ? 'thoughts.noPrompts' : spaceThoughts.length ? 'thoughts.noneFound' : 'bear.emptyThoughts')} />
             </div>
           ) : (
             filtered.map((th) => {
@@ -469,7 +497,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
                   }}
                 >
                   <div className="note-list-item__head">
-                    <strong className="thought-card__main">{headline}</strong>
+                    <strong className="thought-card__main">{withoutTags(headline, th.tags)}</strong>
                     {th.pinned && <Pin size={13} className="pin-mark" />}
                   </div>
 
@@ -584,6 +612,9 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
               handlePinOnCanvas(activeThought);
             }}
             onDelete={() => handleDelete(activeThought)}
+            onDuplicate={isBlankDraftActive ? undefined : () => void handleDuplicate(activeThought)}
+            spaces={isBlankDraftActive || activeThought.isFromSharedSpace ? [] : state.spaces.filter((s) => !s.isShared && s.id !== activeThought.spaceId)}
+            onMove={(to) => handleMove(activeThought, to)}
             onToast={onToast}
             onFilterByTag={(tagName) => {
               setActiveTag((cur) => (cur === tagName ? null : tagName));
@@ -679,27 +710,7 @@ export const ThoughtsView: React.FC<ThoughtsViewProps> = ({
           </ThoughtEditor>
         ) : (
           <div className="thoughts-empty-stage">
-            {spaceThoughts.length > 0 ? (
-              <div className="empty-panel empty-panel--center">
-                <p className="muted-hint" style={{ margin: 0 }}>
-                  <Quote size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />
-                  {tr('thoughts.selectPrompt')}
-                </p>
-                <button type="button" className="btn btn--primary btn--sm" onClick={handleNewBlank} style={{ marginTop: 12 }}>
-                  <Plus size={15} />
-                  <span>{tr('thoughts.newThought')}</span>
-                </button>
-              </div>
-            ) : (
-              <BearPrompt mood="curious" size={52} line={tr('bear.emptyThoughts')}>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-                  <button type="button" className="btn btn--primary" onClick={handleNewBlank}>
-                    <Plus size={16} />
-                    <span>{tr('thoughts.newThought')}</span>
-                  </button>
-                </div>
-              </BearPrompt>
-            )}
+            <p className="muted-hint">{tr('thoughts.selectPrompt')}</p>
           </div>
         )}
       </div>
