@@ -21,7 +21,9 @@ export function useTaskText() {
   const [own, setOwn] = useState<Timing>({});
   const [priority, setPriority] = useState<TodoPriority>('medium');
   const guess = useMemo(() => (keep.all ? null : readTask(text, new Date(), keep)), [text, keep]);
-  const timing: Timing = { dueDate: own.dueDate ?? guess?.dueDate, dueTime: own.dueTime ?? guess?.dueTime, repeat: own.repeat ?? guess?.repeat };
+  // "at 3" says nothing about the day.
+  const dayRead = useMemo(() => Boolean(guess && readTask(text, new Date(), { time: true, repeat: true })?.dueDate), [guess, text]);
+  const timing: Timing = { followed: own.dueDate ? own.followed : !dayRead, dueDate: own.dueDate ?? guess?.dueDate, dueTime: own.dueTime ?? guess?.dueTime, repeat: own.repeat ?? guess?.repeat };
   return {
     text,
     guess,
@@ -29,7 +31,7 @@ export function useTaskText() {
     /** Which of it was only read out of the words. */
     guessed: Object.fromEntries(FIELDS.map((f) => [f, guess?.[f] !== undefined && own[f] === undefined])),
     setTiming: (next: Timing) => {
-      const mine = { ...own };
+      const mine = { ...own, followed: next.followed };
       for (const f of FIELDS) {
         if (next[f] === timing[f]) continue;
         if (next[f]) mine[f] = next[f];
@@ -46,7 +48,7 @@ export function useTaskText() {
     setText: (next: string) => { setWords(next); if (!next.trim()) setKeep({}); },
     keepWords: () => setKeep({ all: true }),
     /** The task as it would be saved now. */
-    task: { title: guess?.title ?? text.trim(), ...timing, priority } as NewTask,
+    task: { title: guess?.title ?? text.trim(), dueDate: timing.dueDate, dueTime: timing.dueTime, repeat: timing.repeat, priority } as NewTask,
     clear: () => { setWords(''); setKeep({}); setOwn({}); setPriority('medium'); },
   };
 }

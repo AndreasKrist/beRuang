@@ -121,11 +121,32 @@ function LandingNav({ onOpenAuth, hasPricing, authenticated }: LandingPageProps 
   );
 }
 
+/**
+ * Lands on the part in the address, like `#pricing`. The prices and the demo arrive after the page, so it keeps to that
+ * part while the page still grows, until someone moves by themselves.
+ */
+function useLandOnHash() {
+  React.useEffect(() => {
+    const id = decodeURIComponent(window.location.hash.slice(1));
+    if (!id || id === 'top') return;
+    const land = () => document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    const watch = new ResizeObserver(land);
+    const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    const stop = () => { watch.disconnect(); window.clearTimeout(timer); moves.forEach((m) => window.removeEventListener(m, stop)); };
+    const timer = window.setTimeout(stop, 10_000);
+    moves.forEach((m) => window.addEventListener(m, stop, { passive: true }));
+    watch.observe(document.querySelector('.landing-page')!);
+    land();
+    return stop;
+  }, []);
+}
+
 export const LandingPage: React.FC<LandingPageProps> = ({ onOpenAuth, authenticated }) => {
   usePaperTheme();
   const [project, setProject] = React.useState(0);
   const plans = usePublicPlans();
   const start = () => onOpenAuth('signup');
+  useLandOnHash();
 
   return (
     <div className="landing-page" id="top">

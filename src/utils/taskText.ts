@@ -128,7 +128,8 @@ export function readTask(text: string, now = new Date(), keep: KeepWords = {}): 
     const from = due ?? (passed ? dayPlus(today, 1) : today);
     if (repeat === 'weekly') repeat = `weekly:${weekdayOf(due ?? today)}`;
     if (repeat === 'monthly') repeat = `monthly:${Number((due ?? today).slice(8))}`;
-    due = repeatFrom(repeat, from);
+    // A day that was named is the first time, whatever the repeat says about the ones after it.
+    due = due && due >= today ? due : repeatFrom(repeat, from);
   } else if (!due) due = time! > nowTime ? today : dayPlus(today, 1);
 
   let title = original;

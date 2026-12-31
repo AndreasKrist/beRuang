@@ -54,7 +54,8 @@ describe('every day', { concurrency: 1, skip: missingBackend() ?? false }, () =>
   });
 
   inChrome('the same task with the buttons only, on every width', async () => {
-    const wanted = (() => { const d = new Date(); d.setDate(d.getDate() + 1); while (d.getDay() !== 1) d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; })();
+    // Tomorrow is the first time, and after that it is every Monday.
+    const wanted = day(1);
     for (const width of [390, 500, 768, 1440]) {
       await page.setViewportSize({ width, height: 860 });
       const chips = page.locator('.todo-composer');
@@ -83,14 +84,14 @@ describe('every day', { concurrency: 1, skip: missingBackend() ?? false }, () =>
       await flag.click();
       await page.getByRole('dialog', { name: 'Prioritas' }).getByRole('button', { name: 'Penting' }).click();
       assert.equal((await chips.boundingBox()).height, height, 'nothing jumps');
-      if (width === 1440) { await chips.getByRole('button', { name: /^Tenggat waktu/ }).click(); await page.mouse.click(700, 700); await nothingOpen(); } else assert.ok(await pick.count() < 2);
+      if (width === 1440) { await pick.click(); await page.mouse.click(700, 700); await nothingOpen(); } else assert.ok(await pick.count() < 2);
       await chips.locator('.todo-composer__input').press('Enter');
       const made = await task(title);
       assert.deepEqual([made.dueDate, made.dueTime, made.repeat, made.priority], [wanted, '15:00', 'weekly:1', 'high'], String(width));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out');
     }
     await page.locator('.todo-composer__input').fill('kirim laporan besok jam 3 tiap senin');
-    assert.equal((await lit()).length, 3);
+    assert.deepEqual(await lit(), ['Besok', '15:00', 'Tiap Senin']);
     await page.locator('.todo-composer__input').press('Enter');
     const typed = await until('typed', async () => (await saved('todos')).find((t) => t.title === 'kirim laporan' && t.repeat));
     assert.deepEqual([typed.dueDate, typed.dueTime, typed.repeat], [wanted, '15:00', 'weekly:1']);
@@ -335,6 +336,60 @@ describe('every day', { concurrency: 1, skip: missingBackend() ?? false }, () =>
     assert.ok(await field.evaluate((el) => el === document.activeElement), 'ready for the next one');
     await page.keyboard.press('Escape');
     await field.waitFor({ state: 'detached' });
+  });
+
+  inChrome('on a phone: a link goes where someone is, Design is below its space, and messages cover nothing', async () => {
+    for (const width of [390, 500]) {
+      const p = await go(`?view=moodboard&space=${WORK}`, { lang: 'id', width, height: 860 });
+      const add = async () => { await p.getByRole('button', { name: 'Tambah', exact: true }).first().click(); return p.getByRole('menuitem', { name: /^Tautan/ }); };
+      let link = await add();
+      assert.match(await link.innerText(), /Masuk ke Papan/);
+      await link.click();
+      await p.locator('.link-composer input').waitFor();
+      await p.waitForFunction(() => document.activeElement?.closest('.link-composer'));
+      const url = `https://example.com/papan-${width}`;
+      await p.keyboard.type(url); await p.keyboard.press('Enter');
+      await card('the card', (c) => c.linkUrl === url);
+      // Titles of cards have the whole width: two rows are enough for this one.
+      await backend.mutation('workspace:upsertCanvasItem', { sessionToken: token, id: `long-${width}`, spaceId: WORK, kind: 'link', x: 0, y: 0, width: 260, height: 180, zIndex: 1, tone: 'orchid', title: 'Contoh judul tautan', content: url, linkUrl: url, tags: [], updatedAt: 1 });
+      const title = p.locator(`[data-card="long-${width}"] h3`);
+      await title.waitFor();
+      assert.ok(await title.evaluate((el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)) < 2.9, 'at most two rows');
+      await p.goto(`${server.url}/?view=todos&space=${WORK}`);
+      await p.locator('.todos-layout').waitFor();
+      link = await add();
+      assert.match(await link.innerText(), /Masuk ke Pikiran/);
+      await link.click();
+      await p.getByRole('dialog', { name: 'Tangkap pikiran' }).waitFor();
+      await p.waitForFunction(() => document.activeElement?.type === 'url');
+      await p.keyboard.press('Escape');
+      await p.locator('.capture-overlay').waitFor({ state: 'detached' });
+
+      await p.locator('.todo-composer__input').fill(`hapus aku ${width}`);
+      await p.keyboard.press('Enter');
+      await p.locator('.todo-row', { has: p.getByRole('checkbox', { name: `hapus aku ${width}` }) }).locator('.todo-check').click();
+      await p.locator('.studio-toast').waitFor();
+      await p.locator('.mobile-menu-btn').click();
+      const drawer = p.locator('.studio-sidebar.is-open');
+      const [design, current, other] = [await drawer.getByRole('button', { name: 'Desain · Kerja' }).boundingBox(), await drawer.locator('.space-nav-row.is-current').boundingBox(), await drawer.locator('.home-nav-btn').count()];
+      assert.ok(design.y >= current.y + current.height - 1 && design.y - current.y - current.height < 12, 'right below the open space');
+      assert.equal(other, 1);
+      await p.waitForTimeout(400);
+      const over = await p.evaluate(() => {
+        const t = document.querySelector('.studio-toast').getBoundingClientRect();
+        return [...document.querySelectorAll('.sidebar-footer, .space-list, .sidebar-brand')].filter((el) => { const r = el.getBoundingClientRect(); return r.top < t.bottom - 1 && r.bottom > t.top + 1; }).map((el) => el.className);
+      });
+      assert.deepEqual(over, [], 'the message covers nothing');
+      none(await violations(p, `the menu, ${width}`));
+
+      await p.goto(`${server.url}/?view=thoughts&space=${WORK}&note=th-work`);
+      const tools = p.locator('.note-tools');
+      await tools.waitFor();
+      assert.equal(new Set(await tools.locator('button').evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().top)))).size, 1, 'one row');
+      await tools.getByRole('button', { name: 'Hubungan' }).click();
+      await p.getByRole('dialog', { name: 'Hubungan' }).waitFor();
+      await p.context().close();
+    }
   });
 
   inChrome('thoughts of all spaces in one list', async () => {

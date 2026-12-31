@@ -55,6 +55,9 @@ import { parseSocialEmbed, safeExternalThumbUrl } from '../utils/linkPreview';
 
 interface MoodboardViewProps {
   initialCardId?: string | null;
+  /** Opens the field for a link, asked for from the menu of the header. */
+  startLink?: boolean;
+  onLinkStarted?: () => void;
   spaceId: string;
   onJumpToCanvas: (cardId: string) => void;
   /** Missing in the demo on the landing page. */
@@ -66,7 +69,7 @@ type MoodFilter = 'all' | 'image' | 'swatch' | 'design' | 'link';
 
 
 export const MoodboardView: React.FC<MoodboardViewProps> = ({
-  spaceId, initialCardId,
+  spaceId, initialCardId, startLink, onLinkStarted,
   onJumpToCanvas,
   onOpenClaudeSettings,
   onToast,
@@ -85,6 +88,13 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
   const addRef = useRef<HTMLButtonElement>(null);
   const linkField = useRef<HTMLInputElement>(null);
   const wide = useWide();
+  useEffect(() => {
+    if (!startLink) return;
+    setAddingLink(true);
+    linkField.current?.focus();
+    onLinkStarted?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startLink]);
   const [linkUrl, setLinkUrl] = useState('');
   const [tagDraft, setTagDraft] = useState('');
 
@@ -717,6 +727,8 @@ export const MoodboardView: React.FC<MoodboardViewProps> = ({
               <button
                 key={tab}
                 type="button"
+                title={tab === 'design' ? tr('board.filterMoreHint') : undefined}
+                aria-label={tab === 'design' ? `${tr('board.filterDesign')}: ${tr('board.filterMoreHint')}` : undefined}
                 aria-pressed={filter === tab}
                 className={`filter-tab ${filter === tab ? 'is-active' : ''}`}
                 onClick={() => setFilter(tab)}

@@ -347,6 +347,7 @@ export const App: React.FC = () => {
     return Boolean(readPendingShare()) || newOnOpen === 'thought';
   });
   const [captureLink, setCaptureLink] = useState(false);
+  const [boardLink, setBoardLink] = useState(false);
   const [taskOpen, setTaskOpen] = useState(newOnOpen === 'task');
   const [addOpen, setAddOpen] = useState(false);
   const addRef = useRef<HTMLButtonElement>(null);
@@ -1162,6 +1163,9 @@ export const App: React.FC = () => {
     setCaptureOpen(true);
   };
 
+  /** On the Board a link becomes a card, like with its own button. Everywhere else it is kept as a thought. */
+  const onBoard = viewMode === 'moodboard' && !homeOpen;
+
   const openHome = () => {
     if (surface === 'design') {
       const external = surfaceUrl('app', '/');
@@ -1374,6 +1378,26 @@ export const App: React.FC = () => {
     );
   }
 
+  const notice = toast && (
+    <div className={`studio-toast ${toast.action ? 'has-action' : ''}`} role="status" aria-live="polite">
+      <span>{toast.message}</span>
+      {toast.action && (
+        <button type="button" onClick={() => {
+          if (toastTimerRef.current) {
+            window.clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = null;
+          }
+          const active = toastRef.current;
+          toastRef.current = null;
+          setToast(null);
+          active?.action?.();
+        }}>
+          {toast.label}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className={`app-shell ${rail ? 'is-rail' : ''}`}>
       {surface !== 'admin' && <ReminderHost todos={state.todos} onOpen={(t) => openItem('todo', t.id, t.spaceId)} onToast={showToast} />}
@@ -1581,14 +1605,6 @@ export const App: React.FC = () => {
           <HomeIcon size={18} />
           <span>{tr('nav.home')}</span>
         </button>
-        {compact && (
-          <button type="button" className={`home-nav-btn ${viewMode === 'design' && !homeOpen && !settingsOpen && !adminOpen ? 'is-current' : ''}`} onClick={() => { setSidebarOpen(false); chooseView('design'); }}
-            aria-current={viewMode === 'design' && !homeOpen && !settingsOpen && !adminOpen ? 'page' : undefined}>
-            <ViewIcon view="design" />
-            <span>{tr('nav.design')}</span>
-          </button>
-        )}
-
         <div className="sidebar-section">
           <div className="sidebar-section__head">
             <span className="sidebar-heading">{tr('nav.spaces')}</span>
@@ -1643,7 +1659,7 @@ export const App: React.FC = () => {
                 );
               }
 
-              return (
+              const row = (
                 <div
                   key={space.id}
                   className={`space-nav-row ${isCurrent ? `is-current space-accent--${space.accent}` : ''}`}
@@ -1710,10 +1726,24 @@ export const App: React.FC = () => {
                   )}
                 </div>
               );
+              if (!compact || space.id !== activeSpace?.id) return row;
+              const inDesign = viewMode === 'design' && isCurrent;
+              // On a phone Design isn't a tab, and designs belong to a space.
+              return (
+                <React.Fragment key={space.id}>
+                  {row}
+                  <button type="button" className={`space-sub-btn ${inDesign ? 'is-current' : ''}`} aria-current={inDesign ? 'page' : undefined} aria-label={`${tr('nav.design')} · ${space.name}`}
+                    onClick={() => { setSidebarOpen(false); setAdminOpen(false); chooseView('design'); }}>
+                    <ViewIcon view="design" /><span>{tr('nav.design')}</span>
+                  </button>
+                </React.Fragment>
+              );
             })}
           </nav>
         </div>
 
+        {/* In its own place in the menu, so it covers nothing there. */}
+        {drawerOpen && notice}
         <div className="sidebar-footer">
           {syncMode === 'convex' && auth.user?.plan && (
             <div className="sidebar-plan" inert={rail}>
@@ -1913,7 +1943,7 @@ export const App: React.FC = () => {
                 <Menu anchor={addRef} label={tr('add.title')} onClose={() => setAddOpen(false)} items={[
                   { id: 'thought', label: tr('find.kindThought'), icon: <MessageSquareText size={19} />, onSelect: () => openCapture() },
                   { id: 'task', label: tr('find.kindTask'), icon: <CheckSquare size={19} />, onSelect: () => setTaskOpen(true) },
-                  { id: 'link', label: tr('find.kindLink'), hint: tr('add.linkHint'), icon: <Link2 size={19} />, onSelect: () => openCapture(true) },
+                  { id: 'link', label: tr('find.kindLink'), hint: tr(onBoard ? 'add.photoHint' : 'add.linkHint'), icon: <Link2 size={19} />, onSelect: () => (onBoard ? setBoardLink(true) : openCapture(true)) },
                   { id: 'photo', label: tr('board.photoTitle'), hint: tr('add.photoHint'), icon: <ImagePlus size={19} />, onSelect: () => photoRef.current?.click() },
                 ]} />
               )}
@@ -2111,6 +2141,8 @@ export const App: React.FC = () => {
                 <MoodboardView
                   key={jump}
                   initialCardId={canvasTarget}
+                  startLink={boardLink}
+                  onLinkStarted={() => setBoardLink(false)}
                   spaceId={activeSpace.id}
                   onJumpToCanvas={handleShowCard}
                   onOpenClaudeSettings={openClaudeSettings}
@@ -2173,27 +2205,7 @@ export const App: React.FC = () => {
       </div>
       )}
 
-      {toast && (
-        <NoticeHost>
-          <div className={`studio-toast ${toast.action ? 'has-action' : ''}`} role="status" aria-live="polite">
-            <span>{toast.message}</span>
-            {toast.action && (
-              <button type="button" onClick={() => {
-                if (toastTimerRef.current) {
-                  window.clearTimeout(toastTimerRef.current);
-                  toastTimerRef.current = null;
-                }
-                const active = toastRef.current;
-                toastRef.current = null;
-                setToast(null);
-                active?.action?.();
-              }}>
-                {toast.label}
-              </button>
-            )}
-          </div>
-        </NoticeHost>
-      )}
+      {notice && !drawerOpen && <NoticeHost>{notice}</NoticeHost>}
     </div>
   );
 };

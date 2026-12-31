@@ -131,17 +131,19 @@ export function TaskPanel({ todo, onChange, onTiming, onDelete, onToast, onOpenT
   const [lang] = useLanguage();
   const { state } = useWorkspace();
   const linked = (state.thoughts ?? []).find((t) => t.id === todo.linkedNoteId);
-  const timing: Timing = { dueDate: todo.dueDate, dueTime: todo.dueTime, repeat: todo.repeat };
+  const [followed, setFollowed] = useState(false);
+  const timing: Timing = { dueDate: todo.dueDate, dueTime: todo.dueTime, repeat: todo.repeat, followed };
+  const setTiming = ({ followed: next, ...rest }: Timing) => { setFollowed(Boolean(next)); onTiming(rest); };
   return (
     <>
       <TaskSource source={todo.source} />
       <div className="task-field">
         <span className="task-field__name" aria-hidden="true">{tr('tasks.dateTime')}</span>
-        <div className="chip-group"><DayChips timing={timing} onChange={onTiming} /><TimeChip timing={timing} onChange={onTiming} /></div>
+        <div className="chip-group"><DayChips timing={timing} onChange={setTiming} /><TimeChip timing={timing} onChange={setTiming} /></div>
       </div>
       <div className="task-field">
         <span className="task-field__name" aria-hidden="true">{tr('tasks.repeat')}</span>
-        <div className="chip-group"><RepeatChip timing={timing} onChange={onTiming} none={tr('tasks.repeatNone')} /></div>
+        <div className="chip-group"><RepeatChip timing={timing} onChange={setTiming} none={tr('tasks.repeatNone')} /></div>
       </div>
       <div className="task-field">
         <span className="task-field__name" aria-hidden="true">{tr('tasks.priority')}</span>

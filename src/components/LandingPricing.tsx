@@ -12,6 +12,8 @@ import {
   type PublicPlan,
 } from '../utils/planLimits';
 
+const plain = (line: string) => line.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
 function PlanCard({ plan, free, currency, onStart }: { plan: PublicPlan; /** The plan without a price, to compare with. */ free: PublicPlan | undefined; currency: string; onStart: () => void }) {
   const paid = isPaidPlan(plan);
   // A plan called Free shouldn't cost "Free" as well.
@@ -21,6 +23,8 @@ function PlanCard({ plan, free, currency, onStart }: { plan: PublicPlan; /** The
   ).split(' / ');
   const [spaces, storage, photos] = planQuotas(plan);
   const smaller = paid && free && plan.maxFileSizeKb < free.maxFileSizeKb;
+  // What the free plan already has isn't a plus.
+  const included = new Set(planExtras(free?.features ?? []).map(plain));
   return (
     <li
       className={`landing-plan${plan.isHighlighted ? ' is-highlighted' : ''}`}
@@ -38,7 +42,7 @@ function PlanCard({ plan, free, currency, onStart }: { plan: PublicPlan; /** The
       {plan.description && <p className="landing-plan__desc">{plan.description}</p>}
       {paid && free && <p className="landing-plan__plus">Everything in {free.name}, plus:</p>}
       <ul className="landing-plan__features">
-        {[spaces, storage, ...(smaller ? [] : [photos]), ...planExtras(plan.features)].map((line) => (
+        {[spaces, storage, ...(smaller ? [] : [photos]), ...planExtras(plan.features).filter((line) => !paid || !included.has(plain(line)))].map((line) => (
           <li key={line}><Check size={18} aria-hidden="true" />{line}</li>
         ))}
       </ul>
