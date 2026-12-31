@@ -38,6 +38,8 @@ describe('editing together', { concurrency: 1, skip: why ?? false }, () => {
     if (!browsers[0]) return;
     server = await serve(backend.url);
     [ana, budi] = await Promise.all([account('Ana'), account('Budi')]);
+    // Else the tour for new accounts can be there again after a reload, when the server is busy.
+    for (const who of [ana, budi]) await backend.mutation('auth:completeOnboarding', { sessionToken: who.token });
     const space = 'studio-space';
     await backend.mutation('workspace:upsertSpace', { sessionToken: ana.token, id: space, name: 'Studio', accent: 'cobalt', motif: 'arch', createdAt: Date.now() });
     const invite = await backend.mutation('sharing:createOrToggleInvite', { sessionToken: ana.token, spaceId: space, active: true });
