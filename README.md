@@ -40,7 +40,7 @@ beRuang solves that in three calm loops:
 
 ### Canvas + Embedded Map
 - Infinite dotted canvas with pan/zoom, freehand **Pen / Marker / Eraser**, draggable & resizable cards (**Sticky**, **Photo**, **Colors**, **Live Thought**, **Tasks**, **Link**), and connecting wires.
-- **Canvas | Map** switcher right inside Canvas — toggle to the automatic connection graph without ever moving your cards, with tone-matched colors.
+- **Free | Map** switcher right inside Canvas — toggle to the automatic connection graph without ever moving your cards, with one color for each kind of thing.
 - **Sticky → Thought** in one tap, plus phone-friendly card linking with canvas panning and a searchable card picker.
 
 ### Board (Design Library)

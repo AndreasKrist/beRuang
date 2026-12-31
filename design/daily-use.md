@@ -25,12 +25,24 @@ Simpan jalan setelah jeda ketik 1,5 detik, saat pindah ke kotak lain, dan saat t
 
 - `src/utils/taskText.ts` hanya mengambil frasa yang jelas. Kata biasa tetap jadi judul ("olahraga pagi", "hotel 3 malam"). Jam tanpa keterangan: 1–6 berarti sore, 7–11 pagi.
 - Nama hari berarti kemunculan berikutnya, tidak pernah hari ini; "Rabu ini" boleh hari ini.
+- Chip di form tambah (`src/components/TaskChips.tsx`) menyala dari kata-kata yang diketik. Yang dipilih lewat chip menang. Tanda x di chip mengembalikan kata-katanya ke judul (`KeepWords` di `readTask`).
+- Sub-tugas tanpa kata tidak disimpan dan tidak dihitung. Yang kosong dari versi lama disaring saat dibaca (`withoutEmptySteps`), tanpa migrasi.
 - Tugas berulang: centang membuat yang berikutnya di server, membatalkan centang menghapusnya lagi kalau belum disentuh.
 - Pengingat hanya saat aplikasi terbuka: pesan di aplikasi, plus notifikasi browser kalau diizinkan. Di Chrome Android hanya pesan di aplikasi, karena notifikasinya butuh service worker.
+
+## Pola tampilan (sejak 31 Des 2026)
+
+- **Pemilih dan menu** memakai `Popover` atau `Menu` di `src/components/Popover.tsx`: menempel di tombolnya mulai 768 px, sheet dari bawah di HP. Esc dan klik di luar selalu menutup, yang paling atas dulu. Dialog di tengah layar hanya untuk formulir dan konfirmasi.
+- **Jam** selalu lewat `src/utils/clock.ts`: 24 jam di Indonesia, ikut browser di Inggris. Jangan pakai `<input type="time">`, karena browser menulisnya dengan format sendiri. Pakai `TimeField`.
+- **Satu tombol biru per layar.** Hapus selalu terpisah garis dan bisa diurungkan.
+- **Tanya Beruang** adalah panel samping di laptop dan sengaja tetap terbuka saat halaman diklik, supaya catatan bisa dibuka sambil bertanya. Esc menutupnya.
+- **Banner** hanya untuk perubahan yang benar-benar belum tersimpan. Gangguan sinkron lain cukup tanda kecil (`src/components/SyncNote.tsx`).
+- **Peta** memakai satu warna per jenis, dengan keterangan. **Papan dan Kanvas** berbagi kartu yang sama, dan data tidak mencatat dari mana kartu dibuat, jadi tandanya "juga di Papan".
 
 ## Langkah berikutnya
 
 1. **Web push** supaya pengingat datang saat aplikasi tertutup: service worker, kunci VAPID, tabel langganan per perangkat, dan pengirim terjadwal.
 2. **Membuka aplikasi lebih hemat:** simpan salinan terakhir di perangkat dan minta hanya yang berubah, atau daftar catatan yang hanya membawa judul dan potongan awal.
 3. Tugas di ruang orang lain belum masuk ke email pagi.
-4. Pintasan ikon HP ("New thought", "New task") hanya berbahasa Inggris, karena manifest tidak bisa mengikuti bahasa akun.
+4. Peran lihat-saja untuk ruang yang dibagikan.
+5. Pintasan ikon HP ("New thought", "New task") hanya berbahasa Inggris, karena manifest tidak bisa mengikuti bahasa akun.
