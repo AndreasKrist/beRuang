@@ -111,6 +111,9 @@ describe('the day with Claude', { concurrency: 1, skip: missingBackend() ?? fals
     await start.click();
     await page.mouse.click(5, 5);
     await menu.waitFor({ state: 'detached' });
+    // A click elsewhere on the page closes the options of the task as well.
+    await page.locator('#item-todo-1 .todo-edit').waitFor({ state: 'detached' });
+    await page.locator('#item-todo-1 .todo-row__options').click();
 
     await tool('add_task_note', { task_id: 'todo-1', kind: 'progress', body: 'Half done' });
     assert.match(await opened(() => page.getByRole('button', { name: 'Go on with Claude' }).click()), /last progress note/);

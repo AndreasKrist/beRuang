@@ -113,7 +113,7 @@ describe('every day', { concurrency: 1, skip: missingBackend() ?? false }, () =>
     const options = row.locator('.todo-row__options');
     await options.click();
     await row.getByRole('button', { name: 'Jam', exact: true }).click();
-    await page.getByRole('textbox', { name: 'Jam' }).fill('0930');
+    await page.getByRole('textbox', { name: 'Jam', exact: true }).fill('0930');
     await page.keyboard.press('Escape');
     await row.getByRole('textbox', { name: 'Catatan' }).fill('bab tiga');
     await row.locator('.subtask-add').click();
@@ -275,6 +275,66 @@ describe('every day', { concurrency: 1, skip: missingBackend() ?? false }, () =>
     await until('all cards again', async () => (await order()).length === 4);
     assert.deepEqual(await order(), ['Kartu 0', 'Kartu 1', 'Kartu 3', 'Kartu 2']);
     none(found);
+  });
+
+  inChrome('thoughts on every width: two ways to start one, pickers at their button, and nothing sticks out', async () => {
+    const EMPTY = 'empty-space';
+    await backend.mutation('workspace:upsertSpace', { sessionToken: token, id: EMPTY, name: 'Kosong', accent: 'mint', motif: 'wave', createdAt: Date.now() });
+    await backend.mutation('workspace:upsertThought', { sessionToken: token, id: 'th-tag', spaceId: SPACE, title: '', body: 'Tombol yang sama #ux', tags: ['ux'], pinned: false });
+    for (const width of [390, 500, 768, 1440]) {
+      await page.setViewportSize({ width, height: 860 });
+      for (const where of ['', `?view=todos&space=${SPACE}`, `?view=moodboard&space=${SPACE}`, `?view=canvas&space=${SPACE}`, '#settings', `?view=thoughts&space=${EMPTY}`]) {
+        await page.goto('about:blank');
+        await page.goto(`${server.url}/${where}`, { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('.home-layout, .todos-layout, .moodboard-layout, .canvas-shell, .settings-layout, .thoughts-layout');
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${where || 'home'} sticks out at ${width}`);
+      }
+      const names = await page.locator('main button:visible').allInnerTexts();
+      assert.deepEqual(names.filter((n) => /Pikiran baru|Tangkap|Simpan/.test(n)).map((n) => n.trim()), ['Pikiran baru', 'Simpan']);
+      assert.equal(await page.locator('.topbar-capture-btn').count(), 0);
+      if (width === 1440) {
+        const [pane, said] = [await page.locator('.note-editor-pane').boundingBox(), await page.getByText('Pilih pikiran di kiri').boundingBox()];
+        assert.ok(Math.abs(pane.x + pane.width / 2 - said.x - said.width / 2) < 4 && Math.abs(pane.y + pane.height / 2 - said.y - said.height / 2) < 4, 'in the middle');
+      }
+      await page.goto(`${server.url}/?view=thoughts&space=${SPACE}&note=th-tag`, { waitUntil: 'domcontentloaded' });
+      await page.locator('.thought-editor').waitFor();
+      assert.equal(await page.locator('.note-page .tag-pill').count(), 0, 'a tag in the text isn’t there twice');
+      for (const name of ['Opsi', 'Hubungan', 'Tag']) {
+        const button = page.locator('.thought-editor').getByRole('button', { name, exact: true });
+        await button.click();
+        const [at, box] = [await button.boundingBox(), await page.locator(width < 768 ? 'dialog[open]' : '.popover').boundingBox()];
+        if (width < 768) assert.ok(Math.abs(box.y + box.height - 860) < 2, 'a sheet from the bottom');
+        else assert.ok(Math.abs(box.y - at.y - at.height - 6) < 2 || Math.abs(box.y + box.height + 6 - at.y) < 2, `${name} at its button`);
+        await page.keyboard.press('Escape');
+        await nothingOpen();
+      }
+    }
+    await page.getByRole('button', { name: 'Opsi', exact: true }).click();
+    await page.getByRole('button', { name: 'Duplikat' }).click();
+    const copy = await until('the copy', async () => (await saved('thoughts')).find((t) => t.body === 'Tombol yang sama #ux' && t.id !== 'th-tag'));
+    await page.waitForFunction((id) => new URL(location.href).searchParams.get('note') === id, copy.id);
+    await page.getByRole('button', { name: 'Opsi', exact: true }).click();
+    await page.getByRole('button', { name: /Pindah ke ruang/ }).click();
+    await page.getByRole('dialog', { name: 'Pindah ke ruang' }).getByRole('button', { name: 'Kerja' }).click();
+    await until('moved', async () => (await saved('thoughts')).find((t) => t.id === copy.id)?.spaceId === WORK);
+    await page.locator('.studio-toast button').click();
+    await until('and back', async () => (await saved('thoughts')).find((t) => t.id === copy.id)?.spaceId === SPACE);
+  });
+
+  inChrome('several links in a row on the Board', async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await go(`?view=moodboard&space=empty-space`);
+    await page.getByRole('button', { name: 'Tautan', exact: true }).click();
+    const field = page.locator('.link-composer input');
+    for (const url of ['https://example.com/satu', 'https://example.com/dua']) {
+      await field.fill(url);
+      await field.press('Enter');
+      await card(url, (c) => c.linkUrl === url);
+      await page.waitForFunction(() => document.querySelector('.link-composer input')?.value === '');
+    }
+    assert.ok(await field.evaluate((el) => el === document.activeElement), 'ready for the next one');
+    await page.keyboard.press('Escape');
+    await field.waitFor({ state: 'detached' });
   });
 
   inChrome('thoughts of all spaces in one list', async () => {
